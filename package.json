@@ -1,0 +1,16 @@
+{
+  "name": "skill-router",
+  "version": "1.0.0",
+  "description": "Standalone, agent-agnostic routing for the current Codex skills.",
+  "main": "index.js",
+  "scripts": {
+    "codex:login": "node login.mjs",
+    "codex:status": "node -e \"import('@cursor/sdk').then(async ({Cursor}) => console.log(await Cursor.auth.status()))\""
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "@cursor/sdk": "^1.0.35"
+  }
+}

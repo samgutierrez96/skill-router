@@ -1,0 +1,32 @@
+[
+  {
+    "id": "route-xa-iwt",
+    "query": "iwt reschedule seller",
+    "expected_route": "xa-notes"
+  },
+  {
+    "id": "route-xa-rental-scam",
+    "query": "rental scam Facebook 1200 sent",
+    "expected_route": "xa-notes"
+  },
+  {
+    "id": "route-zendesk-ticket",
+    "query": "ticket 4910953 assessment",
+    "expected_route": "zendesk"
+  },
+  {
+    "id": "route-escalation-api",
+    "query": "API error affecting three customers",
+    "expected_route": "escalation"
+  },
+  {
+    "id": "route-xa-slack-draft",
+    "query": "seller escalated to HSA draft it",
+    "expected_route": "xa-quick-slack"
+  },
+  {
+    "id": "route-zendesk-offer-status",
+    "query": "customer wants to know where offer stands",
+    "expected_route": "zendesk"
+  }
+]

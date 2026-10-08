@@ -1,0 +1,32 @@
+{
+  "skills": [
+    {
+      "id": "zendesk",
+      "name": "Zendesk record retrieval",
+      "source": "~/.codex/skills/zendesk-record-retrieval/SKILL.md",
+      "triggers": ["zendesk", "ticket", "customer", "address", "assessment", "opshub", "offer", "property"],
+      "contract": "Paste-ready customer reply plus operator appendix"
+    },
+    {
+      "id": "escalation",
+      "name": "Customer escalation",
+      "source": "~/.codex/plugins/cache/claude-cowork/customer-support/1.3.0/skills/customer-escalation/SKILL.md",
+      "triggers": ["escalate", "escalated", "escalation", "escalated to", "agent called", "bug", "error", "incident", "api", "engineering", "product", "severity", "sla", "churn", "affected customers", "customers affected", "production", "reproduction"],
+      "contract": "Structured escalation brief"
+    },
+    {
+      "id": "xa-quick-slack",
+      "name": "XA escalation Slack draft",
+      "source": "~/.codex/skills/xa-quick-slack/SKILL.md",
+      "triggers": ["escalated to", "escalating to", "draft it", "slack", "channel", "thread", "callback", "team lead", "floor support"],
+      "contract": "OpsHub note plus channel-targeted Slack escalation draft"
+    },
+    {
+      "id": "xa-notes",
+      "name": "XA post-call notes",
+      "source": "~/.codex/skills/xa-notes/SKILL.md",
+      "triggers": ["iwt", "walkthrough", "reschedule", "final offer", "rental scam", "vendor", "checkout", "assessment", "post-call note", "opshub note", "cnml", "2nd half", "second half", "cash now more later", "cash plus", "seller called", "inbound call", "phone call", "buyer", "view listing", "verified info", "showing", "appraiser", "inspector", "lockbox", "dashboard", "listing agreement"],
+      "contract": "Five-field OpsHub post-call note"
+    }
+  ]
+}
