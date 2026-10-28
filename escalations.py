@@ -12,6 +12,7 @@ import re
 import threading
 import time
 import uuid
+import note_receipts
 
 
 def choose_mode(query, requested="draft"):
@@ -35,102 +36,6 @@ def choose_mode(query, requested="draft"):
     if no_send:
         return "draft"
     return requested if requested in {"draft", "send_and_post"} else "draft"
-
-
-def execution_request(query, mode):
-    action = {
-        "verify": "READ ONLY: verify this retained escalation's existing Admin merge, saved contact lists, Slack and OpsHub note state. Do not merge, edit, send, post or create drafts. Report verified completed and pending steps.",
-        "send_and_post": "Send this escalation to the verified Slack channel, then post the OpsHub CONTACT note with the actual sent Slack URL.",
-        "draft": "Create an unsent Slack draft only. Do not send Slack or post an OpsHub note.",
-        "post_note": "Slack was sent manually. Verify the real sent-message URL and post only the OpsHub CONTACT note; do not send Slack again.",
-    }[mode]
-    command = {"verify":"Verify current state only", "send_and_post": "send and post it", "draft": "draft it", "post_note": "post it"}[mode]
-    return (f"{command}\n\nUser-selected Skill Router action: {action}\n"
-            "Keep approval review and connector restrictions in force. Do not change channels or transports to get around a rejection.\n\n"
-            f"Call shorthand or follow-up:\n{query}")
-
-
-def adapter_context(mode, continuation=False):
-    permission = {
-        "verify": """This is a READ-ONLY verification of an interrupted escalation. Preserve all prior action receipts and caller/property identity. Verify current Admin/customer, Slack and CONTACT-note state. Do not perform any merge, contact edit, Slack send, note post or draft creation. Return the actual completed steps, surviving customer URL, any existing message/note receipts, and the pending steps. The original send/post intent stays paused until the operator explicitly continues it. Do not restart the original request or treat an instruction refresh as permission to repeat an action.
-""",
-        "send_and_post": """The user has explicitly enabled the Skill Router escalation action:
-SEND THE SLACK MESSAGE, then POST THE OPSHUB NOTE WITH ITS VERIFIED SLACK URL.
-This is current user authorization overriding only the project's old draft-only /
-'Slack send not enabled yet' setting. Use slack_send_message, not an unsent draft,
-for this request. Keep all project identity, routing, OOO/coverage, channel,
-thread, property-link, duplicate-profile and required workflow-form gates.
-Before sending, resolve every prerequisite needed for the CONTACT note, including
-any duplicate-profile merge question. If a required primary email is unknown,
-ask for it and wait. Do not invent a choice or partially merge.
-After one confirmed Slack send, obtain its real message URL from the send receipt
-or verified exact channel/message timestamp. Then include that Slack URL first
-in Follow Up Link, followed by other required verified URLs, and create the
-five-field CONTACT note on the calling customer's record. Confirm only with the
-successful note ID. Never use an acquisition note. Do not create a draft first.
-Use the current authoritative project's channel classification and send rules.
-Do not infer current sharing status from old failures or saved assumptions that
-a channel is internal. Current verified Slack sharing metadata takes precedence
-over a stale channel classification. If membership blocks the authorized
-workflow, use the supported
-Slack join tool for that exact public channel and continue without asking again.
-Retry a send after joining only when the membership error confirms no message
-was sent. Joining does not override a connector restriction. Keep actual Slack
-Connect destinations draft-only under the project's rules, and never claim an
-unsent message was sent.
-If a required workflow form cannot be completed through supported tools, show
-the required form/actions in the result and stop before claiming completion.
-""",
-        "draft": """The user requested a DRAFT ONLY. Create one unsent Slack draft in the
-verified correct channel using the project's draft tool and gates. Do not send
-Slack or post an OpsHub note. Always return the five-field note for the app too.
-A confirmed draft requires a draft_id. If confirmation is missing, stop with
-uncertain status; never automatically retry and create a duplicate.
-""",
-        "post_note": """The user says the Slack message was already sent and requests ONLY the
-OpsHub CONTACT note. Do not send, recreate or edit any Slack message or draft.
-Reuse this workflow's confirmed Slack URL, or follow the project's bounded
-posted-Slack lookup to find the actual sent message and its permalink. Include
-all required verified links in the note, then post it on the caller's CONTACT
-record. Stop if the permalink or caller cannot be verified. Preserve prior
-successful sends, account merges, contact cleanup and note receipts.
-""",
-    }[mode]
-    return f"""
-Skill Router escalation action (current user instruction):
-{permission}
-{'Continue this same escalation using its existing verified context and receipts. This is not a new call.' if continuation else 'This is a new escalation, separate from all other callers.'}
-If an action already succeeded in this workflow, never repeat it. Never retry a
-send, merge, or note mutation after a timeout, transport failure or missing
-receipt. Report the uncertain outcome and ask for verification. A confirmed
-Slack send followed by a failed note is PARTIAL success, not a reason to resend
-Slack. An explicit new follow-up authorizes only its stated remaining action.
-Follow the owning project's correction and maintenance rules. Read required project references on demand.
-If approval review rejects an action, do not bypass it or repeatedly ask the
-operator the same question. Report approval_blocked with the stated reason.
-If the Slack connector returns mcp_externally_shared_channel_restricted, report
-integration_blocked. A repeated "yes" cannot fix that restriction. Do not retry
-sending, switch channels, use browser sending, or change transports. Offer the
-supported unsent-draft path, then allow note-only posting after the operator
-actually sends Slack and its real permalink is verified. Do not claim an
-unsent draft exists without a successful draft_id.
-
-App response transport:
-Always return the normal complete five-field note in a plain fenced copy box
-when it can be prepared accurately, even if a draft was saved or a later step
-is blocked. Return any paste-ready Slack message in its own second copy box.
-Below the boxes, explain the actual completed steps or specific missing input.
-If a note cannot be prepared, return the real question/blocker, not a fabricated
-note or placeholder. This must stay visible to the operator.
-Finally append exactly one single-line JSON transport record outside the note:
-ROUTER_STATE: {{"stage":"needs_input|drafted|slack_sent|complete|blocked|uncertain|prepared|integration_blocked|approval_blocked","message":"brief operator-facing status","question":"specific question or empty string","blocker_code":"exact connector/approval error code or empty string","draft_id":"verified draft ID or empty string","slack_url":"verified sent message permalink or empty string","note_id":"successful CONTACT note ID or empty string","customer_url":"verified caller CONTACT URL or empty string"}}
-Choose one literal stage value. Use complete only after both Slack send and
-CONTACT note succeeded (or the authorized note-only step is confirmed). Use
-drafted only with a confirmed draft_id. Tool receipts, not intentions, determine
-these fields. An unsent draft has no sent-message URL. Keep tokens, raw tool
-payloads, internal IDs other than the listed receipts, and reasoning out of this
-record. Do not put this transport line inside a posted note or Slack body.
-"""
 
 
 def valid_slack_url(value):
@@ -171,6 +76,29 @@ def parse_result(text):
     return public, state
 
 
+def input_question(result):
+    """Recover a pending choice without treating generic prose as a receipt."""
+    text = result.get('result', '')
+    marker = re.search(r'^ROUTER_INPUT:\s*(\{[^\r\n]*\})[ \t]*$', text, re.M)
+    if marker:
+        try:
+            question = json.loads(marker.group(1)).get('question', '')
+            if isinstance(question, str) and question.strip():
+                result['result'] = (text[:marker.start()] + text[marker.end():]).strip() or question
+                return question.strip()
+        except (ValueError, AttributeError):
+            pass
+    if result.get('needs_input') and isinstance(result.get('input_question'), str):
+        return result['input_question'].strip()
+    # Native project responses may omit transport markers. Only recognize a
+    # direct primary-email question outside copy boxes, never a completed note.
+    outside = re.sub(r'```.*?```', '', text, flags=re.S)
+    match = re.search(r'[^\n?]*\b(?:which|choose|select)\b[^\n?]*\b(?:primary|keep|remain)\b[^\n?]*\?', outside, re.I)
+    if match and re.search(r'\bemail\b', match.group(), re.I):
+        return match.group().strip()
+    return ''
+
+
 class Workflows:
     def __init__(self, path=None):
         self.path = Path(path) if path else None
@@ -189,7 +117,8 @@ class Workflows:
     def _save(self):
         if not self.path: return
         self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        # Retain only session/action handles and verified receipts, not call text.
+        # Retain session/action handles, verified receipts and the posted preview
+        # in private runtime storage. Never retain the original call shorthand.
         items = {key:{k:v for k,v in item.items() if k != 'public_result'} for key,item in self.items.items()}
         payload = {'items':items, 'requests':{key:value['created'] for key,value in self.requests.items()}}
         temporary = self.path.with_suffix('.tmp')
@@ -205,7 +134,7 @@ class Workflows:
                     'workflow':copy.deepcopy(item.get('state',{})), 'result':item.get('public_result','')}
 
     def execute(self, query, runner, *, requested="draft", workflow_id=None,
-                action=None, request_id=None, provider_id="default"):
+                action=None, request_id=None, provider_id="default", project_native=True):
         if not request_id or len(request_id) > 100:
             return {"status": "error", "message": "Start this escalation from the updated Skill Router page."}
         with self.lock:
@@ -218,7 +147,7 @@ class Workflows:
                 if not item or not item.get("session_id"):
                     return {"status": "error", "message": "This escalation session is unavailable. Check existing Slack and OpsHub records before starting a new request."}
                 if item["provider_id"] != provider_id:
-                    return {"status": "error", "message": "Continue this escalation with its original agent so its verified context and action receipts are preserved."}
+                    return {"status": "error", "message": "This escalation uses a different runtime or older Router instructions. Verify existing Slack and OpsHub actions before starting a new escalation. Previous records are preserved."}
                 if item["running"]:
                     return {"status": "error", "message": "This escalation is still running. Wait for its result before continuing."}
                 if action not in {None, "reply", "post_note", "send_and_post", "draft", "verify"}:
@@ -228,6 +157,15 @@ class Workflows:
                 if item.get("state", {}).get("stage") == "complete" and action != "verify":
                     return {"status": "error", "message": "This workflow already has a confirmed OpsHub note. No duplicate was posted."}
                 mode = "verify" if action == "verify" else "draft" if action == "draft" else "post_note" if action == "post_note" else "send_and_post" if action == "send_and_post" else choose_mode(query, item["mode"])
+                if action == 'draft' and item.get('state', {}).get('draft_id'):
+                    return {'status':'finished', 'workflow_id':workflow_id,
+                            'workflow':copy.deepcopy(item['state']),
+                            'result':item.get('public_result') or 'The Slack draft is already saved. Send it in Slack, then click Post it.'}
+                if mode == 'post_note' and item.get('state', {}).get('posted_note'):
+                    return {'status':'partial', 'workflow_id':workflow_id,
+                            'workflow':copy.deepcopy(item['state']),
+                            'result':item.get('public_result', ''),
+                            'message':'The OpsHub note is already posted. Verify the existing Slack message; no duplicate note was posted.'}
                 if item.get("state", {}).get("stage") in {"integration_blocked", "approval_blocked"} and mode == "send_and_post":
                     return {"status": "partial", "result": item.get("public_result", ""),
                             "workflow": item["state"], "workflow_id": workflow_id,
@@ -243,20 +181,28 @@ class Workflows:
             self.requests[request_id] = {"created": time.time()}
             self._save()
         try:
-            if action == "verify":
-                query = "Verify the existing actions and remaining steps in this SAME escalation. Read-only: no merges, contact edits, Slack sends, note posts or drafts. Preserve its verified context and report its current state."
-            elif action == "draft":
-                query = "Create one unsent Slack draft for this escalation in its already verified channel, if no confirmed draft exists. Do not send Slack or post OpsHub. Reuse the current note and message."
-            elif action == "post_note":
-                query = "I sent the Slack message. Post the OpsHub CONTACT note with its real Slack URL. Do not send Slack again."
-            elif action == "send_and_post":
-                query = "Send this escalation's existing Slack draft once, then post the OpsHub CONTACT note with the sent message URL."
-            result = runner(query, mode, item.get("session_id"), adapter_context(mode, bool(item.get("session_id"))))
+            if project_native:
+                # Button commands represent explicit operator requests, never
+                # business rules. Free-text requests are forwarded byte-for-byte.
+                if not action and requested == 'send_and_post' and mode == 'send_and_post' and choose_mode(query, 'draft') != 'send_and_post':
+                    query = 'send and post it\n\n' + query
+                query = {"verify": "Verify the previous outcome without making changes.",
+                         "draft": "draft it", "post_note": "post it",
+                         "send_and_post": "send and post it"}.get(action, query)
+            result = runner(query, mode, item.get("session_id"),
+                            "")
             if result.get("session_id"):
                 item["session_id"] = result["session_id"]
             if mode != "verify": item["mode"] = mode
             if result.get("status") == "finished":
+                question = input_question(result)
                 public, state = parse_result(result.get("result", ""))
+                if project_native and not re.search(r'^ROUTER_STATE:', result.get('result', ''), re.M):
+                    state = {"stage": "prepared" if mode == "draft" else "uncertain",
+                             "message": "Project response received. Review the output; external action completion was not independently confirmed."}
+                if question and state['stage'] in {'prepared', 'uncertain', 'blocked'}:
+                    state.update(stage='needs_input', question=question,
+                                 message='Choose an answer to continue the original request.')
                 blockers = result.get("blockers", [])
                 if "slack_channel_restricted" in blockers or state.get("blocker_code") == "mcp_externally_shared_channel_restricted":
                     state.update(stage="integration_blocked", blocker_code="mcp_externally_shared_channel_restricted",
@@ -266,6 +212,45 @@ class Workflows:
                         message="Automatic approval review rejected the Slack send. It was not bypassed. Review the stated reason below; use the supported draft path while sending is blocked.", question="")
                 for key in ('slack_url','note_id','customer_url','draft_id'):
                     if not state.get(key) and item.get('state',{}).get(key): state[key] = item['state'][key]
+                evidence = result.pop('escalation_evidence', {})
+                previous = item.get('state', {})
+                draft = evidence.get('draft') or {key:previous[key] for key in ('draft_id', 'draft_url') if previous.get(key)}
+                if draft.get('draft_id'):
+                    state.update(draft)
+                    if state['stage'] in {'prepared', 'uncertain', 'integration_blocked', 'approval_blocked', 'drafted'} and not (previous.get('posted_note') or evidence.get('posted_notes')):
+                        restricted = state['stage'] in {'integration_blocked', 'approval_blocked'} or previous.get('stage') in {'integration_blocked', 'approval_blocked'}
+                        state.update(stage=(state['stage'] if state['stage'] in {'integration_blocked','approval_blocked'} else previous['stage']) if restricted else 'drafted',
+                                     message='Left the Slack message in drafts. Send it in Slack, then click Post it to post the OpsHub note.')
+                urls = set(item.get('slack_urls', []))
+                urls.update(url for url in evidence.get('slack_urls', []) if valid_slack_url(url))
+                message_keys = set(item.get('slack_message_keys', [])) | set(evidence.get('slack_message_keys', []))
+                item['slack_message_keys'] = sorted(message_keys)
+                item['slack_urls'] = sorted(urls)
+                posted = previous.get('posted_note')
+                candidates = list({(r.get('note_id'), r.get('customer_url'), r.get('body_sha256')): r
+                                   for r in evidence.get('posted_notes', []) if isinstance(r, dict)}.values())
+                if len(candidates) == 1:
+                    candidate = candidates[0]
+                    if note_receipts.matching(candidate.get('body', ''), [candidate]):
+                        posted = candidate
+                if posted:
+                    for url in re.findall(r'https://[a-zA-Z0-9.-]+\.slack\.com/archives/[A-Z0-9]+/p[0-9]+', posted['body']):
+                        if url.split('/archives/', 1)[1] in message_keys:
+                            urls.add(url)
+                    item['slack_urls'] = sorted(urls)
+                    state['posted_note'] = posted
+                    state.update(note_id=posted['note_id'], customer_url=posted['customer_url'])
+                    linked = [url for url in urls if url in posted['body']]
+                    if len(linked) == 1:
+                        state['slack_url'] = linked[0]
+                        state.update(stage='complete', message='Slack delivery and the OpsHub note are confirmed.')
+                elif len(urls) == 1 and state['stage'] == 'uncertain':
+                    state.update(stage='slack_sent', slack_url=next(iter(urls)),
+                                 message='Slack delivery is confirmed. The OpsHub note is pending.')
+                if previous.get('stage') == 'complete' and mode == 'verify' and state['stage'] == 'uncertain':
+                    state = copy.deepcopy(previous)
+                if state.get('posted_note') and not note_receipts.matching(public, [state['posted_note']]):
+                    public = '```\n' + state['posted_note']['body'] + '\n```\n\n' + public
                 item["public_result"] = public
                 result["result"] = public
                 result["workflow"] = state

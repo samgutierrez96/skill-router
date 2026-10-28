@@ -52,6 +52,7 @@ class TicketChats:
         result['turn_count'] = len(item['turns'])
         result['context_version'] = self._context_version(item)
         result['instruction_mode'] = item.get('instruction_mode')
+        result['has_session'] = bool(item.get('session_id'))
         if history:
             result['turns'] = copy.deepcopy(item['turns'])
         return result
@@ -143,7 +144,7 @@ class TicketChats:
             if instruction_mode and (session_id or result.get('turn_submitted')):
                 item.update(instruction_mode=instruction_mode, source_revision=source_revision)
             item['running'] = False
-            item['interrupted'] = result.get('status') not in {'finished', 'cancelled'}
+            item['interrupted'] = result.get('status') not in {'finished', 'cancelled', 'needs_input'}
             item['updated'] = time.time()
             item['turns'].append({'role':'assistant', 'text':result.get('result') or result.get('message', ''),
                                   'status':result.get('status'), 'correction_save':result.get('correction_save'), 'at':time.time()})

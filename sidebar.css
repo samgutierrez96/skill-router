@@ -1,0 +1,83 @@
+/* Responsive navigation overrides the earlier stacked history layout. */
+.visually-hidden { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; border:0; }
+main.app-shell { display:grid; grid-template-columns:260px minmax(0,1fr); max-width:none; min-height:100dvh; }
+.sidebar { position:sticky; top:0; height:100dvh; max-height:100dvh; padding:18px 12px 12px; border-right:1px solid var(--line); border-bottom:0; overflow:hidden; }
+.sidebar-heading { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:20px; }
+.sidebar-heading .brand { margin:0 0 0 4px; gap:9px; font-size:15px; letter-spacing:-.4px; }
+.sidebar-heading .brand-mark { width:30px; height:32px; border-radius:10px; font-size:23px; }
+.sidebar-heading .brand-mark span { left:16px; top:4px; font-size:22px; }
+.icon-button { display:inline-flex; align-items:center; justify-content:center; flex:none; width:36px; min-height:36px; padding:7px; border:0; border-radius:8px; background:transparent; color:var(--muted); }
+.icon-button svg { width:20px; height:20px; fill:none; stroke:currentColor; stroke-width:1.6; stroke-linecap:round; stroke-linejoin:round; }
+.icon-button:hover { background:#ECE9E7; color:var(--ink); }
+.sidebar > .new-request { width:100%; min-height:38px; padding:8px 12px; font-size:12px; }
+.history-search { margin:12px 0 10px; }
+.history-search input { padding:10px 32px 10px 12px; font-size:12px; }
+.history-filter-select { width:100%; min-height:36px; flex:none; border:0; border-radius:7px; padding:7px 9px; background:#ECE9E7; color:var(--ink); font:500 12px Graphik,Inter,system-ui,sans-serif; cursor:pointer; }
+.history-filter-select:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+.request-activity { margin-top:8px; flex:1; min-height:0; }
+#request-activity-title { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); margin:0; padding:0; }
+#history-search-status { padding:0 9px; margin:0; font-size:10px; color:var(--muted); }
+#request-list { display:grid; flex:1; min-height:0; max-height:none; overflow:auto; scrollbar-width:thin; gap:2px; overscroll-behavior:contain; }
+.history-group { margin:14px 10px 4px; font-size:10px; }
+#request-list .conversation-open { padding:10px; min-width:0; width:0; }
+.conversation-title { font-size:12px; }
+.conversation-preview { margin:4px 0 5px; font-size:11px; }
+.conversation-meta { flex-wrap:wrap; gap:4px 6px; margin:0; font-size:9px; }
+#request-list .conversation-meta small { display:inline; font-size:9px; margin:0; }
+.conversation-meta small::before { content:'·'; margin-right:5px; }
+.workflow-tag { font-size:9px; padding:1px 4px; }
+.history-actions { margin:8px 0 0; }
+.history-actions > summary { font-size:16px; }
+@media (hover:hover) { .history-actions > summary { opacity:0; } .conversation-row:hover .history-actions > summary,.conversation-row:focus-within .history-actions > summary,.history-actions[open] > summary { opacity:1; } }
+.sidebar .history-settings { flex:none; margin-top:8px; padding:8px; border-top:1px solid var(--line); font-size:11px; max-height:32dvh; overflow:auto; }
+.sidebar .history-settings summary { padding:0; }
+.sidebar .sidebar-footer { display:flex; flex:none; padding:5px 9px 0; font-size:9px; }
+.sidebar-rail { display:none; position:sticky; top:0; height:100dvh; padding:16px 11px; flex-direction:column; align-items:center; gap:10px; border-right:1px solid var(--line); background:var(--wash); }
+.rail-new { background:#DFEAF8; color:#002F93; }
+.sidebar-backdrop { position:fixed; inset:0; z-index:20; width:100%; height:100%; padding:0; border:0; border-radius:0; background:#21201F38; cursor:default; }
+.sidebar-backdrop:hover { background:#21201F38; }
+.workspace-heading { display:flex; align-items:center; gap:10px; min-width:0; }
+.workspace-heading > div { min-width:0; }
+#workspace-title { overflow-wrap:anywhere; }
+.workspace { min-height:100dvh; }
+.workspace-header { padding:18px 28px; }
+.mobile-navigation { display:none; }
+html[data-navigation="rail"] main.app-shell,html[data-navigation="drawer"] main.app-shell { grid-template-columns:60px minmax(0,1fr); }
+html[data-navigation="rail"] .sidebar-rail,html[data-navigation="drawer"] .sidebar-rail { display:flex; }
+html[data-navigation="rail"] .sidebar { display:none; }
+html[data-navigation="drawer"] .sidebar { display:flex; position:fixed; top:0; left:60px; width:min(300px,calc(100vw - 76px)); z-index:21; box-shadow:12px 0 32px #21201F12; }
+html[data-navigation="drawer"] .sidebar-backdrop { left:60px; width:calc(100% - 60px); }
+@media (max-width:1100px) {
+  main.app-shell { grid-template-columns:60px minmax(0,1fr); }
+  .sidebar-rail { display:flex; }
+  .sidebar { display:none; }
+  .conversation-body { padding-right:24px; padding-left:24px; }
+  .composer-area { padding:12px 24px 16px; }
+}
+@media (max-width:640px) {
+  main.app-shell,html[data-navigation="rail"] main.app-shell,html[data-navigation="drawer"] main.app-shell { display:grid; grid-template-columns:minmax(0,1fr); }
+  .sidebar-rail,html[data-navigation="rail"] .sidebar-rail,html[data-navigation="drawer"] .sidebar-rail { display:none; }
+  html[data-navigation="drawer"] .sidebar { left:0; width:min(300px,calc(100vw - 32px)); }
+  html[data-navigation="drawer"] .sidebar-backdrop { left:0; width:100%; }
+  .mobile-navigation { display:inline-flex; }
+  .workspace-header { padding:10px 12px; gap:8px; }
+  .workspace-heading { flex:1; }
+  .workspace-header h1 { font-size:17px; }
+  #history-conversation-caption { font-size:10px; }
+  .conversation-context { padding:0 16px; }
+  .conversation-body { padding:0 16px 16px; }
+  .composer-area { position:sticky; padding:10px 12px 12px; }
+  .workspace-empty { min-height:220px; padding:24px 0; }
+  .workspace-empty h2 { font-size:26px; }
+  .workspace-empty p { font-size:13px; }
+  .starter-actions { flex-wrap:wrap; justify-content:center; margin-top:18px; }
+  .search textarea { font-size:14px; }
+}
+@media (max-height:700px) {
+  .sidebar-heading { margin-bottom:12px; }
+  .workspace-empty { min-height:180px; padding:18px 0; }
+  .welcome-symbol { width:40px; height:40px; font-size:26px; margin-bottom:12px; }
+  .workspace-empty h2 { margin-bottom:8px; font-size:25px; }
+  .starter-actions { margin-top:16px; }
+  .composer-area { padding-top:8px; padding-bottom:10px; }
+}

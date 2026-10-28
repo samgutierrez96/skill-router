@@ -11,11 +11,13 @@ repository; do not duplicate or silently replace those sources here.
 
 ## Daytime work and end-of-day integration
 
-Sam authorized this workflow on October 28, 2026. During the day, commit and push
-reviewed changes to `codex/work` or a focused `codex/` branch. Do not update or
-merge into `main` during routine daytime work. Report the pushed commit and that
-integration remains pending. This supersedes any earlier instruction to publish
-routine changes immediately to main.
+Sam updated this workflow on October 28, 2026: save changes locally immediately.
+Perform lightweight checks and any functional checks needed for safe local use.
+Batch publication validation, focused commits, pushes and main integration in the
+existing 7 p.m. task. Do not commit or push every daytime edit, or update main
+during routine daytime work. Publish sooner only when Sam explicitly requests it.
+Report daytime changes as saved locally and awaiting the scheduled sync.
+This supersedes earlier instructions to commit and push each routine edit.
 
 The existing daily GitHub task runs at 7 p.m. America/New_York and includes both
 this repository and samgutierrez96/agent-skills. Sam authorizes that task to

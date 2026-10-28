@@ -26,6 +26,15 @@ class ZendeskCorrectionTests(unittest.TestCase):
         self.skill.parent.mkdir(parents=True)
         self.skill.write_text('---\nname: zendesk\ndescription: Ticket workflow\n---\nUse verified context.\n')
         self.backups = self.root / 'backups'
+        self.skill.with_name('FAST-INDEX.md').write_text('Read the matching project recipe.')
+        source_patch = patch.object(server, 'resolve_source', return_value=self.skill)
+        source_patch.start(); self.addCleanup(source_patch.stop)
+
+    def start_native_ticket(self, chats, session):
+        return chats.execute('5123456', 'original ticket',
+            lambda *a: {'status':'finished','result':OUTPUT,'session_id':session}, request_id='start',
+            instruction_mode=codex_runner.PROJECT_NATIVE_MODE,
+            source_revision=codex_runner.project_revision(self.root, self.skill))
 
     def report(self, status, paths=None, evidence=None, output=OUTPUT):
         return output + '\nROUTER_CORRECTION: ' + json.dumps({'status':status, 'paths':paths or [], 'evidence':evidence or []})
@@ -72,15 +81,15 @@ class ZendeskCorrectionTests(unittest.TestCase):
 
     def test_native_correction_resumes_ticket_and_retains_two_boxes_and_receipt(self):
         chats = TicketChats(self.root / 'tickets.json')
-        chats.execute('5123456', 'original ticket', lambda *a: {'status':'finished','result':OUTPUT,'session_id':'same-ticket'}, request_id='start')
+        self.start_native_ticket(chats, 'same-ticket')
         def native(query, workspace, source, **kwargs):
             self.assertEqual(kwargs['resume_thread'], 'same-ticket')
-            self.assertIn('AGENTS.md is the source of truth', kwargs['adapter_context'])
-            self.assertIn('Correct & remember', kwargs['adapter_context'])
-            self.assertNotIn('Do not edit project instructions', kwargs['adapter_context'])
-            self.assertIn('<edited_ticket_output>', kwargs['adapter_context'])
+            self.assertTrue(kwargs['project_native'])
+            self.assertNotIn('adapter_context', kwargs)
+            self.assertIn('Correct & remember', query)
+            self.assertIn(OUTPUT, query)
             self.agents.write_text(self.agents.read_text() + '\nKeep every requested topic in the final reply.\n')
-            return {'status':'finished','result':self.report('saved',[str(self.agents)]),'thread_id':'same-ticket'}
+            return {'status':'finished','result':OUTPUT,'thread_id':'same-ticket'}
         with patch.object(server,'_ticket_chats',chats), patch.object(server,'workflow_workspace',return_value=self.root), patch.object(server,'ROOT',self.root), patch.object(server,'run_project',side_effect=native) as run:
             response=server.execute_ticket_chat('Include the missing topic.', '5123456','correction',correction_requested=True,edited_example=OUTPUT)
             self.assertEqual(response['status'],'finished')
@@ -93,19 +102,19 @@ class ZendeskCorrectionTests(unittest.TestCase):
 
     def test_missing_internal_note_is_not_a_successful_correction(self):
         chats=TicketChats(self.root/'tickets.json')
-        chats.execute('5123456','original',lambda *a:{'status':'finished','result':OUTPUT,'session_id':'same'},request_id='start')
+        self.start_native_ticket(chats, 'same')
         with patch.object(server,'_ticket_chats',chats), patch.object(server,'workflow_workspace',return_value=self.root), patch.object(server,'run_project',return_value={
-                'status':'finished','result':self.report('ticket_only',output='```\nOnly one box.\n```'),'thread_id':'same'}):
+                'status':'finished','result':'```\nOnly one box.\n```','thread_id':'same'}):
             response=server.execute_ticket_chat('Revise it.','5123456','fix',correction_requested=True)
             self.assertEqual(response['status'],'contract_error')
-            self.assertEqual(response['correction_save']['status'],'ticket_only')
+            self.assertEqual(response['correction_save']['status'],'unverified')
 
     def test_natural_chat_correction_saves_without_requiring_the_button(self):
         chats=TicketChats(self.root/'tickets.json')
-        chats.execute('5123456','original',lambda *a:{'status':'finished','result':OUTPUT,'session_id':'same'},request_id='start')
+        self.start_native_ticket(chats, 'same')
         def native(*args, **kwargs):
             self.skill.write_text(self.skill.read_text()+'\nKeep all relevant topics in scope.\n')
-            return {'status':'finished','result':self.report('saved',[str(self.skill)]),'thread_id':'same'}
+            return {'status':'finished','result':OUTPUT,'thread_id':'same'}
         with patch.object(server,'_ticket_chats',chats), patch.object(server,'workflow_workspace',return_value=self.root), patch.object(server,'ROOT',self.root), patch.object(server,'run_project',side_effect=native):
             response=server.execute_ticket_chat("Don't forget the other topic.",'5123456','natural')
             self.assertEqual(response['correction_save']['status'],'saved')

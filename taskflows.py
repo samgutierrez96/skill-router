@@ -44,7 +44,7 @@ class Sessions:
                 raise ValueError("This XA workflow session is unavailable. Verify existing records before starting another run.")
             return item["route"]
 
-    def execute(self, route, query, runner, *, request_id, workflow_id=None, metadata=None):
+    def execute(self, route, query, runner, *, request_id, workflow_id=None, metadata=None, instruction_mode=None):
         if route not in SESSION_ROUTES or not request_id or len(request_id) > 100:
             return {"status": "error", "message": "Start this XA workflow from the updated Skill Router page."}
         request_scope = (route, query, workflow_id)
@@ -57,11 +57,13 @@ class Sessions:
                 item = self.items.get(workflow_id)
                 if not item or not item.get("session_id") or item["route"] != route:
                     return {"status": "error", "message": "This workflow cannot be resumed. Verify existing records before starting another run."}
+                if instruction_mode and item.get('instruction_mode') != instruction_mode:
+                    return {"status": "error", "message": "This call uses older Router instructions. Verify previous actions before starting a new project-native call."}
                 if item["running"]:
                     return {"status": "error", "message": "This workflow is still running."}
             else:
                 workflow_id = uuid.uuid4().hex
-                item = {"created": time.time(), "route": route, "session_id": None, "metadata": metadata or {}}
+                item = {"created": time.time(), "route": route, "session_id": None, "metadata": metadata or {}, "instruction_mode": instruction_mode}
                 self.items[workflow_id] = item
             if item.get('interrupted'):
                 return {'status':'error', 'message':'This workflow was interrupted. Verify existing records before starting another request.'}

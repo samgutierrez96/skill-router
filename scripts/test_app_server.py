@@ -63,6 +63,21 @@ class PersistentTransportTests(unittest.TestCase):
             cancel_a.set(); cancel_b.set(); a.join(3); b.join(3)
         self.assertEqual(self.popen.call_count, 2)
 
+    def test_native_authoritative_source_attached_once_without_changing_request(self):
+        with app_server.client_lease('/fixture/codex', self.workspace) as client:
+            with patch.object(client, 'call', wraps=client.call) as calls:
+                first = codex_runner.run_project('ready', self.workspace, self.source,
+                    project_native=True, attach_source=True, retain_session=True)
+                codex_runner.run_project('Exact caller shorthand', self.workspace, self.source,
+                    project_native=True, resume_thread=first['thread_id'], retain_session=True)
+            turns = [call.args[1] for call in calls.call_args_list if call.args[0] == 'turn/start']
+        self.assertEqual(turns[0]['input'][0]['text'], 'ready')
+        self.assertIn(self.source.read_text(), turns[0]['input'][1]['text'])
+        self.assertEqual(len(turns[1]['input']), 1, 'Do not attach or reread the source for later callers')
+        self.assertEqual(turns[1]['input'][0]['text'], 'Exact caller shorthand')
+        self.assertTrue(first['source_attachment_sha256'])
+        self.assertGreater(first['input_prompt_chars'], len(self.source.read_text()))
+
     def test_ticket_pool_is_bounded_and_queued_stop_does_not_submit(self):
         stop = threading.Event()
         waited = threading.Event()
@@ -395,6 +410,37 @@ class PersistentTransportTests(unittest.TestCase):
         for data in ({'data':[]}, {'data':[{'name':'other', 'runtimeStatus':'connected', 'tools':{}}]},
                      {'data':[{'name':'zendesk', 'runtimeStatus':'connected', 'tools':{'get_ticket':{'inputSchema':{'type':'object','description':'x'*7000}}}}]}):
             self.assertEqual(app_server.zendesk_read_tool_context(data), '')
+
+    def test_native_project_forwards_exact_request_without_wrappers_or_schema_directives(self):
+        query = 'Ticket #5123456'
+        first = codex_runner.run_project(query, self.workspace, self.source,
+            project_native=True, retain_session=True, ready_mcp='zendesk')
+        self.assertEqual(first['status'], 'finished')
+        self.assertEqual(json.loads(first['result'])['current'], query)
+        self.assertNotIn('read_tool_schemas_preloaded', first['runtime_details'])
+        second = codex_runner.run_project('Check for new replies.', self.workspace, self.source,
+            project_native=True, retain_session=True, ready_mcp='zendesk', resume_thread=first['thread_id'])
+        output = json.loads(second['result'])
+        self.assertEqual(output['current'], 'Check for new replies.')
+        self.assertEqual(output['history'], [query])
+        for extra in ({'adapter_context':'Custom behavior'}, {'preload_source':True}, {'post':True}, {'shared_sources':[self.source]}):
+            with self.assertRaises(ValueError):
+                codex_runner.run_project(query, self.workspace, self.source, project_native=True, **extra)
+
+    def test_native_project_skips_live_schema_injection_even_when_available(self):
+        client = app_server.AppServer('/fixture/codex', self.workspace)
+        self.addCleanup(client.close)
+        actual = client.call
+        def call(method, params, **kwargs):
+            if method == 'mcpServerStatus/list':
+                return {'data':[{'name':'zendesk','runtimeStatus':'connected','tools':{
+                    'get_ticket':{'inputSchema':{'type':'object','properties':{'ticket_id':{'type':'integer'}}}}}}]}
+            return actual(method, params, **kwargs)
+        with patch.object(client, 'call', side_effect=call):
+            result = client.run('Exact native request', ready_mcp='zendesk', project_native=True)
+        prompt = json.loads(codex_runner.parse_events(result['stdout'])['result'])['current']
+        self.assertEqual(prompt, 'Exact native request')
+        self.assertIn('connector_ready_ms', result['runtime_timing'])
 
 
 if __name__ == '__main__':

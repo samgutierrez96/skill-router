@@ -7,6 +7,8 @@ import subprocess
 import time
 import threading
 import app_server
+import note_receipts
+import escalation_receipts
 from types import SimpleNamespace
 from pathlib import Path
 
@@ -97,6 +99,8 @@ matching recipe/sections before using them. Preserve completed-action receipts.
 
 def parse_events(stdout):
     messages, calls, errors, blockers = [], [], [], []
+    receipts = {}
+    escalation_evidence = {"posted_notes": [], "slack_urls": []}
     usage = None
     finished = False
     thread_id = None
@@ -119,6 +123,17 @@ def parse_events(stdout):
                 if item.get("phase") != "commentary":
                     messages.append(item.get("text", ""))
             elif item.get("type") == "mcp_tool_call":
+                evidence = escalation_receipts.from_item(item)
+                if evidence.get("posted_note"):
+                    escalation_evidence["posted_notes"].append(evidence["posted_note"])
+                escalation_evidence["slack_urls"].extend(evidence.get("slack_urls", []))
+                if evidence.get('slack_message_keys'):
+                    escalation_evidence.setdefault('slack_message_keys', []).extend(evidence['slack_message_keys'])
+                if evidence.get('draft'):
+                    escalation_evidence['draft'] = evidence['draft']
+                receipt = note_receipts.from_item(item)
+                if receipt:
+                    receipts[(receipt['note_id'], receipt['customer_url'])] = receipt
                 # Propagate fixed failure codes even when the model's final
                 # response mistakenly asks for another yes. Never expose payloads.
                 tool_result = json.dumps(item.get("result", {}))
@@ -133,7 +148,63 @@ def parse_events(stdout):
                 # tool output, which can contain credentials or customer data.
                 calls.append({"command": item.get("command", ""), "exit_code": item.get("exit_code")})
     return {"result": messages[-1] if messages else "", "trace": calls,
-            "usage": usage, "thread_id": thread_id, "errors": errors, "finished": finished, "blockers": list(dict.fromkeys(blockers))}
+            "usage": usage, "thread_id": thread_id, "errors": errors, "finished": finished, "blockers": list(dict.fromkeys(blockers)), "note_receipts": list(receipts.values()), "escalation_evidence": escalation_evidence}
+
+
+def source_loaded_in_items(source_text, items):
+    """Require exact, untruncated command output covering the whole source."""
+    if not source_text.strip():
+        return False
+    intervals = []
+    for item in items:
+        if (item.get('type') not in {'commandExecution', 'command_execution'}
+                or item.get('status') != 'completed'
+                or item.get('exitCode', item.get('exit_code')) != 0):
+            continue
+        output = item.get('aggregatedOutput', item.get('aggregated_output', ''))
+        if not isinstance(output, str) or not output:
+            continue
+        start = source_text.find(output)
+        if start >= 0:
+            intervals.append((start, start + len(output)))
+    covered = 0
+    for start, end in sorted(intervals):
+        if start > covered:
+            return False
+        covered = max(covered, end)
+    return covered == len(source_text)
+
+
+def read_project_source_load(workspace, thread_id, source):
+    """Check saved file-read evidence without resuming a model or exposing it."""
+    binary = os.environ.get('SKILL_ROUTER_CODEX_BIN') or shutil.which('codex')
+    if not binary:
+        raise ValueError('Codex is unavailable for preparation verification.')
+    with app_server.client_lease(binary, workspace) as client:
+        with client.lock:
+            client.ensure_started()
+            saved = client.call('thread/read', {'threadId':thread_id, 'includeTurns':True})
+    items = [item for turn in saved.get('thread', {}).get('turns', [])
+             if turn.get('status') == 'completed' for item in turn.get('items', [])]
+    return source_loaded_in_items(Path(source).read_text(encoding='utf-8'), items)
+
+
+def read_last_project_turn(workspace, thread_id, *, all_turns=False):
+    """Read recorded outcomes without resuming a model or invoking any tools."""
+    binary = os.environ.get('SKILL_ROUTER_CODEX_BIN') or shutil.which('codex')
+    if not binary:
+        raise ValueError('Codex is unavailable for receipt verification.')
+    with app_server.client_lease(binary, workspace) as client:
+        with client.lock:
+            client.ensure_started()
+            saved = client.call('thread/read', {'threadId': thread_id, 'includeTurns': True})
+    turns = saved.get('thread', {}).get('turns', [])
+    if not turns or turns[-1].get('status') != 'completed':
+        raise ValueError('The latest project turn is not complete; its outcome remains unconfirmed.')
+    events = [app_server.normalize_event({'method': 'item/completed', 'params': {'item': item}})
+              for turn in (turns if all_turns else turns[-1:]) if turn.get('status') == 'completed'
+              for item in turn.get('items', [])]
+    return parse_events('\n'.join(json.dumps(event) for event in events if event))
 
 
 def project_prompt(query, workspace, source, *, post=False, preload_source=False, source_text=None, entry_source=None):
@@ -248,7 +319,7 @@ def stream_process(args, prompt, timeout, on_event):
 
 
 def run_project(query, workspace, source, *, post=False, timeout=240, on_progress=None, preload_source=False,
-                retain_session=False, resume_thread=None, adapter_context="", cancel_event=None, shared_sources=(), entry_source=None, runtime_scope=None, ready_mcp=None, project_native=False):
+                retain_session=False, resume_thread=None, adapter_context="", cancel_event=None, shared_sources=(), entry_source=None, runtime_scope=None, ready_mcp=None, project_native=False, attach_source=False):
     cancel_event = cancel_event or getattr(request_context, "cancel_event", None)
     binary = os.environ.get("SKILL_ROUTER_CODEX_BIN") or shutil.which("codex")
     if not binary:
@@ -295,6 +366,10 @@ def run_project(query, workspace, source, *, post=False, timeout=240, on_progres
     transport = os.environ.get("SKILL_ROUTER_CODEX_TRANSPORT", "app-server")
     if transport not in {"app-server", "exec"}:
         return {"status": "configuration_error", "message": "Choose app-server or exec as the Codex transport."}
+    source_text = Path(source).read_text(encoding='utf-8') if attach_source else ''
+    if attach_source and (not project_native or transport != 'app-server' or not source_text.strip()):
+        raise ValueError('Source attachments require the native app-server and a complete authoritative skill.')
+    source_digest = hashlib.sha256(source_text.encode()).hexdigest() if attach_source else None
     if transport == "app-server":
         started = time.perf_counter()
         activity = []
@@ -323,6 +398,11 @@ def run_project(query, workspace, source, *, post=False, timeout=240, on_progres
                 return {'status':'cancelled', 'message':'Stopped before a processing slot became available.',
                         'thread_id':resume_thread, 'turn_submitted':False, 'input_prompt_chars':len(prompt)}
             native_options = {'project_native': True} if project_native else {}
+            if attach_source:
+                # Exact owning source, once. No Router-authored workflow rules,
+                # alternate skill, shortened guidance, or model changes.
+                native_options['extra_inputs'] = [{'type':'text', 'text':
+                    f'<skill>\n<path>{Path(source).resolve()}</path>\n{source_text}\n</skill>', 'text_elements':[]}]
             outcome = client.run(prompt, resume_thread=resume_thread,
                 retain_session=retain_session, timeout=timeout, on_event=report_event, cancel_event=cancel_event, ready_mcp=ready_mcp, **native_options)
             outcome.setdefault('runtime_timing', {})['pool_queue_ms'] = pool_wait_ms
@@ -336,7 +416,7 @@ def run_project(query, workspace, source, *, post=False, timeout=240, on_progres
                   "input_prompt_chars": outcome.get('submitted_prompt_chars', len(prompt)),
                   "thread_id": session_id, "runtime_details": outcome.get("runtime_details", {}),
                   "recovery_required": outcome.get("recovery_required", False), "runtime_timing": outcome.get("runtime_timing", {}), "turn_submitted": outcome.get("turn_submitted", True),
-                  "durationMs": round((time.perf_counter() - started) * 1000), "blockers": parsed["blockers"]}
+                  "durationMs": round((time.perf_counter() - started) * 1000), "blockers": parsed["blockers"], "escalation_evidence": parsed["escalation_evidence"], "note_receipts": parsed["note_receipts"]}
         if outcome.get("status"):
             return {**common, "status": outcome["status"], "message": outcome["message"]}
         if parsed["errors"] or not parsed["finished"] or not parsed["result"]:
@@ -346,7 +426,10 @@ def run_project(query, workspace, source, *, post=False, timeout=240, on_progres
                 _instruction_versions[session_id] = revision
                 if len(_instruction_versions) > 2048:
                     del _instruction_versions[next(iter(_instruction_versions))]
-        return {**common, "status": "finished", "result": parsed["result"], "usage": parsed["usage"], "trace": parsed["trace"]}
+        if attach_source and hashlib.sha256(Path(source).read_bytes()).hexdigest() != source_digest:
+            return {**common, 'status':'error', 'message':'The authoritative skill changed during loading. Prepare the updated instructions before continuing.'}
+        return {**common, "status": "finished", "result": parsed["result"], "usage": parsed["usage"], "trace": parsed["trace"],
+                **({'source_attachment_sha256':source_digest} if attach_source else {})}
     # Standard Codex automatic approval review; never bypass sandbox/approval.
     # With exec's default 'never', even read-only MCP calls require approval
     # and fail. Review still decides whether each requested action is allowed.
@@ -390,4 +473,4 @@ def run_project(query, workspace, source, *, post=False, timeout=240, on_progres
         return {"status": "error", "message": parsed["errors"][-1] if parsed["errors"] else "Codex did not return a completed response. No fallback model was used.", "runtime": "codex", "activity": activity, "thread_id": parsed["thread_id"] or resume_thread, "blockers": parsed["blockers"]}
     return {"status": "finished", "result": parsed["result"], "usage": parsed["usage"],
             "runtime": "codex", "execution_mode": "codex-project", "trace": parsed["trace"], "blockers": parsed["blockers"],
-            "thread_id": parsed["thread_id"] or resume_thread, "activity": activity, "durationMs": round((time.perf_counter() - started) * 1000)}
+            "thread_id": parsed["thread_id"] or resume_thread, "activity": activity, "escalation_evidence": parsed["escalation_evidence"], "note_receipts": parsed["note_receipts"], "durationMs": round((time.perf_counter() - started) * 1000)}

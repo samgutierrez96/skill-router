@@ -1,0 +1,61 @@
+import assert from 'node:assert/strict';
+import History from '../history-view.js';
+
+const now = new Date(2026, 9, 28, 12).getTime();
+const run = (id, route, query, result, extra={}) => ({id, route, query, data:{result}, state:'finished', createdAt:now-1000, updatedAt:now, seenAt:1, ...extra});
+const records = [
+  run('n1','xa-notes','Taylor called about 10 Example Lane','Reason for Call: Assessment access.',{data:{result:'Assessment access for Taylor at 10 Example Lane',notes_chat:{call_id:'call-one'}}}),
+  run('n2','xa-notes','Post it','Verified local receipt',{updatedAt:now+2000,data:{result:'Posted for Taylor',notes_chat:{call_id:'call-one'}}}),
+  run('n3','xa-notes','Taylor called again','A separate caller case',{data:{notes_chat:{call_id:'call-two'},result:'Second call'}}),
+  run('s1','xa-quick-slack','Closing date escalation','Advisor response pending',{workflowId:'esc-one'}),
+  run('z1','zendesk','Ticket #5123456','Reply about 20 Example Street',{ticketId:'5123456',seenAt:null}),
+  run('u1','auto','Imported old request','Unclassified saved text'),
+];
+const prefs = {'workflow:esc-one':{title:'Closing follow-up',pinned:true}};
+const snapshots = [{ticket_id:'5123456',turns:[{role:'user',text:'Older message with phone +1 (202) 555-0123'}]}];
+const rows = History.build(records, [], prefs, snapshots);
+assert.equal(rows.length,5);
+assert.equal(rows[0].key,'workflow:esc-one');
+assert.equal(rows[0].title,'Closing follow-up');
+assert.equal(rows.find(row=>row.key==='notes:call-one').runs.length,2);
+assert.equal(rows.find(row=>row.key==='notes:call-one').updated,now+2000);
+assert.equal(History.filter(rows,'notes','Taylor').length,2,'Separate calls by the same person remain separate');
+assert.equal(History.filter(rows,'zendesk','5123456').length,1);
+assert.equal(History.filter(rows,'all','2025550123')[0].match.ticketTurn,0,'Old ticket transcripts are searchable');
+assert.equal(History.filter(rows,'all','20 EXAMPLE STREET')[0].match.runId,'z1');
+assert.equal(History.filter(rows,'notes','Advisor').length,0);
+assert.equal(History.filter(rows,'all','Advisor')[0].category,'escalations');
+assert.equal(rows.find(row=>row.key==='request:u1').category,'unclassified');
+assert.equal(rows.find(row=>row.ticketId==='5123456').unread,true);
+assert.equal(History.dateGroup(now,now),'Today');
+assert.equal(History.dateGroup(new Date(2026,9,27,1).getTime(),now),'Yesterday');
+assert.equal(History.dateGroup(new Date(2026,8,27).getTime(),now),'Earlier');
+const original=JSON.stringify(records);
+History.filter(rows,'all','<script>alert(1)</script>');
+assert.equal(JSON.stringify(records),original,'History views never mutate source requests or model context');
+assert.equal(History.filter(rows,'all','Closing follow-up').length,1,'Display titles are searchable');
+assert.equal(History.status({state:'finished',run:{data:{status:'partial'}}}),'Needs attention');
+assert.equal(History.status({state:'finished',run:{data:{post_status:'posted'}}}),'Posted');
+assert.equal(History.status({state:'finished',category:'other'}),'Completed');
+assert.equal(History.build([run('late','zendesk','Earlier creation','Newest completion',{ticketId:'5123456',createdAt:now-100000,updatedAt:now+20000}),records[4]])[0].run.id,'late');
+console.log('PASS: workflow grouping, per-call identity, local full-text/phone search, pins, dates and immutable requests.');
+
+// A merge/email reply must not become a temporary conversation while running.
+const originalCall = run('original','xa-notes','Original caller note','Which email?',
+  {data:{notes_chat:{call_id:'same-call'},needs_input:true}});
+const reply = run('reply','xa-notes','primary@example.invalid','',
+  {state:'running',data:null,payload:{notes_chat_context:{call_id:'same-call',action:'follow_up'}}});
+let grouped = History.build([originalCall,reply]);
+assert.equal(grouped.length,1);
+assert.equal(grouped[0].runs.length,2);
+assert.equal(grouped[0].title,'Original caller note');
+for (const state of ['error','cancelled','finished']) {
+  grouped = History.build([originalCall,{...reply,state,data:{status:state},payload:undefined,notesCallId:'same-call'}]);
+  assert.equal(grouped.length,1,`${state} retains persisted continuation identity`);
+}
+for (const payload of [
+  {notes_chat_context:{call_id:'same-call',action:'new_call'}},
+  {new_chat:true,notes_chat_context:{call_id:'same-call',action:'follow_up'}},
+]) assert.equal(History.build([originalCall,{...reply,payload}]).length,2,'Explicit new callers remain separate');
+assert.equal(History.key({...reply,data:{notes_chat:{call_id:'actual-call'}}}),'notes:actual-call','The authoritative result identifies the actual call');
+console.log('PASS: working/error/stopped replies keep the original caller row and title; new callers stay separate.');

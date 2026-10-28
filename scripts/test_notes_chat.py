@@ -19,6 +19,9 @@ NOTE = '```\nProperty Address: N/A\n\nReason for Call: Seller called.\n\nCustome
 class NotesChatTests(unittest.TestCase):
     def setUp(self):
         isolate_app_state(self)
+        loaded = patch.object(server, 'read_project_source_load', return_value=True)
+        self.source_loaded = loaded.start()
+        self.addCleanup(loaded.stop)
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.path = Path(folder.name) / 'chat.json'
@@ -49,10 +52,123 @@ class NotesChatTests(unittest.TestCase):
         (project / 'AGENTS.md').write_text('Owning project rules')
         merge = self.path.parent / 'merge.md'
         merge.write_text('Merge version one')
-        with patch.object(server, 'workflow_workspace', return_value=project), patch.object(server, 'load_registry', return_value=[{'id':'xa-admin-account-merge','source':str(merge)}]), patch.object(server.app_server, 'config_revision', return_value='fixture-config'):
+        with patch.object(server, 'workflow_workspace', return_value=project), patch.object(server, 'load_registry', return_value=[{'id':'xa-notes','source':str(project / 'AGENTS.md')}, {'id':'xa-admin-account-merge','source':str(merge)}]), patch.object(server.app_server, 'config_revision', return_value='fixture-config'):
             before = server.notes_revision()
             merge.write_text('Merge version two, fewer redundant checks')
             self.assertNotEqual(before, server.notes_revision())
+
+    def test_agent_skill_and_rule_inventory_changes_invalidate_notes(self):
+        project = self.path.parent / 'project-inventory'
+        project.mkdir()
+        (project / 'AGENTS.md').write_text('Project guidance')
+        source = project / 'skills' / 'notes' / 'SKILL.md'
+        source.parent.mkdir(parents=True)
+        source.write_text('Notes skill')
+        merge = self.path.parent / 'merge.md'
+        merge.write_text('Shared merge skill')
+        registry = [{'id':'xa-notes', 'source':str(source)},
+                    {'id':'xa-admin-account-merge', 'source':str(merge)}]
+        with patch.object(server, 'workflow_workspace', return_value=project), patch.object(server, 'load_registry', return_value=registry), patch.object(server.app_server, 'config_revision', return_value='config'):
+            for relative in ('AGENTS.md', 'skills/notes/SKILL.md', '.codex/agents/notes.toml', '.agents/agents/notes.yaml', 'agents/notes.json'):
+                with self.subTest(relative=relative):
+                    before = server.notes_revision()
+                    path = project / relative
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text('Changed instruction source')
+                    self.assertNotEqual(before, server.notes_revision())
+                    before = server.notes_revision()
+                    path.unlink()
+                    if path == source:
+                        path.write_text('Notes skill')
+                    self.assertNotEqual(before, server.notes_revision())
+
+    def test_context_rotation_preserves_follow_up_then_rotates_settled_new_call(self):
+        usage = {'last': {'totalTokens':800}, 'total':{'totalTokens':999999}, 'modelContextWindow':1000}
+        self.submit_note(result={'usage':usage})
+        self.assertTrue(self.chat.public()['rotation_due'])
+        self.assertEqual(self.chat.public()['context']['percent'], 80)
+        self.submit_note('wording correction', action='follow_up')
+        self.assertEqual(self.calls[-1][0], 'native-one')
+        old_id = self.chat.public()['id']
+        prepared = self.chat.prepare('revision-one', self.warm, new_call=True, defer=True)
+        self.assertNotEqual(prepared['notes_chat']['id'], old_id)
+        self.assertEqual(prepared['notes_chat']['rotation_reason'], 'context_limit')
+        self.assertIsNone(prepared['notes_chat']['context']['tokens'])
+        self.assertEqual(self.chat.state['archived_sessions'][-1]['thread_id'], 'native-one')
+
+    def test_context_rotation_blocks_uncertain_actions_and_uses_unmeasured_fallback(self):
+        self.chat.state['call_count'] = 40
+        self.assertTrue(self.chat.public()['rotation_due'])
+        self.chat.state['attention'] = True
+        old = self.chat.public()['id']
+        result = self.chat.prepare('revision-one', self.warm, new_call=True, defer=True)
+        self.assertEqual(result['status'], 'error')
+        self.assertEqual(self.chat.public()['id'], old)
+        self.chat.state['attention'] = False
+        self.chat.remember_usage({'usage':{'last':{'totalTokens':500}, 'total':{'totalTokens':900000}}})
+        self.assertFalse(self.chat.public()['rotation_due'], 'Cumulative billable tokens are not context size')
+        self.chat.remember_usage({'usage':{'last':{'totalTokens':100000}}})
+        self.assertTrue(self.chat.public()['rotation_due'])
+        self.chat._save()
+        self.assertTrue(NotesChat(self.path).public()['rotation_due'])
+
+    def test_http_context_limit_rotates_before_new_caller_without_extra_ready(self):
+        self.submit_note(result={'usage':{'last':{'totalTokens':800}, 'modelContextWindow':1000}})
+        original = self.chat.public()
+        httpd = server.ThreadingHTTPServer(('127.0.0.1', 0), server.Handler)
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        try:
+            with patch.object(server, '_notes_chat', self.chat), patch.object(server, 'notes_revision', return_value='revision-one'), patch.object(server, 'run_project', return_value={'status':'finished', 'result':NOTE, 'thread_id':'rotated-native'}) as run:
+                conn = HTTPConnection('127.0.0.1', httpd.server_port)
+                conn.request('POST', '/api/run', json.dumps({
+                    'query':'Seller called about appointment. Draft only.', 'workflow_route':'xa-notes',
+                    'request_id':'context-rotation', 'notes_chat_enabled':True, 'new_chat':True,
+                    'notes_chat_context':{'id':original['id'], 'call_id':original['call_id'], 'action':'new_call'}
+                }), {'Content-Type':'application/json'})
+                result = json.loads(conn.getresponse().read())
+                conn.close()
+                self.assertEqual(result['status'], 'finished')
+                self.assertNotEqual(result['notes_chat']['id'], original['id'])
+                self.assertEqual(result['notes_chat']['rotation_reason'], 'context_limit')
+                self.assertEqual(run.call_count, 1)
+                self.assertIsNone(run.call_args.kwargs['resume_thread'])
+                self.assertEqual(self.chat.state['archived_sessions'][-1]['thread_id'], 'native-one')
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+
+    def test_direct_first_call_skips_ready_and_retains_thread_for_follow_up(self):
+        chat = NotesChat(self.path.with_name('direct.json'))
+        prepared = chat.prepare('revision-one', self.warm, defer=True)
+        self.assertEqual(len(self.warms), 1, 'No extra ready model turn')
+        self.assertFalse(prepared['notes_chat']['ready'], 'Do not claim a model warm-up happened')
+        calls = []
+        def run(text, thread, action, post, call_id):
+            calls.append((thread, post))
+            self.assertTrue(chat.state['running'])
+            self.assertIn('first', json.loads(chat.path.read_text())['requests'])
+            return {'status':'finished', 'result':NOTE, 'thread_id':'direct-native'}
+        state = prepared['notes_chat']
+        result = chat.execute('Seller called. post it', 'revision-one', run,
+            chat_id=state['id'], call_id=None, action='new_call', request_id='first', post_requested=True)
+        self.assertEqual(result['status'], 'finished')
+        self.assertTrue(result['notes_chat']['ready'])
+        state = result['notes_chat']
+        chat.execute('Correction', 'revision-one', run, chat_id=state['id'],
+            call_id=state['call_id'], action='follow_up', request_id='follow', post_requested=False)
+        self.assertEqual(calls, [(None, True), ('direct-native', False)])
+
+    def test_failed_direct_first_call_cannot_be_automatically_retried(self):
+        chat = NotesChat(self.path.with_name('failed-direct.json'))
+        state = chat.prepare('revision-one', self.warm, defer=True)['notes_chat']
+        def run(*args):
+            raise RuntimeError('Lost response after submission')
+        result = chat.execute('Seller called. post it', 'revision-one', run,
+            chat_id=state['id'], call_id=None, action='new_call', request_id='lost', post_requested=True)
+        self.assertEqual(result['status'], 'error')
+        self.assertTrue(result['notes_chat']['attention'])
+        self.assertEqual(chat.prepare('revision-one', self.warm, defer=True)['status'], 'error')
+        self.assertEqual(len(self.warms), 1)
 
     def test_ready_once_same_thread_many_distinct_calls_and_explicit_post(self):
         self.ready()
@@ -67,6 +183,20 @@ class NotesChatTests(unittest.TestCase):
         self.assertEqual(second['notes_chat']['call_count'], 2)
         self.assertNotIn('PRIVATE', self.path.read_text())
         self.assertNotIn('Reason for Call', self.path.read_text())
+
+    def test_ready_requires_full_source_read_evidence(self):
+        chat = NotesChat(self.path.with_name('full-load.json'))
+        output = {'status':'finished', 'result':'Ready when you are.', 'thread_id':'prepared-native'}
+        with patch.object(server, '_notes_chat', chat), patch.object(server, 'run_project', return_value=output):
+            self.source_loaded.return_value = False
+            incomplete = server.prepare_notes_chat()
+            self.assertEqual(incomplete['status'], 'error')
+            self.assertFalse(incomplete['notes_chat']['ready'])
+            self.source_loaded.return_value = True
+            ready = server.prepare_notes_chat()
+            self.assertTrue(ready['notes_chat']['ready'])
+            server.prepare_notes_chat()
+            self.assertEqual(self.source_loaded.call_count, 2, 'Prepared sessions must not reread the source')
 
     def test_post_intent_only_survives_pending_question_and_can_be_cancelled(self):
         self.submit_note(post=True, result={'needs_input': True})
@@ -106,7 +236,8 @@ class NotesChatTests(unittest.TestCase):
         self.assertEqual(result['status'], 'partial')
         self.assertEqual(result['response_kind'], 'verification')
         self.assertEqual(result['result'], report)
-        self.assertFalse(run.call_args.kwargs['post'])
+        self.assertTrue(run.call_args.kwargs['project_native'])
+        self.assertNotIn('post', run.call_args.kwargs)
         self.assertTrue(self.chat.state['post_requested'])
         self.assertTrue(result['notes_chat']['attention'])
         self.submit_note('finish the remaining steps', action='follow_up', post=None)
@@ -136,7 +267,8 @@ class NotesChatTests(unittest.TestCase):
 
     def test_instruction_change_and_manual_reset_rotate_only_when_safe(self):
         old = self.chat.public()['id']
-        updated = self.chat.prepare('revision-two', self.warm)
+        self.assertEqual(self.chat.prepare('revision-two', self.warm)['status'], 'error')
+        updated = self.chat.prepare('revision-two', self.warm, reset=True, expected_id=old)
         self.assertNotEqual(updated['notes_chat']['id'], old)
         self.assertIsNone(self.warms[-1])
         current = updated['notes_chat']['id']
@@ -155,11 +287,35 @@ class NotesChatTests(unittest.TestCase):
         response = self.chat.execute('post it', 'revision-two', runner,
             chat_id=original['id'], call_id=original['call_id'], action='follow_up',
             request_id='changed-followup', post_requested=True)
-        self.assertEqual(response['notes_chat']['id'], original['id'])
-        self.assertTrue(response['notes_chat']['instructions_changed'])
-        self.assertEqual(calls, [('native-one', original['call_id'])])
-        refreshed = self.chat.prepare('revision-two', self.warm)
+        self.assertEqual(response['status'], 'error')
+        self.assertIs(response['request_started'], False)
+        self.assertEqual(response['recovery_action'], 'follow_up')
+        self.assertEqual(calls, [], 'Stale instructions cannot submit a follow-up')
+        self.assertEqual(self.chat.public()['id'], original['id'])
+        refreshed = self.chat.prepare('revision-two', self.warm, reset=True, expected_id=original['id'])
         self.assertNotEqual(refreshed['notes_chat']['id'], original['id'])
+
+    def test_new_call_rotates_settled_stale_session_without_replaying(self):
+        self.submit_note(request='completed-request')
+        original = self.chat.public()
+        prepared = self.chat.prepare('revision-two', self.warm, new_call=True)
+        self.assertEqual(prepared['status'], 'finished')
+        self.assertNotEqual(prepared['notes_chat']['id'], original['id'])
+        self.assertIsNone(self.warms[-1])
+        self.assertEqual(len(self.calls), 1)
+        self.assertIn('completed-request', self.chat.state['requests'])
+        self.assertEqual(self.chat.state['archived_sessions'][-1]['call_id'], original['call_id'])
+
+    def test_new_call_cannot_rotate_unresolved_stale_session(self):
+        for flag in ('attention', 'needs_input'):
+            with self.subTest(flag=flag):
+                self.chat.state.update(attention=False, needs_input=False)
+                self.chat.state[flag] = True
+                original = dict(self.chat.state)
+                result = self.chat.prepare('revision-two', self.warm, new_call=True)
+                self.assertEqual(result['status'], 'error')
+                self.assertEqual(self.chat.state, original)
+                self.assertEqual(len(self.warms), 1)
 
     def test_interruption_stays_uncertain_after_restart(self):
         self.chat.state.update(running=True, post_requested=True)
@@ -173,10 +329,46 @@ class NotesChatTests(unittest.TestCase):
         self.chat.lock.acquire()
         try:
             self.assertEqual(self.submit_note()['status'], 'error')
-            self.assertEqual(self.ready()['status'], 'error')
+            self.assertEqual(self.ready()['status'], 'busy')
             self.assertEqual(self.calls, [])
         finally:
             self.chat.lock.release()
+
+    def test_http_second_ready_observes_busy_then_completed_preparation(self):
+        httpd = server.ThreadingHTTPServer(('127.0.0.1', 0), server.Handler)
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        entered, release = threading.Event(), threading.Event()
+        first_response = []
+        def model(*args, **kwargs):
+            entered.set()
+            release.wait(3)
+            return {'status':'finished', 'result':'Ready when you are.', 'thread_id':'shared-ready-thread'}
+        def request(action):
+            conn = HTTPConnection('127.0.0.1', httpd.server_port, timeout=5)
+            conn.request('POST', '/api/notes-chat', json.dumps({'action':action}), {'Content-Type':'application/json'})
+            response = conn.getresponse()
+            self.assertEqual(response.status, 200)
+            result = json.loads(response.read()); conn.close()
+            return result
+        chat = NotesChat(self.path.with_name('concurrent-ready.json'))
+        try:
+            with patch.object(server, '_notes_chat', chat), patch.object(server, 'run_project', side_effect=model) as native:
+                worker = threading.Thread(target=lambda: first_response.append(request('ready')))
+                worker.start()
+                self.assertTrue(entered.wait(2))
+                second = request('ready')
+                self.assertEqual(second['status'], 'busy')
+                self.assertTrue(second['notes_chat']['running'])
+                self.assertEqual(native.call_count, 1)
+                release.set(); worker.join(3)
+                self.assertEqual(first_response[0]['status'], 'finished')
+                status = request('status')
+                self.assertTrue(status['notes_chat']['ready'])
+                self.assertFalse(status['notes_chat']['running'])
+                self.assertEqual(native.call_count, 1, 'Checking completion must not start another ready turn')
+        finally:
+            release.set()
+            httpd.shutdown(); httpd.server_close()
 
     def test_correction_maintenance_save_is_verified_and_next_call_is_unblocked(self):
         self.submit_note()
@@ -187,8 +379,7 @@ class NotesChatTests(unittest.TestCase):
         def model(query, workspace, source, **kwargs):
             agents.write_text('Existing instructions.\nKeep the corrected expansion.\n')
             return {'status':'finished', 'thread_id':'native-one', 'result':
-                'Saved the correction.\nROUTER_CORRECTION: ' + json.dumps({
-                    'kind':'maintenance', 'status':'saved', 'paths':[str(agents)]})}
+                'Saved the correction.'}
         state = self.chat.public()
         with patch.object(server, '_notes_chat', self.chat), patch.object(server, 'workflow_workspace', return_value=project), patch.object(server, 'notes_revision', return_value='revision-one'), patch.object(server, 'run_project', side_effect=model):
             result = server.execute_notes_chat('Save this standing correction.', {
@@ -216,8 +407,49 @@ class NotesChatTests(unittest.TestCase):
                 result = server.execute_notes_chat(query, {
                     'notes_chat_id':state['id'], 'notes_call_id':state['call_id'],
                     'notes_action':'follow_up', 'request_id':f'invalid-{index}'})
-            self.assertEqual(result['status'], 'contract_error')
+            self.assertTrue(result['needs_input'])
+            self.assertEqual(result['result'], text)
             self.assertNotIn('response_kind', result)
+
+    def test_http_new_call_refreshes_stale_instructions_before_submission(self):
+        httpd = server.ThreadingHTTPServer(('127.0.0.1', 0), server.Handler)
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        model_calls = []
+
+        def model(query, workspace, source, **kwargs):
+            model_calls.append(query)
+            return {'status': 'finished', 'result': 'Ready when you are.' if query == 'ready' else NOTE,
+                    'thread_id': kwargs.get('resume_thread') or 'fresh-native'}
+
+        def submit(state, request_id):
+            conn = HTTPConnection('127.0.0.1', httpd.server_port)
+            conn.request('POST', '/api/run', json.dumps({
+                'query': 'Seller called about appointment. Draft only.', 'workflow_route': 'xa-notes',
+                'request_id': request_id, 'notes_chat_enabled': True,
+                'notes_chat_context': {'id': state['id'], 'call_id': state['call_id'], 'action': 'new_call'}
+            }), {'Content-Type': 'application/json'})
+            result = json.loads(conn.getresponse().read())
+            conn.close()
+            return result
+
+        original = self.chat.public()
+        self.chat.state['attention'] = True
+        try:
+            with patch.object(server, '_notes_chat', self.chat), patch.object(server, 'notes_revision', return_value='revision-two'), patch.object(server, 'run_project', side_effect=model):
+                rejected = submit(original, 'stale-pending')
+                self.assertEqual(rejected['status'], 'error')
+                self.assertIs(rejected['request_started'], False)
+                self.assertEqual(rejected['recovery_action'], 'new_call')
+                self.assertEqual(model_calls, [])
+                self.chat.state['attention'] = False
+                result = submit(original, 'stale-new-call')
+                self.assertEqual(result['status'], 'finished')
+                self.assertNotEqual(result['notes_chat']['id'], original['id'])
+                self.assertEqual(result['notes_chat']['call_count'], 1)
+                self.assertEqual(model_calls, ['Seller called about appointment. Draft only.'])
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
 
     def test_http_warm_then_draft_post_new_call_use_same_native_thread(self):
         httpd = server.ThreadingHTTPServer(('127.0.0.1', 0), server.Handler)
@@ -228,7 +460,7 @@ class NotesChatTests(unittest.TestCase):
             result = 'Ready when you are.' if query == 'ready' else NOTE
             if query == 'Save standing guidance':
                 path = Path(workspace) / 'AGENTS.md'
-                result = 'The guidance is already saved.\nROUTER_CORRECTION: ' + json.dumps({'kind':'maintenance', 'status':'already_covered', 'evidence':[{'path':str(path), 'text':path.read_text().splitlines()[0]}]})
+                result = 'The guidance is already saved.'
             if query == 'post it':
                 result += '\nPOSTED: test-receipt LINK: https://opshub.apps.opendoor.com/customers/test-caller'
                 result += '\nROUTER_MERGE: '+json.dumps({'status':'completed','customer_url':'https://opshub.apps.opendoor.com/customers/test-caller','primary_email':'test@example.invalid','primary_phone':'+15555550100'})
@@ -254,7 +486,7 @@ class NotesChatTests(unittest.TestCase):
                     state = result['notes_chat']
                     if text == 'Save standing guidance':
                         self.assertEqual(result['response_kind'], 'maintenance')
-                        self.assertEqual(result['correction_save']['status'], 'already_covered')
+                        self.assertNotIn('correction_save', result, 'Prose alone does not prove a source save')
                         self.assertNotIn('ROUTER_CORRECTION', result['result'])
                         self.assertFalse(state['attention'])
                     if text == 'post it':
@@ -265,12 +497,14 @@ class NotesChatTests(unittest.TestCase):
                         saved = request('/api/notes-chat', {'action':'status'})
                         self.assertEqual(saved['latest_response']['post_status'], 'posted')
                 self.assertEqual(state['call_count'], 2)
-                self.assertTrue(model_calls[0][1]['preload_source'])
+                self.assertEqual([text for text, _ in model_calls], ['ready', 'Seller called about refresh.', 'post it', 'Save standing guidance', 'Agent called for appointment.'])
+                for _, kwargs in model_calls:
+                    self.assertTrue(kwargs['project_native'])
+                    self.assertNotIn('adapter_context', kwargs)
+                    self.assertNotIn('preload_source', kwargs)
+                    self.assertNotIn('post', kwargs)
                 for _, kwargs in model_calls[1:]:
                     self.assertEqual(kwargs['resume_thread'], 'http-native')
-                    self.assertFalse(kwargs['preload_source'])
-                self.assertIn('NEW CALL', model_calls[-1][1]['adapter_context'])
-                self.assertIn('draft only; do not post', model_calls[-1][1]['adapter_context'])
         finally:
             httpd.shutdown(); httpd.server_close()
 

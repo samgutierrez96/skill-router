@@ -260,7 +260,7 @@ class AppServer:
             # Closing is the safe fallback before another runtime resumes a case.
             self.close()
 
-    def run(self, prompt, *, resume_thread=None, retain_session=False, timeout=240, on_event=None, cancel_event=None, ready_mcp=None, project_native=False):
+    def run(self, prompt, *, resume_thread=None, retain_session=False, timeout=240, on_event=None, cancel_event=None, ready_mcp=None, project_native=False, extra_inputs=()):
         started = time.perf_counter()
         def milliseconds():
             return round((time.perf_counter() - started) * 1000)
@@ -348,7 +348,7 @@ class AppServer:
                     return {**cancelled_before_start(), "thread_id":thread_id}
                 submitted = True  # Even a lost response might have started the turn.
                 turn = self.call("turn/start", {"threadId": thread_id,
-                    "input": [{"type": "text", "text": prompt, "text_elements": []}]}, timeout=30)["turn"]
+                    "input": [{"type": "text", "text": prompt, "text_elements": []}, *extra_inputs]}, timeout=30)["turn"]
                 turn_id = turn["id"]
                 timing["turn_ack_ms"] = milliseconds()
                 deadline = time.monotonic() + max(0, timeout - (time.perf_counter() - execution_started))
@@ -416,7 +416,7 @@ class AppServer:
                         timing["completed_ms"] = milliseconds()
                         cancelled = params["turn"].get("status") == "interrupted"
                         return {**({"status":"cancelled", "message":"Stopped. Your conversation is preserved. Actions already completed are not undone."} if cancelled else {}),
-                                "turn_submitted":True, "submitted_prompt_chars":len(prompt),
+                                "turn_submitted":True, "submitted_prompt_chars":len(prompt) + sum(len(item.get('text', '')) for item in extra_inputs),
                                 "stdout": "\n".join(lines), "thread_id": thread_id,
                                 "runtime_details": meta, "runtime_timing": timing}
                     if normalized:

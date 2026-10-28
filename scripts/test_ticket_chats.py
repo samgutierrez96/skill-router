@@ -50,13 +50,11 @@ class TicketChatTests(unittest.TestCase):
             result = server.execute_ticket_chat('Ticket #5123456', '5123456', 'prompt-regression')
             prompt = client.run.call_args.args[0]
         self.assertEqual(result['status'], 'finished')
-        self.assertIn(entry.read_text(), prompt)
+        self.assertEqual(prompt, 'Ticket #5123456')
+        self.assertNotIn(entry.read_text(), prompt)
         self.assertNotIn(source.read_text(), prompt)
-        self.assertIn(str(source), prompt)
-        self.assertIn('All required evidence gates still apply', prompt)
-        self.assertIn('AGENTS.md is the source of truth', prompt)
-        self.assertIn('ROUTER_CORRECTION', prompt)
-        self.assertLess(len(prompt), 22000, 'Full-playbook injection must not return')
+        self.assertTrue(client.run.call_args.kwargs['project_native'])
+        self.assertNotIn('ROUTER_CORRECTION', prompt)
         self.assertEqual(result['input_prompt_chars'], len(prompt))
 
     def test_new_ticket_drafts_enter_execution_in_parallel(self):
@@ -245,7 +243,7 @@ class TicketChatTests(unittest.TestCase):
             response = conn.getresponse(); body = response.read(); status = response.status; conn.close()
             return status, json.loads(body) if response.headers.get('Content-Type','').startswith('application/json') else body
         with patch.object(server, '_ticket_chats', self.chats), patch.object(server, 'run_project', return_value={
-                'status':'finished', 'result':'No new customer replies. Nothing was sent.', 'thread_id':'native-ticket'}) as run:
+                'status':'finished', 'result':'```\n[No reply recommended. Close ticket.]\n```\n\n```\nThe earlier reply resolved the question.\n```', 'thread_id':'native-ticket'}) as run:
             opened = request('/api/ticket-chats', {'ticket_id':'5123456'})[1]
             self.assertEqual(opened['ticket_chat']['turn_count'], 0)
             first = request('/api/run', {'query':'Ticket #5123456', 'workflow_route':'zendesk', 'request_id':'start'})[1]
@@ -256,10 +254,11 @@ class TicketChatTests(unittest.TestCase):
             self.assertEqual(second['route'], 'zendesk')
             self.assertEqual(second['status'], 'finished')
             self.assertEqual(run.call_args.kwargs['resume_thread'], 'native-ticket')
-            self.assertTrue(run.call_args.kwargs['preload_source'])
-            self.assertEqual(run.call_args.kwargs['entry_source'], Path(server.load_registry()[0]['source']).with_name('FAST-INDEX.md'))
+            self.assertTrue(run.call_args.kwargs['project_native'])
+            self.assertNotIn('preload_source', run.call_args.kwargs)
             self.assertTrue(run.call_args.kwargs['retain_session'])
-            self.assertIn('read-only', run.call_args.kwargs['adapter_context'])
+            self.assertEqual(run.call_args.args[0], 'Check for new replies. Draft only.')
+            self.assertNotIn('adapter_context', run.call_args.kwargs)
             self.assertEqual(request('/api/ticket-chats', {'ticket_id':'5123456'})[1]['ticket_chat']['turn_count'], 4)
             # Stale manual helper selection must not win over a new bare ticket.
             bare = request('/api/run', {'query':'5138842', 'workflow_route':'agent-verification', 'request_id':'bare'})[1]
@@ -272,6 +271,41 @@ class TicketChatTests(unittest.TestCase):
             self.assertFalse(run.called)
             self.assertEqual(request('/api/ticket-chats', {}, origin='https://example.org')[0], 403)
             self.assertEqual(request('/.runtime/zendesk-tickets.json')[0], 404)
+
+    def test_legacy_stale_and_clean_sessions_preserve_history_and_do_not_replay(self):
+        self.submit()
+        before = self.chats.open('5123456')
+        def forbidden(*args): raise AssertionError('Legacy context must not execute')
+        blocked = self.chats.execute('5123456', 'Follow up', forbidden,
+            request_id='blocked', instruction_mode='native-test', source_revision='revision-a')
+        self.assertTrue(blocked['needs_clean_session'])
+        self.assertFalse(blocked['turn_submitted'])
+        self.assertEqual(self.chats.open('5123456')['turns'], before['turns'])
+        for version, confirmed in [(before['context_version'], False), ('stale-tab', True)]:
+            with self.assertRaises(ValueError): self.chats.clean_session('5123456', version, confirmed)
+        fresh = self.chats.clean_session('5123456', before['context_version'], True)
+        self.assertFalse(fresh['has_session'])
+        self.assertEqual(fresh['turns'], before['turns'])
+        self.assertIn('first', self.chats.items['5123456']['requests'])
+        self.assertEqual(len(self.chats.items['5123456']['archived_sessions']), 1)
+        self.chats.execute('5123456', 'Ticket #5123456', self.runner, request_id='native',
+            instruction_mode='native-test', source_revision='revision-a')
+        self.assertIsNone(self.calls[-1][1], 'A clean draft must start a fresh native thread')
+        session = self.chats.items['5123456']['session_id']
+        restored = TicketChats(self.path)
+        restored.execute('5123456', 'Continue', self.runner, request_id='native-followup',
+            instruction_mode='native-test', source_revision='revision-a')
+        self.assertEqual(self.calls[-1][1], session)
+        changed = restored.execute('5123456', 'Continue', forbidden, request_id='changed',
+            instruction_mode='native-test', source_revision='revision-b')
+        self.assertTrue(changed['needs_clean_session'])
+        self.assertEqual(restored.items['5123456']['session_id'], session)
+
+    def test_running_session_cannot_be_cleaned(self):
+        self.submit()
+        self.chats.items['5123456']['running'] = True
+        version = self.chats.open('5123456')['context_version']
+        with self.assertRaises(ValueError): self.chats.clean_session('5123456', version, True)
 
 
 if __name__ == '__main__':

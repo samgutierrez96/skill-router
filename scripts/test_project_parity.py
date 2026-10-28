@@ -39,14 +39,10 @@ class ProjectParityTests(unittest.TestCase):
     def test_unrecognized_dictation_defaults_to_xa_note(self):
         self.assertEqual(server.search("They asked where things stand. I refreshed it for them.")[0]["id"], "xa-notes")
 
-    def test_complete_current_project_context(self):
-        for skill_id in ("xa-notes", "xa-quick-slack"):
-            item = next(x for x in server.load_registry() if x["id"] == skill_id)
-            skill = server.read_skill(item)
-            prompt = server.build_handoff(skill, "caller explanation", [])
-            self.assertIn(Path(skill["source"]).read_text(), prompt)
-            self.assertIn((server.workflow_workspace(skill_id) / "AGENTS.md").read_text(), prompt)
-            self.assertNotIn("Strict fact-fidelity rules for XA notes:", prompt)
+    def test_native_handoff_has_no_secondary_instruction_bundle(self):
+        for skill_id in ('xa-notes', 'xa-quick-slack'):
+            skill = server.read_skill(next(x for x in server.load_registry() if x['id'] == skill_id))
+            self.assertEqual(server.build_handoff(skill, '  caller explanation\n', []), '  caller explanation\n')
 
     def test_saved_slack_draft_does_not_require_paste_block(self):
         note = "```\nProperty Address: N/A\n\nReason for Call: Agent called.\n\nCustomer Concerns: Needs help.\n\nSolution Offered: Escalated.\n\nFollow Up Link: N/A\n```"

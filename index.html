@@ -76,8 +76,10 @@
       .workflow-panel { margin:16px 0; padding:20px; border:1px solid var(--line); border-radius:12px; background:var(--panel); }
       .workflow-panel h2 { margin:0 0 8px; font-size:17px; font-weight:500; }
       .workflow-panel p { margin:8px 0; white-space:pre-wrap; overflow-wrap:anywhere; }
+      .workflow-panel #workflow-question { font-weight:500; color:#21201F; }
       .workflow-links,.workflow-buttons { display:flex; flex-wrap:wrap; gap:10px; margin:12px 0; }
       .workflow-panel button { min-height:40px; padding:8px 14px; font-size:14px; }
+      .workflow-buttons button { max-width:100%; overflow-wrap:anywhere; text-align:left; }
       .workflow-panel label { display:block; font-size:14px; margin-top:16px; }
       .workflow-panel textarea { display:block; width:100%; min-height:74px; padding:10px; margin:8px 0; font-size:15px; border:1px solid var(--line); border-radius:8px; }
       .run-details { margin:12px 4px; color:var(--muted); font-size:13px; }
@@ -248,6 +250,8 @@
       .sidebar > .new-request[aria-current="page"] { background:#DFEAF8; border-color:#A8C4EF; color:#002F93; font-weight:600; }
       .sidebar > .new-request:active { background:#C4D9F5; transform:translateY(1px); }
       .sidebar > .new-request:focus-visible { outline:2px solid #0047FF; outline-offset:3px; }
+      .sidebar > .new-request { display:flex; align-items:center; justify-content:space-between; gap:10px; }
+      .new-request-shortcut { color:#736D68; font-size:11px; font-weight:400; }
       .request-activity { border:0; margin:26px 0 0; padding:0; }
       .request-activity h2 { margin:0 9px 12px; font-size:10px; letter-spacing:1px; }
       #request-list { max-height:none; gap:4px; }
@@ -306,14 +310,77 @@
       .history-settings p { line-height:1.6; }
       .history-settings select { width:100%; margin:8px 0; font:inherit; padding:8px; border:1px solid #DEDAD7; border-radius:6px; background:white; }
       .history-settings button { font-size:11px; }
+
+      /* Workflow-aware, display-only history. */
+      main.app-shell { grid-template-columns:300px minmax(0,1fr); }
+      .sidebar { padding:24px 16px 18px; height:100dvh; position:sticky; top:0; box-sizing:border-box; }
+      .sidebar > * { flex-shrink:0; }
+      .history-search { position:relative; margin:18px 0 14px; }
+      .history-search input { width:100%; box-sizing:border-box; padding:11px 37px 11px 13px; border:1px solid #DEDAD7; border-radius:9px; font:12px Graphik,Inter,system-ui,sans-serif; background:#fff; color:#21201F; }
+      .history-search input:focus { outline:2px solid #709AF1; outline-offset:2px; }
+      .history-search button { position:absolute; right:5px; bottom:5px; min-height:28px; width:28px; padding:0; color:#736D68; background:transparent; }
+      .history-search input::-webkit-search-cancel-button { -webkit-appearance:none; }
+      .history-search label { display:block; font-size:11px; color:#736D68; margin:0 1px 7px; }
+      .history-filters { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:3px; margin:0 0 14px; }
+      .history-filters button:first-child { grid-column:1 / -1; }
+      .history-filters button { display:flex; align-items:center; justify-content:space-between; background:transparent; color:#736D68; border:0; border-radius:7px; min-height:35px; padding:8px 10px; font-size:12px; text-align:left; }
+      .history-filters button[aria-pressed="true"] { background:#DFEAF8; color:#002F93; font-weight:500; }
+      .history-filters small { font-size:10px; font-variant-numeric:tabular-nums; }
+      .history-filters .has-unread::before { content:'•'; color:#0040E6; margin-right:5px; }
+      #history-search-status { font-size:11px; color:#736D68; padding:0 7px; margin:0 0 12px; }
+      .history-group { margin:16px 9px 6px; font-size:10px; font-weight:500; letter-spacing:.4px; color:#736D68; }
+      .conversation-row { display:flex; min-width:0; align-items:flex-start; position:relative; border-radius:9px; }
+      .conversation-row.selected { background:#DFEAF8; }
+      #request-list .conversation-open { flex:1; min-width:0; width:0; padding:11px 8px 11px 11px; background:transparent; color:#403E3C; text-align:left; border-radius:9px; }
+      #request-list .conversation-open:hover { background:#ECE9E7; }
+      #request-list .conversation-open[aria-current="true"] { background:transparent; color:#002F93; }
+      .conversation-title { display:block; font-size:12px; font-weight:500; line-height:1.45; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+      .conversation-meta { display:flex; align-items:center; gap:6px; margin:6px 0; color:#736D68; font-size:10px; }
+      .workflow-tag { background:#ECE9E7; color:#403E3C; border-radius:4px; padding:2px 5px; font-size:9px; white-space:nowrap; }
+      .conversation-row.selected .workflow-tag { background:#fff; color:#002F93; }
+      .conversation-preview { display:-webkit-box; -webkit-line-clamp:1; -webkit-box-orient:vertical; overflow:hidden; color:#736D68; font-size:11px; line-height:1.5; margin:5px 0; overflow-wrap:anywhere; }
+      #request-list[data-searching="true"] .conversation-preview { -webkit-line-clamp:2; }
+      #request-list .conversation-open small { display:block; color:#736D68; font-size:10px; }
+      .history-actions { flex:none; margin:10px 2px 0 0; }
+      .history-actions > summary { padding:3px 7px; color:#736D68; cursor:pointer; list-style:none; font-size:18px; }
+      .history-actions > summary::-webkit-details-marker { display:none; }
+      .history-action-panel { position:absolute; right:4px; top:36px; width:220px; box-sizing:border-box; z-index:8; padding:12px; background:#fff; border:1px solid #DEDAD7; border-radius:8px; }
+      .history-action-panel label { display:block; font-size:11px; margin-bottom:6px; }
+      .history-action-panel input { width:100%; box-sizing:border-box; font:12px inherit; padding:8px; border:1px solid #DEDAD7; border-radius:6px; }
+      #request-list .history-action-panel button { min-height:30px; width:100%; background:#FAF8F7; color:#403E3C; font-size:11px; border-radius:5px; margin-top:7px; text-align:center; padding:7px; }
+      #request-list .history-action-panel .save-title { background:#0040E6; color:#fff; }
+      #request-list .history-action-panel .delete-conversation { color:#C34143; border-top:1px solid #DEDAD7; }
+      #request-list .history-action-panel button:disabled { opacity:.5; cursor:not-allowed; }
+      mark.history-match { background:#DFEAF8; color:#002F93; border-radius:2px; }
+      .selected mark.history-match { background:#fff; }
+      [data-history-match="true"] { border-left:3px solid #0040E6; padding-left:12px; background:#FAF8F7; }
+      .history-notice { border:1px solid #DEDAD7; border-radius:9px; padding:15px 17px; margin:18px 0; background:#FAF8F7; }
+      .history-notice p { color:#403E3C; font-size:12px; line-height:1.7; margin:0 0 10px; }
+      .history-notice button { font-size:12px; min-height:34px; border-radius:6px; }
+      #history-conversation-caption { display:block; margin-top:6px; font-size:11px; color:#736D68; }
+      .request-activity { margin-top:12px; display:flex; flex-direction:column; flex:1; min-height:0; }
+      #request-list { grid-template-columns:minmax(0,1fr); flex:1; min-height:0; align-content:start; }
+      .sidebar-footer { padding-top:16px; }
+      @media (max-width:1000px) { main.app-shell { grid-template-columns:265px minmax(0,1fr); } }
+      @media (max-width:700px) { main.app-shell { display:block; } .sidebar { position:relative; height:auto; max-height:none; overflow:visible; padding:16px; } .brand { margin-bottom:14px; } .history-filters { display:flex; overflow:auto; gap:4px; margin-bottom:12px; } .history-filters button { flex:none; gap:9px; } #request-list { display:grid; max-height:220px; overflow:auto; } #request-list .conversation-open { min-width:0; width:0; } .history-search { margin:12px 0; } .sidebar-footer { display:none; } .conversation-row { min-width:0; } .composer-area { position:static; } }
     </style>
+    <link rel="stylesheet" href="/sidebar.css">
   </head>
   <body>
     <main class="app-shell">
-      <aside class="sidebar" aria-label="Workspace navigation">
-        <a class="brand" href="./" aria-label="Skill Router home"><span class="brand-mark" aria-hidden="true">s<span>r</span></span><span>Skill Router<small>Your support workspace</small></span></a>
-        <button type="button" class="new-request" id="new-request">+ New chat</button>
-        <section class="request-activity" id="request-activity" aria-label="Conversations"><h2 id="request-activity-title">Conversations</h2><div id="request-list"></div></section>
+      <nav class="sidebar-rail" aria-label="Quick navigation">
+        <button type="button" class="icon-button" id="rail-toggle" aria-label="Expand sidebar" title="Expand sidebar" aria-controls="workspace-sidebar" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></svg></button>
+        <button type="button" class="icon-button rail-new" id="rail-new" aria-label="New chat" title="New chat (⌘O)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+        <button type="button" class="icon-button" id="rail-search" aria-label="Search conversations" title="Search conversations (⌘K)" aria-controls="workspace-sidebar"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></svg></button>
+        <button type="button" class="icon-button" id="rail-history" aria-label="Conversation history" title="Conversation history" aria-controls="workspace-sidebar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11a9 9 0 1 1 2.6 7.4M3 4v7h7m2-4v5l3 2"/></svg></button>
+      </nav>
+      <button class="sidebar-backdrop" id="sidebar-backdrop" type="button" aria-label="Close conversation history" tabindex="-1" hidden></button>
+      <aside class="sidebar" id="workspace-sidebar" aria-label="Conversation history">
+        <div class="sidebar-heading"><a class="brand" href="./" aria-label="Skill Router home"><span class="brand-mark" aria-hidden="true">s<span>r</span></span><span>Skill Router</span></a><button type="button" class="icon-button" id="sidebar-toggle" aria-label="Collapse sidebar" title="Collapse sidebar" aria-controls="workspace-sidebar" aria-expanded="true"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16m6-11-3 3 3 3"/></svg></button></div>
+        <button type="button" class="new-request" id="new-request" aria-keyshortcuts="Meta+O Control+O" title="New chat (⌘O / Ctrl+O)"><span id="new-request-label">+ New chat</span><span class="new-request-shortcut" aria-hidden="true">⌘O</span></button>
+        <div class="history-search"><label class="visually-hidden" for="history-search">Search conversations (⌘K)</label><input type="search" id="history-search" placeholder="Search conversations…" autocomplete="off" aria-controls="request-list"><button id="history-search-clear" type="button" aria-label="Clear history search" hidden>×</button></div>
+        <label class="visually-hidden" for="history-filters">Filter saved conversations</label><select class="history-filter-select" id="history-filters" aria-label="Filter saved conversations"><option value="all">All conversations</option></select>
+        <section class="request-activity" id="request-activity" aria-label="Conversations"><h2 id="request-activity-title">Conversations</h2><p id="history-search-status" role="status" aria-live="polite"></p><div id="request-list"></div></section>
         <details class="history-settings">
           <summary>Manage history</summary>
           <p>Chats are saved on this Mac. Saved history is separate from new chat context.</p>
@@ -338,10 +405,10 @@
 
       </section>
         </div>
-        <div class="sidebar-footer"><span class="local-dot" aria-hidden="true"></span> One workspace. Everything in context.</div>
+        <div class="sidebar-footer"><span class="local-dot" aria-hidden="true"></span> Saved on this Mac · Search stays local</div>
       </aside>
       <section class="workspace" aria-label="Current conversation">
-        <header class="workspace-header"><div><span class="eyebrow">SKILL ROUTER</span><h1 id="workspace-title">Your workspace</h1></div>
+        <header class="workspace-header"><div class="workspace-heading"><button type="button" class="icon-button mobile-navigation" id="mobile-toggle" aria-label="Open conversation history" title="Open conversation history" aria-controls="workspace-sidebar" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button><div><span class="eyebrow">SKILL ROUTER</span><h1 id="workspace-title">Your workspace</h1><span id="history-conversation-caption"></span></div></div><button type="button" class="icon-button mobile-navigation" id="mobile-new" aria-label="New chat" title="New chat (⌘O)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
       <label class="escalation-mode workflow-picker">Workflow
         <select id="workflow-mode" aria-label="Workflow">
           <option value="auto">Auto detect</option>
@@ -402,6 +469,7 @@
         </div>
 
       </section>
+          <div class="history-notice" id="clean-session-notice" hidden><p id="clean-session-message"></p><button type="button" id="clean-session-start">Start clean draft</button></div>
           <div id="ticket-context" class="ticket-context" hidden><span class="notes-badge" id="ticket-badge" role="status">Choose a ticket</span>          <button type="button" class="secondary" id="ticket-check" disabled>Check for new replies</button></div>
       <label class="escalation-mode" id="escalation-controls">Escalation action
         <select id="escalation-mode" aria-label="Escalation action">
@@ -412,6 +480,7 @@
       </label>
         </div>
         <div class="conversation-body">
+          <p id="notes-preparation-status" class="save-help" role="status" aria-live="polite" hidden></p>
           <section class="workspace-empty" id="workspace-empty">
             <div class="welcome-symbol" aria-hidden="true">✦</div>
             <h2 id="welcome-title">What’s next?</h2>
@@ -476,6 +545,7 @@
         </footer>
       </section>
     </main>
+    <script src="/history-view.js"></script>
     <script>
       const form = document.querySelector('#search-form');
       window.addEventListener('load', () => restoreHistory());
@@ -530,7 +600,10 @@
       const notesReset = document.querySelector('#notes-reset');
       let notesChat = {};
       let notesAction = 'new_call';
+      let newChatPending = false;
       let notesBusy = false;
+      let notesPreparationPromise = null;
+      let notesPreparationMessage = '';
       let notesHistoryId = null;
       let notesHistoryCount = 0;
 
@@ -558,6 +631,7 @@
       }
       function renderTicketChat(chat) {
         activeTicket = chat.ticket_id;
+        renderCleanSessionNotice(chat);
         try { localStorage.setItem('skill-router-ticket', activeTicket); } catch {}
         document.querySelector('#ticket-badge').textContent = `Ticket #${activeTicket}${chat.running ? ' · Working…' : ''}`;
         document.querySelector('#ticket-check').disabled = runInFlight || ticketsLoading || chat.running;
@@ -567,12 +641,12 @@
         const turns = document.querySelector('#ticket-turns');
         turns.replaceChildren();
         for (const turn of chat.turns || []) {
-          const block = document.createElement('div');
+          const block = document.createElement('div'); block.id = 'ticket-turn-' + (chat.turns || []).indexOf(turn);
           const label = document.createElement('strong');
           label.textContent = turn.role === 'user' ? 'You' : 'Zendesk assistant';
           const text = document.createElement('pre');
           text.style.cssText = 'white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;margin:8px 0 18px';
-          text.textContent = turn.text;
+          appendHistoryText(text, turn.text, typeof historyQuery === 'undefined' ? '' : historyQuery);
           block.append(label, text); turns.append(block);
         }
         document.querySelector('#ticket-history').open = false;
@@ -658,7 +732,7 @@
       document.querySelector('#ticket-check').addEventListener('click', () => {
         if (!activeTicket || runInFlight) return;
         selectedXaRoute = null; workflowMode.value = 'zendesk'; syncXaTools();
-        return runRequest('Check for new replies on this ticket. Read the latest messages and status; if there is a new customer reply, draft the next response. If unchanged, say so. Do not send or update the ticket.');
+        return runRequest('Check for new replies.');
       });
       document.querySelector('#ticket-leave').addEventListener('click', () => {
         activeTicket = null;
@@ -713,7 +787,13 @@
       }
       function renderNotesChat() {
         syncWorkspace();
-        notesPanel.hidden = Boolean(selectedXaRoute) || workflowMode.value !== 'xa-notes' || (!notesChat.call_id && !notesChat.needs_input);
+        const preparationStatus = document.querySelector('#notes-preparation-status');
+        preparationStatus.hidden = Boolean(selectedXaRoute) || !['auto', 'xa-notes'].includes(workflowMode.value);
+        preparationStatus.textContent = notesBusy ? 'Preparing call notes… You can type while you wait.'
+          : notesPreparationMessage || (notesChat.ready && !notesChat.instructions_changed && !notesChat.attention && !notesChat.needs_input && !notesChat.running ? 'Call notes: Ready when you are.' : '');
+        if (!preparationStatus.textContent) preparationStatus.hidden = true;
+        document.querySelector('#new-request').disabled = notesBusy;
+        notesPanel.hidden = newChatPending || Boolean(selectedXaRoute) || workflowMode.value !== 'xa-notes' || (!notesChat.call_id && !notesChat.needs_input);
         const busy = notesBusy || notesChat.running || [...requestRuns().values()].some(run => run.state === 'running' && run.route === 'xa-notes');
         notesBadge.textContent = busy ? 'Working…' : notesChat.attention ? 'Verify current call' : notesChat.needs_input ? 'Waiting for your reply' : notesChat.instructions_changed ? 'Instructions updated' : notesChat.ready ? 'Ready' : notesChat.id ? 'Reconnect' : 'Not started';
         notesDescription.textContent = notesChat.needs_input ? 'Answer the current call’s question using Follow-up. Its caller and posting request stay together.'
@@ -725,14 +805,16 @@
         notesReady.textContent = notesChat.id ? 'Reconnect / refresh' : 'Ready';
         notesNewCall.disabled = busy || notesChat.needs_input || notesChat.attention;
         notesFollowUp.disabled = busy || !notesChat.call_id;
-        notesDescription.hidden = !notesChat.needs_input && !notesChat.attention;
+        notesDescription.hidden = false;
+        const context = notesChat.context || {};
+        notesDescription.textContent += notesChat.instructions_changed ? ' Saved instruction sources changed; the next settled new call starts a fresh session.' : notesChat.rotation_due ? ' Context limit reached; the next settled new call starts a fresh session.' : context.percent != null ? ` Context: ${context.percent}% used (refresh at 80%).` : context.tokens != null ? ` Context: ${context.tokens.toLocaleString()} tokens (refresh at ${context.limit.toLocaleString()}).` : ' Context measurement unavailable; refresh after 40 calls.';
         notesReset.disabled = busy || notesChat.needs_input || notesChat.attention;
         notesNewCall.setAttribute('aria-pressed', String(notesAction === 'new_call'));
         notesFollowUp.setAttribute('aria-pressed', String(notesAction === 'follow_up'));
       }
 
       function notesPayload() {
-        return {notes_chat_enabled:true, notes_chat_context:{id:notesChat.id || null, call_id:notesChat.call_id || null, action:notesAction}};
+        return {notes_chat_enabled:true, new_chat:newChatPending, notes_chat_context:{id:notesChat.id || null, call_id:notesChat.call_id || null, action:notesAction}};
       }
 
       function acceptNotesResponse(data, query) {
@@ -759,41 +841,88 @@
         renderNotesChat();
       }
 
-      async function prepareNotes(reset = false) {
+      async function prepareNotes(reset = false, {background = false} = {}) {
+        if (notesPreparationPromise) return notesPreparationPromise;
+        notesPreparationPromise = prepareNotesTurn(reset, background);
+        try { return await notesPreparationPromise; }
+        finally { notesPreparationPromise = null; }
+      }
+      async function requestNotesPreparation(reset, chatId) {
+        let data = await saveRequest('notes-chat', {action:reset ? 'reset' : 'ready', chat_id:chatId});
+        const deadline = Date.now() + 120000;
+        while (data.status === 'busy') {
+          if (Date.now() >= deadline) throw new Error('Call-note preparation has not finished. Reconnect to check its status before submitting a note.');
+          await new Promise(resolve => setTimeout(resolve, 1000));
+          data = await saveRequest('notes-chat', {action:'status'});
+          const current = data.notes_chat || {};
+          if (current.running) { data.status = 'busy'; continue; }
+          if (current.attention || current.needs_input) throw new Error('The current call needs attention. Open it and resolve its outcome before starting another call.');
+          if (reset && current.id === chatId) {
+            // The competing turn warmed the old session. Only now, after it
+            // settled, perform the operator's requested notes reset once.
+            data = await saveRequest('notes-chat', {action:'reset', chat_id:chatId});
+          } else if (!current.ready || current.instructions_changed) {
+            throw new Error('Call notes are not ready. Reconnect to prepare the current instructions.');
+          }
+        }
+        return data;
+      }
+      async function prepareNotesTurn(reset, background) {
         if (notesBusy || [...requestRuns().values()].some(run => run.state === 'running' && run.route === 'xa-notes')) return;
         const preparationView = outputVersion;
         notesBusy = true;
-        workflowMode.value = 'xa-notes'; selectedXaRoute = null; syncXaTools();
+        notesPreparationMessage = '';
+        if (!background) { workflowMode.value = 'xa-notes'; selectedXaRoute = null; syncXaTools(); }
         renderNotesChat(); notesBadge.textContent = 'Preparing…';
         notesDescription.textContent = 'Loading your XA project instructions. The first preparation happens once per chat.';
         let preparationError = null;
         try {
-          const data = await saveRequest('notes-chat', {action:reset ? 'reset' : 'ready', chat_id:notesChat.id || null});
+          const data = await requestNotesPreparation(reset, notesChat.id || null);
           acceptNotesResponse(data);
-          if (reset && preparationView === outputVersion) { clearForm(); document.querySelector('#notes-history').hidden = true; }
+          if (data.status === 'finished') newChatPending = false;
+          else preparationError = data.message || 'Call notes could not be prepared. Type ready to try again.';
+          if (!background && reset && preparationView === outputVersion) { clearForm(); document.querySelector('#notes-history').hidden = true; }
+          return data;
         } catch (error) { preparationError = error.message; }
-        finally { notesBusy = false; renderNotesChat(); if (preparationError) notesDescription.textContent = preparationError; }
+        finally { notesBusy = false; notesPreparationMessage = preparationError || ''; renderNotesChat(); if (preparationError) notesDescription.textContent = preparationError; }
       }
-      notesReady.addEventListener('click', () => prepareNotes());
-      notesReset.addEventListener('click', () => prepareNotes(true));
+      notesReady.addEventListener('click', () => prepareNotes(false));
+      notesReset.addEventListener('click', () => {
+        if (window.confirm('Start a clean notes session? Confirm you have checked previous posting outcomes. Saved conversation history is kept; previous actions will not be replayed.')) prepareNotes(true);
+      });
       notesNewCall.addEventListener('click', () => {
         if (runInFlight || notesBusy || notesChat.needs_input || notesChat.attention) return;
         notesAction = 'new_call'; clearForm(); renderNotesChat();
       });
       notesFollowUp.addEventListener('click', () => { if (!runInFlight && !notesBusy && notesChat.call_id) { notesAction = 'follow_up'; renderNotesChat(); input.focus(); } });
       async function refreshNotesStatus() {
+        const snapshot = {id:notesChat.id, call_id:notesChat.call_id};
         try {
           const data = await saveRequest('notes-chat', {action:'status'});
-          if (!runInFlight && !notesBusy) acceptNotesResponse(data);
+          if (notesChat.id !== snapshot.id || notesChat.call_id !== snapshot.call_id) return;
+          if (!runInFlight && !notesBusy) {
+            const previousAction = notesAction;
+            const sameCall = data.notes_chat?.id === notesChat.id && data.notes_chat?.call_id === notesChat.call_id;
+            acceptNotesResponse(data);
+            if (sameCall && !notesChat.needs_input && !notesChat.attention) {
+              notesAction = previousAction;
+              renderNotesChat();
+            }
+          }
           if (new URLSearchParams(window.location.search).get('notes') === '1' && data.latest_response && !runInFlight && ![...requestRuns().values()].some(run => run.route === 'xa-notes')) {
             const result = data.latest_response;
             requestRuns().set('restored-notes', {id:'restored-notes', route:'xa-notes', query:'Current call', state:result.status === 'finished' ? 'finished' : 'error', data:result, createdAt:Date.now(), elapsed:((result.timing?.total_ms || 0)/1000).toFixed(2)});
             showRequest('restored-notes');
           }
           if (data.notes_chat.running) setTimeout(refreshNotesStatus, 2000);
+          else if (!notesBusy && !notesChat.ready && !notesChat.instructions_changed && !notesChat.needs_input && !notesChat.attention && !activeTicket && ['auto', 'xa-notes'].includes(workflowMode.value)) {
+            void prepareNotes(false, {background:true});
+          }
         } catch (error) { notesDescription.textContent = error.message; }
       }
       refreshNotesStatus();
+      window.addEventListener('focus', refreshNotesStatus);
+      setInterval(() => { if (!document.hidden) void refreshNotesStatus(); }, 30000);
       function invalidateProposal() {
         proposalId = null;
         applyCorrection.hidden = true;
@@ -925,6 +1054,8 @@
         document.querySelector('#ticket-history').open = false;
         outputVersion += 1; // Detach this view; background requests continue.
         correctionModeTicket = null; renderedTicket = null;
+        document.querySelector('#clean-session-notice').hidden = true;
+        document.querySelector('#history-conversation-caption').textContent = '';
         document.querySelector('#ticket-correction-mode').hidden = true;
         document.querySelector('#correction-receipt').hidden = true;
         runInFlight = false;
@@ -1076,7 +1207,6 @@
           details.className = 'operator-context';
           const summary = document.createElement('summary');
           summary.textContent = route === 'xa-quick-slack' ? 'Escalation details' : 'Operator context';
-          if (route === 'xa-quick-slack') details.open = true;
           const pre = document.createElement('pre');
           pre.textContent = extra.join('\n\n');
           details.append(summary, pre);
@@ -1114,6 +1244,7 @@
         workflowMode.value = route;
         selectedXaRoute = null;
         syncXaTools();
+        if (route === 'xa-notes' && !notesChat.ready && !notesChat.instructions_changed && !notesChat.attention && !notesChat.needs_input) void prepareNotes(false, {background:true});
         if (route === 'zendesk' && activeTicket) refreshTickets(activeTicket, true);
         else if (route === 'zendesk') input.focus();
         else input.focus();
@@ -1128,10 +1259,13 @@
           activeWorkflow = data.needs_input ? 'notes' : null;
           workflowPanel.hidden = !data.needs_input;
           if (data.needs_input) {
-            workflowHeading.textContent = 'Current XA call';
-            workflowMessage.textContent = 'Your reply stays in the notes chat with this caller.';
+            notesAction = 'follow_up';
+            const mergeQuestion = /\b(?:profiles?|primary|consolidat|merge)\b/i.test(data.input_question || '');
+            workflowHeading.textContent = mergeQuestion ? 'Account merge — reply needed' : 'Current XA call — reply needed';
+            workflowMessage.textContent = data.task_post_requested ? 'Posting pending. Answer below to continue the original request.' : 'Your reply stays in the notes chat with this caller.';
             workflowLinks.replaceChildren(); workflowButtons.replaceChildren();
             workflowQuestion.textContent = data.input_question || 'Reply below to continue this caller’s note.';
+            renderReplyChoices(data.input_question || '', 'notes', data.notes_chat);
             workflowReply.placeholder = 'Answer the question for this caller…';
             workflowContinue.textContent = 'Continue current call';
             workflowHelp.textContent = 'The current call’s posting request is retained. New calls start separately within the same notes chat.';
@@ -1152,6 +1286,7 @@
           workflowLinks.replaceChildren();
           workflowButtons.replaceChildren();
           workflowQuestion.textContent = data.input_question || 'Reply below to continue this workflow.';
+          if (data.needs_input) renderReplyChoices(data.input_question || '', activeWorkflow);
           workflowReply.placeholder = 'Answer the question or request the remaining step.';
           workflowContinue.textContent = 'Continue workflow';
           workflowHelp.textContent = 'This reply stays with this XA workflow. Use the main input for a new caller. Do not repeat a completed action.';
@@ -1166,14 +1301,24 @@
         workflowPanel.hidden = !state;
         activeWorkflow = data.workflow_id || null;
         if (!state) return;
-        const labels = {complete:'Slack sent · OpsHub note posted', drafted:'Slack draft ready',
+        const labels = {complete:'Slack sent · OpsHub note posted', drafted:'Left in Slack drafts',
           needs_input:'Your input is needed', slack_sent:'Slack sent · OpsHub note pending',
           integration_blocked:'Slack sending blocked by connector', approval_blocked:'Sending blocked by approval review',
           blocked:'Escalation needs attention', uncertain:'Verify before retrying', prepared:'Escalation prepared'};
         workflowHeading.textContent = labels[state.stage] || 'Escalation';
+        if (state.draft_id && ['integration_blocked', 'approval_blocked'].includes(state.stage)) workflowHeading.textContent = 'Left in Slack drafts';
         workflowMessage.textContent = state.message || data.message || '';
+        for (const [confirmed, label] of [
+          [state.slack_url && ['slack_sent', 'complete'].includes(state.stage), '✓ Slack message sent'],
+          [state.posted_note || state.stage === 'complete', '✓ OpsHub note posted']]) {
+          if (!confirmed) continue;
+          const receipt = document.createElement('p');
+          receipt.textContent = label;
+          receipt.style = 'color:#007F5E';
+          workflowMessage.append(receipt);
+        }
         workflowLinks.replaceChildren();
-        for (const [label, url] of [['Open Slack message', state.slack_url], ['Open OpsHub customer', state.customer_url]]) {
+        for (const [label, url] of [['Open Slack message', state.slack_url], ['Open Slack channel', state.draft_url], ['Open OpsHub customer', state.customer_url]]) {
           if (!url || !/^https:\/\//i.test(url)) continue;
           const link = document.createElement('a');
           link.href = url; link.target = '_blank'; link.rel = 'noopener noreferrer'; link.textContent = label;
@@ -1188,14 +1333,55 @@
         }
         if (activeWorkflow && state.stage === 'uncertain') addAction('Verify current state', 'verify');
         if (activeWorkflow && ['integration_blocked', 'approval_blocked'].includes(state.stage) && !state.draft_id) addAction('Create Slack draft', 'draft');
-        if (activeWorkflow && state.stage === 'integration_blocked' && state.draft_id) addAction('Slack sent — post OpsHub note', 'post_note');
-        if (activeWorkflow && state.stage === 'drafted') addAction('Slack sent — post OpsHub note', 'post_note');
+        if (activeWorkflow && ['integration_blocked','approval_blocked','drafted'].includes(state.stage) && state.draft_id) addAction('Post it', 'post_note');
         if (activeWorkflow && state.stage === 'slack_sent') addAction('Post OpsHub note', 'post_note');
         workflowQuestion.textContent = state.stage === 'complete' ? '' : state.stage === 'integration_blocked'
           ? 'After sending Slack manually, type “post it” here'
           : state.question || 'Continue this escalation';
+        if (state.draft_id && ['drafted','integration_blocked','approval_blocked'].includes(state.stage)) workflowQuestion.textContent = 'After sending Slack manually, click Post it';
+        if (activeWorkflow && state.stage === 'needs_input') renderReplyChoices(state.question || '', activeWorkflow);
         workflowForm.hidden = !activeWorkflow || state.stage === 'complete';
         workflowReply.value = '';
+      }
+
+      function replyChoices(question) {
+        const clean = value => value.trim().replace(/^[*`"“']+|[*`"”']+$/g, '').trim();
+        const unique = values => [...new Map(values.map(clean).filter(Boolean).map(value => [value.toLowerCase(), value])).values()];
+        const bullets = question.split('\n').map(line => line.match(/^\s*(?:[-*•]|\d+[.)])\s+(.+)$/)?.[1]).filter(Boolean);
+        if (bullets.length >= 2 && bullets.length <= 6 && bullets.every(value => value.length <= 120 && !value.includes('?'))) return unique(bullets);
+        for (const segment of question.split('?')) {
+          if (!/\b(?:which|choose|select|is it|is the caller|is this|between)\b/i.test(segment)) continue;
+          const emails = segment.match(/[A-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Z0-9](?:[A-Z0-9.-]*[A-Z0-9])?\.[A-Z]{2,63}/gi) || [];
+          if (unique(emails).length >= 2) return unique(emails);
+          const orAt = segment.search(/\s+or\s+/i);
+          if (orAt < 0) continue;
+          const punctuation = Math.max(segment.lastIndexOf(':', orAt), segment.lastIndexOf(',', orAt), segment.lastIndexOf('—', orAt));
+          const offer = punctuation >= 0 ? segment.slice(punctuation + 1)
+            : segment.match(/\b(?:is it|is (?:the )?caller|is this|between|choose|select|use|keep)\s+(.+)$/i)?.[1];
+          if (!offer) continue;
+          const choices = unique(offer.split(/\s+or\s+/i));
+          if (choices.length >= 2 && choices.length <= 6 && choices.every(value => value.length <= 120 && !/[\r\n?!]/.test(value))) return choices;
+        }
+        return [];
+      }
+
+      function renderReplyChoices(question, scope, caller = null) {
+        for (const answer of replyChoices(question)) {
+          const choice = document.createElement('button');
+          choice.type = 'button'; choice.className = 'secondary'; choice.textContent = answer;
+          choice.title = 'Choose this option and continue';
+          choice.addEventListener('click', () => {
+            if (runInFlight || choice.disabled) return;
+            if (activeWorkflow !== scope || (caller && (notesChat.id !== caller.id || notesChat.call_id !== caller.call_id))) {
+              status.textContent = 'Open the current call before choosing its answer.';
+              return;
+            }
+            if (caller) notesAction = 'follow_up';
+            workflowReply.value = answer;
+            return runRequest(answer, 'reply');
+          });
+          workflowButtons.append(choice);
+        }
       }
 
       async function readRunResponse(response, onProgress) {
@@ -1295,22 +1481,44 @@
         }
       }
 
+      function unstartedNotesCall(run) {
+        return run?.route === 'xa-notes' && run.data?.request_started === false
+          && run.data?.recovery_action === 'new_call';
+      }
+
       function renderRequestRecovery(run) {
         const panel = document.querySelector('#request-recovery');
         // Escalations already expose a receipt-aware Verify action in their workflow panel.
         panel.hidden = !run || !['error','cancelled'].includes(run.state) || Boolean(run.data?.workflow_id);
         if (panel.hidden) return;
         const button = document.querySelector('#retry-request');
-        button.textContent = run.ticketId ? 'Retry request' : 'Verify outcome';
+        button.textContent = unstartedNotesCall(run) ? 'Try note again' : run.ticketId ? 'Check previous request' : 'Verify outcome';
         button.disabled = false;
         button.onclick = () => retryRequest(run);
-        document.querySelector('#recovery-message').textContent = run.ticketId
-          ? 'Retry with the same ticket and original instructions. The current ticket will be checked first.'
+        document.querySelector('#recovery-message').textContent = unstartedNotesCall(run)
+          ? 'This request did not start. Try it again with the current instructions.' : run.ticketId
+          ? 'Check the previous request in this saved ticket conversation. A new action is not automatically replayed.'
           : 'Check existing actions without making changes. Then use Follow-up to complete any remaining steps.';
       }
 
       async function retryRequest(run) {
-        if (runInFlight || !['error','cancelled'].includes(run.state)) return;
+        if (runInFlight || run.recovering || !['error','cancelled'].includes(run.state)) return;
+        if (unstartedNotesCall(run)) {
+          run.recovering = true;
+          try {
+            const current = await saveRequest('notes-chat', {action:'status'});
+            if (!current.notes_chat) return;
+            const chat = current.notes_chat;
+            const query = run.originalQuery || run.query;
+            await runRequest(query, null, {
+              query, workflow_route:'xa-notes', notes_chat_enabled:true,
+              notes_chat_context:{id:chat.id || null, call_id:chat.call_id || null, action:'new_call'}
+            });
+          } catch (error) {
+            document.querySelector('#recovery-message').textContent = error.message;
+          } finally { run.recovering = false; }
+          return;
+        }
         const payload = {...(run.payload || {}), workflow_route:run.route, escalation_mode:'draft'};
         if (run.ticketId) payload.ticket_id = run.ticketId;
         const taskId = run.data?.task_workflow_id || (run.workflowId?.startsWith('task:') ? run.workflowId.slice(5) : null);
@@ -1327,9 +1535,10 @@
         }
         if (run.route === 'xa-notes' && !taskId) payload.notes_recovery = 'verify';
         const original = run.originalQuery || run.query;
-        const instruction = 'Draft only. Do not post. Recovery after an incomplete response. First inspect the current ticket/customer and existing action receipts. Do not send messages, post notes, merge profiles or perform other external changes during this recovery attempt. Never repeat a completed action. Return verified existing outcomes and finish any remaining read-only research or drafts for the original request. If an external change is still needed, explain what remains. Original request:\n' + original;
+        const instruction = run.ticketId ? 'Check the outcome of my previous request.' : ['xa-notes','xa-quick-slack'].includes(run.route) ? 'Verify the previous outcome without making changes.' : 'Draft only. Do not post. Recovery after an incomplete response. First inspect the current ticket/customer and existing action receipts. Do not send messages, post notes, merge profiles or perform other external changes during this recovery attempt. Never repeat a completed action. Return verified existing outcomes and finish any remaining read-only research or drafts for the original request. If an external change is still needed, explain what remains. Original request:\n' + original;
+        if (run.ticketId) { delete payload.ticket_correction; delete payload.correction_example; }
         showRequest(run.id);
-        await runRequest(original, null, {...payload, query:instruction}, original);
+        await runRequest(run.ticketId ? instruction : original, null, {...payload, query:instruction}, original);
       }
 
       function showElapsedTime(elapsed, running = false) {
@@ -1340,6 +1549,13 @@
       }
 
       function displayRunResult(data, elapsed) {
+          // Restore actionable questions in responses saved before native
+          // questions were recognized by the backend; never infer a post.
+          if (data.route === 'xa-notes' && data.notes_chat && !data.needs_input && data.status === 'partial' && data.task_post_requested && !data.post_receipt && !['posted', 'already_posted'].includes(data.post_status)) {
+            const outside = (data.result || '').replace(/^```[^\r\n]*\r?\n[\s\S]*?\r?\n```[ \t]*/gm, '').trim();
+            if (outside.includes('?')) data = {...data, needs_input:true, input_question:outside,
+              message:'Posting pending — answer the question to continue this call.'};
+          }
           showElapsedTime(elapsed ?? (data.timing?.total_ms != null ? data.timing.total_ms / 1000 : null));
           status.className = 'status';
           renderCorrectionSave(data.correction_save);
@@ -1349,6 +1565,10 @@
             routeStatus.hidden = false;
           }
           renderWorkflow(data);
+          if (data.needs_clean_session) {
+            renderCleanSessionNotice(data.ticket_chat || cleanTicketChat, data.message);
+            output.className = 'output'; output.replaceChildren(); return;
+          }
           if (data.workflow?.stage === 'uncertain' && !data.result) { output.className='output'; output.replaceChildren(); submittedRequest.open=false; return; }
           if (data.status === 'configuration_error') throw new Error(data.message);
           if (data.status === 'error' || data.status === 'timeout' || data.status === 'contract_error') {
@@ -1385,6 +1605,7 @@
               blocked:'Escalation not completed', uncertain:'Outcome needs verification',
               prepared:'Escalation prepared; no send or post confirmed'};
             status.textContent = `${outcomes[data.workflow.stage] || 'Escalation needs attention'} · ${elapsed}s.`;
+            if (data.workflow.draft_id && ['drafted','integration_blocked','approval_blocked'].includes(data.workflow.stage)) status.textContent = `Left in Slack drafts · ${elapsed}s.`;
           }
           if (data.post_status) {
             status.className = 'status outcome';
@@ -1409,9 +1630,16 @@
       }
 
       let historyRefreshTimer;
+      let historyMutationVersion = 0;
+      let historyDeletesPending = 0;
       async function restoreHistory() {
+        if (historyDeletesPending) return;
+        const version = historyMutationVersion;
         try {
           const data = await saveRequest('chat-history', {});
+          if (version !== historyMutationVersion || historyDeletesPending) return;
+          historyPreferences = data.preferences || {};
+          requestRuns.ticketHistory = data.ticket_history || [];
           let changedCurrent = null;
           for (const saved of data.runs || []) {
             const existing = requestRuns().get(saved.id);
@@ -1443,6 +1671,8 @@
         button.disabled = true;
         try {
           const data = await saveRequest('chat-history', {action:'clear', days});
+          historyPreferences = data.preferences || {};
+          requestRuns.ticketHistory = data.ticket_history || [];
           const kept = new Set((data.runs || []).map(run => run.id));
           let clearCurrent = false;
           for (const [id, run] of requestRuns()) {
@@ -1471,8 +1701,7 @@
       }
       function isCurrentRun(run) { return run.viewVersion === outputVersion; }
       function conversationKey(run) {
-        return run.ticketId ? `ticket:${run.ticketId}` : run.route === 'xa-notes' ? `notes:${run.data?.notes_chat?.call_id || run.id}` :
-          (run.data?.workflow_id || run.data?.task_workflow_id || run.workflowId) ? `workflow:${String(run.data?.workflow_id || run.data?.task_workflow_id || run.workflowId).replace(/^task:/, '')}` : `request:${run.id}`;
+        return HistoryView.key(run);
       }
       function renderSavedTurns(run) {
         const panel = document.querySelector('#saved-history');
@@ -1482,8 +1711,8 @@
         panel.hidden = run.ticketId || matching.length < 2;
         for (const item of matching) {
           const article = document.createElement('article');
-          const question = document.createElement('p'); question.textContent = item.query;
-          const response = document.createElement('pre'); response.textContent = item.data?.result || item.data?.message || 'Working…';
+          const question = document.createElement('p'); appendHistoryText(question, item.query);
+          const response = document.createElement('pre'); appendHistoryText(response, item.data?.result || item.data?.message || 'Working…');
           const duration = document.createElement('p'); duration.className = 'save-help';
           const seconds = item.elapsed ?? (item.data?.timing?.total_ms != null ? item.data.timing.total_ms / 1000 : null);
           duration.textContent = seconds == null ? '' : `Processing time: ${Number(seconds).toFixed(1)}s`;
@@ -1510,56 +1739,198 @@
         document.addEventListener('visibilitychange', markVisibleResultRead);
       }
 
-      function conversationRows() {
-        const groups = new Map();
-        for (const ticket of requestRuns.tickets || []) groups.set(`ticket:${ticket.ticket_id}`, {
-          key:`ticket:${ticket.ticket_id}`, ticketId:ticket.ticket_id, title:`Ticket #${ticket.ticket_id}`,
-          updated:(ticket.updated || 0)*1000, state:ticket.running ? 'running' : ticket.interrupted ? 'error' : 'finished'});
-        for (const run of requestRuns().values()) {
-          const key = conversationKey(run);
-          const prior = groups.get(key);
-          groups.set(key, {key, run, ticketId:run.ticketId, title:run.ticketId ? `Ticket #${run.ticketId}` : run.route === 'xa-notes' ? `Call notes · ${run.query.slice(0,45)}` : prior?.title || run.query.slice(0,65),
-            updated:run.createdAt || prior?.updated || Date.now(), state:run.state, unread:run.state !== 'running' && run.seenAt == null});
+      let cleanTicketChat = null;
+      let nativeProjectAvailable = typeof window === 'undefined';
+      function renderCleanSessionNotice(chat, message = '') {
+        const notice = document.querySelector('#clean-session-notice');
+        const legacy = chat?.has_session && chat.instruction_mode !== 'project-native-v1';
+        notice.hidden = !chat || (!legacy && !message);
+        if (!notice.hidden) {
+          cleanTicketChat = chat;
+          document.querySelector('#clean-session-message').textContent = message || 'This saved chat contains earlier Router instructions. Its history is preserved. Start a clean draft to use only the current Codex project.';
         }
-        return [...groups.values()].sort((a,b)=>b.updated-a.updated);
       }
-      function renderRequestActivity() {
+      let historyScope = 'all';
+      let historyQuery = '';
+      let historyPreferences = {};
+      function conversationRows() {
+        return HistoryView.build([...requestRuns().values()], requestRuns.tickets || [], historyPreferences, requestRuns.ticketHistory || []);
+      }
+      function appendHistoryText(parent, value, query = historyQuery) {
+        const clean = String(value || '');
+        const words = query.trim().split(/\s+/).filter(Boolean);
+        if (!words.length) { parent.textContent = clean; return; }
+        const escaped = words.map(word => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+        const expression = new RegExp('(' + escaped.join('|') + ')', 'gi');
+        for (const part of clean.split(expression)) {
+          const span = document.createElement(words.some(word => word.toLowerCase() === part.toLowerCase()) ? 'mark' : 'span');
+          if (span.tagName === 'MARK') span.className = 'history-match';
+          span.textContent = part; parent.append(span);
+        }
+      }
+      async function updateHistoryDisplay(row, changes) {
+        const result = await saveRequest('chat-history', {action:'update_display', key:row.key, ...changes});
+        historyPreferences = result.preferences || historyPreferences;
+        renderRequestActivity(true);
+      }
+      async function deleteHistoryRow(row) {
+        if (!window.confirm(`Delete “${row.title}” from saved conversations? This removes its local display history. Action receipts and external records are kept.`)) return;
+        historyMutationVersion += 1;
+        historyDeletesPending += 1;
+        try {
+          const result = await saveRequest('chat-history', {action:'delete', key:row.key});
+          historyPreferences = result.preferences || {};
+          requestRuns.ticketHistory = result.ticket_history || [];
+          let clearCurrent = Boolean(row.ticketId && row.ticketId === activeTicket);
+          for (const [id, run] of requestRuns()) {
+            if (conversationKey(run) !== row.key) continue;
+            clearCurrent ||= isCurrentRun(run);
+            requestRuns().delete(id);
+          }
+          requestRuns.tickets = (requestRuns.tickets || []).filter(ticket => `ticket:${ticket.ticket_id}` !== row.key);
+          if (clearCurrent) document.querySelector('#new-request').click();
+          renderRequestActivity(true);
+          await refreshTickets();
+          document.querySelector('#history-status').textContent = 'Conversation deleted.';
+        } finally {
+          historyDeletesPending -= 1;
+          historyMutationVersion += 1;
+          clearTimeout(historyRefreshTimer);
+          historyRefreshTimer = setTimeout(restoreHistory, 5000);
+        }
+      }
+      async function openHistoryRow(row) {
+        if (row.match?.runId && requestRuns().has(row.match.runId)) showRequest(row.match.runId);
+        else if (row.run && row.match?.ticketTurn == null) showRequest(row.run.id);
+        else if (row.ticketId) {
+          await openTicket(row.ticketId);
+          if (row.match?.ticketTurn != null) {
+            const details = document.querySelector('#ticket-history'); details.open = true;
+            const target = document.querySelector('#ticket-turn-' + row.match.ticketTurn);
+            if (target) { target.dataset.historyMatch = 'true'; target.scrollIntoView?.({block:'center', behavior:'smooth'}); }
+          }
+        }
+        document.querySelector('#workspace-title').textContent = row.title;
+        document.querySelector('#history-conversation-caption').textContent = HistoryView.labels[row.category] + ' · Saved conversation';
+        if (row.match?.runId) {
+          submittedRequest.open = true;
+          const history = document.querySelector('#saved-history');
+          if (!history.hidden) history.open = true;
+        }
+      }
+      function renderRequestActivity(force = false) {
         const panel = document.querySelector('#request-activity');
         const list = document.querySelector('#request-list');
         if (!panel || !list) return;
+        if (!force && list.querySelector?.('.history-actions[open]')) return;
         const newChatButton = document.querySelector('#new-request');
         const newChatSelected = !activeTicket && !selectedXaRoute && workflowMode.value === 'auto' && ![...requestRuns().values()].some(isCurrentRun);
         if (newChatSelected) newChatButton.setAttribute('aria-current', 'page');
         else newChatButton.removeAttribute('aria-current');
-        const rows = conversationRows();
-        panel.hidden = false;
-        const count = rows.filter(row => row.state === 'running').length;
-        document.querySelector('#request-activity-title').textContent = count ? `Conversations · ${count} working` : 'Conversations';
-        list.replaceChildren();
-        if (!rows.length) { const hint = document.createElement('p'); hint.className = 'empty-conversations'; hint.textContent = 'Your chats will appear here.'; list.append(hint); }
-        for (const row of rows) {
-          const button = document.createElement('button');
-          button.type = 'button'; button.dataset.state = row.state;
-          button.dataset.unread = String(Boolean(row.unread));
-          const selected = row.run ? isCurrentRun(row.run) : row.ticketId === activeTicket && workflowMode.value === 'zendesk';
-          button.setAttribute('aria-current', String(selected));
-          button.textContent = row.title;
-          const state = document.createElement('small');
-          state.textContent = row.state === 'cancelled' ? 'Stopped' : row.state === 'running' ? 'Working…' : row.state === 'error' ? 'Needs attention' : 'Ready';
-          if (row.unread) state.textContent += ' · New';
-          button.append(state);
-          button.addEventListener('click', () => row.run ? showRequest(row.run.id) : openTicket(row.ticketId));
-          list.append(button);
+        const scrollTop = list.scrollTop;
+        const all = conversationRows();
+        const filters = document.querySelector('#history-filters'); filters.replaceChildren();
+        for (const [scope, label] of Object.entries(HistoryView.labels)) {
+          const matching = scope === 'all' ? all : all.filter(row => row.category === scope);
+          if (['other','unclassified'].includes(scope) && !matching.length) continue;
+          const option = document.createElement('option'); option.value = scope;
+          option.textContent = `${label} · ${matching.length}${matching.some(row => row.unread) ? ' • New' : ''}`;
+          filters.append(option);
         }
+        filters.value = historyScope;
+        const rows = HistoryView.filter(all, historyScope, historyQuery);
+        panel.hidden = false;
+        document.querySelector('#request-activity-title').textContent = historyQuery ? 'Search results' : 'Conversations';
+        document.querySelector('#history-search-status').textContent = `${rows.length} ${rows.length === 1 ? 'conversation' : 'conversations'}${historyQuery ? ' found' : ''}`;
+        document.querySelector('#history-search-clear').hidden = !historyQuery;
+        list.dataset.searching = String(Boolean(historyQuery));
+        list.replaceChildren();
+        if (!rows.length) {
+          const hint = document.createElement('p'); hint.className = 'empty-conversations';
+          hint.textContent = historyQuery ? 'No matching conversations. Try a name, address or ticket number.' : historyScope === 'all' ? 'Your chats will appear here.' : 'No saved conversations in this workflow yet.'; list.append(hint);
+          if (historyScope !== 'all') { const reset = document.createElement('button'); reset.type='button'; reset.textContent='Search all workflows'; reset.addEventListener('click', () => {historyScope='all';renderRequestActivity(true);}); list.append(reset); }
+        }
+        let group = '';
+        for (const row of rows) {
+          const nextGroup = row.pinned ? 'Pinned' : HistoryView.dateGroup(row.updated);
+          if (nextGroup !== group) { const heading = document.createElement('h3'); heading.className='history-group'; heading.textContent=nextGroup;list.append(heading);group=nextGroup; }
+          const wrapper = document.createElement('div'); wrapper.className = 'conversation-row';
+          const selected = row.run ? isCurrentRun(row.run) : row.ticketId === activeTicket && workflowMode.value === 'zendesk';
+          if (selected) wrapper.className += ' selected';
+          const button = document.createElement('button'); button.type = 'button'; button.className='conversation-open';
+          button.dataset.state = row.state; button.dataset.unread = String(Boolean(row.unread)); button.setAttribute('aria-current', String(selected));
+          const title = document.createElement('span');title.className='conversation-title';appendHistoryText(title,row.title);
+          const meta = document.createElement('span');meta.className='conversation-meta';
+          const badge = document.createElement('span');badge.className='workflow-tag';badge.textContent=HistoryView.labels[row.category];
+          const time = document.createElement('span');time.textContent=new Date(row.updated).toLocaleTimeString([], {hour:'numeric', minute:'2-digit'});time.title=new Date(row.updated).toLocaleString();meta.append(badge,time);
+          const preview = document.createElement('span');preview.className='conversation-preview';appendHistoryText(preview,row.preview);
+          const state = document.createElement('small');state.textContent=row.status+(row.unread ? ' · New' : '');
+          meta.append(state);
+          button.append(title,preview,meta);button.addEventListener('click', () => openHistoryRow(row));wrapper.append(button);
+          const actions = document.createElement('details');actions.className='history-actions';
+          const summary = document.createElement('summary');summary.textContent='⋯';summary.setAttribute('aria-label','Options for '+row.title);actions.append(summary);
+          const menu = document.createElement('div');menu.className='history-action-panel';
+          const label = document.createElement('label');label.textContent='Conversation name';
+          const edit = document.createElement('input');edit.value=historyPreferences[row.key]?.title || '';edit.placeholder=row.title;edit.maxLength=120;label.append(edit);
+          const save = document.createElement('button');save.type='button';save.className='save-title';save.textContent='Save name';
+          const pin = document.createElement('button');pin.type='button';pin.textContent=row.pinned ? 'Unpin conversation' : 'Pin conversation';
+          const remove = document.createElement('button');remove.type='button';remove.className='delete-conversation';remove.textContent='Delete conversation';
+          remove.disabled = row.state === 'running' || row.runs.some(run => run.state === 'running') || (requestRuns.tickets || []).some(ticket => ticket.ticket_id === row.ticketId && ticket.running);
+          if (remove.disabled) remove.title = 'Wait for this conversation to finish before deleting it.';
+          remove.addEventListener('click', async () => {
+            remove.disabled = true;
+            try { await deleteHistoryRow(row); }
+            catch(error) { document.querySelector('#history-status').textContent = error.message; }
+            finally { remove.disabled = false; }
+          });
+          const perform = async changes => {save.disabled=pin.disabled=true;try {await updateHistoryDisplay(row,changes);} catch(error){document.querySelector('#history-status').textContent=error.message;save.disabled=pin.disabled=false;}};
+          save.addEventListener('click', () => perform({title:edit.value}));pin.addEventListener('click', () => perform({pinned:!row.pinned}));
+          edit.addEventListener('keydown', event => {if(event.key==='Enter'){event.preventDefault();perform({title:edit.value});}});
+          menu.append(label,save,pin,remove);actions.append(menu);wrapper.append(actions);list.append(wrapper);
+        }
+        list.scrollTop = scrollTop;
+      }
+      if (typeof window !== 'undefined') {
+        fetch(`${API_BASE}/api/runtime`).then(response => response.json()).then(data => {
+          nativeProjectAvailable = data.zendesk_project_native === true;
+        }).catch(() => { nativeProjectAvailable = false; });
+        document.querySelector('#clean-session-start').addEventListener('click', async () => {
+          const chat = cleanTicketChat;
+          if (!chat || runInFlight) return;
+          if (!nativeProjectAvailable) { document.querySelector('#clean-session-message').textContent = 'The server needs the project-native update. Refresh after the server restarts.'; return; }
+          if (!window.confirm(`Start a clean draft for ticket #${chat.ticket_id}? Previous history and action records will be kept. Confirm that you have verified prior external-action outcomes. A new ticket draft will be requested; prior actions will not be replayed.`)) return;
+          const button = document.querySelector('#clean-session-start'); button.disabled = true;
+          try {
+            const data = await saveRequest('ticket-chats', {action:'clean_session', ticket_id:chat.ticket_id, context_version:chat.context_version, outcomes_verified:true});
+            if (data.status !== 'finished') throw new Error(data.message);
+            requestRuns.ticketHistory = (requestRuns.ticketHistory || []).filter(item => item.ticket_id !== chat.ticket_id).concat(data.ticket_chat);
+            cleanTicketChat = null; renderTicketChat(data.ticket_chat);
+            await runRequest('Ticket #' + chat.ticket_id);
+          } catch (error) { document.querySelector('#clean-session-message').textContent = error.message; }
+          finally { button.disabled = false; }
+        });
+        document.querySelector('#history-filters').addEventListener('change', event => {historyScope=event.target.value;renderRequestActivity(true);});
+        document.querySelector('#history-search').addEventListener('input', event => {historyQuery=event.target.value;renderRequestActivity(true);});
+        document.querySelector('#history-search-clear').addEventListener('click', () => {historyQuery='';document.querySelector('#history-search').value='';renderRequestActivity(true);document.querySelector('#history-search').focus();});
+        document.addEventListener('keydown', event => {
+          if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase()==='o') {
+            event.preventDefault();
+            if (!event.repeat) document.querySelector('#new-request').click();
+            return;
+          }
+          if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase()==='k') {event.preventDefault();if (window.SidebarNavigation) window.SidebarNavigation.search(); else document.querySelector('#history-search').focus();}
+          if (event.key==='Escape' && document.activeElement===document.querySelector('#history-search')) {historyQuery='';document.querySelector('#history-search').value='';renderRequestActivity(true);}
+        });
       }
       function showRequest(id) {
         const run = requestRuns().get(id);
         if (!run) return;
         clearForm();
+        newChatPending = false;
         run.viewVersion = outputVersion;
         selectedXaRoute = ['agent-verification','xa-admin-account-merge'].includes(run.route) ? run.route : null;
         workflowMode.value = selectedXaRoute ? 'auto' : ['auto','xa-notes','zendesk','xa-quick-slack'].includes(run.route) ? run.route : 'auto';
-        if (run.ticketId) activeTicket = run.ticketId;
+        if (run.ticketId) { activeTicket = run.ticketId; renderCleanSessionNotice((requestRuns.ticketHistory || []).find(ticket => ticket.ticket_id === run.ticketId)); }
         submittedText.textContent = run.query;
         submittedRequest.hidden = false; submittedRequest.open = run.state === 'running';
         runInFlight = run.state === 'running';
@@ -1593,11 +1964,20 @@
 
       async function runRequest(query, action = null, retryPayload = null, originalQuery = null) {
         if (runInFlight) return;
-        if (!retryPayload && !action && /^(?:ready)[.!\s]*$/i.test(query) && !selectedXaRoute && ['auto','xa-notes'].includes(workflowMode.value)) {
-          input.value = ''; return prepareNotes();
+        if (notesPreparationPromise && !ticketPayload(query).ticket_id && !selectedXaRoute && ['auto', 'xa-notes'].includes(workflowMode.value) && explicitWorkflowRoute(query) !== 'xa-quick-slack') {
+          const prepared = await notesPreparationPromise;
+          if (prepared?.status !== 'finished') return;
+          if (runInFlight) return;
         }
-        if (!retryPayload && !action && /^(?:post(?:\s+it)?)[.!\s]*$/i.test(query) && notesChat.call_id && !selectedXaRoute && ['auto','xa-notes'].includes(workflowMode.value)) notesAction = 'follow_up';
+        if (!retryPayload && !action && /^(?:ready)[.!\s]*$/i.test(query) && !selectedXaRoute && ['auto','xa-notes'].includes(workflowMode.value)) {
+          input.value = ''; return prepareNotes(false);
+        }
+        if (!newChatPending && !retryPayload && !action && /^(?:post(?:\s+it)?)[.!\s]*$/i.test(query) && notesChat.call_id && !selectedXaRoute && ['auto','xa-notes'].includes(workflowMode.value)) notesAction = 'follow_up';
         const ticketContext = retryPayload ? (retryPayload.ticket_id ? {ticket_id:retryPayload.ticket_id} : {}) : action === null ? ticketPayload(query) : {};
+        if (!nativeProjectAvailable && (ticketContext.ticket_id || workflowMode.value === 'zendesk')) {
+          status.textContent = 'The server needs the project-native update. Refresh after the server restarts.';
+          return;
+        }
         const correctionContext = correctionModeTicket && ticketContext.ticket_id === correctionModeTicket ? {ticket_correction:true, correction_example:currentOutput()} : outputHasEdits && renderedTicket === ticketContext.ticket_id ? {correction_example:currentOutput()} : {};
         const continuation = action !== null;
         const workflowId = retryPayload?.task_workflow_id ? `task:${retryPayload.task_workflow_id}` : continuation ? activeWorkflow : null;
@@ -1618,7 +1998,11 @@
         renderNotesChat();
         const version = ++outputVersion;
         input.disabled = true;
-        const run = {id:crypto.randomUUID(), createdAt:Date.now(), workflowId, viewVersion:version, ticketId:ticketContext.ticket_id || null,
+        // Capture continuation identity before rendering the working conversation.
+        const payload = retryPayload || {query:query || submittedQuery, workflow_route:route, ...ticketContext, ...correctionContext, escalation_mode:escalationMode.value,
+          ...(!ticketContext.ticket_id && (!continuation || workflowId === 'notes') ? notesPayload() : {}),
+          ...(continuation && workflowId !== 'notes' ? (workflowId.startsWith('task:') ? {task_workflow_id:workflowId.slice(5)} : {workflow_id:workflowId, workflow_action:action}) : {})};
+        const run = {id:crypto.randomUUID(), createdAt:Date.now(), workflowId, payload, viewVersion:version, ticketId:ticketContext.ticket_id || null,
           route, scope, query:submittedQuery, state:'running', stage:'Starting…', started:performance.now()};
         requestRuns().set(run.id, run);
         if (run.ticketId) {
@@ -1652,7 +2036,8 @@
         runDetails.hidden = true;
         workflowContinue.disabled = true;
         workflowButtons.querySelectorAll('button').forEach(button => { button.disabled = true; });
-        if (!continuation) { workflowPanel.hidden = true; activeWorkflow = null; }
+        workflowPanel.hidden = true;
+        if (!continuation) activeWorkflow = null;
         const started = run.started;
         const clock = setInterval(() => {
           if (!isCurrentRun(run)) return;
@@ -1662,9 +2047,7 @@
         }, 1000);
         try {
           run.originalQuery = originalQuery || submittedQuery;
-          run.payload = retryPayload || {query:query || submittedQuery, workflow_route:route, ...ticketContext, ...correctionContext, escalation_mode:escalationMode.value,
-            ...(!ticketContext.ticket_id && (!continuation || workflowId === 'notes') ? notesPayload() : {}),
-            ...(continuation && workflowId !== 'notes' ? (workflowId.startsWith('task:') ? {task_workflow_id:workflowId.slice(5)} : {workflow_id:workflowId, workflow_action:action}) : {})};
+
           const response = await fetch(`${API_BASE}/api/run`, {method:'POST', headers:{'Content-Type':'application/json', 'Accept':'application/x-ndjson'}, body:JSON.stringify({...run.payload, request_id:run.id})});
           const data = await readRunResponse(response, event => {
             run.stage = event.label;
@@ -1693,6 +2076,7 @@
               renderNotesChat();
             } else await refreshTickets();
           }
+          if (isCurrentRun(run) && data.notes_chat && data.request_started !== false) newChatPending = false;
           acceptNotesResponse(data, isCurrentRun(run) ? submittedQuery : null);
           if (!isCurrentRun(run)) return;
           displayRunResult(data, run.elapsed);
@@ -1745,13 +2129,16 @@
       document.querySelector('#new-request').addEventListener('click', () => {
         try { localStorage.removeItem('skill-router-ticket'); } catch {}
         activeTicket = null; selectedXaRoute = null; workflowMode.value = 'auto';
+        newChatPending = true; notesAction = 'new_call';
         clearForm();
         document.querySelector('#ticket-history').hidden = true;
         renderNotesChat(); input.focus();
         const button = document.querySelector('#new-request');
-        button.textContent = '✓ New chat ready';
+        const label = document.querySelector('#new-request-label');
+        label.textContent = '✓ New chat';
         clearTimeout(button.feedbackTimer);
-        button.feedbackTimer = setTimeout(() => { button.textContent = '+ New chat'; }, 1400);
+        button.feedbackTimer = setTimeout(() => { label.textContent = '+ New chat'; }, 1400);
+        if (!notesChat.ready && !notesChat.instructions_changed && !notesChat.attention && !notesChat.needs_input) void prepareNotes(false, {background:true});
       });
       form.addEventListener('submit', event => {
         event.preventDefault();
@@ -1771,5 +2158,6 @@
         }
       });
     </script>
+    <script src="/sidebar.js"></script>
   </body>
 </html>

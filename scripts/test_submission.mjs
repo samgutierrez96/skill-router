@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import {webcrypto} from 'node:crypto';
+import HistoryView from '../history-view.js';
 
 const html = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const submitHandler = html.slice(html.indexOf('      function renderWorkflow'), html.lastIndexOf('    </script>'));
@@ -22,6 +23,7 @@ let requests = 0;
 const rendered = [];
 const requestTime = element();
 const context = vm.createContext({
+  HistoryView,
   form: { addEventListener: (_, handler) => { submitRequest = handler; } },
   input: { value: 'Ticket #5124277', focus() {} },
   submittedRequest: {}, submittedText: {}, workState: {}, workStage: {}, workDetail: {}, workTime: {},
@@ -38,7 +40,7 @@ const context = vm.createContext({
   saveRequest:async () => ({status:'finished'}),
   renderOutput: (text) => rendered.push(text),
   ticketPayload() { return {}; }, activeTicket:null, refreshTickets:async () => {},
-  notesBusy:false, notesChat:{}, notesAction:'new_call',
+  notesBusy:false, notesChat:{}, notesAction:'new_call', notesPreparationPromise:null,
   renderNotesChat() {}, notesPayload() { return {}; }, acceptNotesResponse() {}, prepareNotes() {},
   fetch: (url, options) => {
     payloads.push(JSON.parse(options.body));
@@ -50,7 +52,7 @@ const context = vm.createContext({
   },
 });
 vm.runInContext(commandRouting, context);
-vm.runInContext(`let runInFlight = false; let outputVersion = 0; let activeWorkflow = null; let selectedXaRoute = null; let correctionModeTicket = null; let renderedTicket = null; let outputHasEdits = false;\n${clearHandler}\n${submitHandler}`, context);
+vm.runInContext(`let newChatPending = false; let runInFlight = false; let outputVersion = 0; let activeWorkflow = null; let selectedXaRoute = null; let correctionModeTicket = null; let renderedTicket = null; let outputHasEdits = false;\n${clearHandler}\n${submitHandler}`, context);
 const event = { preventDefault() {} };
 const first = submitRequest(event);
 await submitRequest(event);
@@ -119,16 +121,20 @@ const draft = submitRequest(event);
 finish('Draft note', {route:'xa-quick-slack', has_note:true, workflow_id:'workflow-one', workflow:{stage:'drafted',draft_id:'draft-one',message:'Saved, not sent.'}});
 await draft;
 assert.equal(context.workflowPanel.hidden, false);
-assert.equal(context.workflowButtons.children[0].textContent, 'Slack sent — post OpsHub note');
+assert.equal(context.workflowButtons.children[0].textContent, 'Post it');
 context.workflowReply.value = 'post it';
 const post = continueRequest(event);
+assert.equal(context.workflowPanel.hidden, true, 'Prior workflow warnings and actions stay hidden while the continuation runs');
 assert.equal(payloads.at(-1).workflow_id, 'workflow-one', 'Follow-up stays in original escalation');
 assert.equal(payloads.at(-1).workflow_action, 'reply');
 assert.equal(payloads.at(-1).query, 'post it');
 assert.notEqual(payloads.at(-1).request_id, payloads.at(-2).request_id);
-finish('Posted note', {route:'xa-quick-slack', workflow_id:'workflow-one', workflow:{stage:'complete',message:'Sent and posted.'}});
+finish('Posted note', {route:'xa-quick-slack', workflow_id:'workflow-one', workflow:{stage:'complete',slack_url:'https://opendoor.slack.com/archives/CTEST/p1234567890',message:'Sent and posted.'}});
 await post;
 assert.equal(context.workflowForm.hidden, true, 'Completed escalation has no resend controls');
+assert.equal(context.workflowButtons.children.length, 0, 'Confirmed completion clears verification');
+assert.deepEqual(Array.from(context.workflowMessage.children, child => child.textContent),
+  ['✓ Slack message sent', '✓ OpsHub note posted']);
 
 context.input.value = 'Escalation with duplicate accounts';
 const pending = submitRequest(event);
@@ -155,7 +161,21 @@ assert.equal(payloads.at(-1).workflow_action, 'draft');
 assert.equal(payloads.at(-1).workflow_id, 'restricted-flow');
 finish('Draft note', {route:'xa-quick-slack',workflow_id:'restricted-flow',workflow:{stage:'drafted',draft_id:'confirmed-draft'}});
 await safeDraft;
-assert.equal(context.workflowButtons.children[0].textContent, 'Slack sent — post OpsHub note');
+assert.equal(context.workflowButtons.children[0].textContent, 'Post it');
+context.input.value = 'Escalation with existing saved draft';
+const existingDraft = submitRequest(event);
+finish('Left in drafts', {route:'xa-quick-slack',workflow_id:'manual-send-flow',workflow:{stage:'integration_blocked',draft_id:'existing-draft',message:'Left the Slack message in drafts.'}});
+await existingDraft;
+assert.equal(context.workflowHeading.textContent, 'Left in Slack drafts');
+assert.equal(context.workflowButtons.children.length, 1);
+assert.equal(context.workflowButtons.children[0].textContent, 'Post it');
+const manualPost = context.workflowButtons.children[0].click();
+assert.equal(payloads.at(-1).workflow_action, 'post_note', 'Post it only posts the note after the manual Slack send');
+assert.equal(payloads.at(-1).workflow_id, 'manual-send-flow');
+finish('Posted note', {route:'xa-quick-slack',workflow_id:'manual-send-flow',workflow:{stage:'complete',slack_url:'https://opendoor.enterprise.slack.com/archives/CTEST/p1234567890123456',message:'Slack delivery and the OpsHub note are confirmed.'}});
+await manualPost;
+assert.equal(context.workflowButtons.children.length, 0, 'Manual-send completion has no verify or draft buttons');
+assert.equal(context.workflowForm.hidden, true);
 console.log('PASS: connector restrictions offer a draft rather than a repeated send confirmation.');
 
 // Operational XA replies stay on their retained session even when Auto is selected.
@@ -411,7 +431,7 @@ context.failedRetry = {id:'retry-fixture', query:'Correct the SMS for this calle
   data:{status:'error',message:'Incomplete response'}, payload:{workflow_route:'zendesk', ticket_id:'5140909', ticket_correction:true, correction_example:'Edited SMS'}};
 vm.runInContext("requestRuns().set(failedRetry.id, failedRetry); renderRequestRecovery(failedRetry)", context);
 assert.equal(recoveryElements.get('#request-recovery').hidden, false);
-assert.equal(recoveryElements.get('#retry-request').textContent, 'Retry request');
+assert.equal(recoveryElements.get('#retry-request').textContent, 'Check previous request');
 const retryPayloads = [];
 let finishRetry;
 context.fetch = (url, options) => {
@@ -425,10 +445,9 @@ await vm.runInContext('retryRequest(failedRetry)', context);
 assert.equal(retryPayloads.length, 1, 'Double-clicking Retry starts only one request');
 assert.equal(retryPayloads[0].ticket_id, '5140909');
 assert.equal(retryPayloads[0].workflow_route, 'zendesk');
-assert.equal(retryPayloads[0].ticket_correction, true);
-assert.equal(retryPayloads[0].correction_example, 'Edited SMS');
-assert.match(retryPayloads[0].query, /Original request:\nCorrect the SMS for this caller/);
-assert.match(retryPayloads[0].query, /Do not send messages, post notes, merge profiles/);
+assert.equal(retryPayloads[0].ticket_correction, undefined);
+assert.equal(retryPayloads[0].correction_example, undefined);
+assert.equal(retryPayloads[0].query, 'Check the outcome of my previous request.');
 assert.notEqual(retryPayloads[0].request_id, 'retry-fixture');
 assert.equal(recoveryElements.get('#request-recovery').hidden, true, 'Retry controls hide while work is running');
 finishRetry();
@@ -454,6 +473,22 @@ assert.equal(retryPayloads.at(-1).notes_recovery, 'verify');
 assert.equal(retryPayloads.at(-1).notes_chat_context.action, 'follow_up');
 assert.equal(retryPayloads.at(-1).notes_chat_context.call_id, 'call-one');
 finishRetry(); await verifyNotes;
+// An explicit preflight rejection can retry the original new call, never a verification prompt.
+context.failedRetry = {id:'unstarted-call', query:'Seller called to reschedule. Post it.', route:'xa-notes', state:'error',
+  data:{request_started:false,recovery_action:'new_call'}};
+context.saveRequest = async () => ({notes_chat:{id:'current-notes',call_id:'settled-call'}});
+vm.runInContext('renderRequestRecovery(failedRetry)', context);
+assert.equal(recoveryElements.get('#retry-request').textContent, 'Try note again');
+const beforeUnstarted = retryPayloads.length;
+const retryUnstarted = vm.runInContext('retryRequest(failedRetry)', context);
+await vm.runInContext('retryRequest(failedRetry)', context);
+assert.equal(retryPayloads.length, beforeUnstarted + 1);
+assert.equal(retryPayloads.at(-1).query, context.failedRetry.query);
+assert.equal(retryPayloads.at(-1).notes_chat_context.action, 'new_call');
+assert.equal(retryPayloads.at(-1).notes_chat_context.id, 'current-notes');
+assert.equal(retryPayloads.at(-1).notes_recovery, undefined);
+finishRetry(); await retryUnstarted;
+assert.equal(vm.runInContext("unstartedNotesCall({route:'xa-notes',data:{request_started:false,recovery_action:'follow_up'}})", context), false);
 vm.runInContext('clearForm()', context);
 assert.equal(recoveryElements.get('#request-recovery').hidden, true);
 console.log('PASS: Retry preserves ticket/instructions/corrections, blocks duplicate clicks, retains failed timing and avoids replaying escalation actions or losing call identity.');
@@ -494,3 +529,137 @@ assert.match(context.runBreakdown.textContent, /Shared instruction wait: 31\.00s
 assert.match(context.runBreakdown.textContent, /Ticket slot wait: 0\.00s/);
 assert.match(context.runBreakdown.textContent, /Turn completed 65\.00s/);
 console.log('PASS: shared instruction and ticket queue waits are shown separately from Codex completion.');
+
+vm.runInContext('clearForm(); activeWorkflow=null; selectedXaRoute=null;', context);
+context.workflowMode.value = 'auto';
+context.ticketPayload = () => ({});
+context.input.value = 'Seller called about their appointment. Draft only.';
+let readyFinished;
+context.notesPreparationPromise = new Promise(resolve => {readyFinished = resolve;});
+let noteSubmissions = 0;
+context.fetch = async () => {
+  noteSubmissions++;
+  return {json:async () => ({status:'finished',route:'xa-notes',result:'Synthetic draft'})};
+};
+const waitingNote = submitRequest(event);
+await Promise.resolve();
+assert.equal(noteSubmissions,0,'A note must wait for the already-running ready turn');
+assert.equal(context.input.value,'Seller called about their appointment. Draft only.');
+context.notesPreparationPromise = null;
+readyFinished({status:'finished'});
+await waitingNote;
+assert.equal(noteSubmissions,1,'Submit exactly once after preparation, without another ready turn');
+console.log('PASS: A note entered during automatic preparation waits, preserves the text and submits exactly once afterward.');
+
+const mergeQuestion = 'Which email should be primary: primary@example.invalid or alternate@example.invalid? Posting is pending account consolidation.';
+context.legacyPendingNote = {status:'partial',route:'xa-notes',task_post_requested:true,
+  notes_chat:{id:'loaded-notes',call_id:'pending-call',call_count:1,attention:true},
+  result:'```\nProperty Address: N/A\n\nFollow Up Link: N/A\n```\n\n' + mergeQuestion};
+vm.runInContext("displayRunResult(legacyPendingNote, '23.4')", context);
+assert.equal(context.workflowPanel.hidden,false,'A saved merge question must open the continuation panel');
+assert.equal(context.workflowForm.hidden,false,'The operator must have an editable reply field');
+assert.equal(context.workflowQuestion.textContent,mergeQuestion);
+assert.match(context.workflowHeading.textContent,/Account merge/);
+assert.match(context.status.textContent,/Posting pending/);
+assert.equal(vm.runInContext('activeWorkflow',context),'notes','The email answer must remain attached to the original notes workflow');
+console.log('PASS: Legacy merge questions open the reply workflow instead of remaining hidden in Operator context.');
+
+const emailChoices = context.workflowButtons.children;
+assert.deepEqual(emailChoices.map(button => button.textContent), ['primary@example.invalid','alternate@example.invalid']);
+let choicePayloads = [], finishChoice;
+context.notesChat = {id:'loaded-notes',call_id:'pending-call'};
+context.notesPayload = () => ({notes_chat_enabled:true, notes_chat_context:{
+  id:context.notesChat.id,call_id:context.notesChat.call_id,action:context.notesAction}});
+context.fetch = (url, options) => {
+  choicePayloads.push(JSON.parse(options.body));
+  return new Promise(resolve => {finishChoice = () => resolve({json:async () => ({status:'finished',route:'xa-notes',result:'Synthetic completed note'})});});
+};
+vm.runInContext(`requestRuns().set('pending-original', {id:'pending-original', route:'xa-notes',
+  query:'Synthetic original caller note', state:'finished', createdAt:Date.now()-1000,
+  data:{status:'partial',needs_input:true,notes_chat:{id:'loaded-notes',call_id:'pending-call'},result:'Which email?'}});`,context);
+const chooseEmail = emailChoices[1].click();
+emailChoices[1].click();
+assert.equal(choicePayloads.length,1,'Repeated email clicks must not submit a second continuation');
+const pendingConversation = vm.runInContext("conversationRows().filter(row => row.key === 'notes:pending-call')",context);
+assert.equal(pendingConversation.length,1,'The working reply stays inside the original caller conversation');
+assert.equal(pendingConversation[0].runs.length,2,'Original note and in-flight email answer share one row');
+assert.equal(pendingConversation[0].title,'Synthetic original caller note','The email does not replace the original chat title');
+assert.equal(pendingConversation[0].state,'running');
+
+assert.equal(choicePayloads[0].query,'alternate@example.invalid');
+assert.equal(choicePayloads[0].workflow_route,'xa-notes');
+assert.equal(choicePayloads[0].notes_chat_context.id,'loaded-notes');
+assert.equal(choicePayloads[0].notes_chat_context.call_id,'pending-call');
+assert.equal(choicePayloads[0].notes_chat_context.action,'follow_up');
+assert.equal(choicePayloads[0].new_chat,undefined,'Choosing email must not start a fresh chat');
+assert.ok(emailChoices.every(button => button.disabled),'Disable both choices while the request runs');
+finishChoice(); await chooseEmail;
+assert.equal(vm.runInContext("conversationRows().find(row => row.key === 'notes:pending-call').runs.length",context),2,'A response without call metadata keeps the captured continuation identity');
+
+vm.runInContext("displayRunResult(legacyPendingNote, '23.4')", context);
+context.notesChat = {id:'other-session',call_id:'other-call'};
+context.workflowButtons.children[0].click();
+assert.equal(choicePayloads.length,1,'A historical email choice cannot act on another caller');
+assert.match(context.status.textContent,/Open the current call/);
+console.log('PASS: Email buttons submit the chosen email once in the same call, disable while running and reject stale caller choices.');
+
+for (const [question, expected] of [
+  ['Which name is correct: Alex Example or Jordan Example?', ['Alex Example','Jordan Example']],
+  ['Is this Alex Example or Jordan Example?', ['Alex Example','Jordan Example']],
+  ['Which name is correct—Alex Example or Jordan Example?', ['Alex Example','Jordan Example']],
+  ['Which profile belongs to the caller?\n1. Alex Example\n2. Jordan Example', ['Alex Example','Jordan Example']],
+  ['Which name is correct?\n- **Alex Example**\n- **Jordan Example**', ['Alex Example','Jordan Example']],
+  ['What is the caller’s name?', []],
+  ['Please clarify:\n- Which email should be primary?\n- What is the name?', []],
+]) {
+  context.choiceQuestion = question;
+  assert.deepEqual(JSON.parse(vm.runInContext('JSON.stringify(replyChoices(choiceQuestion))',context)),expected);
+}
+context.notesChat = {id:'loaded-notes',call_id:'pending-call'};
+context.namePendingNote = {...context.legacyPendingNote,result:'```\nProperty Address: N/A\n\nFollow Up Link: N/A\n```\n\nWhich name is correct: Alex Example or Jordan Example?'};
+vm.runInContext("displayRunResult(namePendingNote, '23.4')",context);
+assert.deepEqual(context.workflowButtons.children.map(button => button.textContent),['Alex Example','Jordan Example']);
+context.fetch = async (url, options) => {
+  choicePayloads.push(JSON.parse(options.body));
+  return {json:async () => ({status:'finished',route:'xa-notes',result:'Synthetic completed note'})};
+};
+await context.workflowButtons.children[0].click();
+assert.equal(choicePayloads.at(-1).query,'Alex Example');
+assert.equal(choicePayloads.at(-1).notes_chat_context.call_id,'pending-call');
+assert.equal(choicePayloads.at(-1).notes_chat_context.action,'follow_up');
+console.log('PASS: Offered names and numbered/bulleted choices become exact-answer buttons; missing names are never invented.');
+
+// Escalations expose email choices in the retained continuation panel.
+context.notesChat = {};
+context.fetch = (url, options) => {
+  payloads.push(JSON.parse(options.body));
+  return new Promise(resolve => {
+    finish = (result, extra = {}) => resolve({json:async () => ({status:'finished',result,...extra})});
+  });
+};
+vm.runInContext("activeWorkflow = null; selectedXaRoute = null; notesAction = 'new_call';", context);
+context.input.value = 'Escalate synthetic caller';
+const emailChoiceRun = submitRequest(event);
+const emailQuestion = 'Which email should remain primary: **primary@example.invalid** or **alternate@example.invalid**?';
+finish(emailQuestion, {route:'xa-quick-slack',workflow_id:'email-choice-flow',workflow:{stage:'needs_input',question:emailQuestion}});
+await emailChoiceRun;
+assert.equal(context.workflowHeading.textContent, 'Your input is needed');
+assert.deepEqual(context.workflowButtons.children.map(button => button.textContent), ['primary@example.invalid','alternate@example.invalid']);
+const emailAnswerRun = context.workflowButtons.children[0].click();
+assert.equal(payloads.at(-1).workflow_id, 'email-choice-flow');
+assert.equal(payloads.at(-1).query, 'primary@example.invalid');
+finish('Completed', {route:'xa-quick-slack',workflow_id:'email-choice-flow',workflow:{stage:'complete'}});
+await emailAnswerRun;
+assert.equal(context.workflowForm.hidden, true);
+
+// Exercise the real output renderer: details start closed on every result.
+const renderContext = vm.createContext({document:{createElement:element}, output:element(),
+  invalidateProposal() {}, saveStatus:element(), saveTools:element(), correctionProject:element(), activeTicket:null});
+renderContext.output.classList = {add() {}};
+vm.runInContext(html.slice(html.indexOf('      function renderOutput('), html.indexOf('      const workspaceObserver')), renderContext);
+renderContext.sampleOutput = '```\nSynthetic note\n```\n\nCompleted workflow details';
+vm.runInContext("renderOutput(sampleOutput, 'xa-quick-slack')", renderContext);
+const details = renderContext.output.children.find(child => child.className === 'operator-context');
+assert.ok(details);
+assert.equal(Boolean(details.open), false, 'Escalation details expand only when the user opens them');
+console.log('PASS: escalation email choice buttons resume the retained workflow; details start collapsed.');

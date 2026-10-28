@@ -1,4 +1,159 @@
+# Merge choices and collapsed escalation details — October 28, 2026
+
+Escalation primary-email questions now open the retained reply panel, including
+native project responses that omit ROUTER_STATE. ROUTER_INPUT and structured
+input questions are supported; the recognized email choice falls back to
+needs_input instead of Verify before retrying. Existing email buttons send the
+chosen address into the same workflow with the original send/post mode.
+Completed action receipts retain precedence. Questions inside copy boxes do not
+create a pending choice. Escalation details start collapsed and open on click.
+
+The owning Escalations runtime and its agent-skills distribution now explicitly
+retain property-link retrieval responsibility, use the existing street-name
+fallback, and ask only for concrete missing address details when ambiguity
+remains. A missing primary-email choice does not require a property-link reply.
+The detailed editable source and package inventory hash were also updated.
+
+Validation: all 160 Python tests, submission UI tests (including actual output
+rendering and email-button continuation), 17 routing and 9 fast-path cases, and
+diff whitespace checks passed. No live customer sends/posts were replayed.
+The idle local service was reloaded and checked on port 4178; refresh the page.
+Saved locally on the existing working branches; GitHub publication and main
+integration remain pending the scheduled 7 p.m. sync.
+
+# Call-notes session reuse — October 28, 2026
+
+**New chat** clears the visible workspace and selects Auto detect. It preserves
+an existing ready call-notes session when switching between notes, escalations
+and Zendesk. The next note starts a distinct caller within that session, just
+like **Next caller**. **Follow-up** keeps the current caller. Separate caller
+history entries remain separate even when the native notes thread is shared.
+Escalation sessions and Zendesk ticket sessions keep their existing behavior.
+Cold notes startup can prepare once; a warm session needs no extra Ready turn.
+
+Before the next settled new caller, notes rotate when a tracked instruction
+source changes: project guidance, skills and references, agent definitions or
+runtime configuration, including added/deleted tracked instruction files. The
+fingerprint follows the same project inventory used for correction saves plus
+configured owning notes/shared merge sources. Corrections still belong in their
+actual owning source; Router does not choose a new save destination.
+
+Notes also rotate at 80% of a reported context window. If the runtime reports
+context tokens without its window, the limit is 100,000 tokens. Without measured
+context, the fallback is 40 calls. These are conservative Router policies, not
+claims about a model's actual maximum. Session status shows the reported context
+or its unavailable state. Metadata refreshes on focus/every 30 seconds while
+visible without starting a model turn for an already ready session. **Reset
+notes session** remains an explicit fresh start. Original handles, receipts,
+deduplication records and saved history remain preserved. Pending questions and
+uncertain action outcomes block rotation; follow-ups stay with the original call.
+
+This reduces unnecessary session creation and preparation. Token savings are
+not guaranteed: retained conversation context still contributes to usage.
+Validation: 156 Python tests, submission/Ready/New Chat/history tests, full-page
+notes reuse and sidebar browser tests, and routing/helper regressions passed.
+The idle local service was reloaded on port 4178. Refresh the browser to load the
+updated page. No live caller request, send or post was submitted.
+
+Saved locally for the scheduled 7 p.m. GitHub synchronization. Earlier dated
+sections below are historical where they say New chat resets call notes.
+
 # Skill Router
+
+## New Chat and verified note posts — October 28, 2026
+
+**New Chat** clears the visible workspace, selects Auto detect and does no
+project/model work until the next request. After routing, the first XA notes
+request explicitly starts a fresh notes session; it does not reuse the previous
+call. The old session handles, posting receipts and deduplication history remain
+preserved. An unresolved previous call still requires outcome verification.
+**Next Caller** keeps the existing notes thread and loaded skill; **Follow-up**
+keeps the current caller. Project instruction sources and behavioral rules are
+unchanged by these controls.
+
+Successful CONTACT-note posts are recognized from completed OpsHub
+`CreateCustomerNote` tool results. The receipt must contain a note ID, a valid
+customer context, and a hash matching the returned note body. No Router-specific
+model confirmation line is required. Failed calls, prose claims and mismatched
+bodies cannot unlock posting completion. The app retains only the note ID,
+customer URL and body hash, never the raw connector result or operator token.
+A read-only repair action can reconcile the prior missing-confirmation warning
+against the latest completed native turn and its saved note, without running the
+model or posting another note.
+
+Validation: 136 Python tests and the submission, New Chat, history-view and
+history-delete Node tests pass, along with 17 routing and 9 helper regressions.
+All fixtures are synthetic; no live send or post is part of validation.
+Changes are local and await the scheduled 7 p.m. GitHub synchronization.
+
+## October 28 — native project execution and searchable history
+
+The local app remains at **http://127.0.0.1:4178/**. Zendesk now passes the user's
+request unchanged into its actual Codex project. Router does not preload an
+index, add retrieval/stopping/drafting rules, append correction-learning rules or
+inject tool-selection directions. The native runtime must report that it loaded
+the project's AGENTS.md; the project owns skill/recipe loading and decisions.
+Readiness checks, permissions, cancellation, deduplication and retained sessions
+remain transport features. XA post-call notes and escalations now use this same
+native project boundary, with no preloaded skill copies, behavioral adapter
+context or required Router-specific response markers. Notes warm-up sends only
+`ready`; call shorthand and typed follow-ups pass through unchanged. Explicit
+escalation action buttons map to short operator commands (`draft it`, `post it`,
+`send and post it`). Selecting send-and-post for shorthand includes that command
+as the operator's selected action. The canonical project owns all workflow rules.
+
+XA notes sessions whose instruction revision changed require an explicit reset
+after previous action outcomes are checked; prior session handles and request
+records are archived/preserved. Escalations and retained notes from the former
+runtime cannot resume into a native chat. Their records remain available for
+review before a new workflow is started. No old action is replayed automatically.
+
+Project output is shown without requiring new metadata instructions. The app does
+not infer a successful send/post from prose alone. Where no structured receipt
+is available, review the project response; the app leaves completion unconfirmed.
+This preserves the draft while avoiding an unsupported completion badge.
+Fresh matched comparisons are still required for quality and latency; identical
+wording and elapsed time are not guaranteed across model runs.
+
+Existing Zendesk sessions contain the former wrapper instructions. They stay
+readable but cannot silently resume through the new path. **Start clean draft**
+requires an explicit confirmation that prior action outcomes have been checked.
+It preserves history, request deduplication records and archived native handles,
+then requests a fresh ticket draft. It never replays the old action request.
+A changed project/recipe revision similarly requires a clean start; stale tabs
+and active chats cannot replace a newer session. No old conversations are reset
+automatically. Display-history cleanup and its hidden-ticket settings are preserved.
+
+Ordinary Zendesk requests contain no correction receipt protocol. The explicit
+Correct & remember action transmits that selected user request and any edited
+draft; correction ownership stays with the project. Saved badges require observed
+local source changes and retain diffs/backups. Unchanged files are not reported as
+saved based on model text. Output validation checks the two copy boxes, not factual
+correctness. The native request path is also used for non-ticket Zendesk requests.
+
+History now has **All conversations, Call notes, Escalations, Zendesk**, and relevant
+**Other workflows / Unclassified** filters. Search (Cmd/Ctrl+K) works on saved
+requests, results and retained visible ticket transcripts, including older turns.
+It matches names, addresses, ticket numbers, phone numbers and message text without
+an external service or model call. Results show highlighted excerpts, workflow
+labels, dates, status and unread indicators. Titles and pins are local display
+preferences; they never enter model prompts. Each caller case, escalation handle
+and ticket keeps its own conversation identity. Old ambiguous metadata stays
+Unclassified rather than being guessed. Opening a search result never executes a
+workflow. Date groups and a scrollable sidebar work at desktop/tablet/mobile widths.
+
+`/api/runtime` reports `zendesk_project_native: true` and no read-schema injection.
+The UI blocks Zendesk submissions against an older backend until it is refreshed.
+Optional `SKILL_ROUTER_STATE_DIR` isolates functional test/preview data; private
+state is excluded from static serving and Git. No live customer ticket was replayed
+for validation. The native functional smoke check sent only `ready` and made no
+tool calls. Real unanswered-ticket quality/latency parity remains a separate check.
+
+Canonical app source: [samgutierrez96/skill-router](https://github.com/samgutierrez96/skill-router).
+This release is saved locally on the working branch. Publication validation,
+commits, pushes and main integration are deferred to the existing 7 p.m.
+America/New_York sync under the updated standing preference.
+
 
 ## Repository and end-of-day publication
 
@@ -7,8 +162,8 @@ The private canonical app repository is
 tests and documentation live here; reusable workflow skills stay in
 [agent-skills](https://github.com/samgutierrez96/agent-skills).
 
-Daytime changes are committed and pushed to `codex/work` or focused `codex/`
-branches. The existing daily GitHub task includes both repositories and validates
+Daytime changes are saved locally immediately, with publication validation,
+focused commits and pushes batched in the existing end-of-day task. The existing daily GitHub task includes both repositories and validates
 and integrates reviewed changes into `main` at **7 p.m. America/New_York**.
 Pushed branches remain pending until that integration succeeds. `main` initially
 contains the original initialization baseline; current application work is on
@@ -629,6 +784,51 @@ workflow handles and verified action receipts also survive display-history clean
 This is history management, not deletion of external Zendesk, Slack, OpsHub or
 Codex records, and saved history is not added to new request prompts.
 
+Each conversation's three-dot menu also offers **Delete conversation**, with
+confirmation. It removes that conversation's display history, name and pin while
+keeping action receipts and external records. Running conversations cannot be
+deleted. Deleting the open conversation returns to a new chat. Deleted tickets
+stay hidden until new ticket activity occurs or the ticket is explicitly reopened.
+
+Use **⌘O** (or **Ctrl+O**) to start a new chat from anywhere in the app;
+the shortcut also appears on the New chat button. **⌘K** focuses conversation search.
+
+
+### Responsive conversation sidebar — October 28, 2026
+
+Wide windows (over 1100 CSS pixels) show a compact 260-pixel sidebar. Its
+collapse button switches to a 60-pixel rail; that wide-window preference stays
+saved on this Mac. Windows from 641–1100 pixels use the rail automatically.
+At 640 pixels and below, History and New chat move into the workspace header.
+History and Search open an overlay drawer in compact windows, keeping the chat
+and composer in place. Selecting a conversation, clicking outside, or pressing
+Escape closes the drawer. With a search entered, the first Escape clears it.
+**⌘B** (or **Ctrl+B**) toggles the sidebar in every layout, including while
+typing. On compact windows it opens or closes the history drawer. Holding the
+shortcut does not repeatedly toggle it.
+Keyboard focus stays inside the open drawer and returns to its opener on close.
+Resizing restores the appropriate layout without clearing the composer.
+
+The workflow dropdown includes category counts and unread indicators. Conversation
+rows show a title, preview, and compact workflow/time/status line. Three-dot
+menus appear on hover or keyboard focus and stay visible on touch devices.
+History refreshes preserve the conversation-list scroll position.
+
+
+Caller follow-ups (including merge/email confirmations) use the existing call ID
+from submission onward, so the sidebar keeps the original title and one row while
+the answer is running. Local history persists that display identity through
+errors, cancellation, and restart. New Chat and Next caller do not inherit it;
+the completed response remains authoritative about the actual call identity.
+This affects history grouping only and never replays merges or note posting.
+
+Navigation styles and behavior live in `sidebar.css` and `sidebar.js`. Run
+`node scripts/test_sidebar.mjs` with Playwright available (through `node_modules`
+or `NODE_PATH`) for real-browser checks against an isolated fixture HTTP server.
+The fixture uses synthetic history, checks desktop/side/small/short layouts,
+keyboard focus, filtering, draft and scroll preservation, and never calls the
+live application or external connectors.
+
 Operational XA sessions are now saved in `.runtime/task-workflows.json`;
 operational and escalation handles no longer expire after 12 hours.
 
@@ -918,3 +1118,197 @@ Validation: 115 Python tests, actual browser-handler checks, 17 routing cases,
 9 fast-path cases and `git diff --check` passed. The idle service on port 4178
 was restarted; read-only live search checks confirmed all three command routes,
 and the root page serves the updated command handler. Refresh existing tabs.
+
+## New-call instruction refresh — October 28, 2026
+
+Starting a new XA caller now warms a fresh native session when the saved
+instruction revision is stale and the previous call is settled. Archived thread
+handles and request IDs are retained; pending input or uncertain actions still
+block rotation. Follow-ups stay attached to their original caller.
+
+Preflight rejections are marked as not started. A rejected new call offers
+**Try note again**, preserving its original request and fetching the current
+session identity. Interrupted actions retain the read-only verification path.
+Synthetic unit, HTTP and page-handler coverage checks safe refresh, unresolved
+call protection, original-query retries and duplicate-click protection. No live
+customer post is performed by these tests. Saved locally on `codex/work`;
+GitHub publication is deferred to the daily 7 p.m. America/New_York sync.
+
+## Direct first-call latency — October 28, 2026
+
+When caller shorthand is already submitted, start the native XA conversation
+with that request instead of automatically running a separate `ready` model turn.
+Explicit Ready still uses the project's warm-up contract. The authoritative
+project instructions, full skill loading, model settings and posting checks
+remain the same. `/api/runtime` reports `xa_direct_first_turn: true`.
+
+The investigated 68.7-second first post included 9.1 seconds of automatic
+warm-up and 59.6 seconds for the caller turn. Runtime connection took milliseconds;
+reported tool execution totaled about 1.3 seconds. The caller turn repeatedly
+read the long skill and individual sections. Removing warm-up eliminates one
+model turn, but does not establish a 35-second live latency result.
+
+Deferred startup persists request intent before execution, retains the returned
+native thread for follow-ups and next callers, and preserves uncertain-action
+blocking and duplicate-request protection. No Ready response is fabricated.
+Synthetic tests cover fresh chats, stale-session rotation, reuse and interruption;
+no live customer post is replayed. Changes are saved locally for the 7 p.m. sync.
+
+## Automatic Ready before call notes — October 28, 2026
+
+Opening Router in the automatic/call-notes workspace or clicking New chat now
+runs the native project's `ready` turn before the caller note is submitted.
+The page shows preparation separately, then `Call notes: Ready when you are.`
+The operator does not need to type `ready`. New chat prepares a fresh session;
+Next caller and Follow-up reuse the loaded session. Direct first-call startup
+above remains a fallback for clients that have not prepared a session.
+
+Preparation preserves text being typed and does not change automatic routing or
+switch the operator away from Zendesk. A note submitted during preparation waits
+for that same ready request before starting its own processing timer. Repeated
+preparation requests share one pending request; failed preparation is visible and
+does not submit a note. Existing unresolved-action protection still applies.
+
+A live native-project check with synthetic draft-only requests measured 13.19s
+for Ready, 23.19s for the first draft and 6.02s for the next draft in the same
+thread. This verifies the ready/first-note/next-note sequence, not a 35-second
+posting guarantee: the check deliberately did not post to an actual customer.
+Provider-free page-handler tests cover automatic preparation, typing retention,
+workspace changes, duplicate preparation and submission while Ready is pending.
+Saved locally; publication remains deferred to the existing 7 p.m. sync.
+
+## Busy Ready across refreshes — October 28, 2026
+
+A second page or New chat request could collide with an in-progress Ready turn.
+The backend returned a generic error, and the page kept its busy message even
+after the native conversation became ready. Preparation now returns structured
+`busy` state; the page follows status until completion without rerunning Ready.
+If another request already created the fresh session, it is reused. If only the
+old session was warmed, the requested fresh-session reset runs once after it
+settles. Unresolved calls still block reset. Status checks never submit notes.
+
+Automatic warm-up preserves Auto routing: ordinary shorthand goes to XA notes,
+ticket identifiers go to Zendesk, and explicit escalation commands select their
+workflow. Synthetic concurrent HTTP and page-handler tests cover busy-to-ready
+completion, stale-message removal, duplicate-reset avoidance and unresolved-call
+protection. Saved locally for the scheduled GitHub sync.
+
+After loading the fix into the idle local service, a live readiness-only check
+created a fresh session in 9.47 seconds. A concurrent Ready request returned
+`busy`; the final status reported ready, not running, and zero caller turns.
+No customer note was submitted or posted.
+
+## Native merge questions in XA notes — October 28, 2026
+
+Native responses can contain a valid five-field draft followed by a required
+primary-email question. Router previously collapsed that question into Operator
+context and marked the post unconfirmed, leaving the reply workflow closed.
+Questions outside the draft now open the current-call continuation panel and
+retain the original posting intent. Saved partial responses get the same display
+repair without rerunning the caller request. Merge questions use the existing
+reply box with an Account merge heading, emphasized question and pending-post
+message. A pending call no longer shows the Ready caption.
+
+An email answer resumes the same notes thread. Next caller remains blocked while
+input or verification is pending. Only a successful matching runtime receipt
+produces Posted to OpsHub and its link. Synthetic tests cover the saved-response
+display and the question/email/confirmed-post sequence; no merge or post was
+executed to test this change. Saved locally for the scheduled GitHub sync.
+
+Primary-email questions also show a button for each email offered by the native
+workflow. Clicking a button sends that email as a follow-up in the same caller's
+notes thread, preserving the pending merge/post request. Choices disable while
+running; historical buttons cannot submit against a different current caller.
+The free-text reply field remains available. Provider-free page-handler checks
+verify the exact email, caller/session identity and duplicate-click protection.
+
+Reply buttons now also support offered names and other explicit alternatives,
+including inline `Alex Example or Jordan Example` and numbered/bulleted options.
+They use the exact offered answers and continue the current workflow; they do
+not generate names for open-ended questions. The shared choice renderer applies
+to XA notes, retained XA workflows and escalation questions. Synthetic checks
+cover name choices, caller retention and the existing email safeguards.
+
+
+## Escalation completion receipts — October 28, 2026
+
+Successful native Slack sends and OpsHub CONTACT saves now supply completion
+evidence independently of the project response format. Matching receipts clear
+Verify before retrying, show separate Slack sent / OpsHub note posted checkmarks,
+and display the exact saved note in the usual copyable note card. Sidebar status
+also reflects completed escalations. A plain success sentence does not establish
+completion; missing evidence and channel/approval restrictions retain their
+existing recovery paths.
+
+Verify current state first reads completed turns in this escalation's retained
+session. Matching original send/save receipts resolve older warnings without
+resuming the model or repeating actions. Verified receipts and the posted preview
+remain in private, ignored runtime storage; no customer fixtures were added.
+Synthetic Python and page-handler tests cover completion, partial receipts,
+failed sends, duplicate prevention, retained previews, and read-only recovery.
+Saved locally on codex/work for the scheduled 7 p.m. GitHub sync.
+
+
+## XA notes preparation and token efficiency — October 28, 2026
+
+Investigation identified deferred full-skill loading on the first caller: the
+55.5-second run read the skill in eleven separate model/tool turns before the
+OpsHub lookups. Preparation previously loaded only CORE.
+
+The native app-server now accepts the exact complete authoritative skill as a
+separate text input during preparation, preserving the literal ready/caller
+request and the owning project's rules. Cold direct notes attach the same full
+source once if no prepared session exists. Subsequent callers and reconnects
+reuse the loaded source hash; no model, reasoning, tools, identity gates, note
+templates, or posting policy is changed. Ready requires a matching runtime
+source-attachment hash or verified complete file-read evidence. A changed source
+during attachment fails preparation. Attachment characters count toward input
+prompt metrics. No shortened or secondary business instructions are introduced.
+
+Live isolated validation on the same configured model: preparation 4.95s with
+zero file reads; two non-posting synthetic drafts 5.66s and 4.02s, both valid
+five-field notes with zero tool calls. The appraiser draft retained the exact
+identity/participants/lockbox/appointment expansion. Preparation consumed 52,670
+input tokens versus 317,670 in the bounded-read experiment; this is a local
+comparison, not a guarantee for every call or external OpsHub latency. No live
+notes or messages were sent by validation. Full Python, page-handler and routing
+checks passed. Active project rules, CORE, loader and agent-skills inventory are
+saved locally for the existing 7 p.m. sync.
+
+
+## Restricted-channel draft handoff and manual sends — October 28, 2026
+
+Successful Slack draft receipts now retain the draft ID and channel link.
+Restricted-channel responses with an existing draft say Left in Slack drafts
+and expose Post it after the operator sends the message manually. They do not
+show Create Slack draft again. Saved drafts survive plain follow-up replies;
+repeated draft-button commands return the existing receipt without another run.
+
+Completion also accepts Slack search permalink metadata and read-channel
+message timestamps matched to the actual Slack URL in the saved OpsHub note.
+This covers manual sends in restricted channels, where no connector send receipt
+exists. Drafts and body-text links alone never prove delivery. Matching delivery
+and note receipts clear Verify before retrying and remove continuation controls.
+A known posted note cannot be posted again while delivery verification is pending.
+Sidebar captions distinguish saved drafts from completed escalations. The normal
+path adds no model turns or external lookups; parsing uses existing tool results.
+Synthetic tests cover draft retention, failed/draft send distinctions, metadata
+matching, manual-send completion, button commands, and duplicate prevention.
+Saved locally for the scheduled GitHub synchronization.
+
+
+## October 28 — Existing-thread escalation replies and receipt display
+
+A follow-up hides the previous workflow panel while it runs, so a stale
+“Verify before retrying” prompt does not appear alongside active progress.
+Slack tool receipts now accept thread-context query parameters on returned
+message links and compare their canonical message URLs with the posted note.
+Confirmed thread replies plus CONTACT note receipts show both completion
+checkmarks. Drafts, prose claims and failed tools still cannot confirm delivery.
+Synthetic coverage exercises threaded sends, search metadata, failed sends and
+the actual continuation handler without external actions.
+
+The active Escalations skill and agent-skills package now match an existing
+thread's order, tone and detail, including links and mentions only when needed.
+New listing-partner/HSA posts and five-field OpsHub notes retain their formats.
+Saved locally for the scheduled 7 p.m. sync; no daytime commit or push.

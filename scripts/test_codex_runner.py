@@ -19,6 +19,21 @@ def events(*items):
 
 
 class NativeProjectTests(unittest.TestCase):
+    def test_full_source_load_requires_every_exact_chunk(self):
+        text = 'First section\nSecond section\nLast section\n'
+        def read(output, **changes):
+            return {'type':'commandExecution', 'status':'completed', 'exitCode':0,
+                    'aggregatedOutput':output, **changes}
+        parts = [read(part) for part in text.splitlines(keepends=True)]
+        self.assertTrue(codex_runner.source_loaded_in_items(text, parts))
+        self.assertTrue(codex_runner.source_loaded_in_items(text, [read(text)]))
+        self.assertFalse(codex_runner.source_loaded_in_items(text, parts[1:]))
+        self.assertFalse(codex_runner.source_loaded_in_items(text, [parts[0], parts[2]]))
+        self.assertFalse(codex_runner.source_loaded_in_items(text, [read(text, exitCode=1)]))
+        self.assertFalse(codex_runner.source_loaded_in_items(text, [read(text, type='agent_message')]))
+        self.assertFalse(codex_runner.source_loaded_in_items(text, [read('truncated output')]))
+        self.assertFalse(codex_runner.source_loaded_in_items(text + 'changed', parts))
+
     # These retain explicit coverage of the optional legacy diagnostic adapter.
     # Production app-server behavior has separate transport tests.
     def setUp(self):
@@ -50,7 +65,7 @@ class NativeProjectTests(unittest.TestCase):
                 self.assertNotIn('--dangerously-bypass-approvals-and-sandbox', args)
                 self.assertIn(str(server.workflow_workspace(route)), args)
                 prompt = run.call_args.kwargs['input']
-                self.assertTrue(prompt.startswith('The exact user request\n'))
+                self.assertEqual(prompt, 'The exact user request')
                 self.assertNotIn('obsolete wrapper', prompt)
 
     def test_incomplete_or_failed_run_never_uses_commentary_as_result(self):

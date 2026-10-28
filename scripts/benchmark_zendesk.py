@@ -40,10 +40,11 @@ def measure(query: str, iterations: int) -> dict:
     source = server.resolve_source(item['source'])
     entry = source.with_name('FAST-INDEX.md')
     def capture(text, workspace, source, **kwargs):
-        _, content, _ = codex_runner._instruction_snapshot(workspace, source, kwargs['entry_source'])
-        captured['prompt'] = server.project_prompt(text, workspace, source,
-            preload_source=kwargs['preload_source'], entry_source=kwargs['entry_source'], source_text=content) + kwargs['adapter_context']
-        return {'status':'finished', 'thread_id':'benchmark-only'}
+        captured.update(prompt=text, native=kwargs.get('project_native'), workspace=workspace)
+        if kwargs.get('adapter_context') or kwargs.get('preload_source'):
+            raise AssertionError('Router instructions reached the native project path')
+        return {'status':'finished', 'thread_id':'benchmark-only',
+                'result':'```\nSynthetic reply.\n```\n\n```\nSynthetic internal note.\n```'}
     chats = SimpleNamespace(execute=lambda number, text, runner, **kwargs: runner(text, None))
     for _ in range(iterations):
         started = time.perf_counter()
@@ -56,7 +57,8 @@ def measure(query: str, iterations: int) -> dict:
         'median_ms':round(statistics.median(samples), 3),
         'p95_ms':round(sorted(samples)[max(0, int(iterations * .95) - 1)], 3),
         'prompt_chars':len(prompt), 'prompt_estimated_tokens':(len(prompt) + 3) // 4,
-        'required_sections_present':entry.read_text() in prompt,
+        'request_unchanged':prompt == query, 'project_native':captured['native'] is True,
+        'project_sources_available':entry.is_file() and source.is_file() and (captured['workspace'] / 'AGENTS.md').is_file(),
         'full_playbook_preloaded':source.read_text() in prompt,
     }
 
@@ -83,13 +85,13 @@ def main() -> int:
                 f"{result['prompt_estimated_tokens']} est tokens / "
                 f"{result['path']}"
             )
-        print("Current project fast index present:", all(r["required_sections_present"] for r in results))
+        print("Exact user request; native project owns skill loading:", all(r["request_unchanged"] and r["project_native"] for r in results))
         print("Token figures estimate handoff text only; total run usage is not measured here.")
         if args.max_prompt_tokens is not None:
             print(f"Handoff estimate cap ({args.max_prompt_tokens}):", all(
                 r["prompt_estimated_tokens"] <= args.max_prompt_tokens for r in results
             ))
-    safety_ok = all(r["required_sections_present"] and not r['full_playbook_preloaded'] for r in results)
+    safety_ok = all(r["request_unchanged"] and r["project_native"] and r["project_sources_available"] and not r["full_playbook_preloaded"] for r in results)
     budget_ok = args.max_prompt_tokens is None or all(
         r["prompt_estimated_tokens"] <= args.max_prompt_tokens for r in results
     )

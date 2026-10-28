@@ -22,13 +22,15 @@ import escalations
 import run_metrics
 import taskflows
 import notes_chat
+import note_receipts
 import ticket_chats
 import chat_history
 import zendesk_corrections
 import app_server
-from codex_runner import run_project, project_prompt, request_context, project_revision, PROJECT_NATIVE_MODE
+from codex_runner import run_project, project_prompt, request_context, project_revision, PROJECT_NATIVE_MODE, read_last_project_turn, read_project_source_load
 
 ROOT = Path(__file__).resolve().parent
+STATE_ROOT = Path(os.environ.get('SKILL_ROUTER_STATE_DIR', ROOT / '.runtime')).resolve()
 REGISTRY_PATH = ROOT / "registry.json"
 PORT = int(os.environ.get("SKILL_ROUTER_PORT", "4178"))
 
@@ -80,11 +82,11 @@ class InstructionGate:
 
 
 _zendesk_instruction_gate = InstructionGate()
-_escalation_workflows = escalations.Workflows(ROOT / ".runtime" / "escalation-workflows.json")
-_task_workflows = taskflows.Sessions(ROOT / ".runtime" / "task-workflows.json")
-_notes_chat = notes_chat.NotesChat(ROOT / '.runtime' / 'xa-notes-chat.json')
-_ticket_chats = ticket_chats.TicketChats(ROOT / '.runtime' / 'zendesk-tickets.json')
-_chat_history = chat_history.ChatHistory(ROOT / '.runtime' / 'chat-history.json')
+_escalation_workflows = escalations.Workflows(STATE_ROOT / "escalation-workflows.json")
+_task_workflows = taskflows.Sessions(STATE_ROOT / "task-workflows.json")
+_notes_chat = notes_chat.NotesChat(STATE_ROOT / 'xa-notes-chat.json')
+_ticket_chats = ticket_chats.TicketChats(STATE_ROOT / 'zendesk-tickets.json')
+_chat_history = chat_history.ChatHistory(STATE_ROOT / 'chat-history.json')
 
 
 @contextmanager
@@ -106,6 +108,7 @@ def execute_ticket_chat(query, number, request_id, on_progress=None, *, correcti
     if not isinstance(correction_requested, bool) or not isinstance(edited_example, str) or len(edited_example) > 24000:
         raise ValueError("Invalid ticket correction request.")
     item = next(x for x in load_registry() if x['id'] == 'zendesk')
+    expected_revision = project_revision(workflow_workspace('zendesk'), resolve_source(item['source']))
     def run(text, session):
         request_text = text
         if correction_requested:
@@ -124,6 +127,10 @@ def execute_ticket_chat(query, number, request_id, on_progress=None, *, correcti
             if not acquired:
                 return {'status':'cancelled', 'message':'Stopped before the request started.', 'session_id':session, 'turn_submitted':False}
             instruction_queue_ms = round((time.perf_counter() - gate_started) * 1000)
+            if project_revision(project, resolve_source(item['source'])) != expected_revision:
+                return {'status':'needs_input', 'needs_input':True, 'needs_clean_session':True,
+                        'turn_submitted':False, 'session_id':session,
+                        'message':'Project instructions changed while this request was waiting. Reopen the conversation and start a clean draft.'}
             verification_started = time.perf_counter()
             before = zendesk_corrections.snapshot(project)
             snapshot_ms = round((time.perf_counter() - verification_started) * 1000)
@@ -144,7 +151,7 @@ def execute_ticket_chat(query, number, request_id, on_progress=None, *, correcti
                 result['result'] = sanitize_result('zendesk', text, clean)
             if saved['status'] != 'not_applicable':
                 result['correction_save'] = saved
-            if (correction_requested or saved['status'] != 'not_applicable') and result.get('status') == 'finished' and not output_contract_ok('zendesk', result.get('result', '')):
+            if result.get('status') == 'finished' and not result.get('needs_input') and not output_contract_ok('zendesk', result.get('result', '')):
                 result.update(status='contract_error', message='The correction did not return both the customer reply and internal note. The source-save status is shown separately; do not assume a customer message or note was posted.')
         result['session_id'] = result.pop('thread_id', None)
         return result
@@ -152,88 +159,66 @@ def execute_ticket_chat(query, number, request_id, on_progress=None, *, correcti
         metadata={'correction_requested':correction_requested,
                   'example_hash':hashlib.sha256(edited_example.encode()).hexdigest()} if correction_requested or edited_example else None,
         instruction_mode=PROJECT_NATIVE_MODE,
-        source_revision=project_revision(workflow_workspace('zendesk'), resolve_source(item['source'])))
+        source_revision=expected_revision)
 
 
 def notes_revision():
     project = workflow_workspace('xa-notes')
-    digest = hashlib.sha256(app_server.config_revision(project).encode())
+    digest = hashlib.sha256((PROJECT_NATIVE_MODE + app_server.config_revision(project)).encode())
     merge = next(item for item in load_registry() if item['id'] == 'xa-admin-account-merge')
-    paths = [project / 'AGENTS.md', *sorted((project / 'skills').rglob('*.md')), resolve_source(merge['source'])]
-    for path in paths:
-        digest.update(str(path).encode())
-        if path.is_file():
-            digest.update(path.read_bytes())
+    # Use the same owning-source inventory as correction saves: project rules,
+    # skills/references and agent configurations, including additions/removals.
+    files = corrections.instruction_files({'xa-notes': project})
+    source = next(item for item in load_registry() if item['id'] == 'xa-notes')
+    for external in (resolve_source(source['source']), resolve_source(merge['source'])):
+        files[str(external)] = {'text': external.read_text(encoding='utf-8')}
+    for path, item in sorted(files.items()):
+        digest.update(path.encode())
+        digest.update(item['text'].encode())
     return digest.hexdigest()
 
 
-def prepare_notes_chat(*, reset=False, expected_id=None):
+def prepare_notes_chat(*, reset=False, expected_id=None, new_call=False, defer=False):
     item = next(x for x in load_registry() if x['id'] == 'xa-notes')
     def warm(thread_id):
-        return run_project('ready', workflow_workspace('xa-notes'), resolve_source(item['source']),
-                           preload_source=True, retain_session=True, resume_thread=thread_id,
-                           adapter_context='\nWarm-up only. Reply exactly Ready when you are. No OpsHub calls or external actions.')
-    return _notes_chat.prepare(notes_revision(), warm, reset=reset, expected_id=expected_id)
+        project, source = workflow_workspace('xa-notes'), resolve_source(item['source'])
+        digest = hashlib.sha256(Path(source).read_bytes()).hexdigest()
+        loaded = bool(thread_id and _notes_chat.state.get('source_attachment_sha256') == digest)
+        result = run_project('ready', project, source,
+                             project_native=True, retain_session=True, resume_thread=thread_id,
+                             **({'attach_source':True} if not loaded else {}))
+        if result.get('status') == 'finished' and result.get('result', '').strip() == 'Ready when you are.':
+            if not result.get('thread_id') or not (loaded or result.get('source_attachment_sha256') == digest or read_project_source_load(project, result['thread_id'], source)):
+                return {**result, 'status':'error',
+                        'message':'The full XA notes skill is not loaded yet. Reconnect to finish preparation before submitting a note.'}
+        if result.get('status') == 'finished':
+            result['source_attachment_sha256'] = digest
+        return result
+    return _notes_chat.prepare(notes_revision(), warm, reset=reset, expected_id=expected_id, new_call=new_call, defer=defer)
 
 
 def execute_notes_chat(query, payload, on_progress=None):
     item = next(x for x in load_registry() if x['id'] == 'xa-notes')
-    merge_source = resolve_source(next(x['source'] for x in load_registry() if x['id'] == 'xa-admin-account-merge'))
     revision = notes_revision()
     verification_only = payload.get('notes_recovery') == 'verify'
     def run(text, thread_id, action, post, call_id):
-        boundary = ('This is a NEW CALL. Use only this message for caller facts, address, concern and solution. '
-                    'Do not carry caller/property values or posting authorization from earlier calls. '
-                    'Keep the loaded authoritative instructions and operator identity available.' if action == 'new_call' else
-                    'This is a FOLLOW-UP to the current call. Preserve its verified caller, pending draft and completed-action receipts.')
-        context = f'''
-XA notes chat, current call reference {call_id}. {boundary}
-The latest user request governs; this call's posting intent is {'authorized' if post else 'draft only; do not post'}.
-Follow the authoritative project workflow. Reuse the full skill already in this conversation;
-do not reread it unless its exact content is unavailable. A previous call's post receipt
-does not count as this call's receipt. Never repeat a completed action for the same call.
-When required, use the current duplicate-profile merge skill at {merge_source}.
-If input is missing, ask the actual question and append outside the note:
-ROUTER_INPUT: {{"question":"the specific missing-input question"}}
-For an authorized successful post, append outside the five-field fenced note:
-POSTED: <successful note ID> LINK: <verified customer URL>
-If an Admin duplicate-profile merge was completed in this call, report this receipt
-outside the note only after merge, full saved-contact verification and note posting succeed:
-ROUTER_MERGE: {{"status":"completed","customer_url":"verified surviving OpsHub customer URL","primary_email":"verified primary email","primary_phone":"verified sole phone"}}
-Never emit a completed receipt for an unfinished merge, cleanup or post.
-For a duplicate use ALREADY POSTED: <reason> LINK: <verified customer URL>.
-On failure use NOT POSTED: <specific reason>. Never invent a receipt.
-Operator corrections follow the project's correction ownership rules. They do not
-authorize posting or repeating an earlier external action. Apply corrections to
-the current draft immediately. If the request is instruction maintenance only,
-return a short maintenance response rather than inventing a five-field call note.
-For any correction, append outside the note/response:
-ROUTER_CORRECTION: {{"kind":"note|maintenance","status":"saved|already_covered|ticket_only|blocked","paths":["absolute owning source paths"],"evidence":[{{"path":"absolute source path","text":"exact existing rule excerpt"}}]}}
-Use saved only after a real write; already_covered requires exact source evidence.
-Use ticket_only for a current-call factual edit, blocked if a reusable save fails.
-Maintenance means no call-note deliverable or external action was requested.
-Keep save status outside the copyable note. Ordinary notes need no correction marker.
-'''
-        if _notes_chat.state.get('revision') != revision:
-            context += '\nProject or shared merge instructions changed. Before any merge work in this retained call, read the current merge skill at the path above; do not reuse an older loaded version. Preserve completed actions.\n'
-        if verification_only:
-            context += '\nVerification only: inspect existing outcomes without external changes. Return a concise verification report; a five-field note is not required. Pending original posting authorization remains on hold for a later follow-up.\n'
         project = workflow_workspace('xa-notes')
         before = zendesk_corrections.snapshot(project)
         result = dict(run_project(text, project, resolve_source(item['source']),
-            post=post, timeout=900 if post else 240, on_progress=on_progress, retain_session=True, resume_thread=thread_id,
-            preload_source=not _notes_chat.verified or _notes_chat.state.get('revision') != revision,
-            adapter_context=context))
-        _, correction = zendesk_corrections.receipt(result.get('result', ''))
+            project_native=True, timeout=900 if post else 240, on_progress=on_progress,
+            retain_session=True, resume_thread=thread_id,
+            **({'attach_source':True} if not thread_id else {})))
         clean, saved = zendesk_corrections.verify(project, before, result.get('result', ''),
-            ROOT / '.runtime' / 'correction-backups')
+            ROOT / '.runtime' / 'correction-backups', passive=True)
         result['result'] = clean
         if saved['status'] != 'not_applicable':
             result['correction_save'] = saved
-        # Maintenance has its own response contract. A post request must still
-        # return a real note and receipt, even if the model labels it maintenance.
-        if (not post and correction and correction.get('kind') == 'maintenance'
-                and saved['status'] != 'not_applicable' and clean.strip()):
+        # Native project responses need no Router-authored protocol. File diffs
+        # can prove a local save; prose alone cannot prove an external mutation.
+        maintenance = not post and not output_contract_ok('xa-notes', clean) and (
+            saved['status'] == 'saved' or bool(re.search(
+                r'\b(?:save|standing|guidance|instructions?|skill|wording)\b', text, re.I)))
+        if maintenance and clean.strip():
             result['response_kind'] = 'maintenance'
         marker = re.search(r'^ROUTER_MERGE:\s*(\{[^\r\n]*\})[ \t]*$', result.get('result', ''), re.MULTILINE)
         if marker:
@@ -255,10 +240,21 @@ Keep save status outside the copyable note. Ordinary notes need no correction ma
             result.update(response_kind='verification', status='partial',
                           message='Outcome checked. Use Follow-up to finish any remaining authorized steps; completed actions must not be repeated.')
         if result.get('status') == 'finished' and not result.get('needs_input') and result.get('response_kind') != 'maintenance' and not output_contract_ok('xa-notes', result.get('result', '')):
-            result.update(status='contract_error', message='The note format could not be verified. Check any requested post before continuing.')
-        if result.get('status') == 'finished' and post and not result.get('needs_input') and not re.search(r'^(?:POSTED|ALREADY POSTED|NOT POSTED):', result.get('result', ''), re.MULTILINE):
+            result.update(needs_input=True, input_question=result.get('result', ''),
+                          message='Review the project response and continue this call. No action completion was inferred.')
+        receipt = note_receipts.matching(result.get('result', ''), result.get('note_receipts', []))
+        if receipt:
+            result.update(post_receipt=receipt, post_status='posted', post_link=receipt['customer_url'])
+        elif post and result.get('status') == 'finished' and not verification_only:
+            # Native project questions need no Router-specific marker. A question
+            # outside the draft is an actionable continuation, not optional context.
+            outside = re.sub(r'^```[^\r\n]*\r?\n[\s\S]*?\r?\n```[ \t]*', '', result.get('result', ''), flags=re.MULTILINE).strip()
+            if '?' in outside:
+                result.update(needs_input=True, input_question=outside,
+                              message='Posting pending — answer the question to continue this call.')
+        if result.get('status') == 'finished' and post and not receipt and not result.get('needs_input') and not re.search(r'^(?:POSTED|ALREADY POSTED|NOT POSTED):', result.get('result', ''), re.MULTILINE):
             result.update(status='partial', message='The posting outcome is unconfirmed. Verify the current call before continuing.')
-        if result.get('status') == 'finished' and post and not result.get('needs_input') and re.search(r'^NOT POSTED:', result.get('result', ''), re.MULTILINE):
+        if result.get('status') == 'finished' and post and not receipt and not result.get('needs_input') and re.search(r'^NOT POSTED:', result.get('result', ''), re.MULTILINE):
             result.update(status='partial', message='The note is still pending. Continue this call to resolve the reported blocker; do not repeat completed actions.')
         return result
     post = is_explicit_xa_post(query)
@@ -267,6 +263,34 @@ Keep save status outside the copyable note. Ordinary notes need no correction ma
     return _notes_chat.execute(query, revision, run, chat_id=payload.get('notes_chat_id'),
         call_id=payload.get('notes_call_id'), action=payload.get('notes_action'),
         request_id=payload.get('request_id'), post_requested=post, verification_only=verification_only)
+
+
+def verify_recorded_notes_post(chat_id, call_id):
+    global _latest_notes_result
+    with _notes_chat.lock:
+        state = dict(_notes_chat.state)
+    if state.get('running') or (state.get('id'), state.get('call_id')) != (chat_id, call_id):
+        raise ValueError('Choose the current idle call before checking its receipt.')
+    records = [record for record in _chat_history.list()
+               if (record.get('data') or {}).get('notes_chat', {}).get('id') == chat_id
+               and (record.get('data') or {}).get('notes_chat', {}).get('call_id') == call_id]
+    if not records:
+        raise ValueError('No saved response is available for this call.')
+    record = max(records, key=lambda record: record.get('updatedAt', 0))
+    data = dict(record['data'])
+    if data.get('status') != 'partial' or data.get('message') != 'The posting outcome is unconfirmed. Verify the current call before continuing.':
+        raise ValueError('This response needs a different verification; no state was changed.')
+    saved = read_last_project_turn(workflow_workspace('xa-notes'), state['thread_id'])
+    receipt = note_receipts.matching(data.get('result', ''), saved['note_receipts'])
+    if not receipt or not note_receipts.matching(saved.get('result', ''), [receipt]):
+        raise ValueError('No matching successful posting receipt was found. Do not repost until the outcome is checked.')
+    public = _notes_chat.confirm_recorded_post(chat_id, call_id, state['thread_id'], receipt)
+    data.update(status='finished', post_status='posted', post_link=receipt['customer_url'],
+                post_receipt=receipt, note_receipts=[receipt], notes_chat=public,
+                message='Posting confirmed from the existing tool receipt. No action was repeated.')
+    _chat_history.finish(record['id'], data)
+    _latest_notes_result = data
+    return {'status': 'finished', 'notes_chat': public, 'latest_response': data}
 
 
 def save_project_text(route: str, text: str) -> dict:
@@ -628,44 +652,8 @@ def validate_contract(skill: dict, sections: list[dict]) -> dict:
 
 
 def build_handoff(skill: dict, query: str, sections: list[dict]) -> str:
-    if skill["id"] in {"xa-notes", "xa-quick-slack"}:
-        source = resolve_source(skill["source"])
-        project_root = workflow_workspace(skill["id"])
-        paths = [project_root / "AGENTS.md", source]
-        bundled = "\n\n".join(
-            f"## Bundled {path.relative_to(project_root)}\n{path.read_text(encoding='utf-8')}"
-            for path in paths
-        )
-        version = hashlib.sha256(bundled.encode("utf-8")).hexdigest()[:12]
-        return f"""Handle this independent request using the current project workflow.
-Project root: {project_root}
-Source skill: {source}
-Complete instruction bundle version: {version}
-
-App result transport: when an explicit OpsHub post was requested, complete the
-source skill's posting workflow in this run. After the fenced note, return
-POSTED: <successful note ID> LINK: <verified caller customer-page URL>
-only when the mutation returned a successful note ID. For a verified duplicate,
-use ALREADY POSTED: <reason> LINK: <verified caller customer-page URL>.
-On failure use NOT POSTED: <specific reason>. Keep this transport status outside
-the note body. The Follow Up Link inside the note follows the source skill.
-Ordinary note requests perform no external writes.
-
-The project AGENTS.md and complete runtime skill below are already loaded,
-without excerpts or clipping. Follow them, including personal wording,
-shorthand expansions, stated actions, output format, and tool/action gates.
-Resolve reference paths relative to their containing source file. Read a
-reference only when the bundled workflow requires it. Do not substitute global
-or older skills. Do not reuse another request's customer facts, IDs or results.
-The operator's dictated explanation matters: retain every stated problem,
-action, outcome, limitation and uncertainty in the appropriate note field.
-Do not invent actions for free-form prose. Apply the skill's standing expansions
-when its shorthand conditions match. Output only the workflow's required result.
-
-{bundled}
-
-Operator request:
-{query.strip()}"""
+    if skill['id'] in {'xa-notes', 'xa-quick-slack'}:
+        return query
     if skill["id"] == "zendesk":
         # Load the complete packaged rules, not relevance-ranked excerpts that
         # can truncate an exception or omit the output contract. Recipe bodies
@@ -1168,25 +1156,10 @@ def execute_with_codex(prompt: str, skill_id: str, *, mode: str | None = None, q
     global _worker
     if mode is None and skill_id == "xa-notes" and (request_id or task_workflow_id):
         item = next(entry for entry in load_registry() if entry["id"] == skill_id)
-        merge_source = resolve_source(next(x["source"] for x in load_registry() if x["id"] == "xa-admin-account-merge"))
         def run_notes(text, session_id):
-            context = f"""
-Continue the original XA caller workflow if this is a reply; it is not a new call.
-Honor the latest user instruction, including any cancellation or draft-only change.
-Otherwise preserve the original posting intent, verified caller, property, primary-email
-choice and completed-action receipts. Do not repeat a completed merge or note.
-When the authoritative duplicate-profile gate applies, use the current merge
-skill at {merge_source}. Keep the original note pending until its prerequisites
-are met. Missing caller/email information is a valid question, not a malformed note.
-If required input is missing, return the actual question and append this transport
-line outside any note: ROUTER_INPUT: {{"question":"the specific missing-input question"}}
-Do not append ROUTER_INPUT to a completed note. It is app metadata, never posted.
-For an authorized successful note post, retain the POSTED/ALREADY POSTED transport
-receipt with successful note ID and verified customer URL. Do not invent receipts.
-"""
             result = dict(run_project(text, workflow_workspace(skill_id), resolve_source(item["source"]),
-                post=is_explicit_xa_post(text), on_progress=on_progress, preload_source=True,
-                retain_session=True, resume_thread=session_id, adapter_context=context))
+                project_native=True, on_progress=on_progress,
+                retain_session=True, resume_thread=session_id))
             match = re.search(r'^ROUTER_INPUT:\s*(\{[^\r\n]*\})[ \t]*$', result.get("result", ""), re.MULTILINE)
             if match and result.get("status") == "finished":
                 try:
@@ -1196,11 +1169,14 @@ receipt with successful note ID and verified customer URL. Do not invent receipt
                         result.update(needs_input=True, input_question=question)
                 except (ValueError, AttributeError):
                     pass
+            if result.get('status') == 'finished' and not output_contract_ok('xa-notes', result.get('result', '')):
+                result.update(needs_input=True, input_question=result.get('result', ''))
             result["session_id"] = result.pop("thread_id", None)
             return result
         return _task_workflows.execute(skill_id, query or prompt, run_notes,
             request_id=request_id, workflow_id=task_workflow_id,
-            metadata={"post_requested": is_explicit_xa_post(query or prompt)})
+            metadata={"post_requested": is_explicit_xa_post(query or prompt)},
+            instruction_mode=PROJECT_NATIVE_MODE)
     if mode is None and skill_id in taskflows.ROUTES:
         item = next(entry for entry in load_registry() if entry["id"] == skill_id)
         def run_task(text, session_id):
@@ -1235,22 +1211,40 @@ never invent tool results. Keep all approval and connector restrictions in force
     if mode is None and skill_id == "xa-quick-slack" and (request_id or workflow_id or escalation_mode == "send_and_post"):
         item = next(entry for entry in load_registry() if entry["id"] == skill_id)
         def run_escalation(query, action_mode, thread_id, context):
-            result = run_project(escalations.execution_request(query, action_mode), workflow_workspace(skill_id), resolve_source(item["source"]),
-                                 timeout=900, shared_sources=[resolve_source(next(x['source'] for x in load_registry() if x['id'] == 'xa-admin-account-merge'))],
-                                 on_progress=on_progress, preload_source=True, retain_session=True,
-                                 resume_thread=thread_id, adapter_context=context)
+            recorded = {}
+            if action_mode == 'verify' and thread_id:
+                try:
+                    recorded = read_last_project_turn(workflow_workspace(skill_id), thread_id, all_turns=True).get('escalation_evidence', {})
+                except (ValueError, RuntimeError):
+                    pass
+                notes = recorded.get('posted_notes', [])
+                if len(notes) == 1 and (
+                        any(url in notes[0]['body'] for url in recorded.get('slack_urls', [])) or
+                        any('/archives/' + key in notes[0]['body'] for key in recorded.get('slack_message_keys', []))):
+                    return {'status':'finished', 'session_id':thread_id,
+                            'result':'Verified the original Slack send and OpsHub save receipts without changes.',
+                            'escalation_evidence':recorded}
+            result = run_project(query, workflow_workspace(skill_id), resolve_source(item["source"]),
+                                 project_native=True, timeout=900,
+                                 on_progress=on_progress, retain_session=True,
+                                 resume_thread=thread_id)
+            if recorded:
+                evidence = result.setdefault('escalation_evidence', {})
+                if recorded.get('draft') and not evidence.get('draft'):
+                    evidence['draft'] = recorded['draft']
+                for key in ('posted_notes', 'slack_urls', 'slack_message_keys'):
+                    evidence[key] = recorded.get(key, []) + evidence.get(key, [])
             # Translate provider-specific session identity at the adapter edge;
             # escalation state and the browser use only generic opaque handles.
             result["session_id"] = result.pop("thread_id", None)
             return result
         return _escalation_workflows.execute(query or prompt, run_escalation,
             requested=escalation_mode, workflow_id=workflow_id,
-            action=workflow_action, request_id=request_id, provider_id="codex")
+            action=workflow_action, request_id=request_id, provider_id="codex-" + PROJECT_NATIVE_MODE, project_native=True)
     if mode is None and skill_id in {"xa-notes", "xa-quick-slack", "zendesk"}:
         item = next(entry for entry in load_registry() if entry["id"] == skill_id)
         return run_project(query or prompt, workflow_workspace(skill_id), resolve_source(item["source"]),
-                           post=skill_id == "xa-notes" and is_explicit_xa_post(query or prompt), on_progress=on_progress,
-                           preload_source=skill_id == "xa-notes")
+                           project_native=True, on_progress=on_progress)
     try:
         with _worker_lock:
             if _worker is None or _worker.poll() is not None:
@@ -1346,7 +1340,7 @@ class Handler(SimpleHTTPRequestHandler):
         parsed = urlparse(self.path)
         # Saved customer conversations are private local state, never static files.
         target = Path(self.translate_path(parsed.path)).resolve()
-        if ROOT / '.runtime' in target.parents or target == ROOT / '.runtime':
+        if any(private == target or private in target.parents for private in {ROOT / '.runtime', STATE_ROOT}):
             self.send_error(404)
             return
         if parsed.path == "/api/runtime":
@@ -1358,6 +1352,10 @@ class Handler(SimpleHTTPRequestHandler):
                             "zendesk_connector_readiness": True,
                             "zendesk_live_read_schemas": False,
                             "zendesk_project_native": True,
+                            "xa_notes_project_native": True,
+                            "xa_direct_first_turn": True,
+                            "xa_notes_session_reuse": True,
+                            "escalations_project_native": True,
                             "xa_correction_responses": True,
                             "xa_pending_post_recovery": True,
                             "permissions": app_server.permission_settings(),
@@ -1416,11 +1414,18 @@ class Handler(SimpleHTTPRequestHandler):
                 removed = 0
                 if action == 'clear':
                     removed = _chat_history.clear(payload.get('days'), _ticket_chats.list())
+                elif action == 'delete':
+                    removed = _chat_history.delete_conversation(payload.get('key'), _ticket_chats.list())
                 elif action == 'mark_read':
                     _chat_history.mark_read(payload.get('request_id'))
+                elif action == 'update_display':
+                    _chat_history.update_display(payload.get('key'), title=payload.get('title'),
+                        pinned=payload.get('pinned'), tickets=_ticket_chats.list())
                 elif action != 'list':
                     raise ValueError('Unknown history action.')
-                self.send_json({'status':'finished', 'runs':_chat_history.list(), 'removed':removed})
+                self.send_json({'status':'finished', 'runs':_chat_history.list(), 'removed':removed,
+                    'preferences':_chat_history.display_preferences(),
+                    'ticket_history':[ticket for ticket in _ticket_chats.history() if _chat_history.visible_ticket(ticket)]})
             except (ValueError, TypeError, AttributeError, OSError) as exc:
                 self.send_json({'status':'error', 'message':str(exc)}, 400)
             return
@@ -1438,7 +1443,11 @@ class Handler(SimpleHTTPRequestHandler):
                     raise ValueError('Invalid ticket request.')
                 result = {'status':'finished'}
                 if payload.get('ticket_id'):
-                    result['ticket_chat'] = _ticket_chats.open(payload['ticket_id'])
+                    if payload.get('action') == 'clean_session':
+                        result['ticket_chat'] = _ticket_chats.clean_session(payload['ticket_id'],
+                            payload.get('context_version'), payload.get('outcomes_verified'))
+                    else:
+                        result['ticket_chat'] = _ticket_chats.open(payload['ticket_id'])
                 result['tickets'] = [ticket for ticket in _ticket_chats.list() if _chat_history.visible_ticket(ticket)]
                 self.send_json(result)
             except (ValueError, TypeError, OSError) as exc:
@@ -1459,13 +1468,15 @@ class Handler(SimpleHTTPRequestHandler):
                     result = {'status': 'finished', 'notes_chat': _notes_chat.public(notes_revision())}
                     if _latest_notes_result and _latest_notes_result.get('notes_chat', {}).get('call_id') == result['notes_chat'].get('call_id'):
                         result['latest_response'] = {**_latest_notes_result, 'notes_chat':result['notes_chat']}
+                elif action == 'verify_post':
+                    result = verify_recorded_notes_post(payload.get('chat_id'), payload.get('call_id'))
                 elif action in {'ready', 'reset'}:
                     result = prepare_notes_chat(reset=action == 'reset', expected_id=payload.get('chat_id'))
                 else:
                     raise ValueError('Choose Ready or New XA notes chat.')
                 self.send_json({k: v for k, v in result.items() if k != 'trace'})
-            except (ValueError, TypeError, OSError):
-                self.send_json({'status': 'error', 'message': 'The XA notes chat could not be prepared.'}, 400)
+            except (ValueError, TypeError, OSError) as exc:
+                self.send_json({'status': 'error', 'message': str(exc) if isinstance(exc, ValueError) else 'The XA notes chat could not be prepared.'}, 400)
             return
         if parsed.path in {"/api/preview-correction", "/api/apply-correction", "/api/save-draft"}:
             origin = self.headers.get("Origin")
@@ -1638,15 +1649,21 @@ class Handler(SimpleHTTPRequestHandler):
                     current = _notes_chat.public(notes_revision())
                     if context.get('id') != current.get('id'):
                         raise ValueError('The notes chat changed. Reconnect before submitting this call.')
+                    fresh_notes = payload.get('new_chat') is True
+                    if fresh_notes:
+                        context = {**context, 'action': 'new_call'}
                     following_current_call = (context.get('action') == 'follow_up' and current.get('call_id')
                                               and context.get('call_id') == current['call_id'])
-                    # A rule edit must not detach a draft from a subsequent "post it".
-                    # Refresh that same call in place; rotate before the next NEW call.
-                    if not following_current_call and (not current['ready'] or current['instructions_changed']):
+                    # Keep follow-ups attached to their original caller. Only a
+                    # new call may automatically rotate a settled stale session.
+                    if not following_current_call and (not current['ready'] or current['instructions_changed'] or current['rotation_due']):
                         if streaming:
                             self.send_run_event({'type': 'progress', 'label': 'Preparing your XA notes chat', 'elapsed_ms': elapsed_ms(request_started)})
-                        prepared = prepare_notes_chat()
+                        prepared = prepare_notes_chat(new_call=context.get('action', 'new_call') == 'new_call', defer=True)
                         if prepared.get('status') != 'finished':
+                            prepared['request_started'] = False
+                            if context.get('action', 'new_call') == 'new_call':
+                                prepared['recovery_action'] = 'new_call'
                             _chat_history.finish(request_id, prepared)
                             if streaming:
                                 self.send_run_event({'type': 'result', 'data': prepared})
@@ -1664,7 +1681,9 @@ class Handler(SimpleHTTPRequestHandler):
                     control['stop_supported'] = workflow_workspace(selected['id']) is not None and os.environ.get('SKILL_ROUTER_CODEX_TRANSPORT', 'app-server') == 'app-server'
                 skill = read_skill(item)
                 sections = relevant_sections(skill, query)
-                if workflow_workspace(skill["id"]) is not None:
+                if skill['id'] in {'xa-notes', 'xa-quick-slack', 'zendesk'}:
+                    prompt = query
+                elif workflow_workspace(skill["id"]) is not None:
                     prompt = project_prompt(query, workflow_workspace(skill["id"]), resolve_source(item["source"]),
                                             post=skill["id"] == "xa-notes" and is_explicit_xa_post(query),
                                             preload_source=skill["id"] == "xa-notes" or skill["id"] in taskflows.ROUTES)
@@ -1697,7 +1716,12 @@ class Handler(SimpleHTTPRequestHandler):
                     # Parse its result; never launch a second posting request.
                     post_execution = execution
                     post_text = (post_execution.get("result") or "").strip()
-                    if post_execution.get("status") == "finished" and re.search(r"^(?:POSTED|ALREADY POSTED):", post_text, re.IGNORECASE | re.MULTILINE):
+                    receipt = note_receipts.matching(post_text, post_execution.get('note_receipts', []))
+                    if receipt:
+                        post_status = 'posted'
+                        post_link = receipt['customer_url']
+                        execution['post_receipt'] = receipt
+                    elif post_execution.get("status") == "finished" and re.search(r"^(?:POSTED|ALREADY POSTED):", post_text, re.IGNORECASE | re.MULTILINE):
                         already_posted = bool(re.search(r"^ALREADY POSTED:", post_text, re.IGNORECASE | re.MULTILINE))
                         post_status = "already_posted" if already_posted else "posted"
                         note_match = re.search(r"```(?:\w+)?\s*\n.*?\n```", post_text, re.DOTALL)
