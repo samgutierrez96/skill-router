@@ -1,8 +1,337 @@
 # Skill Router
 
+## Repository and end-of-day publication
+
+The private canonical app repository is
+[skill-router](https://github.com/samgutierrez96/skill-router). Application code,
+tests and documentation live here; reusable workflow skills stay in
+[agent-skills](https://github.com/samgutierrez96/agent-skills).
+
+Daytime changes are committed and pushed to `codex/work` or focused `codex/`
+branches. The existing daily GitHub task includes both repositories and validates
+and integrates reviewed changes into `main` at **7 p.m. America/New_York**.
+Pushed branches remain pending until that integration succeeds. `main` initially
+contains the original initialization baseline; current application work is on
+`codex/work`. Historical notes below describing a local-only project predate
+this setup and no longer describe repository ownership.
+
+See [AGENTS.md](AGENTS.md) for source ownership, validation, exclusions and merge
+policy. Runtime state, customer conversations and credentials remain local.
+
+
+## Saved Zendesk ticket chats — October 26, 2026
+
+Use **http://127.0.0.1:4177/** for the updated app. The previous 4176 process
+is preserved for pending workflows; the launcher now opens 4177.
+
+**Zendesk ticket chats → Open ticket** accepts a ticket number or ticket URL.
+Each ticket has its own retained native conversation, drafts and visible history.
+Select a saved ticket to resume it, then type follow-ups in the main input.
+Entering a different explicit ticket number selects that ticket's conversation.
+**Check for new replies** asks the same conversation to read current ticket messages
+and status and draft a response if needed. It does not authorize sending or updating.
+There is no background polling. **Leave ticket chat** detaches the composer without
+removing saved history. **Clear** clears the form while retaining the active ticket.
+
+Ticket state and transcripts are saved in `.runtime/zendesk-tickets.json` with
+owner-only file permissions, atomic replacement, and no static HTTP access.
+Browser refresh and server restart preserve the ticket-to-session mapping.
+Changed/unknown instruction versions attach the full current authoritative source
+to the same conversation; unchanged follow-ups send the new message and a short
+adapter context. The native runtime still processes one turn per workspace at a time.
+
+Duplicate request IDs and overlapping requests for the same ticket never launch a
+second run. A failed resume never falls back to a fresh conversation. An interrupted
+first turn whose native session ID was not returned requires verification in the
+Zendesk project before continuing; Router does not replay that action automatically.
+Historical project chats are not imported automatically. Live Zendesk refresh latency
+and token savings still require measurement on real authorized ticket work.
+
+Verified: 72 Python tests, routing/fast-path regressions, actual JavaScript handlers,
+and browser checks using two synthetic tickets (switch, resume, refresh and follow-up).
+No live Zendesk sends or OpsHub/Slack mutations were performed.
+
+
 Standalone, agent-agnostic routing for the current Codex skills.
 
-## Run locally
+## Verified HSA channel sharing — October 26, 2026
+
+Live Slack channel details for `#support-hsa-escalations` (`C025L6TL4CB`)
+show Opendoor Enterprise as channel owner with 154 members and Inspectify as
+an external organization with 2 members and Can post & invite access. The
+operator is already a channel member. The runtime skill's claim that this is
+not Slack Connect is stale; joining cannot resolve the connector's externally
+shared restriction. Do not treat the previous successful project send as proof
+that this connector currently supports this destination.
+
+The supported resolution requires the channel owner/admin to review whether
+Inspectify should retain access. Removing that organization's connection from
+this specific channel changes access and requires their decision. If sharing
+must remain, the current connector cannot send there; its owner must provide
+supported Slack Connect sending. Do not bypass the restriction with another
+transport or redirect customer escalations during diagnosis.
+
+Router's adapter now defers to current verified sharing status, retains the
+authorized public-channel join path, and distinguishes other integration errors
+from the externally-shared error. These code changes require the server to be
+restarted; the live 4176 process was preserved for pending workflows. This is
+not a connector fix or evidence of a new live send.
+
+## Ongoing XA notes chat — October 26, 2026
+
+The current app is at **http://127.0.0.1:4176/**. Keep older processes on 4174
+and 4175 available for their pending workflows; use 4176 for new work.
+
+XA notes now have a real ongoing Codex conversation. **Ready** attaches the
+complete current skill once and completes a warm-up turn. Later notes resume
+that same native thread with a small request. **Next caller** keeps the loaded
+instructions but creates a separate caller case; **Follow-up / post it** keeps
+the active caller and draft. A bare `post it` continues the current note.
+Other main-input submissions default to a new call after each completed response.
+Explicit pending replies retain only that call's posting request. Completed
+posting permission is consumed and never transfers to a new caller.
+
+**Clear** clears the visible form while preserving the chat. **New notes chat**
+starts and warms a fresh conversation for a long/slow thread. Changed project
+instructions, skill references or runtime configuration cause a fresh warm-up
+before the next new call. Pending questions and uncertain outcomes block chat
+replacement until resolved. Manual new-chat requests carry the expected chat ID;
+stale tabs cannot silently replace a newer conversation.
+
+`notes_chat.py` persists only thread handles, instruction fingerprints, call
+IDs and execution state in private ignored `.runtime/xa-notes-chat.json`.
+Customer text and operator credentials are not stored there. Reconnection checks
+the native thread through a Ready turn after a server restart. A recorded
+interruption requires outcome verification, and used request IDs cannot replay.
+The expandable recent responses list is held in the browser page's memory only;
+refreshing preserves the native conversation, not that local display history.
+
+Zendesk and escalations continue to start new conversations per case; explicit
+case replies retain their existing continuation behavior. Legacy clients without
+the new notes-chat fields keep their former behavior.
+
+Validation: 64 Python tests, existing UI handler tests and 14 routing / 9 helper
+regressions passed. Real Ready and two synthetic draft-only calls reused one
+native thread; browser elapsed times were 4.15s and 3.49s with no OpsHub tools.
+The server was restarted and the same native conversation successfully resumed.
+These results do not establish live note-and-post latency.
+
+## Persistent project runtime — October 26, 2026
+
+XA notes, XA escalations and Zendesk use the installed `codex app-server`
+protocol through `app_server.py`. One process stays running per project. New
+Zendesk and escalation cases receive isolated threads; explicit escalation replies resume only their
+own thread and verified action receipts. Ephemeral completed cases are unloaded
+without stopping the process. These are Router-owned conversations, not copies
+of a particular desktop chat's history or per-chat UI overrides.
+
+The adapter retains each owning project directory, its real `AGENTS.md`, current
+authoritative skill and required references. The configured model, reasoning,
+service tier, plugins and MCP configuration are inherited. The previous exec
+adapter's workspace-write sandbox, on-request approval policy and automatic
+review are preserved through explicit protocol fields. No approval request is
+blindly accepted. The adapter verifies loaded project instructions and reviewer
+before submitting a turn, never silently falls back to another model/transport,
+and never replays a turn after a timeout or disconnect. Unsupported interactive
+requests cancel the turn and require operator attention; they are not answered
+with invented permission or business choices. Failed/interrupted turns cannot
+be presented as successful output.
+
+Run details includes the effective model/reasoning, instruction-load verification,
+runtime reuse, queue/runtime/case/turn checkpoints and reported approval-review
+time. Bounded local `.runtime/run-metrics.jsonl` records contain only timing and
+configuration metadata, never caller shorthand, note text or tool payloads.
+Changed user/project config restarts the idle runtime; new cases read current
+instructions, and retained XA continuations refresh changed skill/AGENTS content.
+Escalation workflow handles still expire on Router restart or after 12 hours;
+persisted Codex thread storage does not by itself make those app handles durable.
+
+The updated Router defaults to port **4176**. The previous processes on 4174
+and 4175 remain available for pending workflows; use 4176 for new work.
+`start.command` and `python3 server.py` use the updated port. An explicit
+`SKILL_ROUTER_PORT` overrides it. `SKILL_ROUTER_CODEX_TRANSPORT=exec` selects the
+legacy diagnostic adapter; it is never used as an automatic retry.
+
+Live checks confirmed effective configuration and project instructions for all
+three routes. Connector discovery returned OpsHub, Zendesk and connected-app
+tools in each project. Two synthetic XA drafts took 5.52s and 7.24s, with the
+second reusing its runtime. These are draft-only checks, not posting benchmarks.
+Identical seconds or wording across independent model runs cannot be promised.
+Acceptance for real workflows is the same required evidence, authorization,
+correct destination, output contract and confirmed receipts, compared over
+representative authorized cases. No real send/post is replayed as a benchmark.
+
+Protocol source: [official Codex app-server documentation](https://learn.chatgpt.com/docs/app-server).
+The installed CLI's generated schema is used for its exact protocol version.
+
+Checks: `python3 -m unittest discover -s scripts -p 'test_*.py'`,
+`node scripts/test_submission.mjs`, and `python3 scripts/run_regression.py`.
+
+## Send/post command and connector checks — October 26, 2026
+
+Router serializes the selected action as the owning project's explicit command:
+`send and post it`, `draft it`, or `post it`, followed by the original call or
+follow-up text. Compound replies such as "send the Slack message then post the
+OpsHub note" retain both actions; `post it` alone remains the already-sent-Slack
+path. Approval review and connector restrictions remain in force.
+
+Earlier live attempts were rejected first by approval review and later by the
+Slack connector's `mcp_externally_shared_channel_restricted` response. The user
+then updated the controlling rule and tested successfully in the Escalations
+project. The actual sent Slack message and successful CONTACT mutation receipt
+(with that Slack permalink in the body) were independently found; no duplicate
+send or post was made while verifying them. This confirms that test's outcome,
+not a latency guarantee or a live end-to-end Router test.
+
+Native tool restrictions propagate as fixed blocker codes. If one recurs, the
+app shows connector/approval blocking rather than asking for repeated "yes"
+confirmation. A supported **Create Slack draft** action resumes the same
+workflow without sending or posting; after the XA sends it, the note-only
+path uses the verified sent permalink. A missing receipt never counts as a
+successful send, draft or CONTACT note. Historical restrictions are not used
+to globally disable channels after configuration changes.
+
+## Explicit workflow routing — October 26, 2026
+
+"Escalate to [name]", "please escalate this to [name]", "escalated to" and
+"escalating to" on an XA call now take precedence over routine seller / Final
+Offer note keywords. Negated escalation requests do not trigger that priority;
+technical incident routing remains separate. Use **Workflow → Auto detect** or
+select **XA escalation**, **XA post-call note** or **Zendesk** explicitly. The
+selected route is shown during execution and above the finished output.
+Incomplete escalations display their actual pending/blocked status, not Ready.
+
+## Escalation actions and replies — October 26, 2026
+
+The escalation selector defaults to **Send Slack, then post OpsHub note**.
+For an XA escalation, Enter authorizes that ordered action in the selected
+execution adapter. Routing, identity, property links, recipient coverage,
+required workflow forms and duplicate-profile gates remain in the owning
+Escalations project. Codex is currently the installed execution adapter.
+The app-specific send authorization supersedes that project's former
+"send not enabled" setting for this request only; shared project files are
+not rewritten. Slack Connect stays draft-only.
+
+**Draft it** (or Draft only in the selector) saves an unsent Slack draft and
+shows the OpsHub note. After sending Slack manually, use **Slack sent — post
+OpsHub note**, or type **post it** into **Continue this escalation** under the
+result. This resumes the same workflow and performs only the remaining note
+step with the real Slack permalink. Answer account-merge questions in that
+same reply box. The main input starts a new call.
+
+The UI shows partial results and questions rather than hiding a saved draft
+behind a formatting error. Follow Up Link accepts the owning skill's multiple
+URLs and blank-line spacing. An agent-reported complete result must include
+the sent Slack URL, CONTACT note ID and verified customer URL. If Slack sends
+and the note fails, preserve the Slack receipt and continue with the note
+only. Uncertain send/merge/note outcomes require verification, never an
+automatic retry. Duplicate request IDs and overlapping continuations do not
+start a second run.
+
+`escalations.py` is agent independent: it accepts an execution callback and
+opaque session handles, and binds a pending workflow to its chosen adapter.
+The Codex boundary maps its native thread ID into that generic handle. A new
+escalation is a fresh project session; only explicit replies resume it. The
+current Codex adapter persists these sessions in normal local Codex storage.
+In-memory workflow handles expire after 12 hours or a server restart. Keep
+the result page open for the reply controls; a lost/expired context never
+silently restarts a posting action. Older ephemeral drafts have no resumable
+app handle: include the original call context and say Slack was sent when
+requesting their OpsHub note in a new run.
+
+Checks: `python3 scripts/test_escalations.py`, `python3
+scripts/test_codex_runner.py`, `python3 scripts/test_project_parity.py` and
+`node scripts/test_submission.mjs`. Native session/resume was also checked
+with tool-free test text. UI draft/post and merge-question paths were verified
+against simulated agent responses. No live Slack sends, account merges or
+OpsHub writes were made during this implementation.
+
+## Submission feedback and XA latency — October 26, 2026
+
+Enter now clears the composer immediately and preserves the submitted text in a
+separate collapsible panel. A working card shows a spinner, elapsed time and
+actual Codex activity events. Completed output replaces that card; a collapsed
+Run details panel separates app setup from the Codex run and shows event times.
+The single POST can stream NDJSON; JSON clients remain supported. Events expose
+fixed activity labels only, never commands, reasoning or connector payloads.
+Clear hides the pending presentation; it does not cancel or retry a post.
+
+XA runs receive the **complete current authoritative skill** in their initial
+prompt. This avoids repeated shell reads of its 124 KB source on every fresh run.
+The model, project AGENTS.md, required lookups, posting rules, and approval review
+remain configured as before. Other workflows retain their existing handoff.
+The source is read on each request, with no clipped template or stale copy.
+Retained escalation sessions receive refreshed skill and project instructions
+when either file changes. Unchanged follow-ups keep their existing context
+without attaching the full source again; completed action receipts are preserved.
+
+One identical, synthetic assessment draft measured 35.96s before preloading and
+7.87s afterward. A browser request then measured 7.46s total (0.05s app setup,
+7.40s Codex). These were draft-only tests with no external writes. The user's
+approximately 20-second project **posting** benchmark has not yet been matched
+with a live Router post; tool and model latency vary. The earlier 52.14-second
+post has no saved activity trace, so its exact breakdown is unknown.
+
+Checks: `node scripts/test_submission.mjs`, `python3 scripts/test_codex_runner.py`
+and `python3 scripts/test_project_parity.py` cover submission state, late-response
+suppression, streaming before completion, disconnects/timeouts, complete source
+preloading, and negated posting instructions.
+
+## Previous exec workflow adapter — October 23, 2026
+
+XA notes, escalations and Zendesk now run through the installed **Codex CLI** in
+their actual project directory. They inherit the user's Codex model, reasoning,
+plugins, MCP configuration and AGENTS.md, and are directed to the authoritative
+project skill. The raw request is preserved; the app no longer sends these three
+workflows to the separate Composer SDK agent. Each request is a fresh project run,
+not a continuation of a particular desktop chat's private conversation history.
+
+The production request path no longer uses the legacy local XA templates or
+sentence parser. Ordinary notes follow the project's tool-use rules; explicit posts
+follow the current XA posting workflow in the same AI run. The app extracts the
+customer-page status link separately from the note's Follow Up Link. It does not
+launch a second posting run. Codex uses its configured model unless
+SKILL_ROUTER_CODEX_MODEL is explicitly set. Standard `--approve-for-me` approval
+review remains enabled; no sandbox/approval bypass is used. Unavailable connectors
+are reported, never replaced silently with another model. Independent runs can
+vary in wording and latency; this does not guarantee 10–12 seconds. The separate
+correction-preview planner and photo-upload helper still use the SDK worker.
+Native Codex Slack availability is separate from the custom Slack app's approval.
+
+Run `python3 scripts/test_project_parity.py` for adapter checks. The legacy
+fast-path tests below cover dormant helpers, not current production generation.
+
+## October 23 testing checkpoint
+
+Shared Zendesk corrections live in the Zendesk project's AGENTS.md and retrieval
+skill, including the remaining-proceeds recipe and browse-link-only guidance.
+Router has no independent business-rule overlay. Duplicate submissions and late
+responses after Clear are guarded; run `node scripts/test_submission.mjs` to verify.
+See PROJECT_CONTEXT.md for the current agreement, measured limits and the next
+round of Zendesk, escalation and XA post-call-note comparisons.
+
+## Edit and save from the app
+
+After generating an XA, Escalations or Zendesk result:
+
+- **Edit / Done** changes a copy box locally. Copy uses the edited text.
+- Ticket conversations retain generated output; no separate draft export is needed.
+- **Save where it belongs** accepts a natural-language lasting correction.
+  **Find where it belongs** uses a tool-free AI planner to inspect current project
+  instructions and relevant skill/recipe excerpts. It proposes exact replacements
+  in existing project Markdown files, or explains an existing-rule execution issue,
+  app issue, or missing context. Agent YAML configuration changes need Codex validation.
+- **Save reviewed changes** applies only the reviewed proposal, after checking
+  that the files still match the preview. Originals and a manifest are backed up
+  under `~/.skill-router/correction-backups/`. A stale preview must be regenerated.
+
+No catch-all correction file, global skill copy, or extra Obsidian sync is created.
+The Documents projects are already inside the user's vault. Saved project changes
+are loaded on the next app request; start a fresh Codex project chat for new rules.
+Previews expire after one hour or a server restart. Run
+`python3 scripts/test_corrections.py` for save/backup/concurrency regressions.
+
+## Launch
 
 Double-click `start.command`, or run:
 
@@ -11,7 +340,7 @@ cd "/Users/sam.gutierrez@opendoor.com/Documents/Skill Router"
 python3 server.py
 ```
 
-Open <http://127.0.0.1:4174>.
+Open <http://127.0.0.1:4175>.
 
 ## Run regression checks
 
@@ -76,8 +405,17 @@ For automation, `CURSOR_API_KEY` can still be set in the environment instead.
 - Provides a one-click **Copy output** action.
 - Loads the configured OpsHub and browser MCPs for Zendesk workflows, plus local Glean OAuth state when available.
 - Supports an optional Slack MCP through `SKILL_ROUTER_SLACK_MCP_URL` and `SKILL_ROUTER_SLACK_MCP_TOKEN`.
+- Includes an explicit Slack photo-upload action. Because Slack attached drafts
+  cannot contain files, selected photos are uploaded as a separate channel
+  message after the operator clicks the upload button.
 - Uses a small in-memory cache keyed by file modification metadata.
 - Does not modify any source skill or the existing XA Command Center.
+
+Routine XA access and verification notes with the canonical `verified info`
+shorthand use a local fast path for note generation, then use the OpsHub
+connector to resolve the property and post the completed note. Ambiguous or
+unsupported XA shorthand still uses the configured Codex workflow before
+posting.
 
 ## Next slice
 
@@ -86,3 +424,497 @@ Configure `CURSOR_API_KEY` and test the Codex adapter. Then add output-contract 
 ## Connector configuration
 
 The router reads `~/.cursor/mcp.json` without exposing credentials. Zendesk receives the configured `opshub` and `browser-mcp` servers. If present, Glean is loaded from its local OAuth files. Slack is opt-in through the two `SKILL_ROUTER_SLACK_MCP_*` environment variables; the router does not invent a Slack endpoint or channel.
+
+To use the photo uploader, authorize the local Slack helper once with:
+
+```bash
+npm run slack:login
+```
+
+For a dedicated Skill Router Slack app, set its client ID before starting OAuth:
+
+```bash
+export SKILL_ROUTER_SLACK_CLIENT_ID="your-skill-router-client-id"
+npm run slack:login
+```
+
+The local helper stores only the resulting token locally. The app itself must
+still be approved by the Opendoor Slack administrator before OAuth can finish.
+
+The OAuth helper requests the minimum scopes needed for channel lookup,
+thread search, user lookup, and escalation drafting. The photo uploader is a
+separate action and will require `files:write` only if that feature is enabled.
+# Zendesk packaged-rule adapter update — October 21, 2026
+
+Zendesk handoffs now include the complete current package `AGENTS.md`, `ENTRY.md`
+and `FAST-INDEX.md`, rather than clipped relevance-ranked sections. The worker
+uses the Zendesk package directory so named recipe paths resolve there. Recipe
+bodies and any required full-playbook sections are read on demand. Missing entry
+files fail the request rather than falling back to incomplete rules.
+
+Support tickets retain policy and page-evidence connectors; an unsubscribe footer
+does not by itself select the reduced no-reply profile. Zendesk output must start
+with two separate non-empty plain fenced copy boxes, with no preamble or prose
+between them. A leading prose summary may be moved intact to the operator
+appendix only when both copy boxes are already valid; their contents are never
+rewritten. Other malformed results are withheld. This
+structural check does not prove that the facts or recipe are correct.
+
+Run `python3 scripts/test_zendesk_contract.py` for package/output regressions and
+`python3 scripts/run_regression.py` for existing routing checks. The provider-free
+benchmark estimates handoff text only; complete rules currently exceed the former
+3,000-token handoff cap. That old cap excluded tool context and is no longer a
+default acceptance gate. Measure live complete-draft latency and provider usage
+separately using the Zendesk package's `VERIFICATION.md`.
+
+## XA operational workflows — October 26, 2026
+
+The **XA workflows** section offers **Account merge** and **Agent verification**,
+also selectable in the Workflow menu. Choose one, enter the caller/agent details,
+and press Enter. Agent verification also supports explicit auto-detection.
+These routes run the complete current installed skills through the native Codex
+adapter. Their instructions remain in the existing skill files, not Router copies.
+
+The merge request needs verified caller details, the primary email to keep, and
+the original note/escalation context. Missing information is answered in
+**Continue this XA workflow**, which retains the same session and completed-action
+receipts. New main-input requests start independent sessions. Handles expire after
+12 hours or server restart; an expired reply fails rather than restarting an action.
+A response being returned does not establish external completion: review the
+skill’s verified outcome or specific blocker. Connector and approval restrictions
+remain in force. No live customer merges or verification cases were used for tests.
+
+Checks: `python3 scripts/test_taskflows.py` and `node scripts/test_submission.mjs`
+cover source selection, route selection, retained replies, duplicate requests,
+concurrency and expired-session refusal. Existing workflow regressions also pass.
+Restart the local server after Python changes; refreshing only reloads the UI.
+
+During XA note posting, the existing duplicate-profile gate can automatically
+pause for the primary email. Answer the displayed question under the result;
+Router resumes the same caller session, completes the required merge/cleanup,
+then returns to the original post. Do not start a separate merge request to answer
+that question. Escalations retain this behavior through their existing workflow.
+
+
+## Single workspace layout — October 26, 2026
+
+The 4177 app now has left navigation and one main conversation/composer. Auto detect
+opens a clean start screen. Call notes, Zendesk tickets and Escalations expose only
+their relevant controls. Saved tickets and the ticket-number entry live in the sidebar;
+checking replies and the selected ticket context live above the conversation. Account
+merge and agent verification remain under More workflows. The layout adapts to narrow
+windows. Existing element IDs and execution paths are retained; this is a presentation
+change. Returning to Auto detect detaches the composer from any hidden saved ticket.
+The page is static HTML, so refresh 4177 to load the new layout without a server restart.
+Verified with the existing JS submission suite, routing regressions and synthetic browser
+checks for draft, ticket switching/restoration and workflow-specific control visibility.
+No customer replies or live operational writes were performed.
+
+
+## Background requests and deterministic tickets — October 26, 2026
+
+The current server/launcher is **http://127.0.0.1:4178/**. Existing 4177 pages can
+finish retained workflows there; refreshing 4177 redirects to 4178. Keep the old
+server available for old in-memory workflow handles. The saved-ticket store had
+no running items and 4177 had no active request sockets when 4178 was started.
+
+Navigation and **+ New request** now detach the foreground without cancelling its
+network stream. **Requests** in the sidebar retains progress, completed results,
+errors and continuation handles for each run in this browser tab. Reopen any item
+to continue its original workflow. Independent tickets/requests can be submitted
+before earlier work finishes. Completion never resets another request's buttons,
+progress, selected ticket or result. Duplicate turns in the same ticket/conversation
+are blocked. Notes preparation only occupies the notes conversation; other workflows
+stay available. Runtime turns within one project still serialize, and queue status
+is now surfaced explicitly. The request activity list is tab-local; saved Zendesk
+conversations remain durable. Refreshing does not preserve non-ticket activity UI.
+
+Bare IDs (5–9 digits), #IDs, ticket: IDs and ticket URLs are recognized as Zendesk
+input. A fresh unambiguous ticket overrides stale helper selection in both browser
+and server. Actual explicit verification/merge/escalation instructions still route
+to their owning workflow. Phone numbers do not become bare ticket IDs. Continued
+workflow handles remain bound to their existing route. Verified with 74 Python
+tests, routing regressions, JavaScript out-of-order completion tests and a delayed
+synthetic browser run. No real customer ticket was replayed; no external writes.
+
+
+## Zendesk correction parity — October 26, 2026
+
+The owning project's instructions take precedence over Router's adapter for drafting,
+operator corrections and local instruction ownership. Blanket adapter prohibitions
+on editing instructions were removed; external-action authorization and automatic
+approval review still apply. Zendesk corrections resume the same ticket session and
+follow its AGENTS.md After a correction workflow. Type corrections in the main
+composer; they learn directly under the project rules. The redundant correction
+and local-draft export buttons have been removed. No second
+planning agent is launched and no manual file choice is required.
+
+`zendesk_corrections.py` verifies a transport save receipt against actual local source
+changes. Existing AGENTS.md, skills/recipes/indexes and agent configurations can be
+owners; Router does not invent an additional rules file. Successful saves retain
+before/after hashes, a recoverable original and a diff; already-covered claims require
+an exact source excerpt. A blocked or unverified save never becomes a saved badge.
+Corrections require the complete current customer reply then internal note, in two
+separate copy boxes. The save panel stays outside both boxes. Ticket history retains
+corrected output and save evidence across refresh/restart. No correction sends or
+posts a customer message/note. Existing advanced preview/apply controls remain for
+separate manual instruction maintenance.
+
+Verified using temporary project sources, synthetic browser tickets and provider-free
+tests, including natural corrections, project/skill/agent owners, false save claims,
+missing internal notes, same-session deduplication, backups and refresh persistence.
+No production Zendesk project policy or live customer record was changed in testing.
+
+Correction release checks: 83 Python tests, the JavaScript submission/correction suite, all routing regressions, and synthetic browser verification passed. The live server was idle with no child runtimes when refreshed in place on 4178; no port change is needed.
+
+
+## Sidebar ticket submission — October 26, 2026
+
+The sidebar primary action is now **Start ticket**. It accepts bare numbers,
+`Ticket #1234567`, #IDs and ticket URLs, and immediately invokes the same retained
+Zendesk request handler used by the main composer. The request is registered in
+Recent requests synchronously, before connector work. Saved ticket-list entries
+still reopen history without starting an unwanted new lookup. Repeated Start
+clicks on an already-running ticket reopen its progress rather than starting a
+duplicate run. The former misleading New ticket reset action is now labeled Clear.
+This is a static page change: refresh 4178; no server restart is required.
+
+Verified using the actual JS handlers (including the prefixed Ticket # format,
+immediate submission and duplicate clicks) and a delayed synthetic browser request
+visibly listed as working. No live customer ticket was used for this check.
+
+
+## Single conversation workspace and Stop — October 26, 2026
+
+One Conversations list replaces competing ticket and Recent requests lists. Ticket
+corrections update the existing row. One composer handles new requests and retained
+workflow replies. Type a ticket number there to start or switch tickets. New chat
+starts an independent request. Conversation options (⋯) holds workflow selection,
+history, diagnostics and advanced instruction maintenance. Copy remains visible;
+rare direct editing is in each card's menu. Verified correction receipts are compact.
+
+Next caller appears only in call notes: it clears caller-specific facts while reusing
+loaded instructions. Follow-up continues the current caller. A running chat shows
+Stop. `/api/stop` targets its request ID; queued native requests cancel before
+submission, active native turns use `turn/interrupt`, and the terminal event confirms
+Stopped. A completion that beats the stop remains a completed result. Stop retains
+the ticket session and does not undo actions already completed. New chats and chat
+switching remain available during processing. Automatic correction saving still
+uses the owning project's current instructions and disk verification.
+
+Validation: 87 provider-free Python tests, JavaScript submission/conversation
+checks, routing regressions, and browser verification with isolated ticket fixtures.
+No real ticket actions or business-source edits were used for these checks.
+
+## Durable conversations — October 27, 2026
+
+The stable app address is **http://127.0.0.1:4178/**. `start.command` launches
+its server in a detached session, so closing the launching terminal does not
+stop it. It still needs launching after a Mac restart/login. A login LaunchAgent
+was tested and removed because macOS denied access to this Documents folder.
+
+All new submitted requests and returned results are saved in the private local
+`.runtime/chat-history.json` file. Refreshing or restarting restores conversation
+rows; reopening a workflow shows its saved result and retained continuation.
+Call notes are grouped by caller case, with earlier turns under Saved conversation.
+Interrupted requests are marked for verification and never replayed automatically.
+Historical non-ticket results that were only in a closed browser tab cannot be
+recovered by this change.
+
+**Manage history** in the sidebar clears inactive chats older than 7, 30 or 90
+days, or all saved history, after confirmation. Nothing is removed automatically.
+Running requests are kept. Ticket cleanup hides old tickets from the sidebar;
+it retains their conversation/action records to prevent duplicate actions. Other
+workflow handles and verified action receipts also survive display-history cleanup.
+This is history management, not deletion of external Zendesk, Slack, OpsHub or
+Codex records, and saved history is not added to new request prompts.
+
+Operational XA sessions are now saved in `.runtime/task-workflows.json`;
+operational and escalation handles no longer expire after 12 hours.
+
+
+### Zendesk production context loading (October 27)
+
+Ticket chats use the real Zendesk project's AGENTS.md plus its current fast index,
+then load required recipes/playbook sections on demand. The full playbook is no
+longer injected into each new ticket prompt. Same-ticket follow-ups reuse the
+loaded index, with project/recipe changes detected before continuing the same
+thread. Existing ticket context and action receipts are retained.
+
+Check the actual production prompt with
+`python3 scripts/benchmark_zendesk.py --max-prompt-tokens 5500`.
+This is a handoff-text cap, not a cap on total provider usage. Run metrics keep
+provider total/last counters separately, including cached input. See
+`ZENDESK_PERFORMANCE_AUDIT.md` for measured results and validation limits.
+
+
+### Parallel tickets and unread results (October 27)
+
+Separate new Zendesk tickets can execute in up to three independent Codex runtimes
+at once. The warm pool is bounded; additional requests wait for a slot and can be
+stopped before submission. A running ticket still rejects duplicate work. Runtime
+affinity keeps retained threads with their active writer; idle eviction closes the
+old runtime before its thread can be resumed elsewhere. Project configuration
+changes retain the normal restart checks.
+
+Shared Zendesk instruction snapshots allow concurrent draft readers. Explicit
+corrections, edited examples and retained conversations that may contain natural
+corrections keep exclusive source-save ownership; checks for new replies use read
+access. Queuing can therefore still occur at pool capacity or during instruction
+updates. Draft text, sources, model settings and action receipts are unchanged.
+
+Completed background results show **Ready · New** (errors: **Needs attention · New**)
+until their completed result is opened. Read receipts persist per request in chat
+history. Opening a working chat does not read its eventual result; a later follow-up
+creates a new unread result. Old history is treated as read because historical
+clicks were not recorded. Restoring a ticket or polling history never marks a
+background result read merely because its records were fetched.
+
+Validation: protocol fixtures prove simultaneous active turns in separate runtimes,
+independent cancellation, bounded/cancellable pool waits, instruction reader/writer
+isolation, and no duplicate same-ticket submission. Backend and UI tests verify
+read persistence and background completion behavior without real customer actions.
+
+## Zendesk latency parity — October 27, 2026
+
+The 96-second run for ticket #5143306 spent 31.1 seconds outside the native
+64.8-second turn. It overlapped another ticket and waited on the former shared
+instruction lock. Independent ticket drafts now share instruction read access
+and receive separate runtimes in a bounded three-slot pool. Corrections retain
+exclusive snapshot/save ownership; same-ticket deduplication and receipts remain.
+The running 4178 server exposes `ticket_parallelism`, `ticket_runtime_isolation`
+and `instruction_queue_timing` at `/api/runtime`. Run details now distinguishes
+instruction, ticket-pool and native-runtime queue waits. Metrics record instruction
+wait and correction-verification time without customer content.
+
+A fresh draft-only validation also exposed a connector startup problem: the
+configured Zendesk MCP command forced a Git refresh on every new process. Zendesk
+tools were absent in that runtime, causing Glean/browser fallback and a 122.512s
+run. The native MCP configuration now pins the exact connector commit already
+installed in active desktop sessions (`fde963c29657ad4e794d4627ee2ae1a6b1020eaa`)
+and removes `--refresh`. Initialization/tool discovery with that cached revision
+completed in 1.45s. The original config is backed up privately beside config.toml.
+Auth, connector permissions, model, reasoning and project evidence gates remain
+unchanged. Connector upgrades are now explicit version changes.
+
+Validation: 104 Python tests, JavaScript handler tests, 14 routing and 9 helper
+regressions, and the 5,500-token production-prompt budget pass. The live ticket
+had already been answered and solved since the screenshot; fresh checks correctly
+returned the no-reply disposition. These checks cannot establish matched quality
+or a universal 54-second response time for unanswered tickets.
+
+Post-repair fresh production-path validation: **38.612 seconds**, zero queue wait,
+using native Zendesk `get_ticket` and `get_ticket_comments`, with both required
+copy boxes. The preceding identical draft-only check took **122.512 seconds**
+via Glean/browser while the connector was missing. Both found the same solved,
+already-answered disposition. This is one sample per startup configuration,
+not a percentile estimate or a matched unanswered-draft test against 54 seconds.
+
+
+## October 27 — matched permissions and warm ticket handoff
+
+The ticket comparison showed 81.796s in Router versus a 43.858s desktop
+turn (the screenshot rounded its working indicator to 42s). Both used
+`gpt-6.1-sol`, medium reasoning, and the same Zendesk project. Router forced
+workspace-write/on-request/automatic review, while the desktop chat used Full
+Access/never. Four guardian reviews took about 13.5s in the Router trace. These
+are tool-path costs, not a fixed amount that can simply be subtracted from every
+run. Router also used three discovery-only rounds before its first ticket read,
+and emitted about 46k characters of profile/history before a separate extraction
+round; the gap after that response was 26.4s, versus 7.3s before desktop completion.
+This gap includes provider/model processing and cannot be attributed solely to
+payload size from a single sample.
+
+Sam explicitly selected matching Full Access for Router. The private local
+`.runtime/permissions.json` now contains `{"mode":"full-access"}`. This selects
+`approvalPolicy: never`, `sandbox: danger-full-access`, reviewer `user`, and
+verifies the returned settings before submitting a turn. Changing the file to
+`{"mode":"auto-review"}` restores the previous policy; missing files preserve
+that default. Config revisions include the selection, so idle runtimes restart
+when it changes. This supersedes the earlier statement that all Router runs
+always preserve automatic review. No global Codex configuration was changed.
+The explicit legacy exec diagnostic path retains its original review policy.
+
+Sequential tickets now reuse an idle process after unsubscribing its previous
+thread writer leases. Each new ticket still starts a separate thread. Saved
+threads retain their context and receipts and can resume after reassignment.
+Busy processes remain isolated; cancellation of one ticket cannot stop another.
+Transport failure during unsubscribe closes the process before reassignment.
+
+The adapter entry guidance now calls for exact deferred-tool discovery, batched
+independent reads, and immediate focused extraction from retained large connector
+responses, with full required evidence and pagination/coverage checks. It does
+not change the authoritative skill or remove retrieval gates. `/api/runtime`
+reports the permission settings and warm-handoff capability; Run details and
+private metrics include effective sandbox and approval policy.
+
+Validation: 107 provider-free tests passed, including concurrent tickets, stops,
+writer isolation, case-context separation after warm handoff, saved-thread
+continuation, permission changes, and mismatch rejection. Production prompt
+estimates remain below the existing 5,500-token cap. Live timing samples are
+reported separately; independent model runs cannot promise identical seconds.
+This project has one local initialization commit and no configured Git remote;
+no owning GitHub repository was established, and no GitHub sync is claimed.
+
+
+A further trace check found that the first exact tool discovery in a fresh Router
+thread returned an empty list. `thread/start` acknowledges before MCP startup is
+complete. Zendesk runs now await a bounded `mcpServerStatus/list` against the
+same thread's Zendesk connection before submitting the model turn. The probe
+initializes/discovers tools without executing a ticket read or mutation. An
+unsupported method or readiness timeout preserves the project's fallback rules;
+it never retries a submitted turn. `connector_ready_ms` makes the wait explicit.
+The local protocol probe returned the actual Zendesk tool names in 2.155s.
+Source: [official app-server protocol](https://learn.chatgpt.com/docs/app-server).
+
+The first two read-only production-path checks took 32.033s and 37.741s, both
+with verified Full Access and valid two-box outputs. The second used the same
+process with a fresh conversation. These were checked against the actual live
+ticket and comments: the ticket had been answered at 17:44:16 UTC, after the
+screenshots, so both correctly returned no-reply/close. These are not matched
+unanswered-ticket timing or quality comparisons. Large-profile extraction was
+not exercised by these resolved-ticket checks. No operational writes occurred.
+
+
+With connector readiness enabled, a third fresh read-only conversation completed
+in 29.603s (2.196s connector readiness; 0 queue wait), verified Full Access and
+both required boxes. It also correctly returned no-reply/close on the now-answered
+ticket. The running service at port 4178 was restarted after idle-state checks;
+`/api/runtime` confirms warm handoff, readiness and the explicit permission choice.
+107 Python regression tests, the browser-handler Node checks, Python compilation,
+and `git diff --check` passed. These measurements validate this case's current
+state, not universal timing parity or a controlled replay of its earlier state.
+
+## October 27 — repeated tool discovery in the 69.6s comparison
+
+Ticket #5144298's Router run took 69.579s end to end, with zero queue wait,
+2.358s connector readiness and 2.467s reported tool wall time. Its native turn
+took 66.685s and made seven tool-call rounds. The desktop comparison made five
+rounds and recorded a 48.733s native turn; the screenshot's 46s working label
+uses a different boundary. Matching final text does not establish matching work.
+
+Router now reuses the existing thread-specific readiness response to preload
+only the current input schemas for three Zendesk read tools. The first model
+tool block can retrieve the ticket directly. The handoff also supplies the
+verified exact Slack message-search name as a discovery hint, avoiding legacy
+name probes and catalog dumps. Missing/failed/oversized metadata preserves normal
+discovery and project fallbacks. Schemas are refreshed per turn; write tools and
+full catalogs are excluded. Submitted-prompt telemetry includes the attachment.
+`/api/runtime` exposes `zendesk_live_read_schemas` to identify this release.
+
+The initial schema-only ABBA comparison measured baseline 43.083/31.154s versus
+35.255/42.602s with schemas: this did **not** demonstrate a total-time improvement.
+The slower schema run still rediscovered Slack. After adding the exact Slack hint,
+two fresh read-only checks took 42.393/35.494s and both used four tool-call rounds,
+including direct ticket reads and the required comments/duplicate/privacy checks.
+Both preserved the two-box contract and correctly found the ticket already
+answered and solved, with no newer inbound. No external writes or business-rule
+changes occurred. These are small current-state samples, not proof of consistent
+speedup, original unanswered-draft parity, or identical future completion times.
+
+108 Python tests, JavaScript checks, 14 routing and 9 helper regressions passed.
+Thread-specific schema freshness, unavailable connectors, payload bounds, exclusion
+of write tools and accurate submitted-prompt size are covered by protocol tests.
+The pre-transport handoff remains below its 5,500-token estimate cap; the final
+live submitted prompt was 23,231 characters (~5,808 estimated tokens), excluding
+runtime project rules, tool results and history. The service was restarted only
+after checking for active workflows; port 4178 reports the new capability.
+This project still has no Git remote or established owning GitHub repository;
+these changes are local, with unrelated working-tree changes preserved.
+
+## October 27 — preserve resolution evidence after OpsHub auth failure
+
+The next comparison was faster in Router (63.7s versus the desktop's 77s label)
+but wrong: both OpsHub MCP reads failed authentication, and Router tried an
+obsolete browser host and drafted without the later resolution note. Desktop
+used the current signed-in OpsHub host and correctly recommended no reply.
+
+The owning Zendesk Fast Index now makes the current `/search?q=` browser route
+and recent-resolution gate explicit. The playbook clarifies that an auth failure
+does not waive that gate, and that a blocked required history read means withholding
+the outward reply, not inventing a need to ask the customer for missing details.
+These local source changes are loaded automatically on future requests. The
+separately registered global skill is not this runtime's authoritative source.
+
+A fresh read-only validation returned the correct no-reply/close and verified
+phone-resolution internal note in 59.791s. It did not overwrite the historical
+saved draft or change an external record. Browser MCP preference was tightened
+after that check; it has not been separately live-benchmarked. All 108 Python
+tests and existing JS/routing regressions passed; the Fast Index handoff remains
+within its 5,500-token estimate cap. See `ZENDESK_PERFORMANCE_AUDIT.md` for limits.
+
+The canonical distribution is `https://github.com/samgutierrez96/agent-skills`,
+as established by its MANIFEST.md and source inventory. The standalone Zendesk
+workspace's old `samgutierrez96/zendesk` origin is a legacy remote; it was wrongly
+treated as the owning distribution during the initial investigation. The focused
+fix and inventory hashes are pushed as commit `fc58a2c` in
+https://github.com/samgutierrez96/agent-skills/pull/1. GitHub contents were verified
+against the active skill files. Integration into stable `main` remains pending
+review/merge; unrelated workspace changes and prior commits remain untouched.
+
+
+## October 27 — XA correction response repair
+
+Call-note maintenance replies now have their own structured response kind instead
+of failing the five-field note validator. Both HTTP presentation checks preserve
+this kind. Correction saves use before/after source verification and expose their
+status independently of the note; an unverified claim never becomes a confirmed
+save. Ordinary invalid notes and explicit post requests retain their note/receipt
+checks. Successful maintenance clears the false attention state and allows the
+next caller. No automatic replay or external posting is introduced.
+
+The owning XA project AGENTS.md now routes explicit durable corrections to project,
+skill or agent sources, applies existing rules without duplication, and separates
+local saves from pending GitHub integration. The commission guidance was already
+correct locally and in agent-skills PR #2. The correction instructions are on a
+review branch based on that PR. Router itself has no Git remote; app changes remain
+local. Validation: 110 Python tests, JS submission checks and XA golden cases pass.
+
+Live verification on the original XA conversation completed in 5.62 seconds,
+returned maintenance/already_covered with a verified skill excerpt, and cleared
+the false attention state. No note was posted and no external action was replayed.
+The idle 4178 service was restarted in place and exposes xa_correction_responses.
+Canonical adapter commit: 5ba24c4, agent-skills PR #3 (based on commission PR #2);
+both PRs remain pending review/integration into main. Remote commit and active
+adapter content match were verified. Refresh the existing app to show the result.
+
+
+## October 27 — retain pending posts after merge verification delays
+
+An authorized note returning `NOT POSTED` now remains partial and keeps its call
+identity and pending posting intent. Starting the next caller is blocked until
+the pending call is resolved, so a confirmation reply resumes the original call.
+The recovery button is labeled **Verify outcome** and sends an explicit read-only
+verification mode. Its concise report is accepted without requiring a five-field
+note; it preserves pending posting intent for the next follow-up without posting
+during verification. Completed actions must still be checked before continuing.
+
+Validation: 112 Python tests, JavaScript handler checks, 14 routing and 9 fast-path
+regressions passed. Live recovery verified the already completed Admin merge,
+finished the remaining contact cleanup, checked existing notes and posted the
+original pending note once. No merge was repeated. Router has no configured Git
+remote or established owning GitHub repository; this adapter fix is local.
+
+
+## October 28 — explicit auto-detect commands
+
+Sam's routing convention is now deterministic for new requests: an actual ticket
+number selects Zendesk; terminal `Post it` selects XA Notes; `Escalate to` plus a
+person or channel selects XA escalation, retaining existing-thread lookup context.
+Escalation wins when both action commands appear. Negated escalation is excluded.
+Explicit commands outrank incidental property/customer/offer/ticket words and stale
+workspace selection. Without a ticket identifier, generic keywords cannot select
+Zendesk. Existing workflow replies, posting receipts and thread lookup stay with
+their owning workflows; no authoritative skill changes were needed.
+
+Synthetic streaming HTTP coverage verifies the XA route, source project,
+five-field output, posting receipt and one execution. Provider-free browser
+handler tests cover command selection and detachment from saved ticket context.
+No live post was replayed. Existing failed runs still require outcome verification.
+This checkout has no Git remote or established owning GitHub repository; this
+fix is local and does not claim GitHub synchronization.
+
+Validation: 115 Python tests, actual browser-handler checks, 17 routing cases,
+9 fast-path cases and `git diff --check` passed. The idle service on port 4178
+was restarted; read-only live search checks confirmed all three command routes,
+and the root page serves the updated command handler. Refresh existing tabs.

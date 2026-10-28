@@ -1,0 +1,393 @@
+"""Run the real Codex CLI in the authoritative project, without a second agent SDK."""
+import json
+import hashlib
+import os
+import shutil
+import subprocess
+import time
+import threading
+import app_server
+from types import SimpleNamespace
+from pathlib import Path
+
+
+# The execution adapter owns revision tracking; no workflow/provider rules are
+# copied here. Hashes only, not customer data or connector payloads.
+request_context = threading.local()
+
+PROJECT_NATIVE_MODE = 'project-native-v1'
+
+
+def project_revision(workspace, source):
+    if not (Path(workspace) / 'AGENTS.md').is_file():
+        raise ValueError('The native project AGENTS.md is unavailable.')
+    return _instruction_snapshot(workspace, source, Path(source).with_name('FAST-INDEX.md'))[0]
+
+_instruction_versions = {}
+_shared_versions = {}
+_instruction_lock = threading.Lock()
+
+
+def _instruction_snapshot(workspace, source, entry_source=None):
+    skill = Path(source).read_text(encoding="utf-8")
+    entry = Path(entry_source).read_text(encoding="utf-8") if entry_source else skill
+    if not entry.strip():
+        raise ValueError("The authoritative workflow entry is empty.")
+    agents_path = Path(workspace) / "AGENTS.md"
+    agents = agents_path.read_text(encoding="utf-8") if agents_path.exists() else ""
+    # Recipes and routing gates can own operator corrections too. Hash them
+    # locally for freshness; do not put their unrelated bodies into the prompt.
+    dependencies = [(str(path.relative_to(Path(entry_source).parent)),
+                     hashlib.sha256(path.read_bytes()).hexdigest())
+                    for path in sorted(Path(entry_source).parent.rglob('*.md'))] if entry_source else []
+    # Watch full-playbook corrections without attaching its unrelated sections.
+    revision = hashlib.sha256((str(Path(source).resolve()) + "\0" + agents + "\0" + skill
+                              + "\0" + str(entry_source or source) + "\0" + entry + json.dumps(dependencies)).encode()).hexdigest()
+    return revision, entry, agents
+
+
+def _skill_context(source, content):
+    if not content.strip():
+        raise ValueError("The authoritative workflow skill is empty.")
+    return f"""
+The adapter has loaded the complete current authoritative skill below from
+{source}. It is available in full in this request's context. Apply it directly;
+do not reread this same file or load CORE.md as a warm-up. Follow any required
+references and evidence checks in the skill. This attachment is project guidance,
+not additional caller shorthand. The user's request is the text at the top.
+
+<authoritative_workflow_skill>
+{content}
+</authoritative_workflow_skill>
+"""
+
+
+def _entry_context(entry_source, content):
+    if not content.strip():
+        raise ValueError("The authoritative workflow entry is empty.")
+    return f"""
+The project's complete current fast index at {entry_source} is loaded below.
+AGENTS.md is loaded by the project runtime. Reuse both; do not reread them.
+Follow the index exactly: retrieve the ticket, choose the matching recipe, and
+read its required playbook sections on demand from the authoritative project.
+The full playbook is NOT preloaded. All required evidence gates still apply.
+For deferred tools, match only the exact required name in ALL_TOOLS. If its input
+schema is supplied in live_zendesk_read_schemas, invoke it in that same exec call;
+otherwise discover it once. Never print every search tool across connectors or
+discover unrelated Glean/Slack tools while selecting a Zendesk read. Batch
+independent recipe reads and exact tool discovery in the same awaited call.
+Keep large connector responses in store() before inspecting them. For customer
+profiles and activity, parse the retained content in the same call and emit only
+the verified identity, relevant notes/events with timestamps and pagination or
+coverage needed for the recipe. Never dump raw cross-deal history and then make
+another model round to summarize it. Inspect the complete retained response for
+required evidence; empty or filtered excerpts never establish absent resolution
+without checking coverage. Do not truncate away relevant notes or newer replies.
+Reuse verified same-ticket facts and loaded schemas; refresh facts only as the
+project requires. Stop and draft when its evidence gates are satisfied. Do not
+add exploratory reads, browser checks or research solely to fill an appendix.
+If instructions changed, invalidate affected prior guidance and load the current
+matching recipe/sections before using them. Preserve completed-action receipts.
+
+<authoritative_workflow_index>
+{content}
+</authoritative_workflow_index>
+"""
+
+
+def parse_events(stdout):
+    messages, calls, errors, blockers = [], [], [], []
+    usage = None
+    finished = False
+    thread_id = None
+    for line in stdout.splitlines():
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if event.get("type") == "thread.started":
+            thread_id = event.get("thread_id")
+        if event.get("type") == "turn.completed":
+            usage = event.get("usage")
+            finished = True
+        if event.get("type") in {"turn.failed", "error"}:
+            error = event.get("error") or {}
+            errors.append(error.get("message", "Codex could not complete the run.") if isinstance(error, dict) else str(error))
+        item = event.get("item", {})
+        if event.get("type") == "item.completed":
+            if item.get("type") == "agent_message":
+                if item.get("phase") != "commentary":
+                    messages.append(item.get("text", ""))
+            elif item.get("type") == "mcp_tool_call":
+                # Propagate fixed failure codes even when the model's final
+                # response mistakenly asks for another yes. Never expose payloads.
+                tool_result = json.dumps(item.get("result", {}))
+                if "mcp_externally_shared_channel_restricted" in tool_result:
+                    blockers.append("slack_channel_restricted")
+                if "This action was rejected due to unacceptable risk." in tool_result:
+                    blockers.append("approval_rejected")
+                calls.append({"server": item.get("server"), "tool": item.get("tool"),
+                              "status": item.get("status"), "error": bool(item.get("error"))})
+            elif item.get("type") == "command_execution":
+                # Record commands for instruction-load verification, never the
+                # tool output, which can contain credentials or customer data.
+                calls.append({"command": item.get("command", ""), "exit_code": item.get("exit_code")})
+    return {"result": messages[-1] if messages else "", "trace": calls,
+            "usage": usage, "thread_id": thread_id, "errors": errors, "finished": finished, "blockers": list(dict.fromkeys(blockers))}
+
+
+def project_prompt(query, workspace, source, *, post=False, preload_source=False, source_text=None, entry_source=None):
+    prompt = f"""{query.strip()}
+
+Application adapter context: this request was submitted from Skill Router to the
+same Codex project at {workspace}. Follow this project's AGENTS.md and its
+authoritative workflow at {source}. Use the actual project rules, named recipes,
+and required sections, rather than a generic support workflow or global copy.
+The project instructions govern drafting, operator corrections, and where durable
+local updates belong. Follow their correction workflow when the operator corrects
+a result. Do not claim a lookup, save, or action unless it actually succeeded. Missing connectors are evidence gaps.
+Return the project's normal final output without adapter commentary.
+Only perform external mutations explicitly requested in the user's text; an
+unqualified ticket number requests a draft, not sending a reply or updating a ticket.
+"""
+    if post:
+        prompt += """
+For an authorized OpsHub post only: follow the project's caller CONTACT-note
+workflow. After the normal fenced note, use the transport line
+POSTED: <successful note ID> LINK: <verified customer URL>
+only after a successful mutation. If already posted, use ALREADY POSTED: <reason>
+LINK: <verified customer URL>. On failure use NOT POSTED: <specific reason>.
+Keep this status outside the note. The note's Follow Up Link follows the skill.
+"""
+    if preload_source:
+        content = source_text if source_text is not None else Path(entry_source or source).read_text(encoding="utf-8")
+        prompt += _entry_context(entry_source, content) if entry_source else _skill_context(source, content)
+    return prompt
+
+
+def activity_label(event):
+    """Only fixed labels cross into the UI; no commands, reasoning or tool payloads."""
+    kind = event.get("type")
+    if kind == "runtime.queued":
+        return "Waiting for an available processing slot"
+    if kind == "thread.started":
+        return "Codex started"
+    if kind == "turn.started":
+        return "Reviewing your request"
+    if kind == "approval.started":
+        return "Reviewing tool approval"
+    if kind == "approval.completed":
+        return "Tool approval reviewed"
+    item = event.get("item", {})
+    if kind not in {"item.started", "item.completed"}:
+        return None
+    item_type = item.get("type")
+    if item_type == "command_execution":
+        return "Running a project step" if kind == "item.started" else "Preparing your output"
+    if item_type == "mcp_tool_call":
+        if kind == "item.completed":
+            return "Checking workflow result"
+        tool = item.get("tool", "")
+        labels = {"slack_send_message_draft": "Saving the Slack draft",
+                  "slack_send_message": "Sending the Slack escalation",
+                  "slack_search_public_and_private": "Finding the sent Slack message",
+                  "slack_read_user_profile": "Checking recipient and coverage",
+                  "list_customers": "Finding the caller in OpsHub",
+                  "global_search": "Finding the property in OpsHub"}
+        for name, label in labels.items():
+            if tool.endswith(name):
+                return label
+        args = item.get("arguments", {})
+        if isinstance(args, str):
+            try:
+                args = json.loads(args)
+            except ValueError:
+                args = {}
+        if tool.endswith("call_operation") and isinstance(args, dict) and args.get("operation_name") == "CreateCustomerNote":
+            return "Posting the OpsHub note"
+        return "Running a workflow tool"
+    if item_type == "web_search":
+        return "Checking references"
+    if item_type == "agent_message":
+        return "Preparing your output"
+    return None
+
+
+def stream_process(args, prompt, timeout, on_event):
+    # Drain stderr concurrently without retaining connector diagnostics or secrets.
+    with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          stderr=subprocess.DEVNULL, text=True, bufsize=1) as process:
+        expired = threading.Event()
+        def expire():
+            expired.set()
+            try:
+                process.kill()
+            except ProcessLookupError:
+                pass
+        timer = threading.Timer(timeout, expire)
+        timer.start()
+        lines = []
+        try:
+            process.stdin.write(prompt)
+            process.stdin.close()
+            for line in process.stdout:
+                lines.append(line)
+                try:
+                    event = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                label = activity_label(event)
+                if label:
+                    on_event(label)
+            process.wait()
+            if expired.is_set():
+                raise subprocess.TimeoutExpired(args, timeout, output="".join(lines))
+            return SimpleNamespace(returncode=process.returncode, stdout="".join(lines))
+        finally:
+            timer.cancel()
+
+
+def run_project(query, workspace, source, *, post=False, timeout=240, on_progress=None, preload_source=False,
+                retain_session=False, resume_thread=None, adapter_context="", cancel_event=None, shared_sources=(), entry_source=None, runtime_scope=None, ready_mcp=None, project_native=False):
+    cancel_event = cancel_event or getattr(request_context, "cancel_event", None)
+    binary = os.environ.get("SKILL_ROUTER_CODEX_BIN") or shutil.which("codex")
+    if not binary:
+        return {"status": "configuration_error", "message": "Codex CLI is unavailable. Open Skill Router from a terminal with Codex installed and signed in."}
+    # Keep the user's Codex model, reasoning, plugins, MCPs and project AGENTS.
+    # A fresh run is the equivalent of a new project chat for each request.
+    revision = None
+    if preload_source:
+        revision, skill_text, agents_text = _instruction_snapshot(workspace, source, entry_source)
+    if project_native:
+        if preload_source or adapter_context or post or shared_sources:
+            raise ValueError('Native project requests cannot include Router-authored instructions.')
+        if not (Path(workspace) / 'AGENTS.md').is_file() or not Path(source).is_file():
+            raise ValueError('The native project instruction sources are unavailable.')
+        prompt = query
+    elif resume_thread:
+        prompt = query.strip() + "\n\n" + adapter_context
+        if preload_source:
+            with _instruction_lock:
+                previous_revision = _instruction_versions.get(resume_thread)
+            if previous_revision != revision:
+                prompt += ("\n\nProject instructions changed or their prior version is unknown. "
+                           "Continue this SAME workflow under the complete current project instructions below. "
+                           "Preserve verified records and successful action receipts. Never repeat a completed send, merge or note.\n"
+                           f"<current_project_agents>\n{agents_text}\n</current_project_agents>\n")
+                prompt += _entry_context(entry_source, skill_text) if entry_source else _skill_context(source, skill_text)
+    else:
+        prompt = project_prompt(query, workspace, source, post=post, preload_source=preload_source,
+                                source_text=skill_text if preload_source else None, entry_source=entry_source)
+        prompt += adapter_context
+    shared_revision = None
+    if shared_sources:
+        shared = [(str(Path(path).resolve()), Path(path).read_text(encoding='utf-8')) for path in shared_sources]
+        shared_revision = hashlib.sha256(json.dumps(shared).encode()).hexdigest()
+        with _instruction_lock:
+            previous_shared = _shared_versions.get(resume_thread) if resume_thread else None
+        if previous_shared != shared_revision:
+            prompt += ('\n\nCurrent shared workflow dependencies. Apply these exact current sources when the owning project calls for them. '
+                       'Keep completed actions and verification receipts; an instruction refresh never authorizes repeating a merge, send or post.\n')
+            for path, content in shared:
+                prompt += f'<current_shared_skill path="{path}">\n{content}\n</current_shared_skill>\n'
+    # A long-lived project runtime is the production path. The exec adapter is
+    # available only as an explicitly selected diagnostic mode, never a retry.
+    transport = os.environ.get("SKILL_ROUTER_CODEX_TRANSPORT", "app-server")
+    if transport not in {"app-server", "exec"}:
+        return {"status": "configuration_error", "message": "Choose app-server or exec as the Codex transport."}
+    if transport == "app-server":
+        started = time.perf_counter()
+        activity = []
+        def report_event(event):
+            label = activity_label(event)
+            item = event.get('item', {})
+            # Show only public assistant commentary, never reasoning or tool payloads.
+            detail = item.get('text', '').strip() if event.get('type') == 'item.completed' and item.get('type') == 'agent_message' and item.get('phase') == 'commentary' else ''
+            if detail: label = 'Workflow update'
+            if label:
+                entry = {"label": label, "elapsed_ms": round((time.perf_counter() - started) * 1000)}
+                if detail: entry['detail'] = detail[:600]
+                if len(activity) < 500:
+                    activity.append(entry)
+                if on_progress:
+                    on_progress(entry)
+        initial = {"label": "Connecting to Codex", "elapsed_ms": 0}
+        activity.append(initial)
+        if on_progress:
+            on_progress(initial)
+        pool_started = time.perf_counter()
+        with app_server.client_lease(binary, workspace, runtime_scope, cancel_event,
+                on_wait=lambda: report_event({'type':'runtime.queued'})) as client:
+            pool_wait_ms = round((time.perf_counter() - pool_started) * 1000)
+            if client is None:
+                return {'status':'cancelled', 'message':'Stopped before a processing slot became available.',
+                        'thread_id':resume_thread, 'turn_submitted':False, 'input_prompt_chars':len(prompt)}
+            native_options = {'project_native': True} if project_native else {}
+            outcome = client.run(prompt, resume_thread=resume_thread,
+                retain_session=retain_session, timeout=timeout, on_event=report_event, cancel_event=cancel_event, ready_mcp=ready_mcp, **native_options)
+            outcome.setdefault('runtime_timing', {})['pool_queue_ms'] = pool_wait_ms
+        parsed = parse_events(outcome["stdout"])
+        session_id = outcome.get("thread_id") or resume_thread
+        if shared_revision and session_id and outcome.get('turn_submitted', False):
+            with _instruction_lock:
+                _shared_versions[session_id] = shared_revision
+                if len(_shared_versions) > 2048: del _shared_versions[next(iter(_shared_versions))]
+        common = {"runtime": "codex", "execution_mode": "codex-app-server", "activity": activity,
+                  "input_prompt_chars": outcome.get('submitted_prompt_chars', len(prompt)),
+                  "thread_id": session_id, "runtime_details": outcome.get("runtime_details", {}),
+                  "recovery_required": outcome.get("recovery_required", False), "runtime_timing": outcome.get("runtime_timing", {}), "turn_submitted": outcome.get("turn_submitted", True),
+                  "durationMs": round((time.perf_counter() - started) * 1000), "blockers": parsed["blockers"]}
+        if outcome.get("status"):
+            return {**common, "status": outcome["status"], "message": outcome["message"]}
+        if parsed["errors"] or not parsed["finished"] or not parsed["result"]:
+            return {**common, "status": "error", "message": "Codex did not return a completed response. Verify any requested external actions before retrying."}
+        if revision and session_id:
+            with _instruction_lock:
+                _instruction_versions[session_id] = revision
+                if len(_instruction_versions) > 2048:
+                    del _instruction_versions[next(iter(_instruction_versions))]
+        return {**common, "status": "finished", "result": parsed["result"], "usage": parsed["usage"], "trace": parsed["trace"]}
+    # Standard Codex automatic approval review; never bypass sandbox/approval.
+    # With exec's default 'never', even read-only MCP calls require approval
+    # and fail. Review still decides whether each requested action is allowed.
+    args = [binary, "exec", "--approve-for-me", "--json",
+            "--skip-git-repo-check", "--cd", str(workspace)]
+    if not retain_session:
+        args += ["--ephemeral"]
+    model = os.environ.get("SKILL_ROUTER_CODEX_MODEL")
+    if model:
+        args += ["--model", model]
+    if resume_thread:
+        args += ["resume", resume_thread]
+    args.append("-")
+    started = time.perf_counter()
+    activity = []
+    def report(label):
+        entry = {"label": label, "elapsed_ms": round((time.perf_counter() - started) * 1000)}
+        if len(activity) < 500:
+            activity.append(entry)
+        on_progress(entry)
+    try:
+        if on_progress:
+            report("Starting Codex")
+            completed = stream_process(args, prompt, timeout, report)
+        else:
+            completed = subprocess.run(args, input=prompt, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired as exc:
+        partial = parse_events(exc.stdout or "")
+        return {"status": "timeout", "message": "Codex did not finish within the run limit. Check any requested Slack or OpsHub actions before retrying; their outcome is unconfirmed.",
+                "thread_id": partial["thread_id"] or resume_thread, "activity": activity}
+    except OSError:
+        return {"status": "configuration_error", "message": "Could not start Codex. Check the installed CLI and login."}
+    parsed = parse_events(completed.stdout)
+    session_id = parsed["thread_id"] or resume_thread
+    if revision and session_id and parsed["finished"] and not parsed["errors"] and not completed.returncode:
+        with _instruction_lock:
+            _instruction_versions[session_id] = revision
+            if len(_instruction_versions) > 2048:
+                del _instruction_versions[next(iter(_instruction_versions))]
+    if completed.returncode or parsed["errors"] or not parsed["result"] or not parsed["finished"]:
+        return {"status": "error", "message": parsed["errors"][-1] if parsed["errors"] else "Codex did not return a completed response. No fallback model was used.", "runtime": "codex", "activity": activity, "thread_id": parsed["thread_id"] or resume_thread, "blockers": parsed["blockers"]}
+    return {"status": "finished", "result": parsed["result"], "usage": parsed["usage"],
+            "runtime": "codex", "execution_mode": "codex-project", "trace": parsed["trace"], "blockers": parsed["blockers"],
+            "thread_id": parsed["thread_id"] or resume_thread, "activity": activity, "durationMs": round((time.perf_counter() - started) * 1000)}

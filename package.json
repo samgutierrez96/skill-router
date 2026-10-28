@@ -5,6 +5,7 @@
   "main": "index.js",
   "scripts": {
     "codex:login": "node login.mjs",
+    "slack:login": "node slack-oauth.mjs",
     "codex:status": "node -e \"import('@cursor/sdk').then(async ({Cursor}) => console.log(await Cursor.auth.status()))\""
   },
   "keywords": [],

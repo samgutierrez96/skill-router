@@ -1,0 +1,65 @@
+"""Provider-free regression checks for the Zendesk adapter's public output contract."""
+import sys
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import server
+
+
+class ZendeskContractTests(unittest.TestCase):
+    valid = "```\nHi Alex,\n\nPlease share your question.\n```\n\n```\nCustomer requested assistance.\n```"
+
+    def test_valid_reply_and_appendix(self):
+        for tail in ("", "\n\nAppendix: lookup unavailable.", "\n\n```\nSeparate report\n```"):
+            with self.subTest(tail=tail):
+                self.assertTrue(server.output_contract_ok("zendesk", self.valid + tail))
+
+    def test_rejects_wrong_box_order_or_shape(self):
+        invalid = [
+            "Appendix first\n" + self.valid,
+            "```\nReply and note together\n```",
+            "```\nReply\n```\n\n```\n \n```",
+            self.valid.replace("```\n\n```", "```\nCommentary between boxes\n```"),
+            self.valid.replace("```\nHi", "```text\nHi"),
+            self.valid + "\n\n```\nUnclosed report",
+            self.valid.replace("Customer requested assistance.", "Ticket #5102608 requested assistance."),
+        ]
+        for text in invalid:
+            with self.subTest(text=text):
+                self.assertFalse(server.output_contract_ok("zendesk", text))
+
+    def test_reads_current_package_and_fails_if_a_rule_file_is_missing(self):
+        item = next(x for x in server.load_registry() if x["id"] == "zendesk")
+        skill = server.read_skill(item)
+        base = Path(skill["source"]).parent
+        paths = (base.parent.parent / "AGENTS.md", base / "ENTRY.md", base / "FAST-INDEX.md")
+        prompt = server.build_handoff(skill, "ticket 5102608", [])
+        for path in paths:
+            self.assertIn(path.read_text(), prompt)
+        actual_read = Path.read_text
+
+        def missing_entry(path, *args, **kwargs):
+            if path == base / "ENTRY.md":
+                raise FileNotFoundError("missing entry contract")
+            return actual_read(path, *args, **kwargs)
+
+        with patch.object(Path, "read_text", missing_entry):
+            with self.assertRaises(FileNotFoundError):
+                server.build_handoff(skill, "ticket 5102608", [])
+
+    def test_leading_summary_moves_without_changing_copy_boxes(self):
+        original = "Internal evidence summary.\n\n" + self.valid + "\n\nAppendix: known gap."
+        fixed = server.sanitize_result("zendesk", "ticket 5102608", original)
+        self.assertTrue(server.output_contract_ok("zendesk", fixed))
+        self.assertTrue(fixed.startswith(self.valid))
+        self.assertIn("Appendix: known gap.", fixed)
+        self.assertTrue(fixed.endswith("Internal evidence summary."))
+        self.assertEqual(server.sanitize_result("zendesk", "ticket 5102608", fixed), fixed)
+        broken = "Summary.\n```\nReply only\n```"
+        self.assertEqual(server.sanitize_result("zendesk", "ticket 5102608", broken), broken)
+
+
+if __name__ == "__main__":
+    unittest.main()

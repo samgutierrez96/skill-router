@@ -57,6 +57,64 @@ def run_case(case: dict) -> dict:
     }
 
 
+def run_fast_path_cases() -> list[dict]:
+    cases = [
+        {
+            "id": "fast-agent-verified-info",
+            "query": "Agent called to view property, verified info",
+            "must_contain": "Verified identity and license, scheduled the appointment",
+        },
+        {
+            "id": "fast-inspector-verified-info",
+            "query": "Inspector called to view property, verified info",
+            "must_contain": "provided the lockbox code",
+        },
+        {
+            "id": "fast-written-final-offer-call",
+            "query": "Seller called to discuss their final offer. I scheduled a final offer call for them.",
+            "must_contain": "Scheduled a final offer call for the seller.",
+        },
+        {
+            "id": "fast-buyer-verification-not-confirmed",
+            "query": "Buyer called to view property, unable to verify info",
+            "must_contain": "Access was not granted.",
+        },
+        {
+            "id": "fast-cnml-second-half",
+            "query": "Seller called for the second half of cash now or later. $#",
+            "must_contain": "executive.experience@opendoor.com",
+        },
+        {
+            "id": "fast-agent-lockbox-keypad-issue",
+            "query": "Agent unable to gain access to property. Gave the lockbox code, gave the keypad code, and it was also different from the one that was received in the text message. Unable to remotely unlock. File the home issue report.",
+            "must_contain": "Filed a home issue report.",
+        },
+        {
+            "id": "fast-showami-no-show",
+            "query": "+1 202-555-0116 123 Example St, Example City, NY 10001 showami agent was no show, filed ticket to the channel. post it",
+            "must_contain": "Showami agent was a no-show.",
+        },
+        {
+            "id": "fast-freeform-wispr-note",
+            "query": "Seller called because they were unable to access the home and the keypad code did not work. I provided the updated code and filed a home issue report.",
+            "must_contain": "I provided the updated code",
+        },
+        {
+            "id": "fast-final-offer-schedule-variant",
+            "query": "+1 202-555-0140 456 Example Rd, Example City, GA 30024 Seller call to schedule final offer call appointment.",
+            "must_contain": "Reason for Call: Seller call to schedule final offer call appointment.",
+        },
+    ]
+    results = []
+    for case in cases:
+        result = server.local_xa_note(case["query"])
+        results.append({
+            "id": case["id"],
+            "passed": result is not None and case["must_contain"] in result,
+        })
+    return results
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -84,8 +142,13 @@ def main() -> int:
                 print(f"  checks: {result['checks']}")
 
     failures = sum(not result["passed"] for result in results)
-    print(f"\n{len(results) - failures}/{len(results)} cases passed")
-    return 1 if failures else 0
+    fast_path_results = run_fast_path_cases()
+    fast_failures = sum(not result["passed"] for result in fast_path_results)
+    for result in fast_path_results:
+        print(f"{'PASS' if result['passed'] else 'FAIL'} {result['id']}: local fast path")
+    print(f"\n{len(results) - failures}/{len(results)} routing cases passed")
+    print(f"{len(fast_path_results) - fast_failures}/{len(fast_path_results)} fast-path cases passed")
+    return 1 if failures or fast_failures else 0
 
 
 if __name__ == "__main__":

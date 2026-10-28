@@ -3,24 +3,291 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 import hashlib
 import json
 import os
 import re
 import subprocess
 import threading
+import time
+import tempfile
+import uuid
+from datetime import datetime, timezone
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
+import corrections
+import escalations
+import run_metrics
+import taskflows
+import notes_chat
+import ticket_chats
+import chat_history
+import zendesk_corrections
+import app_server
+from codex_runner import run_project, project_prompt, request_context, project_revision, PROJECT_NATIVE_MODE
 
 ROOT = Path(__file__).resolve().parent
 REGISTRY_PATH = ROOT / "registry.json"
-PORT = int(os.environ.get("SKILL_ROUTER_PORT", "4174"))
+PORT = int(os.environ.get("SKILL_ROUTER_PORT", "4178"))
+
+_latest_notes_result = None
+_run_controls = {}
+_run_controls_lock = threading.Lock()
 
 _cache: dict[str, dict] = {}
 _cache_lock = threading.Lock()
 _worker = None
 _worker_lock = threading.Lock()
+_save_lock = threading.Lock()
+class InstructionGate:
+    """Parallel readers; corrections retain exclusive snapshot/save ownership."""
+    def __init__(self):
+        self.condition = threading.Condition()
+        self.readers = 0
+        self.writer = False
+        self.waiting_writers = 0
+
+    @contextmanager
+    def access(self, exclusive, cancel_event=None, on_wait=None):
+        acquired = False
+        reported = False
+        with self.condition:
+            if exclusive: self.waiting_writers += 1
+            try:
+                while self.writer or (self.readers if exclusive else self.waiting_writers):
+                    if cancel_event and cancel_event.is_set(): break
+                    if not reported and on_wait:
+                        on_wait(); reported = True
+                    self.condition.wait(.1)
+                else:
+                    if not (cancel_event and cancel_event.is_set()):
+                        acquired = True
+                        if exclusive: self.writer = True
+                        else: self.readers += 1
+            finally:
+                if exclusive: self.waiting_writers -= 1
+                self.condition.notify_all()
+        try:
+            yield acquired
+        finally:
+            if acquired:
+                with self.condition:
+                    if exclusive: self.writer = False
+                    else: self.readers -= 1
+                    self.condition.notify_all()
+
+
+_zendesk_instruction_gate = InstructionGate()
+_escalation_workflows = escalations.Workflows(ROOT / ".runtime" / "escalation-workflows.json")
+_task_workflows = taskflows.Sessions(ROOT / ".runtime" / "task-workflows.json")
+_notes_chat = notes_chat.NotesChat(ROOT / '.runtime' / 'xa-notes-chat.json')
+_ticket_chats = ticket_chats.TicketChats(ROOT / '.runtime' / 'zendesk-tickets.json')
+_chat_history = chat_history.ChatHistory(ROOT / '.runtime' / 'chat-history.json')
+
+
+@contextmanager
+def request_lock(lock):
+    event = getattr(request_context, 'cancel_event', None)
+    acquired = False
+    try:
+        while not acquired:
+            if event and event.is_set():
+                yield False
+                return
+            acquired = lock.acquire(timeout=.1)
+        yield True
+    finally:
+        if acquired: lock.release()
+
+
+def execute_ticket_chat(query, number, request_id, on_progress=None, *, correction_requested=False, edited_example=""):
+    if not isinstance(correction_requested, bool) or not isinstance(edited_example, str) or len(edited_example) > 24000:
+        raise ValueError("Invalid ticket correction request.")
+    item = next(x for x in load_registry() if x['id'] == 'zendesk')
+    def run(text, session):
+        request_text = text
+        if correction_requested:
+            request_text = 'Correct & remember: ' + request_text
+        if edited_example:
+            request_text += '\n\nOperator-provided edited draft:\n' + edited_example
+        project = workflow_workspace('zendesk')
+        # New ticket drafts share read access. Retained conversations can carry
+        # natural-language corrections, so preserve exclusive save attribution.
+        read_only_check = bool(re.match(r'(?i)^check for new replies\b', text.strip()))
+        exclusive = bool(correction_requested or edited_example or (session and not read_only_check)
+                         or re.search(r'(?i)\b(?:remember|correct|correction|update (?:the )?(?:skill|rules))\b', text))
+        gate_started = time.perf_counter()
+        with _zendesk_instruction_gate.access(exclusive, getattr(request_context, 'cancel_event', None),
+                on_wait=(lambda: on_progress({'label':'Waiting for shared Zendesk instruction updates', 'elapsed_ms':0})) if on_progress else None) as acquired:
+            if not acquired:
+                return {'status':'cancelled', 'message':'Stopped before the request started.', 'session_id':session, 'turn_submitted':False}
+            instruction_queue_ms = round((time.perf_counter() - gate_started) * 1000)
+            verification_started = time.perf_counter()
+            before = zendesk_corrections.snapshot(project)
+            snapshot_ms = round((time.perf_counter() - verification_started) * 1000)
+            result = dict(run_project(request_text, project,
+                resolve_source(item['source']), project_native=True, retain_session=True,
+                runtime_scope=f'zendesk:{number}',
+                ready_mcp='zendesk',
+                resume_thread=session, on_progress=on_progress))
+            verification_started = time.perf_counter()
+            clean, saved = zendesk_corrections.verify(project, before, result.get('result', ''),
+                ROOT / '.runtime' / 'correction-backups', passive=True)
+            result.setdefault('runtime_timing', {}).update(
+                instruction_queue_ms=instruction_queue_ms,
+                correction_verification_ms=snapshot_ms + round((time.perf_counter() - verification_started) * 1000))
+            if correction_requested and saved['status'] == 'not_applicable':
+                saved.update(status='unverified', message='The draft was returned, but no durable correction save was verified.')
+            if result.get('result'):
+                result['result'] = sanitize_result('zendesk', text, clean)
+            if saved['status'] != 'not_applicable':
+                result['correction_save'] = saved
+            if (correction_requested or saved['status'] != 'not_applicable') and result.get('status') == 'finished' and not output_contract_ok('zendesk', result.get('result', '')):
+                result.update(status='contract_error', message='The correction did not return both the customer reply and internal note. The source-save status is shown separately; do not assume a customer message or note was posted.')
+        result['session_id'] = result.pop('thread_id', None)
+        return result
+    return _ticket_chats.execute(number, query, run, request_id=request_id,
+        metadata={'correction_requested':correction_requested,
+                  'example_hash':hashlib.sha256(edited_example.encode()).hexdigest()} if correction_requested or edited_example else None,
+        instruction_mode=PROJECT_NATIVE_MODE,
+        source_revision=project_revision(workflow_workspace('zendesk'), resolve_source(item['source'])))
+
+
+def notes_revision():
+    project = workflow_workspace('xa-notes')
+    digest = hashlib.sha256(app_server.config_revision(project).encode())
+    merge = next(item for item in load_registry() if item['id'] == 'xa-admin-account-merge')
+    paths = [project / 'AGENTS.md', *sorted((project / 'skills').rglob('*.md')), resolve_source(merge['source'])]
+    for path in paths:
+        digest.update(str(path).encode())
+        if path.is_file():
+            digest.update(path.read_bytes())
+    return digest.hexdigest()
+
+
+def prepare_notes_chat(*, reset=False, expected_id=None):
+    item = next(x for x in load_registry() if x['id'] == 'xa-notes')
+    def warm(thread_id):
+        return run_project('ready', workflow_workspace('xa-notes'), resolve_source(item['source']),
+                           preload_source=True, retain_session=True, resume_thread=thread_id,
+                           adapter_context='\nWarm-up only. Reply exactly Ready when you are. No OpsHub calls or external actions.')
+    return _notes_chat.prepare(notes_revision(), warm, reset=reset, expected_id=expected_id)
+
+
+def execute_notes_chat(query, payload, on_progress=None):
+    item = next(x for x in load_registry() if x['id'] == 'xa-notes')
+    merge_source = resolve_source(next(x['source'] for x in load_registry() if x['id'] == 'xa-admin-account-merge'))
+    revision = notes_revision()
+    verification_only = payload.get('notes_recovery') == 'verify'
+    def run(text, thread_id, action, post, call_id):
+        boundary = ('This is a NEW CALL. Use only this message for caller facts, address, concern and solution. '
+                    'Do not carry caller/property values or posting authorization from earlier calls. '
+                    'Keep the loaded authoritative instructions and operator identity available.' if action == 'new_call' else
+                    'This is a FOLLOW-UP to the current call. Preserve its verified caller, pending draft and completed-action receipts.')
+        context = f'''
+XA notes chat, current call reference {call_id}. {boundary}
+The latest user request governs; this call's posting intent is {'authorized' if post else 'draft only; do not post'}.
+Follow the authoritative project workflow. Reuse the full skill already in this conversation;
+do not reread it unless its exact content is unavailable. A previous call's post receipt
+does not count as this call's receipt. Never repeat a completed action for the same call.
+When required, use the current duplicate-profile merge skill at {merge_source}.
+If input is missing, ask the actual question and append outside the note:
+ROUTER_INPUT: {{"question":"the specific missing-input question"}}
+For an authorized successful post, append outside the five-field fenced note:
+POSTED: <successful note ID> LINK: <verified customer URL>
+If an Admin duplicate-profile merge was completed in this call, report this receipt
+outside the note only after merge, full saved-contact verification and note posting succeed:
+ROUTER_MERGE: {{"status":"completed","customer_url":"verified surviving OpsHub customer URL","primary_email":"verified primary email","primary_phone":"verified sole phone"}}
+Never emit a completed receipt for an unfinished merge, cleanup or post.
+For a duplicate use ALREADY POSTED: <reason> LINK: <verified customer URL>.
+On failure use NOT POSTED: <specific reason>. Never invent a receipt.
+Operator corrections follow the project's correction ownership rules. They do not
+authorize posting or repeating an earlier external action. Apply corrections to
+the current draft immediately. If the request is instruction maintenance only,
+return a short maintenance response rather than inventing a five-field call note.
+For any correction, append outside the note/response:
+ROUTER_CORRECTION: {{"kind":"note|maintenance","status":"saved|already_covered|ticket_only|blocked","paths":["absolute owning source paths"],"evidence":[{{"path":"absolute source path","text":"exact existing rule excerpt"}}]}}
+Use saved only after a real write; already_covered requires exact source evidence.
+Use ticket_only for a current-call factual edit, blocked if a reusable save fails.
+Maintenance means no call-note deliverable or external action was requested.
+Keep save status outside the copyable note. Ordinary notes need no correction marker.
+'''
+        if _notes_chat.state.get('revision') != revision:
+            context += '\nProject or shared merge instructions changed. Before any merge work in this retained call, read the current merge skill at the path above; do not reuse an older loaded version. Preserve completed actions.\n'
+        if verification_only:
+            context += '\nVerification only: inspect existing outcomes without external changes. Return a concise verification report; a five-field note is not required. Pending original posting authorization remains on hold for a later follow-up.\n'
+        project = workflow_workspace('xa-notes')
+        before = zendesk_corrections.snapshot(project)
+        result = dict(run_project(text, project, resolve_source(item['source']),
+            post=post, timeout=900 if post else 240, on_progress=on_progress, retain_session=True, resume_thread=thread_id,
+            preload_source=not _notes_chat.verified or _notes_chat.state.get('revision') != revision,
+            adapter_context=context))
+        _, correction = zendesk_corrections.receipt(result.get('result', ''))
+        clean, saved = zendesk_corrections.verify(project, before, result.get('result', ''),
+            ROOT / '.runtime' / 'correction-backups')
+        result['result'] = clean
+        if saved['status'] != 'not_applicable':
+            result['correction_save'] = saved
+        # Maintenance has its own response contract. A post request must still
+        # return a real note and receipt, even if the model labels it maintenance.
+        if (not post and correction and correction.get('kind') == 'maintenance'
+                and saved['status'] != 'not_applicable' and clean.strip()):
+            result['response_kind'] = 'maintenance'
+        marker = re.search(r'^ROUTER_MERGE:\s*(\{[^\r\n]*\})[ \t]*$', result.get('result', ''), re.MULTILINE)
+        if marker:
+            try:
+                receipt = json.loads(marker.group(1))
+                if receipt.get('status') == 'completed': result['merge_receipt'] = receipt
+            except (ValueError, AttributeError): pass
+            result['result'] = (result['result'][:marker.start()] + result['result'][marker.end():]).strip()
+        match = re.search(r'^ROUTER_INPUT:\s*(\{[^\r\n]*\})[ \t]*$', result.get('result', ''), re.MULTILINE)
+        if match and result.get('status') == 'finished':
+            try:
+                question = json.loads(match.group(1)).get('question', '')
+                if isinstance(question, str) and question.strip():
+                    result['result'] = (result['result'][:match.start()] + result['result'][match.end():]).strip() or question
+                    result.update(needs_input=True, input_question=question)
+            except (ValueError, AttributeError):
+                pass
+        if verification_only and result.get('status') == 'finished' and result.get('result', '').strip():
+            result.update(response_kind='verification', status='partial',
+                          message='Outcome checked. Use Follow-up to finish any remaining authorized steps; completed actions must not be repeated.')
+        if result.get('status') == 'finished' and not result.get('needs_input') and result.get('response_kind') != 'maintenance' and not output_contract_ok('xa-notes', result.get('result', '')):
+            result.update(status='contract_error', message='The note format could not be verified. Check any requested post before continuing.')
+        if result.get('status') == 'finished' and post and not result.get('needs_input') and not re.search(r'^(?:POSTED|ALREADY POSTED|NOT POSTED):', result.get('result', ''), re.MULTILINE):
+            result.update(status='partial', message='The posting outcome is unconfirmed. Verify the current call before continuing.')
+        if result.get('status') == 'finished' and post and not result.get('needs_input') and re.search(r'^NOT POSTED:', result.get('result', ''), re.MULTILINE):
+            result.update(status='partial', message='The note is still pending. Continue this call to resolve the reported blocker; do not repeat completed actions.')
+        return result
+    post = is_explicit_xa_post(query)
+    if not post and payload.get('notes_action') == 'follow_up' and not re.search(r"\b(?:draft only|do not post|don't post|never post|cancel)\b", query, re.I):
+        post = None
+    return _notes_chat.execute(query, revision, run, chat_id=payload.get('notes_chat_id'),
+        call_id=payload.get('notes_call_id'), action=payload.get('notes_action'),
+        request_id=payload.get('request_id'), post_requested=post, verification_only=verification_only)
+
+
+def save_project_text(route: str, text: str) -> dict:
+    project = workflow_workspace(route)
+    if project is None:
+        raise ValueError("Choose XA notes, Escalations, or Zendesk as the save destination.")
+    if not isinstance(text, str) or not text.strip() or len(text) > 100000:
+        raise ValueError("Enter text to save within the size limit.")
+    text = text.strip()
+    saved_at = datetime.now(timezone.utc).isoformat()
+    with _save_lock:
+        folder = project / "saved-drafts"
+        folder.mkdir(exist_ok=True)
+        target = folder / f"{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}-{uuid.uuid4().hex[:8]}.md"
+        content = text + "\n"
+        # Replace atomically so a simultaneous request never reads a partial rule.
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=target.parent, delete=False) as temp:
+            temp.write(content)
+            temp_path = Path(temp.name)
+        temp_path.replace(target)
+    return {"status": "saved", "path": str(target), "saved_at": saved_at, "route": route}
 
 
 def load_registry() -> list[dict]:
@@ -29,6 +296,17 @@ def load_registry() -> list[dict]:
 
 def resolve_source(source: str) -> Path:
     return Path(os.path.expanduser(source)).resolve()
+
+
+def workflow_workspace(skill_id: str) -> Path | None:
+    if skill_id in taskflows.ROUTES:
+        item = next(entry for entry in load_registry() if entry["id"] == skill_id)
+        return resolve_source(item["source"]).parent
+    if skill_id not in {"xa-notes", "xa-quick-slack", "zendesk"}:
+        return None
+    item = next(entry for entry in load_registry() if entry["id"] == skill_id)
+    source = resolve_source(item["source"])
+    return source.parents[3] if skill_id == "xa-quick-slack" else source.parents[2]
 
 
 def parse_skill(text: str) -> tuple[str, list[dict]]:
@@ -100,8 +378,46 @@ def compact_skill(skill: dict) -> dict:
     return {key: skill[key] for key in ("id", "name", "source", "contract", "hash", "updated", "error")}
 
 
+def routing_text(query: str) -> str:
+    text = re.sub(r"\s+", " ", query.lower()).strip()
+    # Negated escalation instructions are not an affirmative send request.
+    text = re.sub(r"\b(?:do not|don't|dont|never|did not|didn't|not)\s+(?:want to\s+)?escalat(?:e|ed|ing|ion)\b(?:\s+to\s+[^.;]+)?", "", text)
+    return re.sub(r"\bno\s+escalation\b", "", text)
+
+
+def explicit_workflow_route(query: str) -> str | None:
+    """Operator commands outrank incidental keywords in a new request."""
+    text = routing_text(query)
+    if re.search(r"\bescalate\s+to\s+\S", text):
+        return "xa-quick-slack"
+    if re.search(r"\bpost\s+it[.!?\s]*$", text):
+        return "xa-notes"
+    return None
+
+
+def has_xa_escalation_intent(query: str) -> bool:
+    text = routing_text(query)
+    if explicit_workflow_route(query) == "xa-quick-slack":
+        return True
+    if not re.search(r"\bescalat(?:e|ed|ing|ion)\b", text):
+        return False
+    caller = bool(re.search(r"\b(?:seller|buyer|caller|agent|hsa|home sale advisor|sales support|listing partner|final offer|fo|coe|closing|checkout|appraiser|inspector)\b", text))
+    phone = bool(re.search(r"(?:\+?1[ .-]?)?\(?\d{3}\)?[ .-]?\d{3}[ .-]?\d{4}", text))
+    technical = bool(re.search(r"\b(?:api|bug|engineering|production|security incident)\b", text))
+    if technical and not (phone or re.search(r"\b(?:seller|buyer|caller)\b", text)):
+        return False
+    named_destination = bool(re.search(r"\bescalat(?:e|ed|ing|ion)(?:\s+\w+){0,3}\s+to\s+(?!(?:engineering|product|security|leadership)\b)\S+", text))
+    return caller or phone or named_destination
+
+
+def route_label(skill_id: str) -> str:
+    return {"xa-notes": "XA post-call note", "xa-quick-slack": "XA escalation",
+            "zendesk": "Zendesk", "escalation": "Technical escalation",
+            "xa-admin-account-merge": "XA account merge", "agent-verification": "XA agent verification"}.get(skill_id, "Workflow")
+
+
 def score_skill(skill: dict, query: str) -> tuple[int, list[str]]:
-    normalized = query.lower().strip()
+    normalized = routing_text(query)
     tokens = set(re.findall(r"[a-z0-9][a-z0-9'-]*", normalized))
     score = 0
     reasons: list[str] = []
@@ -123,10 +439,104 @@ def score_skill(skill: dict, query: str) -> tuple[int, list[str]]:
     if skill["id"] == "escalation" and any(word in tokens for word in ("impact", "blocked", "production", "escalated")):
         score += 3
         reasons.append("impact signal")
-    if skill["id"] == "xa-quick-slack" and any(phrase in normalized for phrase in ("escalated to", "escalating to", "draft it", "in the thread", "slack")):
+    if skill["id"] == "escalation":
+        # "Agent called" describes many routine XA note calls. Escalation
+        # routing needs an explicit escalation context, such as an escalation
+        # word, a request to reply in a thread, or an escalated ticket.
+        thread_signal = any(phrase in normalized for phrase in (
+            "reply in the thread", "reply in thread", "reply to the thread",
+            "reply to thread", "continue the thread", "in the thread",
+            "thread reply",
+        ))
+        ticket_signal = (
+            "ticket" in tokens
+            and any(word in tokens for word in (
+                "escalate", "escalated", "escalation", "reply", "engineering",
+                "product", "bug", "incident",
+            ))
+        )
+        if thread_signal:
+            score += 20
+            reasons.append("thread escalation")
+        elif ticket_signal:
+            score += 20
+            reasons.append("ticket escalation")
+    if skill["id"] == "xa-admin-account-merge" and any(phrase in normalized for phrase in (
+        "duplicate email", "duplicate emails", "different emails", "same email",
+        "email duplicate", "duplicate account", "duplicate customer",
+        "merge account", "merge accounts", "merge duplicate",
+        "merge in admin", "account cleanup", "one email and one phone",
+        "one email one phone",
+    )):
+        score += 20
+        reasons.append("account merge signal")
+    if skill["id"] == "xa-quick-slack" and any(phrase in normalized for phrase in (
+        "escalated to", "escalating to", "draft it", "in the thread", "slack",
+        "already escalated", "existing thread", "continue the thread",
+        "follow up on the thread", "reply to the thread", "reply in thread",
+        "update the thread", "conversation already underway",
+        "fo escalate", "escalate hsa", "escalate to sales support", "escalate to listing partner",
+    )):
         score += 20
         reasons.append("escalated Slack draft")
+        if any(phrase in normalized for phrase in (
+            "already escalated", "existing thread", "continue the thread",
+            "follow up on the thread", "reply to the thread", "reply in thread",
+            "update the thread", "conversation already underway",
+        )):
+            # Existing-thread intent must outrank the generic escalation skill;
+            # otherwise a phrase like "already escalated on Slack" creates a
+            # fresh escalation instead of continuing the related thread.
+            score += 30
+            reasons.append("existing Slack thread")
+    if skill["id"] == "xa-quick-slack":
+        explicit_slack = has_xa_escalation_intent(query) or any(phrase in normalized for phrase in (
+            "escalated", "escalating", "slack", "draft it", "draft a slack",
+            "reply in the thread", "reply in thread", "reply to the thread",
+            "continue the thread", "update the thread", "follow up on the thread",
+            "existing thread", "already escalated", "conversation already underway",
+            "update the channel", "post to the channel", "fo escalate", "escalate hsa",
+            "escalate to sales support", "escalate to listing partner",
+        ))
+        if has_xa_escalation_intent(query):
+            score += 30
+            reasons.insert(0, "explicit XA escalation intent")
+        if explicit_slack and re.search(r"\b(?:duplicate|merge|cleanup)\b", normalized):
+            # Account cleanup is a prerequisite inside this escalation, not a
+            # replacement route that loses the Slack / note workflow.
+            score += 25
+            reasons.append("escalation with account cleanup")
+        if not explicit_slack:
+            # A bare "channel" or "filed a ticket" is not enough to switch an
+            # XA post-call note into the escalation/Slack workflow.
+            score = 0
+            reasons = []
+    # Auto-detect only selects Zendesk with an actual ticket identifier.
+    # Property/customer/offer words are also normal call-note vocabulary.
+    if skill["id"] == "zendesk" and not zendesk_request_ticket(query):
+        score, reasons = 0, []
+    if skill["id"] == "xa-notes":
+        caller_signal = any(token in tokens for token in ("seller", "buyer", "agent", "appraiser", "inspector", "vendor"))
+        explicit_escalation = has_xa_escalation_intent(query) or any(phrase in normalized for phrase in ("escalated", "escalating", "escalation", "draft a slack", "reply in the thread"))
+        if caller_signal and re.search(r"\bpost(?:\s+it)?\b", normalized) and not explicit_escalation:
+            score += 25
+            reasons.append("XA post command")
     return score, reasons[:5]
+
+
+def zendesk_request_ticket(query):
+    """Unambiguous new ticket input wins over stale UI route selection."""
+    try:
+        number = ticket_chats.ticket_number(query)
+    except ValueError:
+        return None
+    if not number:
+        return None
+    # Explicit operational/escalation requests still own their workflow.
+    if explicit_workflow_route(query) or has_xa_escalation_intent(query) or re.search(
+        r"\b(?:agent[ -]verification|verify (?:this )?agent|alfred|merge accounts?|account merge|escalat(?:e|ed|ion|ing))\b", query, re.I):
+        return None
+    return number
 
 
 def search(query: str) -> list[dict]:
@@ -135,7 +545,15 @@ def search(query: str) -> list[dict]:
         skill = read_skill(item)
         score, reasons = score_skill(skill, query)
         results.append({**compact_skill(skill), "score": score, "reasons": reasons})
-    results.sort(key=lambda result: (-result["score"], result["name"]))
+    # Unrecognized dictated call prose belongs to the XA note workflow. A
+    # zero-score tie must not select the generic escalation alphabetically.
+    # Explicit call escalation intent outranks incidental note keywords such as
+    # "seller", "final offer" and "post". Do not decide it by a score tie.
+    xa_escalation = has_xa_escalation_intent(query)
+    zendesk_ticket = zendesk_request_ticket(query)
+    command_route = explicit_workflow_route(query)
+    results.sort(key=lambda result: (result["id"] != command_route if command_route else False, not (zendesk_ticket and result['id'] == 'zendesk'), not (xa_escalation and result["id"] == "xa-quick-slack"),
+                                     -result["score"], result["id"] != "xa-notes", result["name"]))
     return results
 
 
@@ -147,11 +565,37 @@ def relevant_sections(skill: dict, query: str, limit: int | None = None) -> list
     for section in skill["sections"]:
         haystack = f"{section['heading']} {section['text']}".lower()
         score = sum(1 for token in re.findall(r"[a-z0-9][a-z0-9'-]*", query_lower) if token in haystack)
+        heading_tokens = set(re.findall(r"[a-z0-9][a-z0-9'-]*", section["heading"].lower()))
+        query_tokens = set(re.findall(r"[a-z0-9][a-z0-9'-]*", query_lower))
+        heading_overlap = sum(
+            1 for token in query_tokens
+            if any(word == token or word.startswith(token) or token.startswith(word) for word in heading_tokens)
+        )
+        score += 4 * heading_overlap
         if section["heading"].lower() in query_lower:
             score += 4
         scored.append((score, section))
     scored.sort(key=lambda pair: (-pair[0], pair[1]["level"]))
-    selected = [section for score, section in scored if score > 0][:limit]
+    if skill["id"] == "zendesk":
+        # These gates determine whether retrieval is needed and which source is
+        # authoritative. They must survive relevance ranking: a query such as
+        # "assessment" can otherwise spend its entire context budget on a
+        # recipe and omit the universal triage/order rules.
+        required_headings = {"speed and token budget", "triage first", "order of lookup"}
+        required = [
+            section for section in skill["sections"]
+            if section["heading"].lower() in required_headings
+        ][:limit]
+        selected = required[:]
+        selected_keys = {section["heading"] for section in selected}
+        remaining = limit - len(selected)
+        selected.extend(
+            section for score, section in scored
+            if score > 0 and section["heading"] not in selected_keys
+        )
+        selected = selected[:limit]
+    else:
+        selected = [section for score, section in scored if score > 0][:limit]
     if not selected:
         selected = skill["sections"][:limit]
     snippet_limit = 1600 if skill["id"] in {"xa-notes", "xa-quick-slack", "escalation"} else 2200
@@ -184,6 +628,83 @@ def validate_contract(skill: dict, sections: list[dict]) -> dict:
 
 
 def build_handoff(skill: dict, query: str, sections: list[dict]) -> str:
+    if skill["id"] in {"xa-notes", "xa-quick-slack"}:
+        source = resolve_source(skill["source"])
+        project_root = workflow_workspace(skill["id"])
+        paths = [project_root / "AGENTS.md", source]
+        bundled = "\n\n".join(
+            f"## Bundled {path.relative_to(project_root)}\n{path.read_text(encoding='utf-8')}"
+            for path in paths
+        )
+        version = hashlib.sha256(bundled.encode("utf-8")).hexdigest()[:12]
+        return f"""Handle this independent request using the current project workflow.
+Project root: {project_root}
+Source skill: {source}
+Complete instruction bundle version: {version}
+
+App result transport: when an explicit OpsHub post was requested, complete the
+source skill's posting workflow in this run. After the fenced note, return
+POSTED: <successful note ID> LINK: <verified caller customer-page URL>
+only when the mutation returned a successful note ID. For a verified duplicate,
+use ALREADY POSTED: <reason> LINK: <verified caller customer-page URL>.
+On failure use NOT POSTED: <specific reason>. Keep this transport status outside
+the note body. The Follow Up Link inside the note follows the source skill.
+Ordinary note requests perform no external writes.
+
+The project AGENTS.md and complete runtime skill below are already loaded,
+without excerpts or clipping. Follow them, including personal wording,
+shorthand expansions, stated actions, output format, and tool/action gates.
+Resolve reference paths relative to their containing source file. Read a
+reference only when the bundled workflow requires it. Do not substitute global
+or older skills. Do not reuse another request's customer facts, IDs or results.
+The operator's dictated explanation matters: retain every stated problem,
+action, outcome, limitation and uncertainty in the appropriate note field.
+Do not invent actions for free-form prose. Apply the skill's standing expansions
+when its shorthand conditions match. Output only the workflow's required result.
+
+{bundled}
+
+Operator request:
+{query.strip()}"""
+    if skill["id"] == "zendesk":
+        # Load the complete packaged rules, not relevance-ranked excerpts that
+        # can truncate an exception or omit the output contract. Recipe bodies
+        # remain on demand after the newest inbound identifies the right card.
+        source = resolve_source(skill["source"])
+        package_root = source.parent.parent.parent
+        paths = [package_root / "AGENTS.md", source.parent / "ENTRY.md",
+                 source.parent / "FAST-INDEX.md"]
+        bundled = "\n\n".join(
+            f"## Bundled {path.relative_to(package_root)}\n{path.read_text(encoding='utf-8')}"
+            for path in paths
+        )
+        version = hashlib.sha256(bundled.encode("utf-8")).hexdigest()[:12]
+        return f"""Use the current bundled Zendesk workflow for this independent ticket.
+Package root: {package_root}
+Source skill: {source}
+Entry bundle version: {version}
+
+The complete AGENTS.md, ENTRY.md and FAST-INDEX.md below are already loaded.
+Do not reread them. Resolve all recipe and reference paths from the package root
+or from their containing file, as the links specify. After the newest inbound
+identifies the ticket shape, read the named recipes/ card and any full-playbook
+section required by that card or a safety gate. Do not substitute a global skill
+or rely on clipped excerpts. Do not carry over another ticket's facts or IDs.
+
+This is read-only drafting: never send, post, close, merge, edit files or change
+records. Return the complete customer reply as the first plain fenced box,
+then the complete internal note in a separate plain fenced box immediately after.
+Put evidence gaps and optional appendix text only after both boxes. Do not assert
+missing assessment data proves incompletion; follow the packaged evidence gates.
+Keep the internal note concise and operational: the verified concern, relevant
+finding, and actual next action. Do not put recipe instructions, hypothetical
+future replies, drafting commentary, or a research inventory in that copy box.
+Include an operator appendix only when a gap or unresolved decision is actionable.
+
+{bundled}
+
+Operator request (apply the bundled rules above):
+{query.strip()}"""
     context = "\n\n".join(f"## {section['heading']}\n{section['text']}" for section in sections)
     fidelity_rule = ""
     presentation_rule = ""
@@ -201,16 +722,23 @@ def build_handoff(skill: dict, query: str, sections: list[dict]) -> str:
 - Use the source skill's channel routing table to name the correct channel.
 - Draft the Slack message only; never send it, create a Slack draft, or claim a Slack action occurred.
 - Use only facts from the user request and the source skill's documented standing templates. Do not invent lookups, thread history, contacts, or outcomes.
+- Shape B takes precedence: if the input says continue, reply to, update, or follow up on an existing thread or says the issue was already escalated in Slack, search for the related Slack thread before drafting.
+- Never create a second escalation for the same issue when a matching thread is found. Use the verified thread permalink in Follow Up Link, write `Continued the related Slack thread.` in Solution Offered, and draft the reply with the thread timestamp.
+- Search is read-only until an explicit `draft it` request. If no matching thread is found, do not silently create a new escalation; show the closest candidates or say that a new post must be confirmed.
+- If Slack authentication or the Slack search connector is unavailable, return the note and a clear not-connected status without pretending a duplicate check or thread continuation happened.
 - No preamble or explanation before the OpsHub note.
 """
     if skill["id"] == "xa-notes":
         fidelity_rule = """\n\nStrict fact-fidelity rules for XA notes:
 - Use only facts explicitly stated in the user request.
+- For ambiguous or non-template notes, preserve the caller's wording and meaning. Organize the explanation into the five required fields; do not force it into a canned scenario.
+- Prefer the user's own words and lightly clean grammar only when needed for readability. Do not summarize away specific problems, solutions, limitations, or uncertainty.
 - Do not invent confirmations, team reviews, safety checks, scheduling, permissions, contacts, or follow-up actions.
 - If the request says something was not verified or not completed, state that plainly; do not add a proposed process.
 - Keep Solution Offered limited to the actual action or information stated. If none was stated, leave it blank.
 - For an unverified buyer calling to view a listing, use this exact standing solution: "Let the buyer know they need to return with a licensed agent to view the property. Access was not granted."
 - Do not add trust-and-safety review or callback language unless the user explicitly mentions it.
+- Do not omit user-provided details just because no local template matches. A template is an optimization for recognized patterns, not a requirement for the note to be accurate.
 """
     return f"""You are handling a new, independent request using the {skill['name']} workflow.
 
@@ -234,18 +762,80 @@ Follow the source skill exactly. Use only the connected tools available in the c
 
 def output_contract_ok(skill_id: str, result: str) -> bool:
     text = result.strip()
-    if skill_id == "xa-notes":
-        required = ["Property Address:", "Reason for Call:", "Customer Concerns:", "Solution Offered:", "Follow Up Link:"]
-        return text.startswith("```") and all(label in text for label in required)
+    if skill_id == "zendesk":
+        # Accept only two non-empty plain fences at the start, with no prose
+        # between them. An optional appendix (including a separate report box)
+        # can follow. Content inside either box is never rewritten by this check.
+        match = re.match(
+            r"\A```\r?\n(?P<reply>(?:(?!^```).)*?)\r?\n```[ \t]*\r?\n"
+            r"\s*```\r?\n(?P<note>(?:(?!^```).)*?)\r?\n```(?=\s|\Z)",
+            text, re.MULTILINE | re.DOTALL,
+        )
+        if not match or not all(match.group(k).strip() for k in ("reply", "note")):
+            return False
+        if re.search(r"(?:\bticket\s*(?:number|id|#)?\s*|#)\d{5,}\b",
+                     match.group("note"), re.IGNORECASE):
+            return False
+        # Any extra report boxes must also be balanced plain fences.
+        tail = text[match.end():]
+        return len(re.findall(r"^```[^\n]*$", tail, re.MULTILINE)) % 2 == 0
+    if skill_id in {"xa-notes", "xa-quick-slack"}:
+        fields = ["Property Address", "Reason for Call", "Customer Concerns", "Solution Offered", "Follow Up Link"]
+        note = re.search(r"^```(?:text)?[ \t]*\r?\n(.*?)\r?\n```", text, re.MULTILINE | re.DOTALL)
+        if not note:
+            return False
+        expected = r"\A" + r"\r?\n\r?\n".join(re.escape(label) + r":[^\r\n]*" for label in fields[:-1])
+        expected += r"\r?\n\r?\nFollow Up Link:[^\r\n]*(?:\r?\n(?:https://[^\s]+)?)*\Z"
+        return bool(re.fullmatch(expected, note.group(1)))
     if skill_id == "escalation":
         return text.startswith("## ESCALATION:") and "**Severity:**" in text and "**Target team:**" in text
-    if skill_id == "xa-quick-slack":
-        return "Property Address:" in text and "Reason for Call:" in text and "--- SLACK ---" in text
     return bool(text)
+
+
+def repair_xa_solution_field(query: str, result: str) -> str:
+    """Prevent an explicit user-provided resolution from being dropped."""
+    if not result or not re.search(r"Solution Offered:\s*(?:\n|\r\n)*\s*(?:Follow Up Link:|```)", result, re.IGNORECASE):
+        return result
+
+    candidate = local_xa_note(query)
+    if candidate:
+        match = re.search(
+            r"Solution Offered:\s*(.*?)\s*\n\s*Follow Up Link:",
+            candidate,
+            re.IGNORECASE | re.DOTALL,
+        )
+        if match and match.group(1).strip():
+            replacement = match.group(1).strip()
+            return re.sub(
+                r"(Solution Offered:\s*)(?:(?:\r?\n)\s*)?(?=Follow Up Link:)",
+                lambda m: f"{m.group(1)}{replacement}\n\n",
+                result,
+                count=1,
+                flags=re.IGNORECASE,
+            )
+    return result
+
+
+def normalize_zendesk_layout(result: str) -> str:
+    """Move only a leading prose summary behind an otherwise valid box pair.
+
+    Preserve all generated content and both copy boxes verbatim. This cannot
+    rescue missing, interleaved, empty, language-tagged or unbalanced boxes.
+    """
+    text = result.strip()
+    opening = re.search(r"^```\r?\n", text, re.MULTILINE)
+    if not opening or opening.start() == 0:
+        return result
+    prefix, boxes = text[:opening.start()].strip(), text[opening.start():]
+    if "```" in prefix or not output_contract_ok("zendesk", boxes):
+        return result
+    return boxes + "\n\nOperator context (moved from preamble):\n" + prefix
 
 
 def sanitize_result(skill_id: str, query: str, result: str) -> str:
     """Remove unsupported draft embellishments without changing skill content."""
+    if skill_id == "zendesk":
+        result = normalize_zendesk_layout(result)
     if skill_id == "escalation" and re.search(r"\b(?:draft|write|prepare)\b", query.lower()):
         if not re.search(r"\b(?:follow[- ]?up|call back|callback|contact|reply)\b", query.lower()):
             result = re.sub(
@@ -260,8 +850,407 @@ def sanitize_result(skill_id: str, query: str, result: str) -> str:
     return result.strip()
 
 
-def execute_with_codex(prompt: str, skill_id: str) -> dict:
+def local_written_xa_note(query: str) -> str | None:
+    """Render a small set of canonical already-written XA notes locally."""
+    normalized = re.sub(r"\s+", " ", query.strip().lower())
+    normalized = re.sub(r"\s+post(?:\s+it)?\s*\.?$", "", normalized).strip()
+    match = re.search(
+        r"seller called to discuss (?:their )?final offer\.\s*"
+        r"i scheduled (?:a final offer call for (?:them|the seller)|an appointment to discuss (?:their )?final offer)\.?$",
+        normalized,
+    )
+    if not match:
+        return None
+    appointment = "Scheduled an appointment to discuss their Final Offer." if "scheduled an appointment" in match.group(0) else "Scheduled a final offer call for the seller."
+    return """```
+Property Address: N/A
+
+Reason for Call: Seller called to discuss their Final Offer.
+
+Customer Concerns: Seller wanted to speak with someone about their Final Offer.
+
+Solution Offered: PLACEHOLDER
+
+Follow Up Link: N/A
+```""".replace("PLACEHOLDER", appointment)
+
+
+def local_cnml_note(query: str) -> str | None:
+    """Render the unambiguous Cash Now, More Later second-half templates."""
+    normalized = re.sub(r"\s+", " ", query.lower()).strip()
+    if "seller" not in normalized or "second half" not in normalized:
+        return None
+    if not any(token in normalized for token in ("cash now", "cash plus", "cash now or later", "cnml")):
+        return None
+    if any(phrase in normalized for phrase in (
+        "no response", "no reply", "didn't hear back", "did not hear back",
+        "more than 72 hours", "over 72 hours", "over a week",
+    )):
+        return """```
+Property Address: N/A
+
+Reason for Call: Seller called about the second half payment for their Cash Now, More Later sale after not receiving a response in over a week.
+
+Customer Concerns: Seller was waiting on a response about their second half payment and had not heard back after a week.
+
+Solution Offered: Filed a consumer complaint report, since no response was received by email within 72 hours.
+
+Follow Up Link: N/A
+```"""
+    return """```
+Property Address: N/A
+
+Reason for Call: Seller called about the second half payment for their Cash Now, More Later sale.
+
+Customer Concerns: Seller wanted to know about receiving the second half of their payment.
+
+Solution Offered: Advised seller to contact executive.experience@opendoor.com directly regarding the second half of their Cash Now, More Later payment.
+
+Follow Up Link: N/A
+```"""
+
+
+def local_access_issue_note(query: str) -> str | None:
+    """Render the canonical agent lockbox/keypad incident note locally."""
+    normalized = re.sub(r"\s+", " ", query.lower()).strip()
+    if "agent" not in normalized or "access" not in normalized:
+        return None
+    if not all(token in normalized for token in ("lockbox", "keypad", "remote", "home issue")):
+        return None
+    return """```
+Property Address: N/A
+
+Reason for Call: Agent called because they were unable to gain access to the property.
+
+Customer Concerns: Agent could not get into the home; the lockbox and keypad codes did not work, and the codes in the text message did not match what was provided on the call.
+
+Solution Offered: Provided the lockbox code and provided the keypad code. Was unable to unlock the door remotely. Filed a home issue report.
+
+Follow Up Link: N/A
+```"""
+
+
+def local_showami_no_show_note(query: str) -> str | None:
+    """Render the unambiguous Showami no-show note without model latency."""
+    normalized = re.sub(r"\s+", " ", query.lower()).strip()
+    if "showami" not in normalized or "no show" not in normalized:
+        return None
+    if not any(phrase in normalized for phrase in ("filed ticket", "file a ticket", "ticket to the channel")):
+        return None
+    return """```
+Property Address: N/A
+
+Reason for Call: Agent called regarding a Showami no-show.
+
+Customer Concerns: The Showami agent was a no-show.
+
+Solution Offered: Filed a ticket to the channel.
+
+Follow Up Link: N/A
+```"""
+
+
+def local_freeform_xa_note(query: str) -> str | None:
+    """Format a clear, narrative XA transcript without inventing content."""
+    original = re.sub(r"\s+", " ", query.strip()).strip()
+    narrative = re.sub(r"\s+post(?:\s+it)?\s*\.?$", "", original, flags=re.IGNORECASE).strip()
+    words = re.findall(r"\b\w+\b", narrative)
+    normalized = narrative.lower()
+    caller = next((name for name in ("seller", "buyer", "agent", "appraiser", "inspector", "vendor") if re.search(rf"\b{name}\b", normalized)), None)
+    if len(words) < 8:
+        return None
+    if not re.search(r"\b(?:call|called|contacted|reported|asked|said|explained|needed|unable|couldn't|could not|wasn't|was not|didn't|did not|schedule|scheduled|appointment|discuss)\b", normalized):
+        return None
+
+    # Remove the phone before address extraction so the number cannot be
+    # mistaken for the street number.
+    narrative = re.sub(
+        r"^\+?1?\s*\(?\d{3}\)?[\s.-]*\d{3}[\s.-]*\d{4}\s+",
+        "",
+        narrative,
+    ).strip()
+    address_match = re.search(
+        r"\b\d{1,6}\s+[^,\n]+,\s*[^,\n]+,\s*[A-Za-z]{2}\s+\d{5}(?:-\d{4})?\b",
+        narrative,
+    )
+    address = address_match.group(0) if address_match else "N/A"
+    body = narrative.replace(address, "").strip(" ,;:-") if address_match else narrative
+    # Wispr often includes the caller's phone before the address/narrative.
+    # Anchor this cleanup so a leading '+' cannot be left behind in the note.
+    body = body.strip()
+    sentences = [part.strip() for part in re.split(r"(?<=[.!?])\s+", body) if part.strip()]
+    if not sentences:
+        return None
+
+    solution_cues = re.compile(r"\b(?:provided|gave|sent|scheduled|updated|refreshed|renewed|created|confirmed|resolved|advised|explained|let .* know|was able to)\b", re.IGNORECASE)
+    concern_cues = re.compile(r"\b(?:unable|couldn't|could not|didn't|did not|issue|problem|concern|needed|wanted|wouldn't|would not|failed|no show|expired|where they stand)\b", re.IGNORECASE)
+    # A spoken transcript often puts the resolution after a comma in the
+    # same sentence as the call reason. Split at the first explicit action
+    # cue while retaining the caller's wording.
+    embedded_solution = re.search(
+        r"(?:,|;|\band\b)\s+((?:i|we|they|he|she)\s+(?:provided|gave|sent|scheduled|updated|filed|created|confirmed|resolved|advised|explained|let\b[^.?!]*?\bknow|was able to)\b.*)$",
+        sentences[0],
+        re.IGNORECASE,
+    )
+    if embedded_solution:
+        first = sentences[0][:embedded_solution.start()].rstrip(" ,;") + "."
+        sentences = [first, embedded_solution.group(1).strip()]
+
+    reason = sentences[0]
+    solution_parts = [sentence for sentence in sentences[1:] if solution_cues.search(sentence)]
+    concern_parts = [sentence for sentence in sentences[1:] if sentence not in solution_parts and concern_cues.search(sentence)]
+    concerns = " ".join(concern_parts) or (reason if caller else "")
+    if concerns == reason:
+        called_to_know = re.match(r"(.+?)\s+called to see why\s+(.+?)[.]?$", reason, re.IGNORECASE)
+        if called_to_know:
+            concerns = f"{called_to_know.group(1)} wanted to know why {called_to_know.group(2)}."
+    solution = " ".join(solution_parts)
+    return f"""```
+Property Address: {address}
+
+Reason for Call: {reason}
+
+Customer Concerns: {concerns}
+
+Solution Offered: {solution}
+
+Follow Up Link: N/A
+```"""
+
+
+def local_xa_note(query: str) -> str | None:
+    """Render only unambiguous XA access/verification shorthand locally."""
+    showami = local_showami_no_show_note(query)
+    if showami is not None:
+        return showami
+    access_issue = local_access_issue_note(query)
+    if access_issue is not None:
+        return access_issue
+    cnml = local_cnml_note(query)
+    if cnml is not None:
+        return cnml
+    written = local_written_xa_note(query)
+    if written is not None:
+        return written
+    normalized = re.sub(r"\s+", " ", query.lower()).strip()
+
+    is_viewing = any(phrase in normalized for phrase in (
+        "view property", "viewing property", "view the property",
+        "showing", "access to the property",
+    ))
+    if not is_viewing:
+        return local_freeform_xa_note(query)
+
+    # This is the XA skill's standing "identity cannot be confirmed" path.
+    # Keep it local because it is a complete, unambiguous ordinary note and
+    # must not fall through to the slower model route.
+    unable_to_verify = any(phrase in normalized for phrase in (
+        "unable to verify info",
+        "unable to verify identity",
+        "could not verify info",
+        "couldn't verify info",
+        "could not verify identity",
+        "couldn't verify identity",
+        "unable to confirm identity",
+        "could not confirm identity",
+        "couldn't confirm identity",
+        "identity not confirmed",
+        "identity couldn't be confirmed",
+    ))
+    if unable_to_verify and "buyer" in normalized:
+        return """```
+Property Address: N/A
+
+Reason for Call: Buyer called for access to view the property.
+
+Customer Concerns: Buyer needed to get into the property to view it.
+
+Solution Offered: Let the caller know I would confirm with our trust and safety team before access could be given, and would follow up once confirmed. Access was not granted.
+
+Follow Up Link: N/A
+```"""
+
+    # Specialized XA rules above take precedence. Everything else that is a
+    # clear narrative can use the wording-preserving local formatter.
+    freeform = local_freeform_xa_note(query)
+    if freeform is not None:
+        return freeform
+
+    if "verified info" not in normalized:
+        return None
+
+    if "inspector" in normalized:
+        caller = "Inspector"
+        concern = "Inspector needed to get into the home for the inspection."
+        solution = "Verified identity, confirmed participants, provided the lockbox code, and scheduled the appointment."
+    elif "appraiser" in normalized:
+        caller = "Appraiser"
+        concern = "Appraiser needed to get into the home for the appraisal."
+        solution = "Verified identity, confirmed participants, provided the lockbox code, and scheduled the appointment."
+    elif "buyer" in normalized and "agent" not in normalized:
+        caller = "Buyer"
+        concern = "Buyer needed to get into the home for a showing."
+        solution = "Verified identity and scheduled the appointment."
+    elif "agent" in normalized:
+        caller = "Agent"
+        concern = "Agent needed to get into the home for a showing."
+        solution = "Verified identity and license, scheduled the appointment, and let the agent know the access details go out 1 hour to 30 minutes before the appointment."
+    else:
+        return None
+
+    return f"""```
+Property Address:
+
+Reason for Call: {caller} called for access to the property.
+
+Customer Concerns: {concern}
+
+Solution Offered: {solution}
+
+Follow Up Link:
+```"""
+
+
+def build_opshub_post_prompt(query: str, note: str) -> str:
+    return f"""Post this completed XA post-call note to the caller's OpsHub customer page.
+
+Follow the XA post workflow exactly:
+1. Use `list_customers` with the caller phone, email, or name from the shorthand
+   when supplied. The caller is the posting target, not the property owner.
+2. Use `get_customer_profile` for the matched caller UUID when the shorthand has
+   no street, or use the matched property's address token when a street was given.
+3. Use `list_properties` only when the current profile does not provide an
+   address token. Do not guess between multiple current properties.
+4. Fill Property Address from the current property on the caller's profile.
+   Fill Follow Up Link in the note with the property page:
+   `https://opshub.apps.opendoor.com/property/{{address_token}}`.
+   This is separate from the returned customer-page link below.
+5. Call `whoami` and then `call_operation` with exactly:
+   operation_name: `CreateCustomerNote`
+   variables.contextType: `CONTACT`
+   variables.contextIdentifier: the caller customer UUID as a string
+   variables.body: the complete five-field note
+   variables.createdByToken: the token from `whoami`
+
+Never use `create_acq_note` or `log_status_note`; those write to the wrong
+record. If the caller or property cannot be resolved confidently, do not post.
+
+Original shorthand:
+{query}
+
+Completed note:
+{note}
+
+After posting, return the updated five-field note in one fenced code block,
+followed by exactly one line:
+POSTED: <brief confirmation> LINK: <full OpsHub customer URL where the note was posted>
+If posting is not safe or cannot be completed, return the original note in one
+fenced code block followed by:
+NOT POSTED: <brief reason>
+"""
+
+
+def is_explicit_xa_post(query: str) -> bool:
+    normalized = re.sub(r"\s+", " ", query.lower()).strip()
+    if re.search(r"\b(?:do not|don['’]t|never)\s+post\b|\bdraft only\b", normalized):
+        return False
+    if not re.search(r"\bpost(?:\s+it)?\b", normalized):
+        return False
+    # The attached XA workflow distinguishes the command "post it" from a
+    # caller saying they would send/post something themselves.
+    if re.search(r"\b(?:they|caller)\s+(?:said\s+)?(?:they\s+)?would\s+post(?:\s+it)?\b", normalized):
+        return False
+    return True
+
+
+def execute_with_codex(prompt: str, skill_id: str, *, mode: str | None = None, query: str = "", note: str = "", payload: dict | None = None, on_progress=None, escalation_mode="draft",
+                       workflow_id=None, workflow_action=None, request_id=None, task_workflow_id=None) -> dict:
     global _worker
+    if mode is None and skill_id == "xa-notes" and (request_id or task_workflow_id):
+        item = next(entry for entry in load_registry() if entry["id"] == skill_id)
+        merge_source = resolve_source(next(x["source"] for x in load_registry() if x["id"] == "xa-admin-account-merge"))
+        def run_notes(text, session_id):
+            context = f"""
+Continue the original XA caller workflow if this is a reply; it is not a new call.
+Honor the latest user instruction, including any cancellation or draft-only change.
+Otherwise preserve the original posting intent, verified caller, property, primary-email
+choice and completed-action receipts. Do not repeat a completed merge or note.
+When the authoritative duplicate-profile gate applies, use the current merge
+skill at {merge_source}. Keep the original note pending until its prerequisites
+are met. Missing caller/email information is a valid question, not a malformed note.
+If required input is missing, return the actual question and append this transport
+line outside any note: ROUTER_INPUT: {{"question":"the specific missing-input question"}}
+Do not append ROUTER_INPUT to a completed note. It is app metadata, never posted.
+For an authorized successful note post, retain the POSTED/ALREADY POSTED transport
+receipt with successful note ID and verified customer URL. Do not invent receipts.
+"""
+            result = dict(run_project(text, workflow_workspace(skill_id), resolve_source(item["source"]),
+                post=is_explicit_xa_post(text), on_progress=on_progress, preload_source=True,
+                retain_session=True, resume_thread=session_id, adapter_context=context))
+            match = re.search(r'^ROUTER_INPUT:\s*(\{[^\r\n]*\})[ \t]*$', result.get("result", ""), re.MULTILINE)
+            if match and result.get("status") == "finished":
+                try:
+                    question = json.loads(match.group(1)).get("question", "")
+                    if isinstance(question, str) and question.strip():
+                        result["result"] = (result["result"][:match.start()] + result["result"][match.end():]).strip() or question
+                        result.update(needs_input=True, input_question=question)
+                except (ValueError, AttributeError):
+                    pass
+            result["session_id"] = result.pop("thread_id", None)
+            return result
+        return _task_workflows.execute(skill_id, query or prompt, run_notes,
+            request_id=request_id, workflow_id=task_workflow_id,
+            metadata={"post_requested": is_explicit_xa_post(query or prompt)})
+    if mode is None and skill_id in taskflows.ROUTES:
+        item = next(entry for entry in load_registry() if entry["id"] == skill_id)
+        def run_task(text, session_id):
+            context = """
+The user selected this operational workflow in Skill Router and pressed Enter to run it.
+Treat the supplied identifiers as its input and follow the attached complete current skill.
+Preserve its identity gates and required human choices. If information is missing,
+ask the specific question and stop before dependent actions. The user can reply in
+this same retained session. Never repeat an already completed merge, closure or
+note. Verify uncertain outcomes before retrying. Follow the owning project's correction and maintenance rules.
+Return the actual verified outcome or question/blocker; do not imply completion
+from an attempted action. Browser tools unavailable in this runtime are blockers;
+never invent tool results. Keep all approval and connector restrictions in force.
+"""
+            if skill_id == "xa-admin-account-merge":
+                context += ("\nFor original XA note/posting context, read the current authoritative "
+                            "XA notes skill at " + str(resolve_source(next(x["source"] for x in load_registry() if x["id"] == "xa-notes"))) +
+                            ". Preserve the original note/escalation context; ask if missing.\n")
+            result = run_project(text, workflow_workspace(skill_id), resolve_source(item["source"]),
+                                 timeout=900 if skill_id == "xa-admin-account-merge" else 240,
+                                 on_progress=on_progress, preload_source=True, retain_session=True,
+                                 resume_thread=session_id, adapter_context=context)
+            result = dict(result)
+            result["session_id"] = result.pop("thread_id", None)
+            return result
+        return _task_workflows.execute(skill_id, query or prompt, run_task,
+            request_id=request_id, workflow_id=task_workflow_id)
+    if mode is None and skill_id == 'zendesk':
+        item = next(entry for entry in load_registry() if entry['id'] == 'zendesk')
+        return run_project(query or prompt, workflow_workspace('zendesk'), resolve_source(item['source']),
+                           project_native=True, ready_mcp='zendesk', on_progress=on_progress)
+    if mode is None and skill_id == "xa-quick-slack" and (request_id or workflow_id or escalation_mode == "send_and_post"):
+        item = next(entry for entry in load_registry() if entry["id"] == skill_id)
+        def run_escalation(query, action_mode, thread_id, context):
+            result = run_project(escalations.execution_request(query, action_mode), workflow_workspace(skill_id), resolve_source(item["source"]),
+                                 timeout=900, shared_sources=[resolve_source(next(x['source'] for x in load_registry() if x['id'] == 'xa-admin-account-merge'))],
+                                 on_progress=on_progress, preload_source=True, retain_session=True,
+                                 resume_thread=thread_id, adapter_context=context)
+            # Translate provider-specific session identity at the adapter edge;
+            # escalation state and the browser use only generic opaque handles.
+            result["session_id"] = result.pop("thread_id", None)
+            return result
+        return _escalation_workflows.execute(query or prompt, run_escalation,
+            requested=escalation_mode, workflow_id=workflow_id,
+            action=workflow_action, request_id=request_id, provider_id="codex")
+    if mode is None and skill_id in {"xa-notes", "xa-quick-slack", "zendesk"}:
+        item = next(entry for entry in load_registry() if entry["id"] == skill_id)
+        return run_project(query or prompt, workflow_workspace(skill_id), resolve_source(item["source"]),
+                           post=skill_id == "xa-notes" and is_explicit_xa_post(query or prompt), on_progress=on_progress,
+                           preload_source=skill_id == "xa-notes")
     try:
         with _worker_lock:
             if _worker is None or _worker.poll() is not None:
@@ -271,17 +1260,27 @@ def execute_with_codex(prompt: str, skill_id: str) -> dict:
                     stderr=subprocess.DEVNULL, text=True, bufsize=1,
                 )
             connector_profiles = {
-                "xa-notes": [],
+                "xa-notes": ["opshub", "browser-mcp"] if is_explicit_xa_post(query) else [],
+                "xa-notes-post": ["opshub"],
+                "xa-admin-account-merge": ["opshub", "browser-mcp"],
                 "escalation": [] if re.search(r"\b(?:draft|write|prepare)\b", prompt.lower()) else ["slack", "glean", "opshub"],
                 # XA Slack drafts may need OpsHub/browser lookups for the
                 # required property and customer links. This is read-only;
                 # posting remains unavailable until a Slack connector exists.
                 "xa-quick-slack": ["opshub", "browser-mcp", "slack"],
-                "zendesk": ["glean", "browser-mcp", "opshub"],
+                # Zendesk is the authoritative ticket source. Keep the other
+                # read-only sources available for the documented fallback
+                # chain, but do not omit the Zendesk MCP itself.
+                "zendesk": ["zendesk", "glean", "browser-mcp", "opshub", "slack"],
             }
             _worker.stdin.write(json.dumps({
                 "prompt": prompt,
                 "connectors": connector_profiles.get(skill_id, []),
+                "mode": mode,
+                "query": query,
+                "note": note,
+                "payload": payload,
+                "workspace": str(workflow_workspace(skill_id)) if workflow_workspace(skill_id) else None,
             }) + "\n")
             _worker.stdin.flush()
             line = _worker.stdout.readline()
@@ -291,12 +1290,32 @@ def execute_with_codex(prompt: str, skill_id: str) -> dict:
     except OSError as exc:
         return {"status": "configuration_error", "message": f"Could not start the Codex adapter: {exc}"}
     except json.JSONDecodeError:
-        return {"status": "error", "message": "Codex returned an unreadable result."}
+            return {"status": "error", "message": "Codex returned an unreadable result."}
+
+
+def elapsed_ms(start: float) -> float:
+    """Return a stable, rounded duration for request telemetry."""
+    return round((time.perf_counter() - start) * 1000, 1)
 
 
 class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(ROOT), **kwargs)
+
+    def end_headers(self):
+        # This local app is updated in place. Never reuse an older HTML/JS
+        # document when opening the same localhost URL after an update.
+        self.send_header("Cache-Control", "no-store, max-age=0")
+        self.send_header("Pragma", "no-cache")
+        self.send_header("Expires", "0")
+        super().end_headers()
+
+    def send_head(self):
+        # Ignore validators from copies cached before no-store was introduced.
+        for header in ("If-Modified-Since", "If-None-Match"):
+            if header in self.headers:
+                del self.headers[header]
+        return super().send_head()
 
     def send_json(self, payload: dict, status: int = 200):
         body = json.dumps(payload).encode("utf-8")
@@ -308,6 +1327,14 @@ class Handler(SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def send_run_event(self, event):
+        try:
+            self.wfile.write((json.dumps(event) + "\n").encode("utf-8"))
+            self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError):
+            # A disconnected page must never cause a retry of an authorized post.
+            pass
+
     def do_OPTIONS(self):  # noqa: N802
         self.send_response(204)
         self.send_header("Access-Control-Allow-Origin", "*")
@@ -317,6 +1344,25 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_GET(self):  # noqa: N802
         parsed = urlparse(self.path)
+        # Saved customer conversations are private local state, never static files.
+        target = Path(self.translate_path(parsed.path)).resolve()
+        if ROOT / '.runtime' in target.parents or target == ROOT / '.runtime':
+            self.send_error(404)
+            return
+        if parsed.path == "/api/runtime":
+            self.send_json({"integration": "codex-project-runtime-v1",
+                            "ticket_parallelism": app_server.TICKET_PARALLELISM,
+                            "ticket_runtime_isolation": True,
+                            "instruction_queue_timing": True,
+                            "warm_ticket_handoff": True,
+                            "zendesk_connector_readiness": True,
+                            "zendesk_live_read_schemas": False,
+                            "zendesk_project_native": True,
+                            "xa_correction_responses": True,
+                            "xa_pending_post_recovery": True,
+                            "permissions": app_server.permission_settings(),
+                            "transport": os.environ.get("SKILL_ROUTER_CODEX_TRANSPORT", "app-server")})
+            return
         if parsed.path == "/api/skills":
             self.send_json({"skills": [compact_skill(read_skill(item)) for item in load_registry()]})
             return
@@ -354,32 +1400,407 @@ class Handler(SimpleHTTPRequestHandler):
         super().do_GET()
 
     def do_POST(self):  # noqa: N802
+        global _latest_notes_result
         parsed = urlparse(self.path)
-        if parsed.path == "/api/run":
+        if parsed.path == '/api/chat-history':
+            origin = self.headers.get('Origin')
+            if origin and origin not in {f'http://127.0.0.1:{PORT}', f'http://localhost:{PORT}'}:
+                self.send_json({'status':'error', 'message':'Use the local Skill Router page.'}, 403)
+                return
             try:
+                length = int(self.headers.get('Content-Length', '0'))
+                if not 0 < length <= 10000:
+                    raise ValueError('Invalid history request.')
+                payload = json.loads(self.rfile.read(length))
+                action = payload.get('action', 'list')
+                removed = 0
+                if action == 'clear':
+                    removed = _chat_history.clear(payload.get('days'), _ticket_chats.list())
+                elif action == 'mark_read':
+                    _chat_history.mark_read(payload.get('request_id'))
+                elif action != 'list':
+                    raise ValueError('Unknown history action.')
+                self.send_json({'status':'finished', 'runs':_chat_history.list(), 'removed':removed})
+            except (ValueError, TypeError, AttributeError, OSError) as exc:
+                self.send_json({'status':'error', 'message':str(exc)}, 400)
+            return
+        if parsed.path == '/api/ticket-chats':
+            origin = self.headers.get('Origin')
+            if origin and origin not in {f'http://127.0.0.1:{PORT}', f'http://localhost:{PORT}'}:
+                self.send_json({'status':'error', 'message':'Use the local Skill Router page.'}, 403)
+                return
+            try:
+                length = int(self.headers.get('Content-Length', '0'))
+                if not 0 < length <= 10000:
+                    raise ValueError('Invalid ticket request.')
+                payload = json.loads(self.rfile.read(length))
+                if not isinstance(payload, dict):
+                    raise ValueError('Invalid ticket request.')
+                result = {'status':'finished'}
+                if payload.get('ticket_id'):
+                    result['ticket_chat'] = _ticket_chats.open(payload['ticket_id'])
+                result['tickets'] = [ticket for ticket in _ticket_chats.list() if _chat_history.visible_ticket(ticket)]
+                self.send_json(result)
+            except (ValueError, TypeError, OSError) as exc:
+                self.send_json({'status':'error', 'message':str(exc)}, 400)
+            return
+        if parsed.path == '/api/notes-chat':
+            origin = self.headers.get('Origin')
+            if origin and origin not in {f'http://127.0.0.1:{PORT}', f'http://localhost:{PORT}'}:
+                self.send_json({'status': 'error', 'message': 'Use the local Skill Router page.'}, 403)
+                return
+            try:
+                length = int(self.headers.get('Content-Length', '0'))
+                if not 0 < length <= 10000:
+                    raise ValueError('Invalid chat request.')
+                payload = json.loads(self.rfile.read(length))
+                action = payload.get('action', 'status')
+                if action == 'status':
+                    result = {'status': 'finished', 'notes_chat': _notes_chat.public(notes_revision())}
+                    if _latest_notes_result and _latest_notes_result.get('notes_chat', {}).get('call_id') == result['notes_chat'].get('call_id'):
+                        result['latest_response'] = {**_latest_notes_result, 'notes_chat':result['notes_chat']}
+                elif action in {'ready', 'reset'}:
+                    result = prepare_notes_chat(reset=action == 'reset', expected_id=payload.get('chat_id'))
+                else:
+                    raise ValueError('Choose Ready or New XA notes chat.')
+                self.send_json({k: v for k, v in result.items() if k != 'trace'})
+            except (ValueError, TypeError, OSError):
+                self.send_json({'status': 'error', 'message': 'The XA notes chat could not be prepared.'}, 400)
+            return
+        if parsed.path in {"/api/preview-correction", "/api/apply-correction", "/api/save-draft"}:
+            origin = self.headers.get("Origin")
+            if origin and origin not in {f"http://127.0.0.1:{PORT}", f"http://localhost:{PORT}"}:
+                self.send_json({"status": "error", "message": "Save from the local Skill Router page."}, 403)
+                return
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if length <= 0 or length > 500000:
+                    raise ValueError("Invalid save size.")
+                payload = json.loads(self.rfile.read(length))
+                if parsed.path == "/api/save-draft":
+                    result = save_project_text(payload.get("route"), payload.get("text"))
+                elif parsed.path == "/api/apply-correction":
+                    result = corrections.apply_proposal(payload.get("proposal_id"), Path.home() / ".skill-router" / "correction-backups")
+                    _cache.clear()
+                else:
+                    projects = {route: workflow_workspace(route) for route in ("xa-notes", "xa-quick-slack", "zendesk")}
+                    prompt, snapshots = corrections.prepare_prompt(projects, payload.get("route"), payload.get("text"), str(payload.get("example", "")))
+                    execution = execute_with_codex(prompt, "correction-plan", mode="correction-plan")
+                    if execution.get("status") != "finished":
+                        raise ValueError(execution.get("message", "The correction preview could not finish."))
+                    result = corrections.validate_proposal(execution.get("result", ""), snapshots)
+                self.send_json(result)
+            except (ValueError, TypeError, AttributeError) as exc:
+                self.send_json({"status": "error", "message": str(exc)}, 400)
+            except OSError:
+                self.send_json({"status": "error", "message": "The project file could not be saved. Check folder access."}, 500)
+            return
+        if parsed.path == "/api/slack-upload":
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                payload = json.loads(self.rfile.read(length))
+                if not isinstance(payload, dict):
+                    raise ValueError("Upload payload must be an object.")
+                result = execute_with_codex("", "slack-upload", mode="slack-upload", payload=payload)
+                self.send_json(result)
+            except (ValueError, json.JSONDecodeError) as exc:
+                self.send_json({"status": "error", "message": f"Invalid upload request: {exc}"}, 400)
+            return
+        if parsed.path == '/api/escalation-workflows':
+            origin = self.headers.get('Origin')
+            if origin and origin not in {f'http://127.0.0.1:{PORT}', f'http://localhost:{PORT}'}:
+                self.send_json({'status':'error','message':'Use the local Skill Router page.'}, 403); return
+            try:
+                length = int(self.headers.get('Content-Length','0'))
+                if not 0 < length <= 4096: raise ValueError('Invalid workflow request.')
+                payload = json.loads(self.rfile.read(length))
+                saved = _escalation_workflows.public(payload.get('workflow_id'))
+                saved['has_note'] = output_contract_ok('xa-quick-slack', saved.get('result', ''))
+                self.send_json(saved)
+            except (ValueError, TypeError):
+                self.send_json({'status':'error','message':'This saved escalation is unavailable.'}, 400)
+            return
+        if parsed.path == "/api/stop":
+            origin = self.headers.get("Origin")
+            if origin and origin not in {f"http://127.0.0.1:{PORT}", f"http://localhost:{PORT}"}:
+                self.send_json({"status":"error", "message":"Use the local Skill Router page."}, 403)
+                return
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if length > 4096: raise ValueError("Invalid stop request.")
+                payload = json.loads(self.rfile.read(length))
+                with _run_controls_lock:
+                    control = _run_controls.get(str(payload.get('request_id', '')))
+                    if control and not control.get('stop_supported', True):
+                        response = {'status':'error', 'message':'Stop is available for native project runs. This diagnostic workflow cannot confirm an interruption.'}
+                    elif control and not control['finished']:
+                        control['event'].set()
+                        response = {"status":"stopping", "message":"Stopping this request…"}
+                    else:
+                        response = {"status":"finished", "message":"This request has already finished or is no longer active."}
+                self.send_json(response)
+            except (ValueError, json.JSONDecodeError):
+                self.send_json({"status":"error", "message":"Invalid stop request."}, 400)
+            return
+        if parsed.path == "/api/run":
+            streaming = False
+            control = None
+            history_started = False
+            try:
+                request_started = time.perf_counter()
+                origin = self.headers.get("Origin")
+                if origin and origin not in {f"http://127.0.0.1:{PORT}", f"http://localhost:{PORT}"}:
+                    self.send_json({"status": "error", "message": "Run requests from the local Skill Router page."}, 403)
+                    return
                 length = int(self.headers.get("Content-Length", "0"))
                 payload = json.loads(self.rfile.read(length))
                 query = str(payload.get("query", "")).strip()
                 if not query:
                     self.send_json({"status": "error", "message": "Enter a request first."}, 400)
                     return
+                request_id = str(payload.get('request_id') or uuid.uuid4().hex)
+                payload['request_id'] = request_id
+                with _run_controls_lock:
+                    if request_id in _run_controls:
+                        raise ValueError('This request ID was already submitted.')
+                    control = {'event':threading.Event(), 'finished':False}
+                    _run_controls[request_id] = control
+                    for key in list(_run_controls):
+                        if len(_run_controls) <= 2048: break
+                        if _run_controls[key]['finished']: del _run_controls[key]
+                request_context.cancel_event = control['event']
+                requested_route = payload.get("workflow_route", "auto")
+                if requested_route not in {"auto", "xa-notes", "xa-quick-slack", "zendesk", *taskflows.ROUTES}:
+                    self.send_json({"status": "error", "message": "Choose a supported workflow."}, 400)
+                    return
+                if payload.get("workflow_id") and payload.get("task_workflow_id"):
+                    self.send_json({"status": "error", "message": "Choose one workflow session."}, 400)
+                    return
+                if payload.get('notes_chat_id') and (payload.get('workflow_id') or payload.get('task_workflow_id')):
+                    self.send_json({'status': 'error', 'message': 'Choose one conversation.'}, 400)
+                    return
+                if payload.get('ticket_id') and (payload.get('notes_chat_id') or payload.get('workflow_id') or payload.get('task_workflow_id')):
+                    raise ValueError('Choose one conversation.')
+                if payload.get('ticket_id') and requested_route not in {'auto', 'zendesk'}:
+                    raise ValueError('A saved Zendesk ticket cannot be used for another workflow.')
+                streaming = "application/x-ndjson" in self.headers.get("Accept", "")
+                if streaming:
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("Access-Control-Allow-Origin", "*")
+                    self.end_headers()
+                    self.send_run_event({"type": "progress", "label": "Choosing your workflow", "elapsed_ms": 0})
+                _chat_history.start(request_id, query, payload)
+                history_started = True
+                routing_started = time.perf_counter()
                 results = search(query)
                 selected = results[0]
+                if requested_route != "auto":
+                    selected = {"id": requested_route}
+                if payload.get('notes_chat_id'):
+                    if requested_route not in {'auto', 'xa-notes'}:
+                        raise ValueError('XA notes chat cannot be used for another workflow.')
+                    selected = {'id': 'xa-notes'}
+                if payload.get('ticket_id'):
+                    selected = {'id':'zendesk'}
+                if payload.get("workflow_id"):
+                    selected = {"id": "xa-quick-slack"}
+                if payload.get("task_workflow_id"):
+                    try:
+                        selected = {"id": _task_workflows.route(payload["task_workflow_id"])}
+                    except ValueError as exc:
+                        _chat_history.finish(request_id, {"status":"error", "message":str(exc)})
+                        if streaming:
+                            self.send_run_event({"type": "result", "data": {"status": "error", "message": str(exc)}})
+                        else:
+                            self.send_json({"status": "error", "message": str(exc)}, 400)
+                        return
+                if not any(payload.get(key) for key in ('workflow_id', 'task_workflow_id', 'notes_chat_id', 'ticket_id')):
+                    command_route = explicit_workflow_route(query)
+                    if command_route:
+                        selected = {'id': command_route}
+                    elif zendesk_request_ticket(query):
+                        selected = {'id':'zendesk'}
+                ticket_id = None
+                if selected['id'] == 'zendesk':
+                    ticket_id = payload.get('ticket_id') or ticket_chats.ticket_number(query)
+                    if ticket_id:
+                        _ticket_chats.open(ticket_id)
+                routing_ms = elapsed_ms(routing_started)
+                if streaming:
+                    self.send_run_event({"type": "progress", "label": route_label(selected["id"]),
+                                         "route": selected["id"], "workflow_label": route_label(selected["id"]),
+                                         "elapsed_ms": routing_ms})
+                preparation_started = time.perf_counter()
+                if selected['id'] == 'xa-notes' and payload.get('notes_chat_enabled') and not payload.get('task_workflow_id'):
+                    context = payload.get('notes_chat_context') or {}
+                    current = _notes_chat.public(notes_revision())
+                    if context.get('id') != current.get('id'):
+                        raise ValueError('The notes chat changed. Reconnect before submitting this call.')
+                    following_current_call = (context.get('action') == 'follow_up' and current.get('call_id')
+                                              and context.get('call_id') == current['call_id'])
+                    # A rule edit must not detach a draft from a subsequent "post it".
+                    # Refresh that same call in place; rotate before the next NEW call.
+                    if not following_current_call and (not current['ready'] or current['instructions_changed']):
+                        if streaming:
+                            self.send_run_event({'type': 'progress', 'label': 'Preparing your XA notes chat', 'elapsed_ms': elapsed_ms(request_started)})
+                        prepared = prepare_notes_chat()
+                        if prepared.get('status') != 'finished':
+                            _chat_history.finish(request_id, prepared)
+                            if streaming:
+                                self.send_run_event({'type': 'result', 'data': prepared})
+                            else:
+                                self.send_json(prepared)
+                            return
+                        current = prepared['notes_chat']
+                    payload.update(notes_chat_id=current['id'], notes_call_id=context.get('call_id'),
+                                   notes_action=context.get('action', 'new_call'))
+                    # A rule-change warm-up starts a new chat; the former call is complete.
+                    if context.get('id') != current['id']:
+                        payload.update(notes_call_id=None, notes_action='new_call')
                 item = next(entry for entry in load_registry() if entry["id"] == selected["id"])
+                with _run_controls_lock:
+                    control['stop_supported'] = workflow_workspace(selected['id']) is not None and os.environ.get('SKILL_ROUTER_CODEX_TRANSPORT', 'app-server') == 'app-server'
                 skill = read_skill(item)
                 sections = relevant_sections(skill, query)
-                prompt = build_handoff(skill, query, sections)
-                execution = execute_with_codex(prompt, skill["id"])
+                if workflow_workspace(skill["id"]) is not None:
+                    prompt = project_prompt(query, workflow_workspace(skill["id"]), resolve_source(item["source"]),
+                                            post=skill["id"] == "xa-notes" and is_explicit_xa_post(query),
+                                            preload_source=skill["id"] == "xa-notes" or skill["id"] in taskflows.ROUTES)
+                else:
+                    prompt = build_handoff(skill, query, sections)
+                preparation_ms = elapsed_ms(preparation_started)
+                prompt_chars = len(prompt)
+                prompt_estimated_tokens = (prompt_chars + 3) // 4
+                execution_started = time.perf_counter()
+                progress = (lambda entry: self.send_run_event({"type": "progress", **entry})) if streaming else None
+                execution = {'status':'cancelled', 'message':'Stopped before the request started.'} if control['event'].is_set() and not control['stop_supported'] else execute_ticket_chat(query, ticket_id, payload.get('request_id'), progress,
+                    correction_requested=payload.get('ticket_correction', False), edited_example=payload.get('correction_example', '')) if ticket_id else execute_notes_chat(query, payload, on_progress=progress) if payload.get('notes_chat_id') else execute_with_codex(prompt, skill["id"], query=query, on_progress=progress,
+                    escalation_mode=payload.get("escalation_mode", "draft"),
+                    workflow_id=payload.get("workflow_id"), workflow_action=payload.get("workflow_action"),
+                    request_id=payload.get("request_id"), task_workflow_id=payload.get("task_workflow_id"))
+                execution_ms = elapsed_ms(execution_started)
+                if execution.get('input_prompt_chars') is not None:
+                    prompt_chars = execution['input_prompt_chars']
+                    prompt_estimated_tokens = (prompt_chars + 3) // 4
+                # Validate returned presentation. The project agent owns any
+                # authorized write; this post-run check cannot undo a write.
                 if execution.get("status") == "finished":
                     execution["result"] = sanitize_result(skill["id"], query, execution.get("result", ""))
-                if execution.get("status") == "finished" and not output_contract_ok(skill["id"], execution.get("result", "")):
+                    if skill["id"] != "xa-quick-slack" and execution.get('response_kind') != 'maintenance' and not execution.get("needs_input") and not ticket_id and not output_contract_ok(skill["id"], execution.get("result", "")):
+                        execution = {"status": "contract_error", "message": "The workflow returned an invalid output format. If you requested a post, verify the customer record before retrying; this presentation check does not establish posting outcome."}
+                post_status = None
+                post_link = None
+                if skill["id"] == "xa-notes" and (is_explicit_xa_post(query) or execution.get("task_post_requested")) and execution.get("status") == "finished" and not execution.get("needs_input"):
+                    # The model already followed the current posting workflow.
+                    # Parse its result; never launch a second posting request.
+                    post_execution = execution
+                    post_text = (post_execution.get("result") or "").strip()
+                    if post_execution.get("status") == "finished" and re.search(r"^(?:POSTED|ALREADY POSTED):", post_text, re.IGNORECASE | re.MULTILINE):
+                        already_posted = bool(re.search(r"^ALREADY POSTED:", post_text, re.IGNORECASE | re.MULTILINE))
+                        post_status = "already_posted" if already_posted else "posted"
+                        note_match = re.search(r"```(?:\w+)?\s*\n.*?\n```", post_text, re.DOTALL)
+                        if note_match:
+                            execution["result"] = note_match.group(0)
+                            if re.search(r"\b\d{1,6}\s+[^\n,]+\b(?:street|st|road|rd|lane|ln|drive|dr|avenue|ave|court|ct|way|boulevard|blvd|place|pl)\b|,\s*[A-Z]{2}\s+\d{5}(?:-\d{4})?\b", query, re.IGNORECASE) and re.search(r"Follow Up Link:\s*N/?A\b", note_match.group(0), re.IGNORECASE):
+                                post_status = "not_posted"
+                                response_reason = "The property page URL could not be resolved, so the note was not posted."
+                        # The fenced note contains the property Follow Up Link;
+                        # the purple UI link must use the customer URL from
+                        # the separate POSTED confirmation line.
+                        link_match = re.search(r"^POSTED:.*?\bLINK:\s*(https?://\S+)", post_text, re.IGNORECASE | re.MULTILINE)
+                        # Defense in depth: the UI link is never allowed to
+                        # point at a property, even if a provider changes the
+                        # confirmation wording or includes the URL elsewhere.
+                        customer_link = re.search(
+                            r"https?://opshub\.apps\.opendoor\.com/customers/[A-Za-z0-9-]+",
+                            post_text,
+                            re.IGNORECASE,
+                        )
+                        if customer_link:
+                            post_link = customer_link.group(0)
+                        elif link_match and "/customers/" in link_match.group(1):
+                            post_link = link_match.group(1).rstrip(".,)")
+                    else:
+                        post_status = "not_posted"
+                        reason_match = re.search(r"^NOT POSTED:\s*(.+)$", post_text, re.IGNORECASE | re.MULTILINE)
+                        if reason_match:
+                            response_reason = reason_match.group(1).strip()
+                        else:
+                            response_reason = None
+                if execution.get("status") == "finished":
+                    execution["result"] = sanitize_result(skill["id"], query, execution.get("result", ""))
+                if execution.get("status") == "finished" and skill["id"] != "xa-quick-slack" and execution.get('response_kind') != 'maintenance' and not execution.get("needs_input") and not ticket_id and not output_contract_ok(skill["id"], execution.get("result", "")):
                     execution = {
                         "status": "contract_error",
+                        "usage": execution.get("usage"),
                         "message": f"The selected {skill['name']} workflow returned the wrong output format, so it was not shown.",
                     }
-                self.send_json({**execution, "skill": skill["name"], "route": selected["id"]})
-            except (ValueError, json.JSONDecodeError) as exc:
-                self.send_json({"status": "error", "message": f"Invalid request: {exc}"}, 400)
+                if skill["id"] == "xa-quick-slack" and execution.get("status") == "finished":
+                    has_note = output_contract_ok(skill["id"], execution.get("result", ""))
+                    execution["has_note"] = has_note
+                    if not has_note:
+                        state = execution.get("workflow", {})
+                        if state.get("stage") == "complete":
+                            # Presentation is independent of verified action receipts.
+                            # Never turn a completed send/post into a retry path.
+                            execution['output_warning'] = 'Slack delivery and the OpsHub note are confirmed. The returned copy box needs formatting review.'
+                        else:
+                            execution["status"] = "partial"
+                            execution["message"] = "The workflow needs attention. Its available response is shown below."
+                # Internal execution trace is diagnostic only. Never expose
+                # shell commands or connector payloads to the browser.
+                response = {key: value for key, value in execution.items() if key != "trace"}
+                response.update({"skill": skill["name"], "route": selected["id"], "workflow_label": route_label(selected["id"])})
+                response["skill_revision"] = skill.get("hash")
+                response["timing"] = {
+                    "routing_ms": routing_ms,
+                    "preparation_ms": preparation_ms,
+                    "execution_ms": execution_ms,
+                    "total_ms": elapsed_ms(request_started),
+                    "prompt_chars": prompt_chars,
+                    "prompt_estimated_tokens": prompt_estimated_tokens,
+                    "selected_sections": len(sections),
+                }
+                if post_status is not None:
+                    response["post_status"] = post_status
+                if post_link:
+                    response["post_link"] = post_link
+                if post_status == "not_posted" and response_reason:
+                    response["post_message"] = response_reason
+                elif post_status == "already_posted":
+                    response["post_message"] = "Already on the customer OpsHub page. Skipped the duplicate."
+                receipt = response.pop('merge_receipt', None)
+                if receipt and response.get('status') == 'finished' and post_status in {'posted','already_posted'} and receipt.get('customer_url') == post_link and re.fullmatch(r'https://opshub\.apps\.opendoor\.com/customers/[A-Za-z0-9-]+', post_link or ''):
+                    response['merge_receipt'] = receipt
+                if response.get('notes_chat'):
+                    _latest_notes_result = dict(response)
+                _chat_history.finish(request_id, response)
+                run_metrics.record(response)
+                if streaming:
+                    self.send_run_event({"type": "result", "data": response})
+                else:
+                    self.send_json(response)
+            except ValueError as exc:
+                failure = {"status":"error", "message":str(exc)}
+                if history_started: _chat_history.finish(request_id, failure)
+                if streaming:
+                    self.send_run_event({"type":"result", "data":failure})
+                else:
+                    self.send_json(failure, 400)
+            except Exception:
+                failure = {"status": "error", "message": "The run could not complete. If a post was requested, verify the customer record before retrying; its outcome is unconfirmed."}
+                if history_started: _chat_history.finish(request_id, failure)
+                if streaming:
+                    self.send_run_event({"type": "result", "data": failure})
+                else:
+                    self.send_json(failure, 500)
+            finally:
+                if control:
+                    with _run_controls_lock:
+                        control['finished'] = True
+                request_context.cancel_event = None
             return
         if parsed.path != "/api/execute":
             self.send_json({"error": "Unknown endpoint"}, 404)
