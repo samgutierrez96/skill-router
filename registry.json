@@ -3,30 +3,134 @@
     {
       "id": "zendesk",
       "name": "Zendesk record retrieval",
-      "source": "~/.codex/skills/zendesk-record-retrieval/SKILL.md",
-      "triggers": ["zendesk", "ticket", "customer", "address", "assessment", "opshub", "offer", "property"],
-      "contract": "Paste-ready customer reply plus operator appendix"
+      "source": "/Users/sam.gutierrez@opendoor.com/Documents/ChatGPT Work/Zendesk/skills/zendesk-record-retrieval/SKILL.md",
+      "triggers": [
+        "zendesk",
+        "ticket",
+        "customer",
+        "address",
+        "assessment",
+        "opshub",
+        "offer",
+        "property"
+      ],
+      "contract": "Two separate plain copy boxes: customer reply first, internal note second; optional operator appendix after both"
     },
     {
       "id": "escalation",
       "name": "Customer escalation",
       "source": "~/.codex/plugins/cache/claude-cowork/customer-support/1.3.0/skills/customer-escalation/SKILL.md",
-      "triggers": ["escalate", "escalated", "escalation", "escalated to", "agent called", "bug", "error", "incident", "api", "engineering", "product", "severity", "sla", "churn", "affected customers", "customers affected", "production", "reproduction"],
+      "triggers": [
+        "escalate",
+        "escalated",
+        "escalation",
+        "escalated to",
+        "bug",
+        "error",
+        "incident",
+        "api",
+        "engineering",
+        "product",
+        "severity",
+        "sla",
+        "churn",
+        "affected customers",
+        "customers affected",
+        "production",
+        "reproduction"
+      ],
       "contract": "Structured escalation brief"
     },
     {
       "id": "xa-quick-slack",
       "name": "XA escalation Slack draft",
-      "source": "~/.codex/skills/xa-quick-slack/SKILL.md",
-      "triggers": ["escalated to", "escalating to", "draft it", "slack", "channel", "thread", "callback", "team lead", "floor support"],
+      "source": "/Users/sam.gutierrez@opendoor.com/Documents/ChatGPT Work/Escalations/.agents/skills/xa-quick-slack/SKILL.md",
+      "triggers": [
+        "escalated to",
+        "escalating to",
+        "draft it",
+        "slack",
+        "channel",
+        "thread",
+        "callback",
+        "team lead",
+        "floor support"
+      ],
       "contract": "OpsHub note plus channel-targeted Slack escalation draft"
     },
     {
       "id": "xa-notes",
       "name": "XA post-call notes",
-      "source": "~/.codex/skills/xa-notes/SKILL.md",
-      "triggers": ["iwt", "walkthrough", "reschedule", "final offer", "rental scam", "vendor", "checkout", "assessment", "post-call note", "opshub note", "cnml", "2nd half", "second half", "cash now more later", "cash plus", "seller called", "inbound call", "phone call", "buyer", "view listing", "verified info", "showing", "appraiser", "inspector", "lockbox", "dashboard", "listing agreement"],
+      "source": "/Users/sam.gutierrez@opendoor.com/Documents/ChatGPT Work/XA Post Call Notes/skills/xa-notes/SKILL.md",
+      "triggers": [
+        "iwt",
+        "walkthrough",
+        "reschedule",
+        "final offer",
+        "rental scam",
+        "vendor",
+        "checkout",
+        "assessment",
+        "post-call note",
+        "opshub note",
+        "cnml",
+        "2nd half",
+        "second half",
+        "cash now more later",
+        "cash plus",
+        "seller called",
+        "inbound call",
+        "phone call",
+        "buyer",
+        "view listing",
+        "verified info",
+        "showing",
+        "appraiser",
+        "inspector",
+        "lockbox",
+        "dashboard",
+        "listing agreement",
+        "showami",
+        "no show",
+        "filed ticket"
+      ],
       "contract": "Five-field OpsHub post-call note"
+    },
+    {
+      "id": "xa-admin-account-merge",
+      "name": "XA admin account merge",
+      "source": "~/.codex/skills/xa-admin-account-merge/SKILL.md",
+      "triggers": [
+        "phone confirmation",
+        "different emails",
+        "duplicate email",
+        "duplicate emails",
+        "same email",
+        "email duplicate",
+        "duplicate account",
+        "duplicate customer",
+        "merge account",
+        "merge accounts",
+        "merge duplicate",
+        "merge in admin",
+        "account cleanup",
+        "one email and one phone",
+        "one email one phone"
+      ],
+      "contract": "Admin duplicate-account merge plus OpsHub documentation"
+    },
+    {
+      "id": "agent-verification",
+      "name": "XA agent verification",
+      "source": "~/.codex/skills/agent-verification/SKILL.md",
+      "triggers": [
+        "agent verification",
+        "verify agent",
+        "verify this agent",
+        "agent-verification",
+        "alfred verification"
+      ],
+      "contract": "Verified Alfred case outcome, agent status and live confidence, or an explicit blocker"
     }
   ]
 }

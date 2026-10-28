@@ -5,9 +5,24 @@
     "expected_route": "xa-notes"
   },
   {
+    "id": "route-xa-agent-view-property",
+    "query": "Agent called to view property, verified info",
+    "expected_route": "xa-notes"
+  },
+  {
     "id": "route-xa-rental-scam",
     "query": "rental scam Facebook 1200 sent",
     "expected_route": "xa-notes"
+  },
+  {
+    "id": "route-xa-account-merge",
+    "query": "caller verified by phone, duplicate email, merge in Admin",
+    "expected_route": "xa-admin-account-merge"
+  },
+  {
+    "id": "route-xa-account-merge-duplicate-emails",
+    "query": "verified phone, duplicate emails on the customer account",
+    "expected_route": "xa-admin-account-merge"
   },
   {
     "id": "route-zendesk-ticket",
@@ -20,13 +35,53 @@
     "expected_route": "escalation"
   },
   {
+    "id": "route-escalation-thread-reply",
+    "query": "reply in the thread about the buyer access bug",
+    "expected_route": "escalation"
+  },
+  {
+    "id": "route-escalation-ticket-reply",
+    "query": "ticket 5018827 escalated to engineering",
+    "expected_route": "escalation"
+  },
+  {
     "id": "route-xa-slack-draft",
     "query": "seller escalated to HSA draft it",
     "expected_route": "xa-quick-slack"
   },
   {
-    "id": "route-zendesk-offer-status",
+    "id": "route-xa-existing-slack-thread",
+    "query": "seller already escalated on Slack, continue the thread",
+    "expected_route": "xa-quick-slack"
+  },
+  {
+    "id": "route-xa-showami-post-not-escalation",
+    "query": "+1 202-555-0116 123 Example St, Example City, NY 10001 showami agent was no show, filed ticket to the channel. post it",
+    "expected_route": "xa-notes"
+  },
+  {
+    "id": "route-xa-offer-status-without-ticket",
     "query": "customer wants to know where offer stands",
-    "expected_route": "zendesk"
+    "expected_route": "xa-notes"
+  },
+  {
+    "id": "route-xa-agent-verification",
+    "query": "agent verification for +15555550123",
+    "expected_route": "agent-verification"
+  },
+  {
+    "id": "route-xa-employee-property-access",
+    "query": "A safehaven employee called to get access to the property. After verifying info, I gave access. Post it.",
+    "expected_route": "xa-notes"
+  },
+  {
+    "id": "route-xa-explicit-post-command",
+    "query": "Customer property offer address. Post it.",
+    "expected_route": "xa-notes"
+  },
+  {
+    "id": "route-xa-escalate-channel-command",
+    "query": "Find the existing thread about access. Escalate to #support-hsa-escalations.",
+    "expected_route": "xa-quick-slack"
   }
 ]

@@ -1,3 +1,78 @@
+# Call-notes session reuse — October 28, 2026
+
+Implemented in the canonical Skill Router source on `codex/work` after fetching
+origin and confirming no newer main commits. Preserve the existing local work;
+publication remains assigned to the daily 7 p.m. America/New_York sync.
+
+1. Decouple the blank workspace/new caller from the retained native notes thread.
+   New chat and Next caller reuse a ready notes session; each caller retains a
+   distinct call ID and history row. Escalations and Zendesk behavior stay as-is.
+2. Fingerprint the same local project/skill/agent instruction inventory used by
+   correction saves, plus configured owning notes/shared merge sources and runtime
+   configuration. Content, additions and removals determine freshness.
+3. Rotate before a settled new caller when instructions changed, context reaches
+   80% of a reported window, or the operator explicitly resets. If no window is
+   reported, use 100,000 reported context tokens; if context is unmeasured, use
+   40 calls. Cumulative billing usage is never a context-size estimate.
+4. Preserve original handles, request IDs and receipts on rotation. Pending
+   questions/uncertain actions block replacement; follow-ups retain caller identity.
+5. Show session/context status in call notes and refresh metadata on focus/every
+   30 seconds while visible. Source fingerprinting is read-only; it does not choose
+   where a correction belongs or change the owning instructions.
+6. Validate with isolated synthetic HTTP, state and page-handler tests and routing
+   regressions. Reload the local service only while idle; preserve runtime state.
+
+Earlier plans below are historical where they describe New chat resetting notes.
+
+# XA notes and escalation native-project extension — October 28, 2026
+
+Implemented locally: both workflows execute in their canonical Codex project,
+with no Router behavioral wrappers or preloaded skill copies. Notes warm-up,
+shorthand and follow-ups preserve their exact text. Explicit escalation UI actions
+map to literal operator commands. The project remains the workflow authority.
+Legacy sessions are blocked from native continuation; notes reset is explicit
+and preserves old native handles/request records. Escalation receipts/history
+are retained. Plain project responses do not need Router transport markers;
+completion remains unconfirmed if structured action evidence is unavailable.
+
+Validation: 122 Python tests, Node submission/history tests and routing/helper
+regressions pass. Actual native `ready` checks for both projects returned exactly
+`Ready when you are.`, five request characters, project instructions loaded,
+model `gpt-6.1-sol`, and zero MCP calls. These are instruction/transport checks,
+not proof of matched live-case quality or speed. No live sends/posts were tested.
+Publication remains deferred to the existing 7 p.m. synchronization task.
+
+Earlier implementation notes follow for context; the prior statement that XA
+execution remained unchanged is superseded by this extension.
+
+# Current implementation — October 28, 2026
+
+## Acceptance boundaries
+
+- Zendesk requests enter their actual Codex project unchanged. Router adds no retrieval, stopping, drafting, correction or tool-selection instructions.
+- Native project instruction loading is verified. Existing legacy/stale sessions cannot silently continue or reset; history and action receipts stay intact.
+- Correction saves are verified from local file changes, not a model-authored receipt requirement. Presentation validation does not certify factual correctness.
+- History navigation/search uses saved metadata and text locally, without model calls or external actions. Notes, escalations, tickets and other/unknown workflows stay distinguishable.
+- Call notes and escalations retain their existing execution behavior during this first Zendesk cleanup.
+
+## Implementation steps
+
+1. Add a native-project-only execution path, source fingerprint checks and explicit clean-session migration.
+2. Remove Zendesk prompt wrappers and schema directives; preserve transport/session/cancel/dedup functionality.
+3. Add persisted display titles/pins, workflow-aware conversation grouping, full saved-text search and matching-turn navigation.
+4. Build accessible, responsive sidebar filters, search previews, date groups and conversation actions.
+5. Validate exact outbound prompts, legacy/stale-session safety, correction verification, history persistence/search and real UI handlers with isolated fixtures. Do not replay answered customer tickets as old-state proof.
+6. Review changes, show the UI, and update the idle running service only after checks. Preserve unrelated work. This local Router project has no configured Git remote; the separate agent-skills repository owns reusable skill sources, which this implementation does not change.
+
+## Local implementation result
+
+- Project-native Zendesk boundary, explicit legacy/stale-session clean starts and passive source-save verification implemented.
+- Display-only workflow filters, full saved-text search, matched-turn navigation, date groups, local rename/pins and responsive layout implemented.
+- Functional checks cover exact native input, source-change/session guards, persistence and isolated browser behavior. The native smoke check is tool-free; general live ticket parity is not claimed.
+- Local rollout completed after idle-state checks; all existing saved runs, ticket/action records and hidden-history settings were preserved. GitHub publication is deferred to the existing 7 p.m. synchronization task under the October 28 updated standing preference.
+
+## Earlier plan (historical)
+
 # Skill Router — Implementation Plan
 
 ## Guiding decision

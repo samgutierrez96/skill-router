@@ -1,0 +1,60 @@
+"""Read successful OpsHub note receipts from runtime MCP events, never prose."""
+import hashlib
+import json
+import re
+
+
+def body_hash(body):
+    return hashlib.sha256(body.replace('\r\n', '\n').strip().encode()).hexdigest()
+
+
+def from_item(item):
+    if (item.get('type') not in {'mcp_tool_call', 'mcpToolCall'}
+            or item.get('server') != 'opshub' or item.get('tool') != 'call_operation'
+            or item.get('status') != 'completed' or item.get('error')):
+        return None
+    arguments = item.get('arguments') or {}
+    if not isinstance(arguments, dict) or arguments.get('operation_name') != 'CreateCustomerNote':
+        return None
+    variables = arguments.get('variables') or {}
+    if not isinstance(variables, dict) or variables.get('contextType') != 'CONTACT':
+        return None
+    customer = variables.get('contextIdentifier')
+    body = variables.get('body')
+    if not isinstance(customer, str) or not re.fullmatch(r'[A-Za-z0-9-]{1,200}', customer) or not isinstance(body, str) or not body.strip():
+        return None
+    result = item.get('result') or {}
+    if not isinstance(result, dict) or result.get('isError'):
+        return None
+    ids = set()
+    # MCP content is returned by the actual completed operation. Do not search
+    # arbitrary nested data, assistant claims, or the request's note body.
+    for block in result.get('content') or []:
+        if not isinstance(block, dict) or block.get('type') != 'text':
+            continue
+        try:
+            data = json.loads(block.get('text', ''))
+            if not isinstance(data, dict) or data.get('errors'):
+                continue
+            note_id = data['notes']['createNote']['note']['id']
+            if isinstance(note_id, str) and re.fullmatch(r'[A-Za-z0-9_-]{1,200}', note_id):
+                ids.add(note_id)
+        except (ValueError, KeyError, TypeError):
+            continue
+    if len(ids) != 1:
+        return None
+    return {'note_id': ids.pop(), 'customer_url': f'https://opshub.apps.opendoor.com/customers/{customer}',
+            'body_sha256': body_hash(body)}
+
+
+def matching(text, receipts):
+    if not isinstance(text, str):
+        return None
+    box = re.search(r'```(?:text)?[ \t]*\r?\n(.*?)\r?\n```', text, re.S)
+    body = box.group(1) if box else text
+    if not body.startswith('Property Address:') or 'Follow Up Link:' not in body:
+        return None
+    digest = body_hash(body)
+    candidates = {(r.get('note_id'), r.get('customer_url')): r for r in receipts
+                  if isinstance(r, dict) and r.get('body_sha256') == digest and r.get('note_id') and r.get('customer_url')}
+    return next(iter(candidates.values())) if len(candidates) == 1 else None

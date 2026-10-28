@@ -1,0 +1,222 @@
+"""One warm XA notes conversation, with explicit boundaries between caller cases.
+
+Only handles, revisions and action state are persisted. Notes, credentials and
+connector payloads remain in Codex's own conversation storage.
+"""
+import json
+import os
+from pathlib import Path
+import threading
+import uuid
+
+
+class NotesChat:
+    def __init__(self, path):
+        self.path = Path(path)
+        self.lock = threading.Lock()
+        self.responses = {}
+        self.verified = False
+        self.state = {}
+        if self.path.exists():
+            try:
+                self.state = json.loads(self.path.read_text())
+                if self.state.get('running'):
+                    self.state.update(running=False, attention=True)
+            except (ValueError, OSError):
+                # Never silently replace an unreadable conversation/action state.
+                self.state = {'attention': True, 'storage_error': True}
+
+    def _save(self):
+        self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        temporary = self.path.with_suffix('.tmp')
+        fd = os.open(temporary, os.O_CREAT | os.O_TRUNC | os.O_WRONLY, 0o600)
+        with os.fdopen(fd, 'w') as handle:
+            json.dump(self.state, handle)
+        temporary.replace(self.path)
+
+    def context_status(self):
+        s = self.state
+        tokens, window = s.get('context_tokens'), s.get('context_window')
+        limit = int(window * .8) if window else 100000
+        due = bool(tokens is not None and tokens >= limit)
+        # No measured context is not an empty context. Bound unmeasured reuse.
+        measured_at = s.get('usage_call_count', 0)
+        if s.get('call_count', 0) - measured_at >= 40:
+            due = True
+        return {'tokens': tokens, 'window': window, 'limit': limit,
+                'percent': round(tokens / window * 100) if tokens is not None and window else None,
+                'rotation_due': due}
+
+    def remember_usage(self, result):
+        usage = result.get('usage')
+        if not isinstance(usage, dict):
+            return
+        # App-server reports current context in last, cumulative billing in total.
+        last = usage.get('last', {})
+        tokens = last.get('totalTokens') if isinstance(last, dict) else None
+        if isinstance(tokens, int) and not isinstance(tokens, bool) and tokens >= 0:
+            self.state['context_tokens'] = tokens
+            self.state['usage_call_count'] = self.state.get('call_count', 0)
+        window = usage.get('modelContextWindow')
+        if isinstance(window, int) and not isinstance(window, bool) and window > 0:
+            self.state['context_window'] = window
+
+    def public(self, revision=None):
+        s = self.state
+        return {'id': s.get('id'), 'call_id': s.get('call_id'),
+                'rotation_reason': s.get('rotation_reason'),
+                'context': self.context_status(), 'rotation_due': self.context_status()['rotation_due'],
+                'call_count': s.get('call_count', 0), 'running': s.get('running', False),
+                'ready': bool(self.verified and s.get('thread_id')),
+                'needs_input': s.get('needs_input', False),
+                'attention': s.get('attention', False),
+                'instructions_changed': bool(s.get('revision') and revision and s['revision'] != revision)}
+
+    @staticmethod
+    def error(message):
+        return {'status': 'error', 'message': message}
+
+    def prepare(self, revision, runner, *, reset=False, expected_id=None, new_call=False, defer=False):
+        if not self.lock.acquire(blocking=False):
+            return {'status': 'busy', 'notes_chat': self.public(revision),
+                    'message': 'The XA notes chat is working. Wait for the current turn.'}
+        try:
+            s = self.state
+            if s.get('storage_error'):
+                return self.error('The saved XA notes chat could not be read. Recover its state before starting another chat.')
+            if reset and expected_id != s.get('id'):
+                return self.error('The XA notes chat changed in another tab. Reconnect first.')
+            changed = bool(s.get('revision') and s['revision'] != revision)
+            if changed and not (reset or new_call):
+                return self.error('Saved instructions changed. Start the next settled call for a fresh session, or use Reset notes session after verifying previous outcomes.')
+            rotate = bool(new_call and self.context_status()['rotation_due'])
+            if (reset or changed or rotate) and (s.get('needs_input') or s.get('attention')):
+                return self.error('Resolve or verify the current call before replacing its XA notes chat.')
+            if reset or changed or rotate or not s.get('id'):
+                archived = list(s.get('archived_sessions', []))
+                if s.get('thread_id'):
+                    archived.append({key: s.get(key) for key in ('id', 'thread_id', 'call_id', 'revision', 'post_receipts', 'context_tokens', 'context_window', 'call_count')})
+                self.state = s = {'id': uuid.uuid4().hex, 'revision': revision,
+                                 'rotation_reason': 'manual' if reset else 'instructions_changed' if changed else 'context_limit' if rotate else 'first_use',
+                                 'call_count': 0, 'requests': list(s.get('requests', [])),
+                                 'archived_sessions': archived}
+                self.verified = False
+            if self.verified:
+                return {'status': 'finished', 'result': 'Ready when you are.', 'notes_chat': self.public(revision)}
+            if defer:
+                # Caller shorthand is already available. Submit it as the first
+                # native turn instead of spending a separate model turn on ready.
+                if s.get('attention') or s.get('needs_input'):
+                    return self.error('Resolve or verify the current call before starting another call.')
+                s['deferred_start'] = True
+                self._save()
+                return {'status': 'finished', 'notes_chat': self.public(revision)}
+            s['running'] = True
+            self._save()
+            try:
+                result = runner(s.get('thread_id'))
+            except Exception:
+                result = self.error('Could not prepare the XA notes chat. No caller request was submitted.')
+            s['running'] = False
+            self.remember_usage(result)
+            if result.get('thread_id'):
+                s['thread_id'] = result['thread_id']
+            if result.get('source_attachment_sha256'):
+                s['source_attachment_sha256'] = result['source_attachment_sha256']
+            self.verified = bool(result.get('status') == 'finished' and s.get('thread_id')
+                                 and result.get('result', '').strip() == 'Ready when you are.')
+            if not self.verified and result.get('status') == 'finished':
+                result = self.error('The XA notes warm-up did not complete its Ready response.')
+            self._save()
+            return {**{k: v for k, v in result.items() if k != 'thread_id'}, 'notes_chat': self.public(revision)}
+        finally:
+            self.lock.release()
+
+    def confirm_recorded_post(self, chat_id, call_id, thread_id, receipt):
+        """Reconcile a checked runtime receipt, without invoking the workflow."""
+        with self.lock:
+            s = self.state
+            if s.get('running') or (s.get('id'), s.get('call_id'), s.get('thread_id')) != (chat_id, call_id, thread_id):
+                raise ValueError('The active call changed. No saved state was updated.')
+            if s.get('needs_input'):
+                raise ValueError('The call still has an unanswered question; receipt verification cannot dismiss it.')
+            saved = {'call_id': call_id, **receipt}
+            if saved not in s.get('post_receipts', []):
+                s['post_receipts'] = [*s.get('post_receipts', []), saved]
+            s.update(attention=False, post_requested=False)
+            self._save()
+            return self.public()
+
+    def execute(self, query, revision, runner, *, chat_id, call_id, action, request_id, post_requested, verification_only=False):
+        if not self.lock.acquire(blocking=False):
+            return self.error('The XA notes chat is working. No second turn started.')
+        try:
+            s = self.state
+            if not isinstance(request_id, str) or not request_id or len(request_id) > 100:
+                return self.error('Submit this note from the updated Skill Router page.')
+            # Include content in the in-memory dedup scope, but never persist it.
+            scope = (query, chat_id, call_id, action, verification_only)
+            if request_id in self.responses:
+                old_scope, response = self.responses[request_id]
+                return response if scope == old_scope else self.error('This request ID belongs to another note.')
+            if request_id in s.get('requests', []):
+                return self.error('This request was already submitted. Check its existing outcome before retrying.')
+            deferred = bool(s.get('deferred_start') and action == 'new_call')
+            if (not s.get('thread_id') and not deferred) or chat_id != s.get('id'):
+                return self.error('Reconnect to the current XA notes chat before submitting this call.')
+            if s.get('revision') != revision:
+                return {**self.error('This notes session uses older instructions. Verify previous action outcomes, then reset it before continuing.'),
+                        'request_started': False, 'recovery_action': action,
+                        'notes_chat': self.public(revision)}
+            if call_id != s.get('call_id'):
+                return self.error('The active call changed in another tab. Reconnect before continuing.')
+            if action not in {'new_call', 'follow_up'}:
+                return self.error('Choose New call or Follow-up.')
+            if action == 'new_call':
+                if s.get('needs_input') or s.get('attention'):
+                    return self.error('Resolve or verify the current call before starting another call.')
+                if s.get('revision') != revision or not (self.verified or deferred):
+                    return self.error('Prepare the XA notes chat with current instructions first.')
+                s.update(call_id=uuid.uuid4().hex, call_count=s.get('call_count', 0) + 1,
+                         post_requested=bool(post_requested), needs_input=False, attention=False)
+            elif not s.get('call_id'):
+                return self.error('Start a new call before sending a follow-up.')
+            else:
+                # Latest explicit draft-only/cancellation overrides earlier intent.
+                if not verification_only:
+                    s['post_requested'] = bool(post_requested) if post_requested is not None else s.get('post_requested', False)
+            s['running'] = True
+            s['requests'] = (s.get('requests', []) + [request_id])[-500:]
+            self._save()  # Commit intent before a tool could change an external record.
+            turn_post_requested = s.get('post_requested', False)
+            try:
+                original_thread = s.get('thread_id')
+                result = dict(runner(query, original_thread, action, False if verification_only else s.get('post_requested', False), s['call_id']))
+                if not result.get('thread_id') or (original_thread and result.get('thread_id') != original_thread):
+                    result = self.error('The XA thread changed unexpectedly. Verify the current call before continuing.')
+                elif result.get('thread_id'):
+                    s['thread_id'] = result['thread_id']
+                    self.verified = True
+                    if result.get('source_attachment_sha256'):
+                        s['source_attachment_sha256'] = result['source_attachment_sha256']
+            except Exception:
+                result = self.error('The XA call was interrupted. Verify its outcome before continuing.')
+            self.remember_usage(result)
+            s.pop('deferred_start', None)
+            if result.get('post_receipt'):
+                s['post_receipts'] = [*s.get('post_receipts', []),
+                                      {'call_id': s['call_id'], **result['post_receipt']}]
+            s.update(running=False, needs_input=bool(result.get('needs_input')),
+                     attention=result.get('status') != 'finished')
+            if result.get('status') == 'finished' and not result.get('needs_input') and not verification_only:
+                s['post_requested'] = False
+            self._save()
+            response = {**{k: v for k, v in result.items() if k != 'thread_id'},
+                        'task_post_requested': turn_post_requested,
+                        'notes_chat': self.public(revision)}
+            self.responses[request_id] = (scope, response)
+            if len(self.responses) > 100:
+                del self.responses[next(iter(self.responses))]
+            return response
+        finally:
+            self.lock.release()

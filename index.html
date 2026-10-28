@@ -5,49 +5,1098 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="description" content="Fast workflow output." />
     <title>Skill Router</title>
+    <script>
+      // Old pages can finish their existing runs; refreshing opens the current app.
+      if (['127.0.0.1','localhost'].includes(window.location.hostname) && ['4174','4176','4177'].includes(window.location.port)) {
+        window.location.replace('http://127.0.0.1:4178/' + window.location.search + window.location.hash);
+      }
+    </script>
     <style>
       :root { color-scheme: light; --ink:#19212b; --muted:#697586; --line:#dfe4ea; --panel:#fff; --wash:#f6f8fa; --accent:#1268c4; }
       * { box-sizing:border-box; }
-      body { margin:0; min-height:100vh; display:grid; place-items:center; background:var(--wash); color:var(--ink); font:16px/1.5 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; }
-      main { width:min(760px,calc(100% - 32px)); padding:28px 0 60px; }
-      h1 { margin:0 0 8px; font-size:34px; letter-spacing:-.04em; }
+      body { margin:0; min-height:100vh; background:var(--wash); color:var(--ink); font:16px/1.5 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; }
+      main { width:min(980px,calc(100% - 48px)); margin:0 auto; padding:clamp(42px,12vh,140px) 0 72px; }
+      h1 { margin:0 0 8px; font-size:40px; letter-spacing:-.05em; }
       .lede { margin:0 0 24px; color:var(--muted); }
-      .search { display:flex; gap:8px; padding:8px; background:var(--panel); border:1px solid var(--line); border-radius:15px; box-shadow:0 10px 28px #19212b0b; }
-      input { flex:1; min-width:0; border:0; outline:0; padding:12px 14px; background:transparent; color:var(--ink); font:inherit; font-size:17px; }
-      button { padding:0 18px; border:0; border-radius:10px; color:#fff; background:var(--accent); font:inherit; font-weight:750; cursor:pointer; }
+      .search { display:flex; align-items:stretch; gap:10px; padding:12px; background:var(--panel); border:1px solid #d7dee7; border-radius:20px; box-shadow:0 16px 36px #19212b12, 0 2px 4px #19212b08; transition:border-color .2s,box-shadow .2s; }
+      .search:focus-within { border-color:#8bb9e8; box-shadow:0 18px 42px #1268c41c, 0 0 0 4px #1268c412; }
+      textarea { flex:1; min-width:0; min-height:52px; max-height:240px; resize:vertical; overflow-y:auto; border:0; outline:0; padding:10px 14px; background:transparent; color:var(--ink); font:inherit; font-size:18px; line-height:1.45; }
+      button { min-height:52px; padding:0 22px; border:0; border-radius:13px; color:#fff; background:var(--accent); font:inherit; font-weight:750; cursor:pointer; transition:transform .15s,box-shadow .15s,background .15s; }
+      button:hover { transform:translateY(-1px); box-shadow:0 6px 14px #1268c42e; }
+      button.secondary { color:var(--ink); background:#eef2f6; }
+      button.secondary:hover { background:#e4eaf0; box-shadow:0 6px 14px #19212b14; }
       button:disabled { opacity:.6; cursor:wait; }
-      .hint { margin:10px 4px 26px; color:var(--muted); font-size:13px; }
+      .hint { margin:12px 6px 30px; color:var(--muted); font-size:13px; }
       .output { display:none; padding:24px; background:var(--panel); border:1px solid var(--line); border-radius:15px; white-space:pre-wrap; overflow-wrap:anywhere; }
       .output.visible { display:block; }
       .output.error { color:#9f332b; background:#fff8f7; border-color:#f2d2ce; }
       .output pre { margin:0; white-space:pre-wrap; font:15px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace; }
+      .output.multi { padding:0; border:0; background:transparent; white-space:normal; }
+      .copy-card { margin-bottom:16px; padding:22px 24px; background:var(--panel); border:1px solid var(--line); border-radius:15px; }
+      .copy-card-header { display:flex; justify-content:space-between; align-items:center; gap:12px; margin-bottom:16px; }
+      .copy-card-header h2 { margin:0; font-size:13px; font-weight:500; color:var(--muted); }
+      .operator-context { margin-top:12px; color:var(--muted); font-size:13px; }
+      .operator-context summary { cursor:pointer; padding:8px 0; }
+      .operator-context pre { padding:12px 0; font-size:13px; }
+      .output-editor { display:block; width:100%; min-height:160px; max-height:480px; border:1px solid var(--line); border-radius:8px; background:var(--wash); font:15px/1.6 ui-monospace,monospace; }
+      [hidden] { display:none !important; }
+      .card-buttons { display:flex; gap:8px; }
+      .save-tools { margin-top:16px; color:var(--ink); font-size:14px; }
+      .save-toolbar { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
+      .save-toolbar button,.correction-panel button { min-height:38px; padding:0 14px; font-size:13px; }
+      .correction-panel { margin-top:12px; padding:16px; border:1px solid var(--line); border-radius:12px; background:var(--panel); }
+      .correction-panel summary { cursor:pointer; font-weight:500; }
+      .correction-panel label { display:block; margin:12px 0 6px; }
+      .correction-panel select { padding:8px; border:1px solid var(--line); border-radius:8px; background:white; font:inherit; }
+      .correction-panel textarea { width:100%; min-height:110px; border:1px solid var(--line); border-radius:8px; background:var(--wash); font-size:14px; }
+      .save-help { color:var(--muted); font-size:13px; }
+      .change-preview pre { max-height:340px; overflow:auto; padding:12px; background:var(--wash); white-space:pre-wrap; overflow-wrap:anywhere; font:12px/1.6 ui-monospace,monospace; }
+      .save-status { white-space:pre-wrap; overflow-wrap:anywhere; }
       .output-tools { display:flex; justify-content:flex-end; margin-top:16px; }
       .copy { min-height:38px; padding:0 14px; font-size:13px; }
+      .submitted-request { margin:22px 0 12px; padding:16px 20px; border:1px solid var(--line); border-radius:12px; background:var(--panel); }
+      .submitted-request summary { cursor:pointer; color:var(--muted); font-size:13px; }
+      .submitted-request p { margin:12px 0 0; white-space:pre-wrap; overflow-wrap:anywhere; max-height:180px; overflow:auto; }
+      .work-state { margin:12px 0; padding:20px; border:1px solid var(--line); border-radius:12px; background:var(--panel); }
+      .work-heading { display:flex; align-items:center; gap:12px; }
+      .work-heading strong { font-size:16px; font-weight:500; }
+      .work-heading time { margin-left:auto; color:var(--muted); font-size:13px; font-variant-numeric:tabular-nums; }
+      .escalation-mode { margin:12px 4px; display:flex; align-items:center; flex-wrap:wrap; gap:8px; color:var(--muted); font-size:13px; }
+      .escalation-mode select { max-width:100%; padding:7px 10px; border:1px solid var(--line); border-radius:8px; background:var(--panel); color:var(--ink); font:inherit; }
+      .xa-tools { display:flex; align-items:center; flex-wrap:wrap; gap:8px 14px; margin:16px 4px 20px; }
+      .xa-tools h2 { margin:0; color:var(--muted); font-size:13px; font-weight:400; }
+      .xa-tool-actions { display:flex; flex-wrap:wrap; gap:8px; }
+      .xa-tool-actions button { display:inline-flex; align-items:center; gap:7px; min-height:36px; padding:6px 12px; border:1px solid var(--line); border-radius:18px; background:#fff; color:#403E3C; font-size:13px; font-weight:500; box-shadow:none; transform:none; }
+      .xa-tool-actions button:hover { border-color:#709AF1; background:#F2F4F7; box-shadow:none; transform:none; }
+      .xa-tool-actions button[aria-pressed="true"] { border-color:#709AF1; background:#DFEAF8; color:#002F93; }
+      .xa-tool-actions button:focus-visible { outline:2px solid #0040E6; outline-offset:3px; }
+      .xa-tool-actions svg { width:15px; height:15px; flex-shrink:0; fill:none; stroke:currentColor; stroke-width:1.6; stroke-linecap:round; stroke-linejoin:round; }
+      .xa-tools p { flex-basis:100%; margin:0; color:#736D68; font-size:12px; line-height:1.5; }
+      @media (max-width:560px) { .xa-tools { gap:8px; } .xa-tools h2 { flex-basis:100%; } }
+      .workflow-panel { margin:16px 0; padding:20px; border:1px solid var(--line); border-radius:12px; background:var(--panel); }
+      .workflow-panel h2 { margin:0 0 8px; font-size:17px; font-weight:500; }
+      .workflow-panel p { margin:8px 0; white-space:pre-wrap; overflow-wrap:anywhere; }
+      .workflow-panel #workflow-question { font-weight:500; color:#21201F; }
+      .workflow-links,.workflow-buttons { display:flex; flex-wrap:wrap; gap:10px; margin:12px 0; }
+      .workflow-panel button { min-height:40px; padding:8px 14px; font-size:14px; }
+      .workflow-buttons button { max-width:100%; overflow-wrap:anywhere; text-align:left; }
+      .workflow-panel label { display:block; font-size:14px; margin-top:16px; }
+      .workflow-panel textarea { display:block; width:100%; min-height:74px; padding:10px; margin:8px 0; font-size:15px; border:1px solid var(--line); border-radius:8px; }
+      .run-details { margin:12px 4px; color:var(--muted); font-size:13px; }
+      .run-details summary { cursor:pointer; }
+      .run-details ol { padding-left:24px; }
+      .work-state p { margin:8px 0 0 30px; color:var(--muted); font-size:13px; }
+      .spinner { width:18px; height:18px; flex-shrink:0; border:2px solid #DFEAF8; border-top-color:#0040E6; border-radius:50%; animation:spin .8s linear infinite; }
+      @keyframes spin { to { transform:rotate(360deg); } }
+      @media (prefers-reduced-motion:reduce) { .spinner { animation:none; border-style:dotted; } }
+      .request-time { margin:10px 2px; color:#736D68; font:500 13px/1.5 Graphik,'DM Sans',Inter,system-ui,sans-serif; font-variant-numeric:tabular-nums; }
       .status { min-height:22px; margin:12px 4px 0; color:var(--muted); font-size:13px; }
-      @media (max-width:560px) { .search { flex-direction:column; } button { min-height:46px; } }
+      .notes-chat { margin:18px 0; padding:20px; border:1px solid #DEDAD7; border-radius:12px; background:#fff; font-family:Graphik,'DM Sans',Inter,system-ui,sans-serif; color:#403E3C; }
+      .notes-chat header { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
+      .notes-chat h2 { margin:0; font-size:16px; font-weight:500; color:#21201F; }
+      .notes-badge { margin-left:auto; padding:4px 10px; border-radius:20px; background:#F2F4F7; color:#002F93; font-size:12px; }
+      .notes-chat p { margin:10px 0 16px; font-size:13px; color:#736D68; }
+      .notes-controls { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+      .notes-controls button { min-height:36px; padding:6px 12px; font-size:13px; font-weight:500; border-radius:6px; background:#0040E6; }
+      .notes-controls .secondary { background:#FAF8F7; color:#403E3C; border:1px solid #DEDAD7; }
+      .notes-controls button[aria-pressed="true"] { background:#DFEAF8; color:#002F93; border:1px solid #709AF1; }
+      .notes-controls .notes-reset { margin-left:auto; background:transparent; color:#736D68; }
+      .notes-history { margin-top:16px; border-top:1px solid #ECE9E7; padding-top:12px; font-size:13px; }
+      .notes-history summary { cursor:pointer; color:#736D68; }
+      .notes-history article { padding:12px 0; border-bottom:1px solid #ECE9E7; }
+      .notes-history article p { margin:4px 0; white-space:pre-wrap; overflow-wrap:anywhere; }
+      .notes-history pre { font-family:inherit; font-size:13px; line-height:1.6; white-space:pre-wrap; overflow-wrap:anywhere; max-height:220px; overflow:auto; }
+      .photo-panel { margin-top:12px; interpolate-size:allow-keywords; overflow-anchor:none; }
+      .photo-panel::details-content { block-size:0; overflow:clip; opacity:0; transition:block-size .22s ease,opacity .18s ease,content-visibility .22s; transition-behavior:allow-discrete; }
+      .photo-panel[open]::details-content { block-size:auto; opacity:1; }
+      .photo-toggle { display:grid; place-items:center; width:36px; height:36px; border:1px solid var(--line); border-radius:50%; background:var(--panel); color:#0040e6; cursor:pointer; list-style:none; }
+      .photo-toggle::-webkit-details-marker { display:none; }
+      .photo-toggle:hover { background:#f2f4f7; border-color:#0040e6; }
+      .photo-toggle:focus-visible { outline:2px solid #0040e6; outline-offset:3px; }
+      .photo-toggle span { font-size:25px; line-height:1; transition:transform .15s; }
+      .photo-panel[open] .photo-toggle span { transform:rotate(45deg); }
+      .photo-content { display:grid; gap:10px; margin-top:10px; padding:16px; background:var(--panel); border:1px solid var(--line); border-radius:15px; }
+      .photo-panel h2 { margin:0; font-size:18px; }
+      .photo-panel p { margin:0; color:var(--muted); font-size:13px; }
+      .photo-fields { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+      .photo-fields input { min-width:0; padding:11px 12px; border:1px solid var(--line); border-radius:10px; font:inherit; }
+      .photo-list { display:flex; flex-wrap:wrap; gap:8px; color:var(--muted); font-size:13px; }
+      .photo-list img { width:64px; height:64px; object-fit:cover; border-radius:8px; border:1px solid var(--line); }
+      .photo-actions { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+      .photo-actions button { min-height:42px; }
+      @media (prefers-reduced-motion:reduce) { .photo-panel::details-content,.photo-toggle span { transition:none; } }
+      @media (max-width:560px) { .photo-fields { grid-template-columns:1fr; } }
+      @media (max-width:560px) { main { width:min(100% - 24px,980px); padding-top:24px; } h1 { font-size:34px; } .search { flex-direction:column; } button { min-height:46px; } }
+
+      /* One workspace: navigation, current conversation, and one main composer. */
+      :root { --ink:#21201F; --muted:#736D68; --line:#ECE9E7; --wash:#FAF8F7; --accent:#0040E6; }
+      body { font-family:Graphik,Inter,'DM Sans',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif; background:#FAF8F7; }
+      button { font-weight:500; }
+      button:hover { transform:none; box-shadow:none; }
+      button:focus-visible,a:focus-visible,summary:focus-visible { outline:2px solid #0040E6; outline-offset:3px; }
+      button:disabled { cursor:not-allowed; }
+      main.app-shell { display:grid; grid-template-columns:264px minmax(0,1fr); width:100%; max-width:1600px; min-height:100vh; padding:0; margin:0 auto; }
+      .sidebar { display:flex; flex-direction:column; min-width:0; padding:32px 20px 20px; border-right:1px solid var(--line); background:#FAF8F7; }
+      .brand { display:flex; align-items:center; gap:11px; color:var(--ink); text-decoration:none; font-size:17px; font-weight:600; letter-spacing:-.6px; margin:0 4px 40px; }
+      .brand small { display:block; margin-top:2px; color:var(--muted); font-size:11px; font-weight:400; letter-spacing:0; }
+      .brand-mark { display:grid; place-items:center; position:relative; width:36px; height:38px; border-radius:12px; background:#0040E6; color:white; font-size:25px; font-weight:500; letter-spacing:-4px; padding-right:4px; }
+      .brand-mark span { display:inline; position:absolute; left:19px; top:6px; font-size:23px; }
+      .sidebar-label { color:#9D9893; font-size:10px; font-weight:500; letter-spacing:1.6px; padding:0 14px; margin-bottom:10px; }
+      .workspace-nav { display:grid; gap:5px; }
+      .workspace-nav button { display:flex; align-items:center; flex-wrap:wrap; gap:10px; width:100%; min-height:44px; padding:10px 13px; border-radius:9px; background:transparent; color:#403E3C; font-size:13px; text-align:left; }
+      .workspace-nav button:hover { background:#ECE9E7; }
+      .workspace-nav button[aria-current="page"] { background:#DFEAF8; color:#002F93; }
+      .nav-icon { font-size:18px; line-height:20px; width:20px; text-align:center; }
+      .nav-caption { margin-left:auto; color:#9D9893; font-size:10px; }
+      .workspace-nav button[aria-current="page"] .nav-caption { color:#002F93; }
+      .sidebar-footer { margin-top:auto; padding:40px 9px 4px; color:#9D9893; font-size:10px; line-height:1.6; display:flex; align-items:center; gap:7px; }
+      .local-dot { width:5px; height:5px; flex-shrink:0; border-radius:50%; background:#709AF1; }
+      .workspace { display:flex; flex-direction:column; min-width:0; min-height:100vh; background:#fff; }
+      .workspace-header { display:flex; justify-content:space-between; align-items:center; gap:16px; padding:26px 40px 23px; border-bottom:1px solid var(--line); }
+      .eyebrow { color:#9D9893; font-size:9px; letter-spacing:1.8px; }
+      h1 { margin:3px 0 0; font-size:19px; letter-spacing:-.6px; font-weight:500; }
+      .workflow-picker { display:none; margin:0; font-size:11px; }
+      .workflow-picker select { font-size:12px; border-color:#ECE9E7; border-radius:7px; }
+      .conversation-context { padding:0 40px; }
+      .conversation-body { width:100%; max-width:1000px; padding:0 40px 24px; margin:0 auto; flex:1; }
+      .workspace-empty { display:flex; min-height:clamp(260px,45vh,480px); flex-direction:column; justify-content:center; align-items:center; text-align:center; padding:36px 0; }
+      .welcome-symbol { width:52px; height:52px; border-radius:18px; display:grid; place-items:center; color:#0040E6; background:#F2F4F7; margin-bottom:22px; font-size:31px; }
+      .workspace-empty h2 { font-size:30px; letter-spacing:-1px; font-weight:500; margin:0 0 12px; }
+      .workspace-empty p { margin:0; font-size:14px; line-height:1.8; color:#736D68; }
+      .starter-actions { display:flex; gap:10px; margin-top:27px; }
+      .starter-actions button { background:#fff; color:#403E3C; border:1px solid #DEDAD7; border-radius:9px; min-height:40px; padding:9px 13px; font-size:12px; }
+      .starter-actions button:hover { background:#FAF8F7; border-color:#709AF1; }
+      .starter-actions span { color:#0040E6; margin-left:14px; }
+      .composer-area { position:sticky; bottom:0; z-index:2; padding:12px 40px 18px; background:linear-gradient(0deg,#fff 90%,#ffffff00); width:100%; max-width:1000px; align-self:center; }
+      .composer-label { display:block; margin:0 4px 8px; color:#736D68; font-size:11px; }
+      .search { border:1px solid #DEDAD7; border-radius:14px; padding:8px; gap:6px; box-shadow:0 4px 20px #21201F06; align-items:flex-end; }
+      .search:focus-within { border-color:#709AF1; box-shadow:0 0 0 3px #DFEAF860; }
+      .search textarea { font-size:14px; padding:10px 8px; min-height:42px; }
+      .search button { min-height:40px; padding:9px 16px; border-radius:8px; font-size:13px; }
+      .search .secondary { color:#736D68; background:transparent; padding:9px 10px; }
+      .search #submit span { margin-left:10px; }
+      .hint { margin:9px 4px 0; color:#9D9893; font-size:10px; }
+      .notes-chat { margin:0; padding:0; border:0; border-radius:0; background:transparent; }
+      #notes-chat { padding:18px 0; border-bottom:1px solid var(--line); }
+      #notes-chat h2 { font-size:13px; }
+      #notes-chat p { margin:7px 0 12px; font-size:11px; }
+      .notes-controls button { min-height:31px; font-size:11px; padding:5px 10px; border-radius:7px; }
+      .notes-badge { font-size:10px; padding:4px 9px; }
+      #ticket-chats { margin-top:26px; padding:22px 5px 18px; border-top:1px solid var(--line); }
+      #ticket-chats h2 { font-size:12px; color:#403E3C; }
+      #ticket-chats p { font-size:11px; margin:7px 0 12px; line-height:1.6; }
+      #ticket-chats .notes-controls { gap:7px; }
+      #ticket-number { width:100%; min-width:0; font:inherit; font-size:12px; padding:9px 10px; border:1px solid #DEDAD7; border-radius:7px; background:#fff; color:var(--ink); }
+      #ticket-open { flex:1; }
+      #ticket-help { overflow-wrap:anywhere; }
+      #ticket-list { display:grid; margin-top:16px; max-height:40vh; overflow:auto; gap:3px; }
+      #ticket-list button { width:100%; min-height:36px; border:0; background:transparent; color:#736D68; text-align:left; font-size:12px; }
+      #ticket-list button::before { content:'◦'; margin-right:8px; color:#9D9893; }
+      #ticket-list button[aria-pressed="true"] { background:#DFEAF8; color:#002F93; }
+      .ticket-context { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:15px 0; border-bottom:1px solid var(--line); }
+      .ticket-context .notes-badge { margin:0; background:transparent; font-size:12px; padding:0; font-weight:500; }
+      .ticket-context button { min-height:32px; padding:6px 11px; border:1px solid var(--line); border-radius:7px; font-size:11px; background:white; color:#403E3C; }
+      #ticket-history { margin:18px 0; }
+      .more-tools { margin:24px 5px; border-top:1px solid var(--line); padding-top:20px; font-size:12px; color:#736D68; }
+      .more-tools summary { cursor:pointer; }
+      .xa-tools { display:block; margin:14px 0 0; }
+      .xa-tools h2 { display:none; }
+      .xa-tool-actions { display:grid; gap:6px; }
+      .xa-tool-actions button { border:0; border-radius:7px; background:transparent; padding:8px 5px; font-size:12px; }
+      .xa-tools p { font-size:11px; }
+      #escalation-controls { margin:16px 0; font-size:11px; }
+      #escalation-controls span { font-size:10px; }
+      .status { margin:10px 2px; min-height:0; font-size:11px; }
+      .status:empty { display:none; }
+      .submitted-request { margin:20px 0 12px; background:#FAF8F7; border:0; padding:14px 18px; }
+      .submitted-request summary { font-size:11px; }
+      .submitted-request p { font-size:13px; }
+      .output { border:0; padding:0; }
+      .copy-card { padding:22px 24px; border-radius:12px; }
+      .output pre { font:14px/1.8 Graphik,Inter,system-ui,sans-serif; }
+      .photo-panel { margin-top:8px; }
+      .photo-toggle { width:27px; height:27px; }
+      .photo-toggle span { font-size:20px; }
+      .save-tools,.save-help,.run-details { font-size:11px; }
+      @media (max-width:900px) { main.app-shell { grid-template-columns:220px minmax(0,1fr); } .sidebar { padding:24px 14px 16px; } .workspace-header { padding:22px 24px; } .conversation-context { padding:0 24px; } .conversation-body { padding:0 24px 20px; } .composer-area { padding:12px 24px 18px; } .nav-caption { display:none; } .workflow-picker { font-size:0; } }
+      @media (max-width:640px) { main.app-shell { display:block; padding:0; width:100%; } .sidebar { padding:18px 16px 12px; border-right:0; border-bottom:1px solid var(--line); } .brand { margin:0 0 18px; font-size:15px; } .brand small,.sidebar-label,.sidebar-footer { display:none; } .workspace-nav { display:flex; gap:4px; overflow-x:auto; } .workspace-nav button { width:auto; flex-shrink:0; padding:7px 10px; min-height:36px; font-size:11px; gap:5px; } .nav-icon { font-size:15px; width:16px; } .workspace { min-height:75vh; } .workspace-header { padding:18px 20px; } .conversation-context { padding:0 20px; } .conversation-body { padding:0 20px 16px; } .composer-area { padding:10px 16px 16px; } .search { flex-direction:row; } .workspace-empty { min-height:280px; } .workspace-empty h2 { font-size:26px; } .more-tools { margin:12px 0 0; padding-top:12px; } #ticket-chats { margin-top:14px; padding:14px 0 0; } #ticket-chats .notes-controls { flex-wrap:nowrap; } #ticket-number { flex:1; } #ticket-open { flex:none; } #ticket-list { display:flex; max-height:120px; flex-wrap:wrap; } #ticket-list button { width:auto; } #ticket-chats>p:first-of-type { display:none; } #ticket-help { margin-bottom:0; } .sidebar .xa-tool-actions { display:flex; } .starter-actions { gap:6px; } .starter-actions button { padding:8px 10px; font-size:11px; } }
+      .new-request { min-height:34px; padding:7px 12px; border-radius:8px; border:1px solid #DEDAD7; background:white; color:#403E3C; font-size:12px; }
+      .new-request:hover { background:#FAF8F7; }
+      .request-activity { margin:12px 4px 20px; border-top:1px solid var(--line); padding-top:16px; }
+      .request-activity h2 { margin:0 0 9px; color:#9D9893; font-size:10px; font-weight:500; letter-spacing:.8px; }
+      #request-list { display:grid; gap:4px; max-height:280px; overflow:auto; }
+      #request-list button { display:block; text-align:left; width:100%; min-height:42px; padding:8px 9px; background:transparent; border-radius:7px; color:#403E3C; font-size:11px; overflow-wrap:anywhere; }
+      #request-list button:hover,#request-list button[aria-current="true"] { background:#F2F4F7; }
+      #request-list small { display:block; color:#736D68; font-size:10px; margin-top:3px; }
+      #request-list button[data-unread="true"] { box-shadow:inset 3px 0 #0040E6; }
+      #request-list button[data-unread="true"] small { color:#0040E6; font-weight:500; }
+      #request-list button[data-state="running"] small { color:#0040E6; }
+      .correction-receipt { margin:16px 0; border:1px solid #DEDAD7; border-radius:10px; padding:14px 17px; background:#FAF8F7; font-size:12px; }
+      .correction-receipt strong { color:#002F93; font-weight:500; }
+      .correction-receipt p { margin:6px 0; color:#736D68; }
+      .correction-receipt code { font-size:11px; overflow-wrap:anywhere; }
+      .correction-receipt details { margin-top:9px; }
+      .correction-receipt pre { white-space:pre-wrap; overflow-wrap:anywhere; max-height:260px; overflow:auto; font-size:11px; }
+      .correction-mode { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:10px 12px; border-radius:9px; margin-bottom:10px; background:#F2F4F7; color:#002F93; font-size:11px; }
+      .correction-mode button { min-height:28px; padding:4px 9px; font-size:11px; background:transparent; color:#403E3C; }
+
+      /* A single chat list, a single composer, and secondary actions on demand. */
+      main.app-shell { grid-template-columns:240px minmax(0,1fr); }
+      .sidebar { padding-top:28px; }
+      .brand { margin-bottom:26px; }
+      .sidebar > .new-request { width:100%; text-align:left; min-height:40px; padding-left:13px; background:white; color:#403E3C; }
+      .sidebar > .new-request { transition:background .12s, border-color .12s, transform .08s; }
+      .sidebar > .new-request:hover { background:#DFEAF8; border-color:#A8C4EF; color:#002F93; }
+      .sidebar > .new-request[aria-current="page"] { background:#DFEAF8; border-color:#A8C4EF; color:#002F93; font-weight:600; }
+      .sidebar > .new-request:active { background:#C4D9F5; transform:translateY(1px); }
+      .sidebar > .new-request:focus-visible { outline:2px solid #0047FF; outline-offset:3px; }
+      .sidebar > .new-request { display:flex; align-items:center; justify-content:space-between; gap:10px; }
+      .new-request-shortcut { color:#736D68; font-size:11px; font-weight:400; }
+      .request-activity { border:0; margin:26px 0 0; padding:0; }
+      .request-activity h2 { margin:0 9px 12px; font-size:10px; letter-spacing:1px; }
+      #request-list { max-height:none; gap:4px; }
+      #request-list button { min-height:52px; padding:10px 12px; font-size:12px; border:0; }
+      #request-list button[aria-current="true"] { background:#DFEAF8; color:#002F93; }
+      .empty-conversations { font-size:12px; color:#9D9893; padding:0 9px; }
+      .workspace-header { padding-top:22px; padding-bottom:21px; }
+      .workspace-header .eyebrow { display:none; }
+      .chat-options { position:relative; flex-shrink:0; z-index:6; }
+      .chat-options>summary { display:grid; place-items:center; width:34px; height:34px; border-radius:8px; list-style:none; cursor:pointer; font-size:24px; color:#736D68; }
+      .chat-options>summary::-webkit-details-marker { display:none; }
+      .chat-options>summary:hover { background:#FAF8F7; }
+      .chat-options-content { position:absolute; top:42px; right:0; width:min(360px,calc(100vw - 34px)); max-height:75vh; overflow:auto; background:white; padding:18px; border:1px solid #ECE9E7; border-radius:12px; box-shadow:0 12px 40px #21201F14; }
+      .menu-label { font-size:10px; color:#9D9893; margin:0 10px 7px; }
+      .chat-options .workspace-nav button { min-height:36px; padding:7px 10px; }
+      .chat-options .more-tools { margin:14px 4px; padding-top:14px; }
+      .chat-options .run-details,.chat-options .notes-history { margin:12px 4px; font-size:12px; }
+      .chat-options .correction-panel { padding:0; border:0; font-size:12px; }
+      .chat-options .save-tools { margin:14px 4px; }
+      .ticket-context { justify-content:flex-end; border:0; padding:10px 0 0; }
+      #ticket-badge { display:none; }
+      #notes-chat { border:0; padding:12px 0 8px; }
+      #notes-chat header h2 { display:none; }
+      #notes-chat .notes-badge { margin:0; background:transparent; padding:0 0 8px; color:#736D68; }
+      #notes-chat p { margin:4px 0 10px; }
+      #notes-chat .notes-reset { font-size:10px; margin-left:auto; }
+      #notes-session-options { display:grid; gap:8px; margin:14px 4px; }
+      #notes-session-options button { min-height:32px; font-size:11px; padding:6px 10px; background:#FAF8F7; color:#403E3C; }
+      #workflow-form { display:none; }
+      .workflow-panel { font-size:13px; padding:16px; }
+      .workflow-panel #workflow-help { display:none; }
+      .composer-area { padding-top:15px; }
+      .composer-label { color:#9D9893; font-size:10px; }
+      .search #clear { display:none; }
+      .search textarea:disabled { opacity:.65; cursor:wait; }
+      .submitted-request { margin-top:18px; background:transparent; border:0; padding:4px 0; }
+      .submitted-request summary { font-size:11px; }
+      .submitted-request:not([open]) { display:none; }
+      #route-status,#status { display:none; }
+      #status.outcome { display:block; padding:12px 16px; border:1px solid #D9E6F7; border-radius:10px; background:#F2F6FC; color:#002F93; margin:0 0 14px; line-height:1.7; }
+      #status.outcome a { margin-left:8px; text-decoration:underline; }
+      .card-menu { position:relative; }
+      .card-menu>summary { display:grid; place-items:center; width:32px; height:32px; border-radius:7px; cursor:pointer; list-style:none; color:#736D68; font-size:21px; }
+      .card-menu>summary::-webkit-details-marker { display:none; }
+      .card-menu>button { position:absolute; right:0; top:37px; z-index:4; box-shadow:0 4px 20px #21201F12; border:1px solid #ECE9E7; }
+      .card-buttons { align-items:center; gap:6px; }
+      .copy-card { padding:20px 22px; margin-bottom:14px; }
+      .correction-receipt { background:transparent; border:0; padding:0 2px; margin:12px 0; }
+      .correction-receipt>details>summary { cursor:pointer; font-size:11px; color:#002F93; }
+      .correction-receipt>details>p { font-size:11px; }
+      .hint { font-size:10px; }
+      @media (max-width:900px) { main.app-shell { grid-template-columns:205px minmax(0,1fr); } }
+      @media (max-width:640px) { main.app-shell { display:block; } .sidebar { padding:16px; } .brand { margin-bottom:14px; } .sidebar>.new-request { width:auto; } .request-activity { margin-top:16px; } #request-list { display:flex; overflow:auto; max-height:120px; } #request-list button { min-width:145px; width:auto; flex-shrink:0; } .sidebar-footer { display:none; } .chat-options .workspace-nav { display:grid; } .chat-options .workspace-nav button { width:100%; } .workspace { min-height:70vh; } }
+      .history-settings { margin-top:20px; font-size:11px; color:#736D68; }
+      .history-settings summary { cursor:pointer; }
+      .history-settings p { line-height:1.6; }
+      .history-settings select { width:100%; margin:8px 0; font:inherit; padding:8px; border:1px solid #DEDAD7; border-radius:6px; background:white; }
+      .history-settings button { font-size:11px; }
+
+      /* Workflow-aware, display-only history. */
+      main.app-shell { grid-template-columns:300px minmax(0,1fr); }
+      .sidebar { padding:24px 16px 18px; height:100dvh; position:sticky; top:0; box-sizing:border-box; }
+      .sidebar > * { flex-shrink:0; }
+      .history-search { position:relative; margin:18px 0 14px; }
+      .history-search input { width:100%; box-sizing:border-box; padding:11px 37px 11px 13px; border:1px solid #DEDAD7; border-radius:9px; font:12px Graphik,Inter,system-ui,sans-serif; background:#fff; color:#21201F; }
+      .history-search input:focus { outline:2px solid #709AF1; outline-offset:2px; }
+      .history-search button { position:absolute; right:5px; bottom:5px; min-height:28px; width:28px; padding:0; color:#736D68; background:transparent; }
+      .history-search input::-webkit-search-cancel-button { -webkit-appearance:none; }
+      .history-search label { display:block; font-size:11px; color:#736D68; margin:0 1px 7px; }
+      .history-filters { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:3px; margin:0 0 14px; }
+      .history-filters button:first-child { grid-column:1 / -1; }
+      .history-filters button { display:flex; align-items:center; justify-content:space-between; background:transparent; color:#736D68; border:0; border-radius:7px; min-height:35px; padding:8px 10px; font-size:12px; text-align:left; }
+      .history-filters button[aria-pressed="true"] { background:#DFEAF8; color:#002F93; font-weight:500; }
+      .history-filters small { font-size:10px; font-variant-numeric:tabular-nums; }
+      .history-filters .has-unread::before { content:'•'; color:#0040E6; margin-right:5px; }
+      #history-search-status { font-size:11px; color:#736D68; padding:0 7px; margin:0 0 12px; }
+      .history-group { margin:16px 9px 6px; font-size:10px; font-weight:500; letter-spacing:.4px; color:#736D68; }
+      .conversation-row { display:flex; min-width:0; align-items:flex-start; position:relative; border-radius:9px; }
+      .conversation-row.selected { background:#DFEAF8; }
+      #request-list .conversation-open { flex:1; min-width:0; width:0; padding:11px 8px 11px 11px; background:transparent; color:#403E3C; text-align:left; border-radius:9px; }
+      #request-list .conversation-open:hover { background:#ECE9E7; }
+      #request-list .conversation-open[aria-current="true"] { background:transparent; color:#002F93; }
+      .conversation-title { display:block; font-size:12px; font-weight:500; line-height:1.45; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+      .conversation-meta { display:flex; align-items:center; gap:6px; margin:6px 0; color:#736D68; font-size:10px; }
+      .workflow-tag { background:#ECE9E7; color:#403E3C; border-radius:4px; padding:2px 5px; font-size:9px; white-space:nowrap; }
+      .conversation-row.selected .workflow-tag { background:#fff; color:#002F93; }
+      .conversation-preview { display:-webkit-box; -webkit-line-clamp:1; -webkit-box-orient:vertical; overflow:hidden; color:#736D68; font-size:11px; line-height:1.5; margin:5px 0; overflow-wrap:anywhere; }
+      #request-list[data-searching="true"] .conversation-preview { -webkit-line-clamp:2; }
+      #request-list .conversation-open small { display:block; color:#736D68; font-size:10px; }
+      .history-actions { flex:none; margin:10px 2px 0 0; }
+      .history-actions > summary { padding:3px 7px; color:#736D68; cursor:pointer; list-style:none; font-size:18px; }
+      .history-actions > summary::-webkit-details-marker { display:none; }
+      .history-action-panel { position:absolute; right:4px; top:36px; width:220px; box-sizing:border-box; z-index:8; padding:12px; background:#fff; border:1px solid #DEDAD7; border-radius:8px; }
+      .history-action-panel label { display:block; font-size:11px; margin-bottom:6px; }
+      .history-action-panel input { width:100%; box-sizing:border-box; font:12px inherit; padding:8px; border:1px solid #DEDAD7; border-radius:6px; }
+      #request-list .history-action-panel button { min-height:30px; width:100%; background:#FAF8F7; color:#403E3C; font-size:11px; border-radius:5px; margin-top:7px; text-align:center; padding:7px; }
+      #request-list .history-action-panel .save-title { background:#0040E6; color:#fff; }
+      #request-list .history-action-panel .delete-conversation { color:#C34143; border-top:1px solid #DEDAD7; }
+      #request-list .history-action-panel button:disabled { opacity:.5; cursor:not-allowed; }
+      mark.history-match { background:#DFEAF8; color:#002F93; border-radius:2px; }
+      .selected mark.history-match { background:#fff; }
+      [data-history-match="true"] { border-left:3px solid #0040E6; padding-left:12px; background:#FAF8F7; }
+      .history-notice { border:1px solid #DEDAD7; border-radius:9px; padding:15px 17px; margin:18px 0; background:#FAF8F7; }
+      .history-notice p { color:#403E3C; font-size:12px; line-height:1.7; margin:0 0 10px; }
+      .history-notice button { font-size:12px; min-height:34px; border-radius:6px; }
+      #history-conversation-caption { display:block; margin-top:6px; font-size:11px; color:#736D68; }
+      .request-activity { margin-top:12px; display:flex; flex-direction:column; flex:1; min-height:0; }
+      #request-list { grid-template-columns:minmax(0,1fr); flex:1; min-height:0; align-content:start; }
+      .sidebar-footer { padding-top:16px; }
+      @media (max-width:1000px) { main.app-shell { grid-template-columns:265px minmax(0,1fr); } }
+      @media (max-width:700px) { main.app-shell { display:block; } .sidebar { position:relative; height:auto; max-height:none; overflow:visible; padding:16px; } .brand { margin-bottom:14px; } .history-filters { display:flex; overflow:auto; gap:4px; margin-bottom:12px; } .history-filters button { flex:none; gap:9px; } #request-list { display:grid; max-height:220px; overflow:auto; } #request-list .conversation-open { min-width:0; width:0; } .history-search { margin:12px 0; } .sidebar-footer { display:none; } .conversation-row { min-width:0; } .composer-area { position:static; } }
     </style>
+    <link rel="stylesheet" href="/sidebar.css">
   </head>
   <body>
-    <main>
-      <h1>Skill Router</h1>
-      <p class="lede">Enter the shorthand. Get the finished output.</p>
-      <form class="search" id="search-form">
-        <input id="query" autofocus autocomplete="off" placeholder="iwt reschedule seller" aria-label="Request" />
-        <button id="submit" type="submit">Enter</button>
-      </form>
-      <div class="hint">Press Enter to run · Examples: <span>iwt reschedule seller</span> · <span>ticket 4910953 assessment</span> · <span>API error affecting three customers</span></div>
+    <main class="app-shell">
+      <nav class="sidebar-rail" aria-label="Quick navigation">
+        <button type="button" class="icon-button" id="rail-toggle" aria-label="Expand sidebar" title="Expand sidebar" aria-controls="workspace-sidebar" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></svg></button>
+        <button type="button" class="icon-button rail-new" id="rail-new" aria-label="New chat" title="New chat (⌘O)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+        <button type="button" class="icon-button" id="rail-search" aria-label="Search conversations" title="Search conversations (⌘K)" aria-controls="workspace-sidebar"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></svg></button>
+        <button type="button" class="icon-button" id="rail-history" aria-label="Conversation history" title="Conversation history" aria-controls="workspace-sidebar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11a9 9 0 1 1 2.6 7.4M3 4v7h7m2-4v5l3 2"/></svg></button>
+      </nav>
+      <button class="sidebar-backdrop" id="sidebar-backdrop" type="button" aria-label="Close conversation history" tabindex="-1" hidden></button>
+      <aside class="sidebar" id="workspace-sidebar" aria-label="Conversation history">
+        <div class="sidebar-heading"><a class="brand" href="./" aria-label="Skill Router home"><span class="brand-mark" aria-hidden="true">s<span>r</span></span><span>Skill Router</span></a><button type="button" class="icon-button" id="sidebar-toggle" aria-label="Collapse sidebar" title="Collapse sidebar" aria-controls="workspace-sidebar" aria-expanded="true"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16m6-11-3 3 3 3"/></svg></button></div>
+        <button type="button" class="new-request" id="new-request" aria-keyshortcuts="Meta+O Control+O" title="New chat (⌘O / Ctrl+O)"><span id="new-request-label">+ New chat</span><span class="new-request-shortcut" aria-hidden="true">⌘O</span></button>
+        <div class="history-search"><label class="visually-hidden" for="history-search">Search conversations (⌘K)</label><input type="search" id="history-search" placeholder="Search conversations…" autocomplete="off" aria-controls="request-list"><button id="history-search-clear" type="button" aria-label="Clear history search" hidden>×</button></div>
+        <label class="visually-hidden" for="history-filters">Filter saved conversations</label><select class="history-filter-select" id="history-filters" aria-label="Filter saved conversations"><option value="all">All conversations</option></select>
+        <section class="request-activity" id="request-activity" aria-label="Conversations"><h2 id="request-activity-title">Conversations</h2><p id="history-search-status" role="status" aria-live="polite"></p><div id="request-list"></div></section>
+        <details class="history-settings">
+          <summary>Manage history</summary>
+          <p>Chats are saved on this Mac. Saved history is separate from new chat context.</p>
+          <label for="history-age">Clear saved chats</label>
+          <select id="history-age"><option value="30">Older than 30 days</option><option value="7">Older than 7 days</option><option value="90">Older than 90 days</option><option value="0">All history</option></select>
+          <button type="button" class="secondary" id="clear-history">Clear history</button>
+          <p>Working requests are kept. Clearing history preserves action receipts and workflow records.</p>
+          <p id="history-status" role="status"></p>
+        </details>
+        <div hidden id="legacy-ticket-controls">
+      <section class="notes-chat" id="ticket-chats" aria-label="Zendesk ticket chats">
+        <header><h2>Your tickets</h2></header>
+        <p>Each ticket keeps its own conversation.</p>
+        <div class="notes-controls">
+          <input id="ticket-number" aria-label="Zendesk ticket number" placeholder="Ticket number or URL" inputmode="numeric">
+          <button type="button" id="ticket-open">Start ticket</button>
+
+          <button type="button" class="secondary" id="ticket-leave">Clear</button>
+        </div>
+        <p id="ticket-help" role="status">Enter a ticket and click Start ticket. Saved tickets reopen below.</p>
+        <div id="ticket-list" class="notes-controls" aria-label="Saved tickets"></div>
+
+      </section>
+        </div>
+        <div class="sidebar-footer"><span class="local-dot" aria-hidden="true"></span> Saved on this Mac · Search stays local</div>
+      </aside>
+      <section class="workspace" aria-label="Current conversation">
+        <header class="workspace-header"><div class="workspace-heading"><button type="button" class="icon-button mobile-navigation" id="mobile-toggle" aria-label="Open conversation history" title="Open conversation history" aria-controls="workspace-sidebar" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button><div><span class="eyebrow">SKILL ROUTER</span><h1 id="workspace-title">Your workspace</h1><span id="history-conversation-caption"></span></div></div><button type="button" class="icon-button mobile-navigation" id="mobile-new" aria-label="New chat" title="New chat (⌘O)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+      <label class="escalation-mode workflow-picker">Workflow
+        <select id="workflow-mode" aria-label="Workflow">
+          <option value="auto">Auto detect</option>
+          <option value="xa-notes">XA post-call note</option>
+          <option value="xa-quick-slack">XA escalation</option>
+          <option value="zendesk">Zendesk</option>
+        </select>
+      </label>
+          <details class="chat-options" id="chat-options"><summary aria-label="Conversation options" title="Conversation options">⋯</summary><div class="chat-options-content">
+            <p class="menu-label">Workflow</p>
+        <nav class="workspace-nav" aria-label="Workflows">
+          <button type="button" data-workspace="auto"><span class="nav-icon" aria-hidden="true">✦</span>Auto detect<span class="nav-caption">Start anywhere</span></button>
+          <button type="button" data-workspace="xa-notes"><span class="nav-icon" aria-hidden="true">▤</span>Call notes</button>
+          <button type="button" data-workspace="zendesk"><span class="nav-icon" aria-hidden="true">▱</span>Zendesk tickets</button>
+          <button type="button" data-workspace="xa-quick-slack"><span class="nav-icon" aria-hidden="true">↗</span>Escalations</button>
+        </nav>
+        <details class="more-tools"><summary>More workflows</summary>
+      <section class="xa-tools" aria-label="XA workflows">
+        <h2>XA workflows</h2>
+        <div class="xa-tool-actions">
+          <button type="button" data-xa-route="xa-admin-account-merge" aria-pressed="false"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="6" cy="5" r="2.5"/><path d="M1.5 16v-2a4.5 4.5 0 0 1 9 0v2M14 3l3 3-3 3M11 6h6M16 11l-3 3 3 3M13 14h5"/></svg>Account merge</button>
+          <button type="button" data-xa-route="agent-verification" aria-pressed="false"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 1.5l6.5 2.8v5.2c0 4-3 6.7-6.5 9-3.5-2.3-6.5-5-6.5-9V4.3L10 1.5zM6.8 9.7l2.1 2.1 4.3-4.4"/></svg>Agent verification</button>
+        </div>
+        <p id="xa-tool-help" role="status" hidden></p>
+      </section>
+        </details>
+            <div id="notes-session-options" hidden>          <button type="button" id="notes-ready">Ready</button>          <button type="button" class="notes-reset" id="notes-reset">Reset notes session</button>        <details class="notes-history" id="notes-history" hidden><summary id="notes-history-label">This chat</summary><div id="notes-turns"></div></details></div><div id="conversation-extras"><details class="notes-history" id="saved-history" hidden><summary>Saved conversation</summary><div id="saved-turns"></div></details>        <details class="notes-history" id="ticket-history" hidden><summary id="ticket-history-label">Ticket history</summary><div id="ticket-turns"></div></details>
+      <details class="run-details" id="run-details" hidden>
+        <summary>Run details</summary><p id="run-breakdown"></p><ol id="run-activity"></ol>
+      </details>
+      <section id="save-tools" class="save-tools" hidden>
+
+        <details class="correction-panel" id="correction-panel">
+          <summary>Advanced instruction update</summary>
+          <p class="save-help">Explain what should change for future requests. The AI finds the owning rule and proposes file edits for you to review. Saving updates the local files shared with Codex and visible in Obsidian.</p>
+          <label for="correction-project">Current workflow</label>
+          <select id="correction-project"><option value="xa-notes">XA Notes</option><option value="xa-quick-slack">Escalations</option><option value="zendesk">Zendesk</option></select>
+          <label for="correction-text">What should change going forward?</label>
+          <textarea id="correction-text" maxlength="8000" placeholder="Explain the correction in your own words. You don't need to choose a file."></textarea>
+          <button id="preview-correction" type="button">Find where it belongs</button>
+          <div id="correction-preview" class="change-preview"></div>
+          <button id="apply-correction" type="button" hidden>Save reviewed changes</button>
+        </details>
+        <p id="save-status" class="save-help save-status" role="status"></p>
+      </section>
+</div>
+          </div></details>
+        </header>
+        <div class="conversation-context">
+      <section class="notes-chat" id="notes-chat" aria-label="XA notes chat">
+        <header><h2>Call notes</h2><span class="notes-badge" id="notes-badge" role="status">Not started</span></header>
+        <p id="notes-description">Prepare once, then keep taking calls here.</p>
+        <div class="notes-controls">
+
+          <button type="button" class="secondary" id="notes-new-call" aria-pressed="true" title="Start a different caller’s note while keeping the instructions loaded">Next caller</button>
+          <button type="button" class="secondary" id="notes-follow-up" aria-pressed="false">Follow-up</button>
+
+        </div>
+
+      </section>
+          <div class="history-notice" id="clean-session-notice" hidden><p id="clean-session-message"></p><button type="button" id="clean-session-start">Start clean draft</button></div>
+          <div id="ticket-context" class="ticket-context" hidden><span class="notes-badge" id="ticket-badge" role="status">Choose a ticket</span>          <button type="button" class="secondary" id="ticket-check" disabled>Check for new replies</button></div>
+      <label class="escalation-mode" id="escalation-controls">Escalation action
+        <select id="escalation-mode" aria-label="Escalation action">
+          <option value="send_and_post">Send Slack, then post OpsHub note</option>
+          <option value="draft">Draft only</option>
+        </select>
+        <span>“Draft it” always leaves Slack unsent.</span>
+      </label>
+        </div>
+        <div class="conversation-body">
+          <p id="notes-preparation-status" class="save-help" role="status" aria-live="polite" hidden></p>
+          <section class="workspace-empty" id="workspace-empty">
+            <div class="welcome-symbol" aria-hidden="true">✦</div>
+            <h2 id="welcome-title">What’s next?</h2>
+            <p id="welcome-description">A ticket, a call, a question.<br>Start here. We’ll find the right workflow.</p>
+            <div class="starter-actions"><button type="button" data-start="zendesk">Open a ticket <span aria-hidden="true">↗</span></button><button type="button" data-start="xa-notes">Take call notes <span aria-hidden="true">↗</span></button></div>
+          </section>
+      <details class="submitted-request" id="submitted-request" hidden open>
+        <summary>Submitted request</summary>
+        <p id="submitted-text"></p>
+      </details>
+      <section class="work-state" id="work-state" hidden aria-label="Request progress" aria-busy="true">
+        <div class="work-heading"><span class="spinner" aria-hidden="true"></span><strong id="work-stage">Working on your request</strong><time id="work-time" aria-label="Elapsed time">0s</time><button type="button" id="stop-request" class="secondary">Stop</button></div>
+        <p id="work-detail" role="status">Your request has been sent to Codex.</p>
+      </section>
+      <p id="route-status" class="save-help" hidden role="status"></p>
+      <p class="request-time" id="request-time" hidden></p>
       <div class="status" id="status" aria-live="polite"></div>
-      <section class="output" id="output" aria-live="polite"><pre></pre><div class="output-tools"><button class="copy" id="copy" type="button">Copy output</button></div></section>
+      <section id="request-recovery" class="correction-panel" hidden aria-label="Request recovery">
+        <p id="recovery-message" class="save-help"></p>
+        <button type="button" id="retry-request">Retry request</button>
+      </section>
+      <section class="output" id="output" aria-live="polite"></section>
+      <section class="correction-receipt" id="correction-receipt" hidden aria-label="Correction save status" role="status"></section>
+      <section class="workflow-panel" id="workflow-panel" hidden aria-label="Continue workflow">
+        <h2 id="workflow-heading">Escalation</h2>
+        <p id="workflow-message" role="status"></p>
+        <div class="workflow-links" id="workflow-links"></div>
+        <div class="workflow-buttons" id="workflow-buttons"></div>
+        <p id="workflow-question">Continue this conversation</p>
+        <form id="workflow-form">
+
+          <textarea id="workflow-reply" rows="2" placeholder="Type “post it” after sending Slack, or answer the question above."></textarea>
+          <button type="submit" id="workflow-continue">Continue this escalation</button>
+          <p class="save-help" id="workflow-help">This reply stays with the current escalation. Use the main input for a new call. Required public channels can be joined automatically; connector restrictions still apply.</p>
+        </form>
+      </section>
+        </div>
+        <footer class="composer-area"><label class="composer-label" for="query" id="composer-label">New request</label>
+      <div class="correction-mode" id="ticket-correction-mode" hidden><span>Correct this ticket’s draft and internal note. Save the reusable lesson where it belongs.</span><button type="button" id="cancel-ticket-correction">Cancel</button></div>
+      <form class="search" id="search-form">
+        <textarea id="query" autofocus autocomplete="off" rows="1" placeholder="Enter a ticket number, call notes, or a question…" aria-label="Request"></textarea>
+        <button class="secondary" id="clear" type="button">Clear</button>
+        <button id="submit" type="submit">Run <span aria-hidden="true">↑</span></button>
+      </form>
+      <div class="hint">Press Enter to run · Shift+Enter for a new line · Esc to clear</div>
+      <details class="photo-panel">
+        <summary class="photo-toggle" aria-label="Attach photos to Slack" title="Attach photos to Slack"><span aria-hidden="true">+</span></summary>
+        <div class="photo-content">
+        <h2 id="photo-heading">Attach photos to Slack</h2>
+        <p>Slack drafts cannot carry attachments. This uploads the selected photos as a separate Slack message when you click the button.</p>
+        <div class="photo-fields">
+          <input id="photo-files" type="file" accept="image/*" multiple aria-label="Choose photos" />
+          <input id="slack-channel" type="text" placeholder="Slack channel ID or channel URL" aria-label="Slack channel ID or channel URL" />
+        </div>
+        <div class="photo-list" id="photo-list" aria-live="polite"></div>
+        <div class="photo-actions">
+          <button class="secondary" id="upload-photos" type="button">Upload photos to Slack</button>
+          <span class="status" id="photo-status" aria-live="polite"></span>
+        </div>
+        </div>
+      </details>
+        </footer>
+      </section>
     </main>
+    <script src="/history-view.js"></script>
     <script>
       const form = document.querySelector('#search-form');
-      const API_BASE = window.location.protocol === 'file:' ? 'http://127.0.0.1:4174' : '';
+      window.addEventListener('load', () => restoreHistory());
+      const API_BASE = window.location.protocol === 'file:' ? 'http://127.0.0.1:4178' : '';
       const input = document.querySelector('#query');
       const submit = document.querySelector('#submit');
+      const clearButton = document.querySelector('#clear');
       const status = document.querySelector('#status');
       const output = document.querySelector('#output');
-      const outputText = output.querySelector('pre');
-      const copyButton = document.querySelector('#copy');
+      // Reset the ticket/messages disclosure before any asynchronous history load.
+      document.querySelector('#ticket-history').open = false;
+      const submittedRequest = document.querySelector('#submitted-request');
+      const submittedText = document.querySelector('#submitted-text');
+      const workState = document.querySelector('#work-state');
+      const workStage = document.querySelector('#work-stage');
+      const workDetail = document.querySelector('#work-detail');
+      const workTime = document.querySelector('#work-time');
+      const runDetails = document.querySelector('#run-details');
+      const runBreakdown = document.querySelector('#run-breakdown');
+      const runActivity = document.querySelector('#run-activity');
+      const escalationMode = document.querySelector('#escalation-mode');
+      const workflowMode = document.querySelector('#workflow-mode');
+      let selectedXaRoute = null;
+      const routeStatus = document.querySelector('#route-status');
+      const workflowPanel = document.querySelector('#workflow-panel');
+      const workflowHeading = document.querySelector('#workflow-heading');
+      const workflowMessage = document.querySelector('#workflow-message');
+      const workflowLinks = document.querySelector('#workflow-links');
+      const workflowButtons = document.querySelector('#workflow-buttons');
+      const workflowForm = document.querySelector('#workflow-form');
+      const workflowQuestion = document.querySelector('#workflow-question');
+      const workflowReply = document.querySelector('#workflow-reply');
+      const workflowContinue = document.querySelector('#workflow-continue');
+      const workflowHelp = document.querySelector('#workflow-help');
+      let activeWorkflow = null;
+      const saveTools = document.querySelector('#save-tools');
+      const saveStatus = document.querySelector('#save-status');
+      const correctionProject = document.querySelector('#correction-project');
+      const correctionText = document.querySelector('#correction-text');
+      const correctionPreview = document.querySelector('#correction-preview');
+      const previewCorrection = document.querySelector('#preview-correction');
+      const applyCorrection = document.querySelector('#apply-correction');
+      let proposalId = null;
+      let runInFlight = false;
+      let outputVersion = 0;
+      const notesPanel = document.querySelector('#notes-chat');
+      const notesBadge = document.querySelector('#notes-badge');
+      const notesDescription = document.querySelector('#notes-description');
+      const notesReady = document.querySelector('#notes-ready');
+      const notesNewCall = document.querySelector('#notes-new-call');
+      const notesFollowUp = document.querySelector('#notes-follow-up');
+      const notesReset = document.querySelector('#notes-reset');
+      let notesChat = {};
+      let notesAction = 'new_call';
+      let newChatPending = false;
+      let notesBusy = false;
+      let notesPreparationPromise = null;
+      let notesPreparationMessage = '';
+      let notesHistoryId = null;
+      let notesHistoryCount = 0;
+
+      let activeTicket = null;
+      let correctionModeTicket = null;
+      let renderedTicket = null;
+      let outputHasEdits = false;
+      let ticketsLoading = false;
+      let ticketsLoadVersion = 0;
+      function explicitWorkflowRoute(query) {
+        const text = query.toLowerCase().replace(/\s+/g, ' ').trim()
+          .replace(/\b(?:do not|don't|dont|never|did not|didn't|not)\s+(?:want to\s+)?escalat(?:e|ed|ing|ion)\b(?:\s+to\s+[^.;]+)?/g, '');
+        if (/\bescalate\s+to\s+\S/.test(text)) return 'xa-quick-slack';
+        if (/\bpost\s+it[.!?\s]*$/.test(text)) return 'xa-notes';
+        return null;
+      }
+      function ticketPayload(query) {
+        if (explicitWorkflowRoute(query)) return {};
+        const explicit = query.match(/(?:\b(?:ticket|case)\s*(?:number|id)?\s*[:=#]?\s*|#|\/tickets\/)(\d{5,15})\b/i)
+          || query.match(/^\s*(\d{5,9})[.!?\s]*$/);
+        if (explicit && !/\b(?:agent[ -]verification|verify (?:this )?agent|alfred|merge accounts?|account merge|escalat(?:e|ed|ion|ing))\b/i.test(query)) return {ticket_id:explicit[1]};
+        if (selectedXaRoute || !['auto','zendesk'].includes(workflowMode.value)) return {};
+        const number = workflowMode.value === 'zendesk' ? activeTicket : null;
+        return number ? {ticket_id:number} : {};
+      }
+      function renderTicketChat(chat) {
+        activeTicket = chat.ticket_id;
+        renderCleanSessionNotice(chat);
+        try { localStorage.setItem('skill-router-ticket', activeTicket); } catch {}
+        document.querySelector('#ticket-badge').textContent = `Ticket #${activeTicket}${chat.running ? ' · Working…' : ''}`;
+        document.querySelector('#ticket-check').disabled = runInFlight || ticketsLoading || chat.running;
+        document.querySelector('#ticket-help').textContent = chat.interrupted
+          ? 'The previous request needs verification. Continue here to check the current ticket before repeating an action.'
+          : `Your next message continues ticket #${activeTicket}. Enter another ticket number to switch.`;
+        const turns = document.querySelector('#ticket-turns');
+        turns.replaceChildren();
+        for (const turn of chat.turns || []) {
+          const block = document.createElement('div'); block.id = 'ticket-turn-' + (chat.turns || []).indexOf(turn);
+          const label = document.createElement('strong');
+          label.textContent = turn.role === 'user' ? 'You' : 'Zendesk assistant';
+          const text = document.createElement('pre');
+          text.style.cssText = 'white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;margin:8px 0 18px';
+          appendHistoryText(text, turn.text, typeof historyQuery === 'undefined' ? '' : historyQuery);
+          block.append(label, text); turns.append(block);
+        }
+        document.querySelector('#ticket-history').open = false;
+        document.querySelector('#ticket-history').hidden = !(chat.turns || []).length;
+        document.querySelector('#ticket-history-label').textContent = `Ticket #${activeTicket} · ${chat.turn_count || 0} messages`;
+      }
+      async function refreshTickets(number = null, restore = false) {
+        const loadVersion = ++ticketsLoadVersion;
+        const viewVersion = outputVersion;
+        ticketsLoading = true;
+        try {
+          const data = await saveRequest('ticket-chats', number ? {ticket_id:number} : {});
+          if (loadVersion !== ticketsLoadVersion) return;
+          requestRuns.tickets = data.tickets || [];
+          renderRequestActivity();
+          if (viewVersion !== outputVersion) return;
+          if (data.status !== 'finished') throw new Error(data.message);
+          const list = document.querySelector('#ticket-list');
+          list.replaceChildren();
+          for (const ticket of data.tickets || []) {
+            const button = document.createElement('button');
+            button.type = 'button'; button.className = 'secondary';
+            button.textContent = `#${ticket.ticket_id}${ticket.running ? ' · Working…' : ''}`;
+            button.setAttribute('aria-pressed', String(ticket.ticket_id === (number || activeTicket)));
+            button.addEventListener('click', () => openTicket(ticket.ticket_id));
+            list.append(button);
+          }
+          if (data.ticket_chat) {
+            renderTicketChat(data.ticket_chat);
+            if (restore) {
+              const last = [...(data.ticket_chat.turns || [])].reverse().find(turn => turn.role === 'assistant');
+              if (last) {
+                output.className = 'output visible';
+                if (last.status === 'finished') renderOutput(last.text, 'zendesk');
+                else output.textContent = last.text;
+                renderCorrectionSave(last.correction_save);
+              }
+            }
+          }
+        } catch (error) {
+          if (loadVersion === ticketsLoadVersion && viewVersion === outputVersion) document.querySelector('#ticket-help').textContent = error.message;
+        } finally {
+          if (loadVersion !== ticketsLoadVersion) return;
+          ticketsLoading = false;
+          document.querySelector('#ticket-check').disabled = runInFlight || !activeTicket;
+          renderNotesChat();
+        }
+      }
+      async function openTicket(number) {
+        const pending = [...requestRuns().values()].find(run => run.ticketId === number && run.state === 'running');
+        if (pending) return showRequest(pending.id);
+        clearForm();
+        activeTicket = number;
+        selectedXaRoute = null; workflowMode.value = 'zendesk'; syncXaTools();
+        await refreshTickets(number, true);
+      }
+      function ticketEntryNumber(value) {
+        const text = String(value || '').trim();
+        const match = text.match(/^(?:(?:ticket|case)\s*(?:number|id)?\s*[:=#]?\s*|#)?(\d{5,15})[.!?\s]*$/i)
+          || text.match(/\/tickets\/(\d{5,15})(?:[/?#]|$)/);
+        return match ? match[1] : null;
+      }
+      function startTicketFromEntry() {
+        const number = ticketEntryNumber(document.querySelector('#ticket-number').value);
+        if (!number) {
+          document.querySelector('#ticket-help').textContent = 'Enter a ticket number, Ticket #1234567, or a Zendesk ticket URL.';
+          input.focus();
+          return;
+        }
+        const pending = [...requestRuns().values()].find(run => run.ticketId === number && run.state === 'running');
+        if (pending) return showRequest(pending.id);
+        clearForm();
+        if (activeTicket !== number) document.querySelector('#ticket-turns').replaceChildren();
+        activeTicket = number;
+        selectedXaRoute = null; workflowMode.value = 'zendesk';
+        syncXaTools();
+        return runRequest(`Ticket #${number}`);
+      }
+      document.querySelector('#ticket-open').addEventListener('click', startTicketFromEntry);
+      document.querySelector('#ticket-number').addEventListener('keydown', event => {
+        if (event.key === 'Enter') { event.preventDefault(); return startTicketFromEntry(); }
+      });
+      document.querySelector('#ticket-check').addEventListener('click', () => {
+        if (!activeTicket || runInFlight) return;
+        selectedXaRoute = null; workflowMode.value = 'zendesk'; syncXaTools();
+        return runRequest('Check for new replies.');
+      });
+      document.querySelector('#ticket-leave').addEventListener('click', () => {
+        activeTicket = null;
+        try { localStorage.removeItem('skill-router-ticket'); } catch {}
+        clearForm();
+        document.querySelector('#ticket-badge').textContent = 'Separate chat per ticket';
+        document.querySelector('#ticket-check').disabled = true;
+        document.querySelector('#ticket-history').hidden = true;
+        document.querySelector('#ticket-help').textContent = 'Enter a ticket and click Start ticket. Saved tickets reopen below.';
+        document.querySelector('#ticket-number').value = '';
+        input.focus();
+        renderNotesChat(); refreshTickets();
+      });
+      let restoredTicket = null;
+      try {
+        if (new URLSearchParams(window.location.search).get('new') === '1') localStorage.removeItem('skill-router-ticket');
+        else restoredTicket = localStorage.getItem('skill-router-ticket');
+      } catch {}
+      if (restoredTicket && /^\d{5,15}$/.test(restoredTicket)) {
+        workflowMode.value = 'zendesk';
+        refreshTickets(restoredTicket, true);
+      } else refreshTickets();
+
+      function syncWorkspace() {
+        const route = selectedXaRoute || workflowMode.value;
+        const zendesk = route === 'zendesk';
+        document.querySelector('#ticket-chats').hidden = !zendesk;
+        document.querySelector('#ticket-context').hidden = !zendesk || !activeTicket;
+        document.querySelector('#ticket-history').hidden = !zendesk || !activeTicket || !document.querySelector('#ticket-turns').childElementCount;
+        document.querySelector('#escalation-controls').hidden = route !== 'xa-quick-slack';
+        document.querySelector('.photo-panel').hidden = route !== 'xa-quick-slack';
+        const names = {'auto':'New chat', 'xa-notes':'Call notes', 'zendesk':'Zendesk tickets', 'xa-quick-slack':'Escalations', 'agent-verification':'Agent verification', 'xa-admin-account-merge':'Account merge'};
+        document.querySelector('#workspace-title').textContent = zendesk && activeTicket ? `Ticket #${activeTicket}` : names[route] || 'Your workspace';
+        document.querySelector('#composer-label').textContent = zendesk && activeTicket ? 'Message' : route === 'xa-notes' ? (notesAction === 'follow_up' ? 'Follow-up for the current caller' : 'Next caller’s shorthand') : 'Message';
+        const welcome = {'auto':['What’s next?', 'Start with a ticket number, call notes, or a question.'], 'zendesk':['Your tickets, in one place.', 'Enter a ticket number below. Its drafts and follow-ups stay together.'], 'xa-notes':['Ready for your next call.', 'Prepare once, then add your shorthand below.'], 'xa-quick-slack':['Keep the next step moving.', 'Add the call details and who needs to help.']};
+        const copy = zendesk && activeTicket ? [`Ticket #${activeTicket} is ready.`, 'Ask for a draft below, or check for new replies.'] : welcome[route] || ['Let’s take care of it.', 'Add the details below to get started.'];
+        document.querySelector('#welcome-title').textContent = copy[0];
+        document.querySelector('#welcome-description').textContent = copy[1];
+        document.querySelector('.starter-actions').hidden = route !== 'auto';
+        document.querySelectorAll('[data-workspace]').forEach(button => {
+          if (button.dataset.workspace === route) button.setAttribute('aria-current', 'page');
+          else button.removeAttribute('aria-current');
+          button.disabled = false;
+        });
+        workflowMode.disabled = false;
+        input.disabled = runInFlight;
+        document.querySelector('#notes-session-options').hidden = route !== 'xa-notes';
+        updateEmptyState();
+      }
+      function updateEmptyState() {
+        document.querySelector('#workspace-empty').hidden = output.classList.contains('visible') || !workState.hidden || !submittedRequest.hidden;
+      }
+      function renderNotesChat() {
+        syncWorkspace();
+        const preparationStatus = document.querySelector('#notes-preparation-status');
+        preparationStatus.hidden = Boolean(selectedXaRoute) || !['auto', 'xa-notes'].includes(workflowMode.value);
+        preparationStatus.textContent = notesBusy ? 'Preparing call notes… You can type while you wait.'
+          : notesPreparationMessage || (notesChat.ready && !notesChat.instructions_changed && !notesChat.attention && !notesChat.needs_input && !notesChat.running ? 'Call notes: Ready when you are.' : '');
+        if (!preparationStatus.textContent) preparationStatus.hidden = true;
+        document.querySelector('#new-request').disabled = notesBusy;
+        notesPanel.hidden = newChatPending || Boolean(selectedXaRoute) || workflowMode.value !== 'xa-notes' || (!notesChat.call_id && !notesChat.needs_input);
+        const busy = notesBusy || notesChat.running || [...requestRuns().values()].some(run => run.state === 'running' && run.route === 'xa-notes');
+        notesBadge.textContent = busy ? 'Working…' : notesChat.attention ? 'Verify current call' : notesChat.needs_input ? 'Waiting for your reply' : notesChat.instructions_changed ? 'Instructions updated' : notesChat.ready ? 'Ready' : notesChat.id ? 'Reconnect' : 'Not started';
+        notesDescription.textContent = notesChat.needs_input ? 'Answer the current call’s question using Follow-up. Its caller and posting request stay together.'
+          : notesChat.attention ? 'Check the last call’s outcome before continuing. Use Follow-up to resolve it; do not repeat a completed post.'
+          : notesChat.ready ? `Same chat · ${notesChat.call_count || 0} ${notesChat.call_count === 1 ? 'call' : 'calls'}. ${notesAction === 'new_call' ? 'Your next message starts a new call.' : 'Your next message continues the current call.'} Clear keeps this chat ready.`
+          : 'Prepare once, then keep taking calls here.';
+        notesReady.disabled = busy;
+        notesReady.hidden = notesChat.ready && !notesChat.instructions_changed;
+        notesReady.textContent = notesChat.id ? 'Reconnect / refresh' : 'Ready';
+        notesNewCall.disabled = busy || notesChat.needs_input || notesChat.attention;
+        notesFollowUp.disabled = busy || !notesChat.call_id;
+        notesDescription.hidden = false;
+        const context = notesChat.context || {};
+        notesDescription.textContent += notesChat.instructions_changed ? ' Saved instruction sources changed; the next settled new call starts a fresh session.' : notesChat.rotation_due ? ' Context limit reached; the next settled new call starts a fresh session.' : context.percent != null ? ` Context: ${context.percent}% used (refresh at 80%).` : context.tokens != null ? ` Context: ${context.tokens.toLocaleString()} tokens (refresh at ${context.limit.toLocaleString()}).` : ' Context measurement unavailable; refresh after 40 calls.';
+        notesReset.disabled = busy || notesChat.needs_input || notesChat.attention;
+        notesNewCall.setAttribute('aria-pressed', String(notesAction === 'new_call'));
+        notesFollowUp.setAttribute('aria-pressed', String(notesAction === 'follow_up'));
+      }
+
+      function notesPayload() {
+        return {notes_chat_enabled:true, new_chat:newChatPending, notes_chat_context:{id:notesChat.id || null, call_id:notesChat.call_id || null, action:notesAction}};
+      }
+
+      function acceptNotesResponse(data, query) {
+        if (!data.notes_chat) return;
+        notesChat = data.notes_chat;
+        notesAction = notesChat.needs_input || notesChat.attention ? 'follow_up' : 'new_call';
+        if (notesHistoryId !== notesChat.id) {
+          document.querySelector('#notes-turns').replaceChildren();
+          notesHistoryId = notesChat.id;
+          notesHistoryCount = 0;
+        }
+        if (query && data.result) {
+          const article = document.createElement('article');
+          const title = document.createElement('strong');
+          title.textContent = `Call ${notesChat.call_count} · ${data.needs_input ? 'Waiting for reply' : data.post_status === 'posted' ? 'Posted to OpsHub' : data.post_status === 'already_posted' ? 'Already posted' : 'Response'}`;
+          const request = document.createElement('p'); request.textContent = query;
+          const response = document.createElement('pre'); response.textContent = data.result;
+          article.append(title, request, response);
+          document.querySelector('#notes-turns').prepend(article);
+          if (++notesHistoryCount > 30) document.querySelector('#notes-turns').lastElementChild.remove();
+          document.querySelector('#notes-history').hidden = false;
+          document.querySelector('#notes-history-label').textContent = `This chat · ${notesHistoryCount} recent responses`;
+        }
+        renderNotesChat();
+      }
+
+      async function prepareNotes(reset = false, {background = false} = {}) {
+        if (notesPreparationPromise) return notesPreparationPromise;
+        notesPreparationPromise = prepareNotesTurn(reset, background);
+        try { return await notesPreparationPromise; }
+        finally { notesPreparationPromise = null; }
+      }
+      async function requestNotesPreparation(reset, chatId) {
+        let data = await saveRequest('notes-chat', {action:reset ? 'reset' : 'ready', chat_id:chatId});
+        const deadline = Date.now() + 120000;
+        while (data.status === 'busy') {
+          if (Date.now() >= deadline) throw new Error('Call-note preparation has not finished. Reconnect to check its status before submitting a note.');
+          await new Promise(resolve => setTimeout(resolve, 1000));
+          data = await saveRequest('notes-chat', {action:'status'});
+          const current = data.notes_chat || {};
+          if (current.running) { data.status = 'busy'; continue; }
+          if (current.attention || current.needs_input) throw new Error('The current call needs attention. Open it and resolve its outcome before starting another call.');
+          if (reset && current.id === chatId) {
+            // The competing turn warmed the old session. Only now, after it
+            // settled, perform the operator's requested notes reset once.
+            data = await saveRequest('notes-chat', {action:'reset', chat_id:chatId});
+          } else if (!current.ready || current.instructions_changed) {
+            throw new Error('Call notes are not ready. Reconnect to prepare the current instructions.');
+          }
+        }
+        return data;
+      }
+      async function prepareNotesTurn(reset, background) {
+        if (notesBusy || [...requestRuns().values()].some(run => run.state === 'running' && run.route === 'xa-notes')) return;
+        const preparationView = outputVersion;
+        notesBusy = true;
+        notesPreparationMessage = '';
+        if (!background) { workflowMode.value = 'xa-notes'; selectedXaRoute = null; syncXaTools(); }
+        renderNotesChat(); notesBadge.textContent = 'Preparing…';
+        notesDescription.textContent = 'Loading your XA project instructions. The first preparation happens once per chat.';
+        let preparationError = null;
+        try {
+          const data = await requestNotesPreparation(reset, notesChat.id || null);
+          acceptNotesResponse(data);
+          if (data.status === 'finished') newChatPending = false;
+          else preparationError = data.message || 'Call notes could not be prepared. Type ready to try again.';
+          if (!background && reset && preparationView === outputVersion) { clearForm(); document.querySelector('#notes-history').hidden = true; }
+          return data;
+        } catch (error) { preparationError = error.message; }
+        finally { notesBusy = false; notesPreparationMessage = preparationError || ''; renderNotesChat(); if (preparationError) notesDescription.textContent = preparationError; }
+      }
+      notesReady.addEventListener('click', () => prepareNotes(false));
+      notesReset.addEventListener('click', () => {
+        if (window.confirm('Start a clean notes session? Confirm you have checked previous posting outcomes. Saved conversation history is kept; previous actions will not be replayed.')) prepareNotes(true);
+      });
+      notesNewCall.addEventListener('click', () => {
+        if (runInFlight || notesBusy || notesChat.needs_input || notesChat.attention) return;
+        notesAction = 'new_call'; clearForm(); renderNotesChat();
+      });
+      notesFollowUp.addEventListener('click', () => { if (!runInFlight && !notesBusy && notesChat.call_id) { notesAction = 'follow_up'; renderNotesChat(); input.focus(); } });
+      async function refreshNotesStatus() {
+        const snapshot = {id:notesChat.id, call_id:notesChat.call_id};
+        try {
+          const data = await saveRequest('notes-chat', {action:'status'});
+          if (notesChat.id !== snapshot.id || notesChat.call_id !== snapshot.call_id) return;
+          if (!runInFlight && !notesBusy) {
+            const previousAction = notesAction;
+            const sameCall = data.notes_chat?.id === notesChat.id && data.notes_chat?.call_id === notesChat.call_id;
+            acceptNotesResponse(data);
+            if (sameCall && !notesChat.needs_input && !notesChat.attention) {
+              notesAction = previousAction;
+              renderNotesChat();
+            }
+          }
+          if (new URLSearchParams(window.location.search).get('notes') === '1' && data.latest_response && !runInFlight && ![...requestRuns().values()].some(run => run.route === 'xa-notes')) {
+            const result = data.latest_response;
+            requestRuns().set('restored-notes', {id:'restored-notes', route:'xa-notes', query:'Current call', state:result.status === 'finished' ? 'finished' : 'error', data:result, createdAt:Date.now(), elapsed:((result.timing?.total_ms || 0)/1000).toFixed(2)});
+            showRequest('restored-notes');
+          }
+          if (data.notes_chat.running) setTimeout(refreshNotesStatus, 2000);
+          else if (!notesBusy && !notesChat.ready && !notesChat.instructions_changed && !notesChat.needs_input && !notesChat.attention && !activeTicket && ['auto', 'xa-notes'].includes(workflowMode.value)) {
+            void prepareNotes(false, {background:true});
+          }
+        } catch (error) { notesDescription.textContent = error.message; }
+      }
+      refreshNotesStatus();
+      window.addEventListener('focus', refreshNotesStatus);
+      setInterval(() => { if (!document.hidden) void refreshNotesStatus(); }, 30000);
+      function invalidateProposal() {
+        proposalId = null;
+        applyCorrection.hidden = true;
+        correctionPreview.replaceChildren();
+      }
+      correctionText.addEventListener('input', invalidateProposal);
+      correctionProject.addEventListener('change', invalidateProposal);
+
+      function currentOutput() {
+        return [...output.querySelectorAll('.copy-card')].map(card => {
+          const editor = card.querySelector('textarea');
+          const text = editor && !editor.hidden ? editor.value : card.querySelector('pre').textContent;
+          return '```\n' + text + '\n```';
+        }).join('\n\n') || output.textContent;
+      }
+
+      async function saveRequest(endpoint, payload) {
+        const response = await fetch(`${API_BASE}/api/${endpoint}`, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload)});
+        const data = await response.json();
+        if (!response.ok || data.status === 'error') throw new Error(data.message || 'Could not save.');
+        return data;
+      }
+
+      previewCorrection.addEventListener('click', async () => {
+        invalidateProposal();
+        previewCorrection.disabled = true;
+        const requestedText = correctionText.value;
+        const requestedRoute = correctionProject.value;
+        saveStatus.textContent = 'Checking existing rules and preparing a proposal…';
+        try {
+          const data = await saveRequest('preview-correction', {route:requestedRoute, text:requestedText, example:currentOutput()});
+          if (requestedText !== correctionText.value || requestedRoute !== correctionProject.value) {
+            saveStatus.textContent = 'Your correction changed. Generate a fresh preview.';
+            return;
+          }
+          const summary = document.createElement('p');
+          summary.textContent = data.summary;
+          correctionPreview.append(summary);
+          data.edits.forEach(edit => {
+            const path = document.createElement('p');
+            path.textContent = edit.path;
+            const reason = document.createElement('p');
+            reason.textContent = edit.reason;
+            const diff = document.createElement('pre');
+            diff.textContent = edit.diff;
+            correctionPreview.append(path, reason, diff);
+          });
+          proposalId = data.proposal_id;
+          applyCorrection.hidden = !data.edits.length;
+          saveStatus.textContent = data.edits.length ? 'Review the exact changes above. Nothing has been saved yet.' : 'No files changed. See the explanation above.';
+        } catch (error) { saveStatus.textContent = error.message; }
+        finally { previewCorrection.disabled = false; }
+      });
+
+      applyCorrection.addEventListener('click', async () => {
+        if (!proposalId) return;
+        applyCorrection.disabled = true;
+        try {
+          const data = await saveRequest('apply-correction', {proposal_id:proposalId});
+          const chatStatus = await saveRequest('notes-chat', {action:'status'});
+          acceptNotesResponse(chatStatus);
+          saveStatus.textContent = `${data.message}\n\nUpdated:\n${data.paths.join('\n')}\n\nBackup: ${data.backup}`;
+          proposalId = null;
+          applyCorrection.hidden = true;
+        } catch (error) { saveStatus.textContent = error.message; }
+        finally { applyCorrection.disabled = false; }
+      });
+      const photoFiles = document.querySelector('#photo-files');
+      const slackChannel = document.querySelector('#slack-channel');
+      const photoList = document.querySelector('#photo-list');
+      const uploadPhotos = document.querySelector('#upload-photos');
+      const photoStatus = document.querySelector('#photo-status');
+
+      function channelIdFromInput(value) {
+        const match = String(value || '').match(/(?:archives\/|#)?(C[A-Z0-9]{8,})/i);
+        return match ? match[1] : String(value || '').trim();
+      }
+
+      function renderPhotoList() {
+        photoList.replaceChildren();
+        [...photoFiles.files].forEach((file) => {
+          const wrapper = document.createElement('span');
+          const image = document.createElement('img');
+          image.alt = file.name;
+          image.src = URL.createObjectURL(file);
+          wrapper.append(image);
+          photoList.append(wrapper);
+        });
+        if (!photoFiles.files.length) photoList.textContent = 'No photos selected.';
+      }
+
+      function readFile(file) {
+        return new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve({ name: file.name, data_url: reader.result });
+          reader.onerror = () => reject(new Error(`Could not read ${file.name}.`));
+          reader.readAsDataURL(file);
+        });
+      }
+
+      photoFiles.addEventListener('change', renderPhotoList);
+      renderPhotoList();
+
+      uploadPhotos.addEventListener('click', async () => {
+        const channelId = channelIdFromInput(slackChannel.value);
+        if (!channelId) { photoStatus.textContent = 'Enter a Slack channel ID or channel URL.'; return; }
+        if (!photoFiles.files.length) { photoStatus.textContent = 'Choose at least one photo first.'; return; }
+        uploadPhotos.disabled = true;
+        photoStatus.textContent = 'Uploading photos…';
+        try {
+          const files = await Promise.all([...photoFiles.files].map(readFile));
+          const response = await fetch(`${API_BASE}/api/slack-upload`, {
+            method:'POST', headers:{'Content-Type':'application/json'},
+            body:JSON.stringify({ channel_id: channelId, files }),
+          });
+          const data = await response.json();
+          if (data.status !== 'finished') throw new Error(data.message || 'Slack upload failed.');
+          photoStatus.textContent = data.result;
+        } catch (error) {
+          photoStatus.textContent = error.message;
+        } finally {
+          uploadPhotos.disabled = false;
+        }
+      });
+
+      function clearForm() {
+        document.querySelector('#saved-history').hidden = true;
+        document.querySelector('#chat-options').open = false;
+        document.querySelector('#ticket-history').open = false;
+        outputVersion += 1; // Detach this view; background requests continue.
+        correctionModeTicket = null; renderedTicket = null;
+        document.querySelector('#clean-session-notice').hidden = true;
+        document.querySelector('#history-conversation-caption').textContent = '';
+        document.querySelector('#ticket-correction-mode').hidden = true;
+        document.querySelector('#correction-receipt').hidden = true;
+        runInFlight = false;
+        input.disabled = false;
+        submit.disabled = false;
+        submit.textContent = 'Run ↑';
+        if (typeof renderRequestActivity === 'function') renderRequestActivity();
+        input.value = '';
+        submittedRequest.hidden = true;
+        workState.hidden = true;
+        document.querySelector('#request-time').hidden = true;
+        document.querySelector('#request-recovery').hidden = true;
+        runDetails.hidden = true;
+        workflowPanel.hidden = true;
+        activeWorkflow = null;
+        routeStatus.hidden = true;
+        resizeInput();
+        output.className = 'output';
+        output.replaceChildren();
+        status.textContent = ''; status.className = 'status';
+        saveTools.hidden = true;
+        input.focus();
+      }
+
+      function resizeInput() {
+        input.style.height = 'auto';
+        input.style.height = `${Math.min(input.scrollHeight, 240)}px`;
+      }
+
+      clearButton.addEventListener('click', clearForm);
+      input.addEventListener('input', resizeInput);
+      input.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          clearForm();
+        } else if (event.key === 'Enter' && !event.shiftKey) {
+          event.preventDefault();
+          form.requestSubmit();
+        }
+      });
+      resizeInput();
 
       function cleanOutput(text) {
         return text
@@ -59,8 +1108,7 @@
           .trim();
       }
 
-      copyButton.addEventListener('click', async () => {
-        const text = outputText.textContent;
+      async function copyText(text, button) {
         try {
           await navigator.clipboard.writeText(text);
         } catch {
@@ -73,37 +1121,1043 @@
           document.execCommand('copy');
           helper.remove();
         }
-        copyButton.textContent = 'Copied';
-        setTimeout(() => { copyButton.textContent = 'Copy output'; }, 1200);
+        const label = button.textContent;
+        button.textContent = 'Copied';
+        setTimeout(() => { button.textContent = label; }, 1200);
+      }
+
+      function renderOutput(text, route, hasNote = true) {
+        renderedTicket = route === 'zendesk' ? activeTicket : null;
+        outputHasEdits = false;
+        output.replaceChildren();
+        invalidateProposal();
+        saveStatus.textContent = '';
+        saveTools.hidden = !['xa-notes', 'xa-quick-slack', 'zendesk'].includes(route);
+        if (!saveTools.hidden) correctionProject.value = route;
+        // Each plain fence is an independent copyable deliverable. Preserve
+        // its contents; never strip Markdown from customer-facing copy.
+        const fences = [...text.matchAll(/^```[^\r\n]*\r?\n([\s\S]*?)\r?\n```[ \t]*(?=\r?\n|$)/gm)];
+        if (!fences.length) {
+          const pre = document.createElement('pre');
+          pre.textContent = text.trim();
+          output.append(pre);
+          return;
+        }
+        output.classList.add('multi');
+        let cursor = 0;
+        const extra = [];
+        fences.forEach((match, index) => {
+          const between = text.slice(cursor, match.index).trim();
+          if (between) extra.push(between);
+          cursor = match.index + match[0].length;
+          const content = match[1];
+          const card = document.createElement('section');
+          card.className = 'copy-card';
+          const header = document.createElement('div');
+          header.className = 'copy-card-header';
+          const title = document.createElement('h2');
+          title.textContent = route === 'zendesk'
+            ? (['Customer reply', 'Internal note'][index] || 'Additional report')
+            : route === 'xa-quick-slack'
+              ? (index === 0 && hasNote ? 'OpsHub note' : index === 1 && hasNote ? 'Slack message' : 'Workflow response')
+              : (index === 0 ? 'OpsHub note' : 'Additional output');
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.className = 'copy';
+          button.textContent = 'Copy';
+          button.setAttribute('aria-label', `Copy ${title.textContent.toLowerCase()}`);
+          const pre = document.createElement('pre');
+          pre.textContent = content;
+          const editor = document.createElement('textarea');
+          editor.className = 'output-editor';
+          editor.setAttribute('aria-label', `Edit ${title.textContent.toLowerCase()}`);
+          editor.value = content;
+          editor.hidden = true;
+          const editButton = document.createElement('button');
+          editButton.type = 'button';
+          editButton.className = 'copy secondary';
+          editButton.textContent = 'Edit';
+          editButton.addEventListener('click', () => {
+            const editing = editor.hidden;
+            if (editing) editor.value = pre.textContent;
+            else { if (pre.textContent !== editor.value) outputHasEdits = true; pre.textContent = editor.value; }
+            editor.hidden = !editing;
+            pre.hidden = editing;
+            editButton.textContent = editing ? 'Done' : 'Edit';
+            if (editing) editor.focus();
+            invalidateProposal();
+          });
+          editor.addEventListener('input', () => { outputHasEdits = true; invalidateProposal(); });
+          button.addEventListener('click', () => copyText(editor.hidden ? pre.textContent : editor.value, button));
+          const buttons = document.createElement('div');
+          buttons.className = 'card-buttons';
+          const menu = document.createElement('details'); menu.className = 'card-menu';
+          const toggle = document.createElement('summary'); toggle.textContent = '⋯';
+          toggle.setAttribute('aria-label', `More actions for ${title.textContent.toLowerCase()}`);
+          menu.append(toggle, editButton);
+          buttons.append(button, menu);
+          header.append(title, buttons);
+          card.append(header, pre, editor);
+          output.append(card);
+        });
+        const tail = text.slice(cursor).trim();
+        if (tail) extra.push(tail);
+        if (extra.length) {
+          const details = document.createElement('details');
+          details.className = 'operator-context';
+          const summary = document.createElement('summary');
+          summary.textContent = route === 'xa-quick-slack' ? 'Escalation details' : 'Operator context';
+          const pre = document.createElement('pre');
+          pre.textContent = extra.join('\n\n');
+          details.append(summary, pre);
+          output.append(details);
+        }
+      }
+
+      const workspaceObserver = new MutationObserver(updateEmptyState);
+      for (const target of [output, workState, submittedRequest]) workspaceObserver.observe(target, {attributes:true, childList:true, attributeFilter:['class','hidden']});
+      renderNotesChat();
+
+      document.querySelectorAll('[data-xa-route]').forEach(button => {
+        button.addEventListener('click', () => {
+          clearForm();
+          selectedXaRoute = selectedXaRoute === button.dataset.xaRoute ? null : button.dataset.xaRoute;
+          syncXaTools();
+          input.focus();
+        });
+      });
+      function syncXaTools() {
+        document.querySelectorAll('[data-xa-route]').forEach(button => {
+          button.setAttribute('aria-pressed', String(button.dataset.xaRoute === selectedXaRoute));
+        });
+        const help = document.querySelector('#xa-tool-help');
+        help.textContent = selectedXaRoute === 'agent-verification'
+          ? 'Enter the agent’s phone or email above.'
+          : selectedXaRoute === 'xa-admin-account-merge'
+            ? 'Include the verified caller, primary email to keep, and original call context.'
+            : '';
+        help.hidden = !help.textContent;
+        renderNotesChat();
+      }
+      function chooseWorkspace(route) {
+        clearForm();
+        workflowMode.value = route;
+        selectedXaRoute = null;
+        syncXaTools();
+        if (route === 'xa-notes' && !notesChat.ready && !notesChat.instructions_changed && !notesChat.attention && !notesChat.needs_input) void prepareNotes(false, {background:true});
+        if (route === 'zendesk' && activeTicket) refreshTickets(activeTicket, true);
+        else if (route === 'zendesk') input.focus();
+        else input.focus();
+      }
+      workflowMode.addEventListener('change', () => chooseWorkspace(workflowMode.value));
+      document.querySelectorAll('[data-workspace]').forEach(button => button.addEventListener('click', () => chooseWorkspace(button.dataset.workspace)));
+      document.querySelectorAll('[data-start]').forEach(button => button.addEventListener('click', () => chooseWorkspace(button.dataset.start)));
+
+
+      function renderWorkflow(data) {
+        if (data.notes_chat) {
+          activeWorkflow = data.needs_input ? 'notes' : null;
+          workflowPanel.hidden = !data.needs_input;
+          if (data.needs_input) {
+            notesAction = 'follow_up';
+            const mergeQuestion = /\b(?:profiles?|primary|consolidat|merge)\b/i.test(data.input_question || '');
+            workflowHeading.textContent = mergeQuestion ? 'Account merge — reply needed' : 'Current XA call — reply needed';
+            workflowMessage.textContent = data.task_post_requested ? 'Posting pending. Answer below to continue the original request.' : 'Your reply stays in the notes chat with this caller.';
+            workflowLinks.replaceChildren(); workflowButtons.replaceChildren();
+            workflowQuestion.textContent = data.input_question || 'Reply below to continue this caller’s note.';
+            renderReplyChoices(data.input_question || '', 'notes', data.notes_chat);
+            workflowReply.placeholder = 'Answer the question for this caller…';
+            workflowContinue.textContent = 'Continue current call';
+            workflowHelp.textContent = 'The current call’s posting request is retained. New calls start separately within the same notes chat.';
+            workflowForm.hidden = false; workflowReply.value = '';
+          }
+          return;
+        }
+        if (data.task_workflow_id && data.task_route === 'xa-notes' && !data.needs_input) {
+          activeWorkflow = null;
+          workflowPanel.hidden = true;
+          return;
+        }
+        if (data.task_workflow_id) {
+          activeWorkflow = `task:${data.task_workflow_id}`;
+          workflowPanel.hidden = false;
+          workflowHeading.textContent = data.workflow_label || 'XA workflow';
+          workflowMessage.textContent = 'Reply here if the workflow asks for information. Your reply keeps the same verified context.';
+          workflowLinks.replaceChildren();
+          workflowButtons.replaceChildren();
+          workflowQuestion.textContent = data.input_question || 'Reply below to continue this workflow.';
+          if (data.needs_input) renderReplyChoices(data.input_question || '', activeWorkflow);
+          workflowReply.placeholder = 'Answer the question or request the remaining step.';
+          workflowContinue.textContent = 'Continue workflow';
+          workflowHelp.textContent = 'This reply stays with this XA workflow. Use the main input for a new caller. Do not repeat a completed action.';
+          workflowForm.hidden = false;
+          workflowReply.value = '';
+          return;
+        }
+        workflowReply.placeholder = 'Type “post it” after sending Slack, or answer the question above.';
+        workflowContinue.textContent = 'Continue this escalation';
+        workflowHelp.textContent = 'This reply stays with the current escalation. Use the main input for a new call. Required public channels can be joined automatically; connector restrictions still apply.';
+        const state = data.workflow;
+        workflowPanel.hidden = !state;
+        activeWorkflow = data.workflow_id || null;
+        if (!state) return;
+        const labels = {complete:'Slack sent · OpsHub note posted', drafted:'Left in Slack drafts',
+          needs_input:'Your input is needed', slack_sent:'Slack sent · OpsHub note pending',
+          integration_blocked:'Slack sending blocked by connector', approval_blocked:'Sending blocked by approval review',
+          blocked:'Escalation needs attention', uncertain:'Verify before retrying', prepared:'Escalation prepared'};
+        workflowHeading.textContent = labels[state.stage] || 'Escalation';
+        if (state.draft_id && ['integration_blocked', 'approval_blocked'].includes(state.stage)) workflowHeading.textContent = 'Left in Slack drafts';
+        workflowMessage.textContent = state.message || data.message || '';
+        for (const [confirmed, label] of [
+          [state.slack_url && ['slack_sent', 'complete'].includes(state.stage), '✓ Slack message sent'],
+          [state.posted_note || state.stage === 'complete', '✓ OpsHub note posted']]) {
+          if (!confirmed) continue;
+          const receipt = document.createElement('p');
+          receipt.textContent = label;
+          receipt.style = 'color:#007F5E';
+          workflowMessage.append(receipt);
+        }
+        workflowLinks.replaceChildren();
+        for (const [label, url] of [['Open Slack message', state.slack_url], ['Open Slack channel', state.draft_url], ['Open OpsHub customer', state.customer_url]]) {
+          if (!url || !/^https:\/\//i.test(url)) continue;
+          const link = document.createElement('a');
+          link.href = url; link.target = '_blank'; link.rel = 'noopener noreferrer'; link.textContent = label;
+          workflowLinks.append(link);
+        }
+        workflowButtons.replaceChildren();
+        function addAction(label, action) {
+          const button = document.createElement('button');
+          button.type = 'button'; button.textContent = label;
+          button.addEventListener('click', () => runRequest('', action));
+          workflowButtons.append(button);
+        }
+        if (activeWorkflow && state.stage === 'uncertain') addAction('Verify current state', 'verify');
+        if (activeWorkflow && ['integration_blocked', 'approval_blocked'].includes(state.stage) && !state.draft_id) addAction('Create Slack draft', 'draft');
+        if (activeWorkflow && ['integration_blocked','approval_blocked','drafted'].includes(state.stage) && state.draft_id) addAction('Post it', 'post_note');
+        if (activeWorkflow && state.stage === 'slack_sent') addAction('Post OpsHub note', 'post_note');
+        workflowQuestion.textContent = state.stage === 'complete' ? '' : state.stage === 'integration_blocked'
+          ? 'After sending Slack manually, type “post it” here'
+          : state.question || 'Continue this escalation';
+        if (state.draft_id && ['drafted','integration_blocked','approval_blocked'].includes(state.stage)) workflowQuestion.textContent = 'After sending Slack manually, click Post it';
+        if (activeWorkflow && state.stage === 'needs_input') renderReplyChoices(state.question || '', activeWorkflow);
+        workflowForm.hidden = !activeWorkflow || state.stage === 'complete';
+        workflowReply.value = '';
+      }
+
+      function replyChoices(question) {
+        const clean = value => value.trim().replace(/^[*`"“']+|[*`"”']+$/g, '').trim();
+        const unique = values => [...new Map(values.map(clean).filter(Boolean).map(value => [value.toLowerCase(), value])).values()];
+        const bullets = question.split('\n').map(line => line.match(/^\s*(?:[-*•]|\d+[.)])\s+(.+)$/)?.[1]).filter(Boolean);
+        if (bullets.length >= 2 && bullets.length <= 6 && bullets.every(value => value.length <= 120 && !value.includes('?'))) return unique(bullets);
+        for (const segment of question.split('?')) {
+          if (!/\b(?:which|choose|select|is it|is the caller|is this|between)\b/i.test(segment)) continue;
+          const emails = segment.match(/[A-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Z0-9](?:[A-Z0-9.-]*[A-Z0-9])?\.[A-Z]{2,63}/gi) || [];
+          if (unique(emails).length >= 2) return unique(emails);
+          const orAt = segment.search(/\s+or\s+/i);
+          if (orAt < 0) continue;
+          const punctuation = Math.max(segment.lastIndexOf(':', orAt), segment.lastIndexOf(',', orAt), segment.lastIndexOf('—', orAt));
+          const offer = punctuation >= 0 ? segment.slice(punctuation + 1)
+            : segment.match(/\b(?:is it|is (?:the )?caller|is this|between|choose|select|use|keep)\s+(.+)$/i)?.[1];
+          if (!offer) continue;
+          const choices = unique(offer.split(/\s+or\s+/i));
+          if (choices.length >= 2 && choices.length <= 6 && choices.every(value => value.length <= 120 && !/[\r\n?!]/.test(value))) return choices;
+        }
+        return [];
+      }
+
+      function renderReplyChoices(question, scope, caller = null) {
+        for (const answer of replyChoices(question)) {
+          const choice = document.createElement('button');
+          choice.type = 'button'; choice.className = 'secondary'; choice.textContent = answer;
+          choice.title = 'Choose this option and continue';
+          choice.addEventListener('click', () => {
+            if (runInFlight || choice.disabled) return;
+            if (activeWorkflow !== scope || (caller && (notesChat.id !== caller.id || notesChat.call_id !== caller.call_id))) {
+              status.textContent = 'Open the current call before choosing its answer.';
+              return;
+            }
+            if (caller) notesAction = 'follow_up';
+            workflowReply.value = answer;
+            return runRequest(answer, 'reply');
+          });
+          workflowButtons.append(choice);
+        }
+      }
+
+      async function readRunResponse(response, onProgress) {
+        if (!response.headers?.get('content-type')?.includes('application/x-ndjson')) return response.json();
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+        let result;
+        function consume(line) {
+          if (!line.trim()) return;
+          const event = JSON.parse(line);
+          if (event.type === 'progress') onProgress(event);
+          if (event.type === 'result') result = event.data;
+        }
+        try {
+          while (true) {
+            const {value, done} = await reader.read();
+            buffer += decoder.decode(value, {stream:!done});
+            let end;
+            while ((end = buffer.indexOf('\n')) >= 0) {
+              consume(buffer.slice(0, end));
+              buffer = buffer.slice(end + 1);
+            }
+            if (done) break;
+          }
+          consume(buffer);
+        } finally {
+          reader.releaseLock();
+        }
+        if (!result) throw new Error('Connection ended before completion. If you requested a post, check OpsHub before retrying.');
+        return result;
+      }
+
+      async function restoreEscalation() {
+        const id = new URLSearchParams(window.location.search).get('escalation');
+        if (!id) return;
+        const version = outputVersion;
+        try {
+          const data = await saveRequest('escalation-workflows', {workflow_id:id});
+          if (typeof data.has_note !== 'boolean') data.has_note = false;
+          if (outputVersion !== version || runInFlight) return;
+          const key = `restored:${id}`;
+          requestRuns().set(key, {id:key, route:'xa-quick-slack', workflowId:id, query:'Current escalation', state:['complete','drafted'].includes(data.workflow?.stage) ? 'finished' : 'error', data, createdAt:Date.now(), elapsed:'0'});
+          showRequest(key);
+        } catch (error) { if (outputVersion === version) { output.className='output visible error'; output.textContent=error.message; } }
+      }
+      if (typeof window !== 'undefined' && typeof URLSearchParams !== 'undefined') restoreEscalation();
+
+      function showRunDetails(data) {
+        if (!data.timing) return;
+        const seconds = ms => ((ms || 0) / 1000).toFixed(2);
+        runBreakdown.textContent = `App setup: ${seconds(data.timing.routing_ms + data.timing.preparation_ms)}s · Codex run: ${seconds(data.timing.execution_ms)}s · Total: ${seconds(data.timing.total_ms)}s. Activity timestamps show when Codex reported each step; gaps can include thinking, connection setup and tool waits.`;
+        const runtime = data.runtime_details;
+        const phases = data.runtime_timing;
+        if (runtime) {
+          runBreakdown.textContent += ` Runtime: ${data.execution_mode === 'codex-app-server' ? 'persistent Codex app-server' : 'Codex exec'} (${runtime.runtime_reused ? 'reused' : 'started'}). Model: ${runtime.model || 'unknown'} · Reasoning: ${runtime.reasoning_effort || 'model default'} · Project instructions: ${runtime.project_instructions_loaded ? 'loaded' : 'unverified'} · Approval review: ${runtime.approval_review || 'unverified'}.`;
+        }
+        if (phases) {
+          if (runtime?.sandbox) runBreakdown.textContent += ` Permissions: ${runtime.sandbox} · Approval policy: ${runtime.approval_policy}.`;
+          runBreakdown.textContent += ` Shared instruction wait: ${seconds(phases.instruction_queue_ms)}s · Ticket slot wait: ${seconds(phases.pool_queue_ms)}s · Runtime wait: ${seconds(phases.queue_ms)}s.`;
+          const checkpoints = [['queue_ms', 'Queue'], ['runtime_ready_ms', 'Runtime ready'], ['thread_ready_ms', 'Case ready'], ['turn_ack_ms', 'Turn accepted'], ['first_tool_ms', 'First tool'], ['completed_ms', 'Turn completed']];
+          runBreakdown.textContent += ' Checkpoints from request start: ' + checkpoints.filter(([key]) => phases[key] != null).map(([key, label]) => `${label} ${seconds(phases[key])}s`).join(' · ') + '.';
+          if (phases.approval_review_ms != null) runBreakdown.textContent += ` Reported approval review: ${seconds(phases.approval_review_ms)}s (may overlap tool time).`;
+          if (phases.connector_ready_ms != null) runBreakdown.textContent += ` Connector readiness: ${seconds(phases.connector_ready_ms)}s.`;
+        }
+        runActivity.replaceChildren();
+        for (const entry of data.activity || []) {
+          const item = document.createElement('li');
+          item.textContent = `${seconds(entry.elapsed_ms)}s — ${entry.label}`;
+          runActivity.append(item);
+        }
+        runDetails.hidden = false;
+      }
+
+      function renderCorrectionSave(info) {
+        const panel = document.querySelector('#correction-receipt');
+        panel.replaceChildren(); panel.hidden = !info || info.status === 'not_applicable';
+        if (panel.hidden) return;
+        const title = document.createElement('strong');
+        const titles = {saved:'Correction saved', already_covered:'Existing project rule applied', ticket_only:'Ticket drafts corrected', blocked:'Correction save blocked', unverified:'Correction save needs verification'};
+        title.textContent = titles[info.status] || 'Correction status';
+        const message = document.createElement('p'); message.textContent = info.message || '';
+        const disclosure = document.createElement('details');
+        const summary = document.createElement('summary'); summary.append(title);
+        disclosure.append(summary, message);
+        disclosure.open = ['blocked','unverified'].includes(info.status);
+        panel.append(disclosure);
+        for (const path of info.paths || []) {
+          const line = document.createElement('p'); const code = document.createElement('code');
+          code.textContent = path; line.append(code); disclosure.append(line);
+        }
+        for (const change of info.changes || []) {
+          const details = document.createElement('details'); const summary = document.createElement('summary');
+          summary.textContent = `Review changes · ${change.path.split('/').pop()}`;
+          const diff = document.createElement('pre'); diff.textContent = change.diff;
+          details.append(summary, diff); disclosure.append(details);
+        }
+      }
+
+      function unstartedNotesCall(run) {
+        return run?.route === 'xa-notes' && run.data?.request_started === false
+          && run.data?.recovery_action === 'new_call';
+      }
+
+      function renderRequestRecovery(run) {
+        const panel = document.querySelector('#request-recovery');
+        // Escalations already expose a receipt-aware Verify action in their workflow panel.
+        panel.hidden = !run || !['error','cancelled'].includes(run.state) || Boolean(run.data?.workflow_id);
+        if (panel.hidden) return;
+        const button = document.querySelector('#retry-request');
+        button.textContent = unstartedNotesCall(run) ? 'Try note again' : run.ticketId ? 'Check previous request' : 'Verify outcome';
+        button.disabled = false;
+        button.onclick = () => retryRequest(run);
+        document.querySelector('#recovery-message').textContent = unstartedNotesCall(run)
+          ? 'This request did not start. Try it again with the current instructions.' : run.ticketId
+          ? 'Check the previous request in this saved ticket conversation. A new action is not automatically replayed.'
+          : 'Check existing actions without making changes. Then use Follow-up to complete any remaining steps.';
+      }
+
+      async function retryRequest(run) {
+        if (runInFlight || run.recovering || !['error','cancelled'].includes(run.state)) return;
+        if (unstartedNotesCall(run)) {
+          run.recovering = true;
+          try {
+            const current = await saveRequest('notes-chat', {action:'status'});
+            if (!current.notes_chat) return;
+            const chat = current.notes_chat;
+            const query = run.originalQuery || run.query;
+            await runRequest(query, null, {
+              query, workflow_route:'xa-notes', notes_chat_enabled:true,
+              notes_chat_context:{id:chat.id || null, call_id:chat.call_id || null, action:'new_call'}
+            });
+          } catch (error) {
+            document.querySelector('#recovery-message').textContent = error.message;
+          } finally { run.recovering = false; }
+          return;
+        }
+        const payload = {...(run.payload || {}), workflow_route:run.route, escalation_mode:'draft'};
+        if (run.ticketId) payload.ticket_id = run.ticketId;
+        const taskId = run.data?.task_workflow_id || (run.workflowId?.startsWith('task:') ? run.workflowId.slice(5) : null);
+        if (taskId) payload.task_workflow_id = taskId;
+        if (!run.ticketId && !taskId) {
+          const call = run.data?.notes_chat;
+          if (call?.id && call?.call_id) payload.notes_chat_context = {id:call.id, call_id:call.call_id, action:'follow_up'};
+          else if (payload.notes_chat_context?.call_id) payload.notes_chat_context = {...payload.notes_chat_context, action:'follow_up'};
+          // Never create a new caller session for an interrupted call without its identity.
+          else if (run.route === 'xa-notes') {
+            document.querySelector('#recovery-message').textContent = 'Open the current call and use Follow-up to verify its outcome before retrying. Its saved call identity is unavailable here.';
+            return;
+          }
+        }
+        if (run.route === 'xa-notes' && !taskId) payload.notes_recovery = 'verify';
+        const original = run.originalQuery || run.query;
+        const instruction = run.ticketId ? 'Check the outcome of my previous request.' : ['xa-notes','xa-quick-slack'].includes(run.route) ? 'Verify the previous outcome without making changes.' : 'Draft only. Do not post. Recovery after an incomplete response. First inspect the current ticket/customer and existing action receipts. Do not send messages, post notes, merge profiles or perform other external changes during this recovery attempt. Never repeat a completed action. Return verified existing outcomes and finish any remaining read-only research or drafts for the original request. If an external change is still needed, explain what remains. Original request:\n' + original;
+        if (run.ticketId) { delete payload.ticket_correction; delete payload.correction_example; }
+        showRequest(run.id);
+        await runRequest(run.ticketId ? instruction : original, null, {...payload, query:instruction}, original);
+      }
+
+      function showElapsedTime(elapsed, running = false) {
+        const timer = document.querySelector('#request-time');
+        const seconds = Number(elapsed);
+        timer.hidden = elapsed == null || !Number.isFinite(seconds) || seconds < 0;
+        timer.textContent = timer.hidden ? '' : `${running ? 'Elapsed time' : 'Processing time'}: ${seconds.toFixed(1)}s`;
+      }
+
+      function displayRunResult(data, elapsed) {
+          // Restore actionable questions in responses saved before native
+          // questions were recognized by the backend; never infer a post.
+          if (data.route === 'xa-notes' && data.notes_chat && !data.needs_input && data.status === 'partial' && data.task_post_requested && !data.post_receipt && !['posted', 'already_posted'].includes(data.post_status)) {
+            const outside = (data.result || '').replace(/^```[^\r\n]*\r?\n[\s\S]*?\r?\n```[ \t]*/gm, '').trim();
+            if (outside.includes('?')) data = {...data, needs_input:true, input_question:outside,
+              message:'Posting pending — answer the question to continue this call.'};
+          }
+          showElapsedTime(elapsed ?? (data.timing?.total_ms != null ? data.timing.total_ms / 1000 : null));
+          status.className = 'status';
+          renderCorrectionSave(data.correction_save);
+          showRunDetails(data);
+          if (data.workflow_label) {
+            routeStatus.textContent = `Workflow: ${data.workflow_label}`;
+            routeStatus.hidden = false;
+          }
+          renderWorkflow(data);
+          if (data.needs_clean_session) {
+            renderCleanSessionNotice(data.ticket_chat || cleanTicketChat, data.message);
+            output.className = 'output'; output.replaceChildren(); return;
+          }
+          if (data.workflow?.stage === 'uncertain' && !data.result) { output.className='output'; output.replaceChildren(); submittedRequest.open=false; return; }
+          if (data.status === 'configuration_error') throw new Error(data.message);
+          if (data.status === 'error' || data.status === 'timeout' || data.status === 'contract_error') {
+            if (data.workflow?.stage === 'uncertain') {
+              output.className = 'output'; output.replaceChildren(); submittedRequest.open = false; return;
+            }
+            if (data.notes_chat?.attention && data.recovery_required) {
+              output.className = 'output visible'; output.replaceChildren();
+              const message = document.createElement('p'); message.textContent = data.message;
+              const recover = document.createElement('button'); recover.type = 'button'; recover.textContent = 'Verify & continue current call';
+              recover.addEventListener('click', () => {
+                notesAction = 'follow_up';
+                runRequest('Recover this SAME call after its interruption. First inspect the current customer, Admin merge and recent OpsHub notes. Reuse verified context and the confirmed primary email/phone. Never repeat a completed merge or duplicate an existing note. Complete only the remaining authorized cleanup/verification and original note posting, then return the note and verified customer-page receipt.');
+              });
+              output.append(message, recover); return;
+            }
+            throw new Error(data.message || 'The workflow could not finish.');
+          }
+          output.className = 'output visible';
+          renderOutput(data.result || data.message || 'No output returned.', data.route, data.has_note !== false);
+          if (data.output_warning) { const warning=document.createElement('p'); warning.className='save-help'; warning.textContent=data.output_warning; output.append(warning); }
+          submittedRequest.open = false;
+          status.textContent = data.execution_mode === 'local'
+            ? `Ready locally in ${elapsed}s.`
+            : data.runtime === 'codex' ? `Ready through Codex in ${elapsed}s.` : `Ready in ${elapsed}s.`;
+          if (data.notes_chat) status.textContent = `XA notes chat · Call ${data.notes_chat.call_count} · ${elapsed}s.`;
+          else if (data.task_workflow_id) status.textContent = `Workflow response received · ${elapsed}s. Review the verified outcome or question below.`;
+          if (data.needs_input) status.textContent = 'Waiting for your reply — original caller context retained.';
+          if (data.status === 'partial') status.textContent = data.message || 'This escalation needs attention.';
+          if (data.workflow) {
+            const outcomes = {complete:'Escalation completed', drafted:'Slack draft saved; not sent',
+              needs_input:'Waiting for your reply', slack_sent:'Slack sent; OpsHub note pending',
+              integration_blocked:'Slack sending unavailable for this channel', approval_blocked:'Sending rejected by approval review',
+              blocked:'Escalation not completed', uncertain:'Outcome needs verification',
+              prepared:'Escalation prepared; no send or post confirmed'};
+            status.textContent = `${outcomes[data.workflow.stage] || 'Escalation needs attention'} · ${elapsed}s.`;
+            if (data.workflow.draft_id && ['drafted','integration_blocked','approval_blocked'].includes(data.workflow.stage)) status.textContent = `Left in Slack drafts · ${elapsed}s.`;
+          }
+          if (data.post_status) {
+            status.className = 'status outcome';
+            status.textContent = data.merge_receipt ? 'Profiles merged · Contact details verified.' : '';
+            if (data.merge_receipt) status.append(document.createTextNode(` ${data.merge_receipt.primary_email || ''} ${data.merge_receipt.primary_phone || ''}`));
+          }
+          if (data.post_status === 'posted' || data.post_status === 'already_posted') {
+            status.append(document.createTextNode(data.post_status === 'already_posted'
+              ? ' Already posted to OpsHub; skipped the duplicate.'
+              : ' Posted to OpsHub.'));
+            if (data.post_link && /^https?:\/\//i.test(data.post_link)) {
+              const link = document.createElement('a');
+              link.href = data.post_link;
+              link.target = '_blank';
+              link.rel = 'noopener noreferrer';
+              link.textContent = ' Open in OpsHub';
+              status.append(link);
+            }
+          } else if (data.post_status === 'not_posted') {
+            status.append(document.createTextNode(` Not posted to OpsHub${data.post_message ? `: ${data.post_message}` : '.'}`));
+          }
+      }
+
+      let historyRefreshTimer;
+      let historyMutationVersion = 0;
+      let historyDeletesPending = 0;
+      async function restoreHistory() {
+        if (historyDeletesPending) return;
+        const version = historyMutationVersion;
+        try {
+          const data = await saveRequest('chat-history', {});
+          if (version !== historyMutationVersion || historyDeletesPending) return;
+          historyPreferences = data.preferences || {};
+          requestRuns.ticketHistory = data.ticket_history || [];
+          let changedCurrent = null;
+          for (const saved of data.runs || []) {
+            const existing = requestRuns().get(saved.id);
+            // An active stream in this tab owns its own progress and completion.
+            if (existing?.readPending) continue;
+            if (existing && !existing.restored) {
+              if (saved.seenAt != null) existing.seenAt = saved.seenAt;
+              continue;
+            }
+            const run = {...saved, elapsed:saved.elapsed ?? (saved.data?.timing?.total_ms != null ? saved.data.timing.total_ms / 1000 : saved.updatedAt > saved.createdAt ? (saved.updatedAt - saved.createdAt) / 1000 : null), restored:true, started:performance.now() - (Date.now() - saved.createdAt),
+              viewVersion:existing?.viewVersion ?? -1};
+            run.scope = run.ticketId ? `ticket:${run.ticketId}` : run.workflowId ? `workflow:${run.workflowId}` : run.route === 'xa-notes' ? 'notes-chat' : null;
+            requestRuns().set(run.id, run);
+            if (existing && isCurrentRun(existing) && existing.state === 'running' && run.state !== 'running') changedCurrent = run.id;
+          }
+          renderRequestActivity();
+          if (changedCurrent) showRequest(changedCurrent);
+          document.querySelector('#history-status').textContent = '';
+        } catch (error) {
+          document.querySelector('#history-status').textContent = 'Saved history could not load. Retry by refreshing.';
+        }
+        clearTimeout(historyRefreshTimer);
+        historyRefreshTimer = setTimeout(restoreHistory, 5000);
+      }
+      document.querySelector('#clear-history').addEventListener('click', async () => {
+        const days = Number(document.querySelector('#history-age').value);
+        if (!window.confirm(days ? `Clear chats inactive for more than ${days} days?` : 'Clear all saved chat history? Working requests and action receipts will be kept.')) return;
+        const button = document.querySelector('#clear-history');
+        button.disabled = true;
+        try {
+          const data = await saveRequest('chat-history', {action:'clear', days});
+          historyPreferences = data.preferences || {};
+          requestRuns.ticketHistory = data.ticket_history || [];
+          const kept = new Set((data.runs || []).map(run => run.id));
+          let clearCurrent = false;
+          for (const [id, run] of requestRuns()) {
+            if (!kept.has(id) && run.state !== 'running') {
+              if (isCurrentRun(run)) clearCurrent = true;
+              requestRuns().delete(id);
+            }
+          }
+          if (clearCurrent) clearForm();
+          await refreshTickets();
+          if (activeTicket && !(requestRuns.tickets || []).some(ticket => ticket.ticket_id === activeTicket)) {
+            activeTicket = null;
+            try { localStorage.removeItem('skill-router-ticket'); } catch {}
+            clearForm();
+            document.querySelector('#ticket-history').hidden = true;
+          }
+          renderRequestActivity();
+          document.querySelector('#history-status').textContent = 'Saved history cleared.';
+        } catch (error) { document.querySelector('#history-status').textContent = error.message; }
+        finally { button.disabled = false; }
       });
 
-      form.addEventListener('submit', async (event) => {
-        event.preventDefault();
-        const query = input.value.trim();
-        if (!query) { input.focus(); return; }
-        submit.disabled = true;
-        submit.textContent = 'Running…';
-        status.textContent = 'Routing and preparing your output…';
-        output.className = 'output visible';
-        outputText.textContent = '';
-        const started = performance.now();
+      function requestRuns() {
+        if (!requestRuns.items) requestRuns.items = new Map();
+        return requestRuns.items;
+      }
+      function isCurrentRun(run) { return run.viewVersion === outputVersion; }
+      function conversationKey(run) {
+        return HistoryView.key(run);
+      }
+      function renderSavedTurns(run) {
+        const panel = document.querySelector('#saved-history');
+        const turns = document.querySelector('#saved-turns');
+        turns.replaceChildren();
+        const matching = [...requestRuns().values()].filter(item => conversationKey(item) === conversationKey(run));
+        panel.hidden = run.ticketId || matching.length < 2;
+        for (const item of matching) {
+          const article = document.createElement('article');
+          const question = document.createElement('p'); appendHistoryText(question, item.query);
+          const response = document.createElement('pre'); appendHistoryText(response, item.data?.result || item.data?.message || 'Working…');
+          const duration = document.createElement('p'); duration.className = 'save-help';
+          const seconds = item.elapsed ?? (item.data?.timing?.total_ms != null ? item.data.timing.total_ms / 1000 : null);
+          duration.textContent = seconds == null ? '' : `Processing time: ${Number(seconds).toFixed(1)}s`;
+          article.append(question, response, duration); turns.append(article);
+        }
+      }
+      function markRunRead(run) {
+        if (!run || run.state === 'running' || run.seenAt != null || run.readPending) return;
+        run.seenAt = Date.now();
+        run.readPending = true;
+        renderRequestActivity();
+        saveRequest('chat-history', {action:'mark_read', request_id:run.id}).catch(() => {
+          run.seenAt = null;
+          renderRequestActivity();
+        }).finally(() => { run.readPending = false; });
+      }
+      function markVisibleResultRead() {
+        if (document.visibilityState === 'hidden' || (document.hasFocus && !document.hasFocus())) return;
+        const run = [...requestRuns().values()].find(isCurrentRun);
+        if (run) markRunRead(run);
+      }
+      if (typeof window !== 'undefined') {
+        window.addEventListener('focus', markVisibleResultRead);
+        document.addEventListener('visibilitychange', markVisibleResultRead);
+      }
+
+      let cleanTicketChat = null;
+      let nativeProjectAvailable = typeof window === 'undefined';
+      function renderCleanSessionNotice(chat, message = '') {
+        const notice = document.querySelector('#clean-session-notice');
+        const legacy = chat?.has_session && chat.instruction_mode !== 'project-native-v1';
+        notice.hidden = !chat || (!legacy && !message);
+        if (!notice.hidden) {
+          cleanTicketChat = chat;
+          document.querySelector('#clean-session-message').textContent = message || 'This saved chat contains earlier Router instructions. Its history is preserved. Start a clean draft to use only the current Codex project.';
+        }
+      }
+      let historyScope = 'all';
+      let historyQuery = '';
+      let historyPreferences = {};
+      function conversationRows() {
+        return HistoryView.build([...requestRuns().values()], requestRuns.tickets || [], historyPreferences, requestRuns.ticketHistory || []);
+      }
+      function appendHistoryText(parent, value, query = historyQuery) {
+        const clean = String(value || '');
+        const words = query.trim().split(/\s+/).filter(Boolean);
+        if (!words.length) { parent.textContent = clean; return; }
+        const escaped = words.map(word => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+        const expression = new RegExp('(' + escaped.join('|') + ')', 'gi');
+        for (const part of clean.split(expression)) {
+          const span = document.createElement(words.some(word => word.toLowerCase() === part.toLowerCase()) ? 'mark' : 'span');
+          if (span.tagName === 'MARK') span.className = 'history-match';
+          span.textContent = part; parent.append(span);
+        }
+      }
+      async function updateHistoryDisplay(row, changes) {
+        const result = await saveRequest('chat-history', {action:'update_display', key:row.key, ...changes});
+        historyPreferences = result.preferences || historyPreferences;
+        renderRequestActivity(true);
+      }
+      async function deleteHistoryRow(row) {
+        if (!window.confirm(`Delete “${row.title}” from saved conversations? This removes its local display history. Action receipts and external records are kept.`)) return;
+        historyMutationVersion += 1;
+        historyDeletesPending += 1;
         try {
-          const response = await fetch(`${API_BASE}/api/run`, { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({query}) });
-          const data = await response.json();
-          if (data.status === 'configuration_error') throw new Error(data.message);
-          if (data.status === 'error' || data.status === 'timeout' || data.status === 'contract_error') throw new Error(data.message || 'The workflow could not finish.');
-          outputText.textContent = cleanOutput(data.result || 'No output returned.');
-          status.textContent = '';
+          const result = await saveRequest('chat-history', {action:'delete', key:row.key});
+          historyPreferences = result.preferences || {};
+          requestRuns.ticketHistory = result.ticket_history || [];
+          let clearCurrent = Boolean(row.ticketId && row.ticketId === activeTicket);
+          for (const [id, run] of requestRuns()) {
+            if (conversationKey(run) !== row.key) continue;
+            clearCurrent ||= isCurrentRun(run);
+            requestRuns().delete(id);
+          }
+          requestRuns.tickets = (requestRuns.tickets || []).filter(ticket => `ticket:${ticket.ticket_id}` !== row.key);
+          if (clearCurrent) document.querySelector('#new-request').click();
+          renderRequestActivity(true);
+          await refreshTickets();
+          document.querySelector('#history-status').textContent = 'Conversation deleted.';
+        } finally {
+          historyDeletesPending -= 1;
+          historyMutationVersion += 1;
+          clearTimeout(historyRefreshTimer);
+          historyRefreshTimer = setTimeout(restoreHistory, 5000);
+        }
+      }
+      async function openHistoryRow(row) {
+        if (row.match?.runId && requestRuns().has(row.match.runId)) showRequest(row.match.runId);
+        else if (row.run && row.match?.ticketTurn == null) showRequest(row.run.id);
+        else if (row.ticketId) {
+          await openTicket(row.ticketId);
+          if (row.match?.ticketTurn != null) {
+            const details = document.querySelector('#ticket-history'); details.open = true;
+            const target = document.querySelector('#ticket-turn-' + row.match.ticketTurn);
+            if (target) { target.dataset.historyMatch = 'true'; target.scrollIntoView?.({block:'center', behavior:'smooth'}); }
+          }
+        }
+        document.querySelector('#workspace-title').textContent = row.title;
+        document.querySelector('#history-conversation-caption').textContent = HistoryView.labels[row.category] + ' · Saved conversation';
+        if (row.match?.runId) {
+          submittedRequest.open = true;
+          const history = document.querySelector('#saved-history');
+          if (!history.hidden) history.open = true;
+        }
+      }
+      function renderRequestActivity(force = false) {
+        const panel = document.querySelector('#request-activity');
+        const list = document.querySelector('#request-list');
+        if (!panel || !list) return;
+        if (!force && list.querySelector?.('.history-actions[open]')) return;
+        const newChatButton = document.querySelector('#new-request');
+        const newChatSelected = !activeTicket && !selectedXaRoute && workflowMode.value === 'auto' && ![...requestRuns().values()].some(isCurrentRun);
+        if (newChatSelected) newChatButton.setAttribute('aria-current', 'page');
+        else newChatButton.removeAttribute('aria-current');
+        const scrollTop = list.scrollTop;
+        const all = conversationRows();
+        const filters = document.querySelector('#history-filters'); filters.replaceChildren();
+        for (const [scope, label] of Object.entries(HistoryView.labels)) {
+          const matching = scope === 'all' ? all : all.filter(row => row.category === scope);
+          if (['other','unclassified'].includes(scope) && !matching.length) continue;
+          const option = document.createElement('option'); option.value = scope;
+          option.textContent = `${label} · ${matching.length}${matching.some(row => row.unread) ? ' • New' : ''}`;
+          filters.append(option);
+        }
+        filters.value = historyScope;
+        const rows = HistoryView.filter(all, historyScope, historyQuery);
+        panel.hidden = false;
+        document.querySelector('#request-activity-title').textContent = historyQuery ? 'Search results' : 'Conversations';
+        document.querySelector('#history-search-status').textContent = `${rows.length} ${rows.length === 1 ? 'conversation' : 'conversations'}${historyQuery ? ' found' : ''}`;
+        document.querySelector('#history-search-clear').hidden = !historyQuery;
+        list.dataset.searching = String(Boolean(historyQuery));
+        list.replaceChildren();
+        if (!rows.length) {
+          const hint = document.createElement('p'); hint.className = 'empty-conversations';
+          hint.textContent = historyQuery ? 'No matching conversations. Try a name, address or ticket number.' : historyScope === 'all' ? 'Your chats will appear here.' : 'No saved conversations in this workflow yet.'; list.append(hint);
+          if (historyScope !== 'all') { const reset = document.createElement('button'); reset.type='button'; reset.textContent='Search all workflows'; reset.addEventListener('click', () => {historyScope='all';renderRequestActivity(true);}); list.append(reset); }
+        }
+        let group = '';
+        for (const row of rows) {
+          const nextGroup = row.pinned ? 'Pinned' : HistoryView.dateGroup(row.updated);
+          if (nextGroup !== group) { const heading = document.createElement('h3'); heading.className='history-group'; heading.textContent=nextGroup;list.append(heading);group=nextGroup; }
+          const wrapper = document.createElement('div'); wrapper.className = 'conversation-row';
+          const selected = row.run ? isCurrentRun(row.run) : row.ticketId === activeTicket && workflowMode.value === 'zendesk';
+          if (selected) wrapper.className += ' selected';
+          const button = document.createElement('button'); button.type = 'button'; button.className='conversation-open';
+          button.dataset.state = row.state; button.dataset.unread = String(Boolean(row.unread)); button.setAttribute('aria-current', String(selected));
+          const title = document.createElement('span');title.className='conversation-title';appendHistoryText(title,row.title);
+          const meta = document.createElement('span');meta.className='conversation-meta';
+          const badge = document.createElement('span');badge.className='workflow-tag';badge.textContent=HistoryView.labels[row.category];
+          const time = document.createElement('span');time.textContent=new Date(row.updated).toLocaleTimeString([], {hour:'numeric', minute:'2-digit'});time.title=new Date(row.updated).toLocaleString();meta.append(badge,time);
+          const preview = document.createElement('span');preview.className='conversation-preview';appendHistoryText(preview,row.preview);
+          const state = document.createElement('small');state.textContent=row.status+(row.unread ? ' · New' : '');
+          meta.append(state);
+          button.append(title,preview,meta);button.addEventListener('click', () => openHistoryRow(row));wrapper.append(button);
+          const actions = document.createElement('details');actions.className='history-actions';
+          const summary = document.createElement('summary');summary.textContent='⋯';summary.setAttribute('aria-label','Options for '+row.title);actions.append(summary);
+          const menu = document.createElement('div');menu.className='history-action-panel';
+          const label = document.createElement('label');label.textContent='Conversation name';
+          const edit = document.createElement('input');edit.value=historyPreferences[row.key]?.title || '';edit.placeholder=row.title;edit.maxLength=120;label.append(edit);
+          const save = document.createElement('button');save.type='button';save.className='save-title';save.textContent='Save name';
+          const pin = document.createElement('button');pin.type='button';pin.textContent=row.pinned ? 'Unpin conversation' : 'Pin conversation';
+          const remove = document.createElement('button');remove.type='button';remove.className='delete-conversation';remove.textContent='Delete conversation';
+          remove.disabled = row.state === 'running' || row.runs.some(run => run.state === 'running') || (requestRuns.tickets || []).some(ticket => ticket.ticket_id === row.ticketId && ticket.running);
+          if (remove.disabled) remove.title = 'Wait for this conversation to finish before deleting it.';
+          remove.addEventListener('click', async () => {
+            remove.disabled = true;
+            try { await deleteHistoryRow(row); }
+            catch(error) { document.querySelector('#history-status').textContent = error.message; }
+            finally { remove.disabled = false; }
+          });
+          const perform = async changes => {save.disabled=pin.disabled=true;try {await updateHistoryDisplay(row,changes);} catch(error){document.querySelector('#history-status').textContent=error.message;save.disabled=pin.disabled=false;}};
+          save.addEventListener('click', () => perform({title:edit.value}));pin.addEventListener('click', () => perform({pinned:!row.pinned}));
+          edit.addEventListener('keydown', event => {if(event.key==='Enter'){event.preventDefault();perform({title:edit.value});}});
+          menu.append(label,save,pin,remove);actions.append(menu);wrapper.append(actions);list.append(wrapper);
+        }
+        list.scrollTop = scrollTop;
+      }
+      if (typeof window !== 'undefined') {
+        fetch(`${API_BASE}/api/runtime`).then(response => response.json()).then(data => {
+          nativeProjectAvailable = data.zendesk_project_native === true;
+        }).catch(() => { nativeProjectAvailable = false; });
+        document.querySelector('#clean-session-start').addEventListener('click', async () => {
+          const chat = cleanTicketChat;
+          if (!chat || runInFlight) return;
+          if (!nativeProjectAvailable) { document.querySelector('#clean-session-message').textContent = 'The server needs the project-native update. Refresh after the server restarts.'; return; }
+          if (!window.confirm(`Start a clean draft for ticket #${chat.ticket_id}? Previous history and action records will be kept. Confirm that you have verified prior external-action outcomes. A new ticket draft will be requested; prior actions will not be replayed.`)) return;
+          const button = document.querySelector('#clean-session-start'); button.disabled = true;
+          try {
+            const data = await saveRequest('ticket-chats', {action:'clean_session', ticket_id:chat.ticket_id, context_version:chat.context_version, outcomes_verified:true});
+            if (data.status !== 'finished') throw new Error(data.message);
+            requestRuns.ticketHistory = (requestRuns.ticketHistory || []).filter(item => item.ticket_id !== chat.ticket_id).concat(data.ticket_chat);
+            cleanTicketChat = null; renderTicketChat(data.ticket_chat);
+            await runRequest('Ticket #' + chat.ticket_id);
+          } catch (error) { document.querySelector('#clean-session-message').textContent = error.message; }
+          finally { button.disabled = false; }
+        });
+        document.querySelector('#history-filters').addEventListener('change', event => {historyScope=event.target.value;renderRequestActivity(true);});
+        document.querySelector('#history-search').addEventListener('input', event => {historyQuery=event.target.value;renderRequestActivity(true);});
+        document.querySelector('#history-search-clear').addEventListener('click', () => {historyQuery='';document.querySelector('#history-search').value='';renderRequestActivity(true);document.querySelector('#history-search').focus();});
+        document.addEventListener('keydown', event => {
+          if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase()==='o') {
+            event.preventDefault();
+            if (!event.repeat) document.querySelector('#new-request').click();
+            return;
+          }
+          if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase()==='k') {event.preventDefault();if (window.SidebarNavigation) window.SidebarNavigation.search(); else document.querySelector('#history-search').focus();}
+          if (event.key==='Escape' && document.activeElement===document.querySelector('#history-search')) {historyQuery='';document.querySelector('#history-search').value='';renderRequestActivity(true);}
+        });
+      }
+      function showRequest(id) {
+        const run = requestRuns().get(id);
+        if (!run) return;
+        clearForm();
+        newChatPending = false;
+        run.viewVersion = outputVersion;
+        selectedXaRoute = ['agent-verification','xa-admin-account-merge'].includes(run.route) ? run.route : null;
+        workflowMode.value = selectedXaRoute ? 'auto' : ['auto','xa-notes','zendesk','xa-quick-slack'].includes(run.route) ? run.route : 'auto';
+        if (run.ticketId) { activeTicket = run.ticketId; renderCleanSessionNotice((requestRuns.ticketHistory || []).find(ticket => ticket.ticket_id === run.ticketId)); }
+        submittedText.textContent = run.query;
+        submittedRequest.hidden = false; submittedRequest.open = run.state === 'running';
+        runInFlight = run.state === 'running';
+        input.disabled = runInFlight;
+        submit.disabled = runInFlight; submit.textContent = runInFlight ? 'Working…' : 'Run ↑';
+        if (runInFlight) {
+          document.querySelector('#stop-request').disabled = Boolean(run.stopping);
+          document.querySelector('#stop-request').textContent = run.stopping ? 'Stopping…' : 'Stop';
+          workState.hidden = false;
+          workStage.textContent = run.stage || 'Working on your request';
+          workDetail.textContent = run.detail || 'This request continues in the background. You can switch workflows or start a new request.';
+          workTime.textContent = `${Math.floor((performance.now() - run.started) / 1000)}s`;
+          showElapsedTime((performance.now() - run.started) / 1000, true);
+        } else {
+          try {
+            displayRunResult(run.data, run.elapsed);
+            if (run.data?.notes_chat && run.data.notes_chat.call_id !== notesChat.call_id) {
+              activeWorkflow = null;
+              workflowPanel.hidden = true;
+              status.textContent = 'Saved call. Start a new chat for a new call.';
+            }
+          }
+          catch (error) { output.className = 'output visible error'; output.textContent = error.message; }
+        }
+        if (run.state !== 'running') markRunRead(run);
+        renderRequestRecovery(run);
+        renderSavedTurns(run);
+        renderNotesChat(); renderRequestActivity();
+        if (run.ticketId) refreshTickets(run.ticketId);
+      }
+
+      async function runRequest(query, action = null, retryPayload = null, originalQuery = null) {
+        if (runInFlight) return;
+        if (notesPreparationPromise && !ticketPayload(query).ticket_id && !selectedXaRoute && ['auto', 'xa-notes'].includes(workflowMode.value) && explicitWorkflowRoute(query) !== 'xa-quick-slack') {
+          const prepared = await notesPreparationPromise;
+          if (prepared?.status !== 'finished') return;
+          if (runInFlight) return;
+        }
+        if (!retryPayload && !action && /^(?:ready)[.!\s]*$/i.test(query) && !selectedXaRoute && ['auto','xa-notes'].includes(workflowMode.value)) {
+          input.value = ''; return prepareNotes(false);
+        }
+        if (!newChatPending && !retryPayload && !action && /^(?:post(?:\s+it)?)[.!\s]*$/i.test(query) && notesChat.call_id && !selectedXaRoute && ['auto','xa-notes'].includes(workflowMode.value)) notesAction = 'follow_up';
+        const ticketContext = retryPayload ? (retryPayload.ticket_id ? {ticket_id:retryPayload.ticket_id} : {}) : action === null ? ticketPayload(query) : {};
+        if (!nativeProjectAvailable && (ticketContext.ticket_id || workflowMode.value === 'zendesk')) {
+          status.textContent = 'The server needs the project-native update. Refresh after the server restarts.';
+          return;
+        }
+        const correctionContext = correctionModeTicket && ticketContext.ticket_id === correctionModeTicket ? {ticket_correction:true, correction_example:currentOutput()} : outputHasEdits && renderedTicket === ticketContext.ticket_id ? {correction_example:currentOutput()} : {};
+        const continuation = action !== null;
+        const workflowId = retryPayload?.task_workflow_id ? `task:${retryPayload.task_workflow_id}` : continuation ? activeWorkflow : null;
+        if (continuation && !workflowId) return;
+        if (!query && !action) { input.focus(); return; }
+        const submittedQuery = query || (action === 'verify' ? 'Verify current escalation' : action === 'draft' ? 'Create Slack draft only' : action === 'post_note' ? 'Slack sent — post OpsHub note' : 'Send Slack and post OpsHub note');
+        const route = retryPayload?.workflow_route || (workflowId ? (workflowId === 'notes' ? 'xa-notes' : selectedXaRoute || workflowMode.value) : explicitWorkflowRoute(query) || (ticketContext.ticket_id ? 'zendesk' : selectedXaRoute || workflowMode.value));
+        const scope = ticketContext.ticket_id ? `ticket:${ticketContext.ticket_id}` : workflowId ? `workflow:${workflowId}` : route === 'xa-notes' ? 'notes-chat' : null;
+        const pending = scope && [...requestRuns().values()].find(item => item.state === 'running' && (item.scope === scope || scope === 'notes-chat' && item.route === 'xa-notes'));
+        if (pending) return showRequest(pending.id);
+        runInFlight = true;
+        document.querySelector('#request-recovery').hidden = true;
+        correctionModeTicket = null;
+        document.querySelector('#ticket-correction-mode').hidden = true;
+        document.querySelector('#correction-receipt').hidden = true;
+        document.querySelector('#ticket-check').disabled = true;
+        if (ticketContext.ticket_id) document.querySelector('#ticket-badge').textContent = `Ticket #${ticketContext.ticket_id} · Working…`;
+        renderNotesChat();
+        const version = ++outputVersion;
+        input.disabled = true;
+        // Capture continuation identity before rendering the working conversation.
+        const payload = retryPayload || {query:query || submittedQuery, workflow_route:route, ...ticketContext, ...correctionContext, escalation_mode:escalationMode.value,
+          ...(!ticketContext.ticket_id && (!continuation || workflowId === 'notes') ? notesPayload() : {}),
+          ...(continuation && workflowId !== 'notes' ? (workflowId.startsWith('task:') ? {task_workflow_id:workflowId.slice(5)} : {workflow_id:workflowId, workflow_action:action}) : {})};
+        const run = {id:crypto.randomUUID(), createdAt:Date.now(), workflowId, payload, viewVersion:version, ticketId:ticketContext.ticket_id || null,
+          route, scope, query:submittedQuery, state:'running', stage:'Starting…', started:performance.now()};
+        requestRuns().set(run.id, run);
+        if (run.ticketId) {
+          selectedXaRoute = null; workflowMode.value = 'zendesk';
+          if (activeTicket !== run.ticketId) document.querySelector('#ticket-turns').replaceChildren();
+          activeTicket = run.ticketId;
+          renderNotesChat();
+          refreshTickets(run.ticketId);
+        }
+        renderRequestActivity();
+        submit.disabled = true;
+        submit.textContent = 'Working…';
+        input.value = '';
+        input.placeholder = 'Type your next request…';
+        resizeInput();
+        submittedText.textContent = submittedQuery;
+        submittedRequest.hidden = false;
+        submittedRequest.open = true;
+        workState.hidden = false;
+        workStage.textContent = 'Working on your request';
+        workDetail.textContent = 'Your request has been sent to Codex.';
+        workTime.textContent = '0s';
+        showElapsedTime(0, true);
+        document.querySelector('#stop-request').disabled = false;
+        document.querySelector('#stop-request').textContent = 'Stop';
+        status.textContent = ''; status.className = 'status';
+        routeStatus.hidden = true;
+        output.className = 'output';
+        output.replaceChildren();
+        saveTools.hidden = true;
+        runDetails.hidden = true;
+        workflowContinue.disabled = true;
+        workflowButtons.querySelectorAll('button').forEach(button => { button.disabled = true; });
+        workflowPanel.hidden = true;
+        if (!continuation) activeWorkflow = null;
+        const started = run.started;
+        const clock = setInterval(() => {
+          if (!isCurrentRun(run)) return;
+          const seconds = Math.floor((performance.now() - started) / 1000);
+          workTime.textContent = `${seconds}s`;
+          showElapsedTime((performance.now() - started) / 1000, true);
+        }, 1000);
+        try {
+          run.originalQuery = originalQuery || submittedQuery;
+
+          const response = await fetch(`${API_BASE}/api/run`, {method:'POST', headers:{'Content-Type':'application/json', 'Accept':'application/x-ndjson'}, body:JSON.stringify({...run.payload, request_id:run.id})});
+          const data = await readRunResponse(response, event => {
+            run.stage = event.label;
+            if (event.detail) run.detail = event.detail;
+            if (event.route) run.route = event.route;
+            renderRequestActivity();
+            if (!isCurrentRun(run)) return;
+            if (['xa-notes','zendesk','xa-quick-slack'].includes(event.route)) { selectedXaRoute = null; workflowMode.value = event.route; renderNotesChat(); }
+            workStage.textContent = event.label;
+            if (event.workflow_label) {
+              routeStatus.textContent = `Workflow: ${event.workflow_label}`;
+              routeStatus.hidden = false;
+            }
+            workDetail.textContent = run.detail || 'This chat is processing your request. You can open another chat while it finishes.';
+          });
+          run.data = {...data};
+          delete run.data.ticket_chat;
+          run.elapsed = ((performance.now() - started) / 1000).toFixed(2);
+          run.route = data.route || run.route;
+          run.ticketId = data.ticket_id || run.ticketId;
+          if (data.ticket_id) {
+            if (isCurrentRun(run)) {
+              selectedXaRoute = null; workflowMode.value = 'zendesk';
+              activeTicket = data.ticket_id;
+              await refreshTickets(data.ticket_id);
+              renderNotesChat();
+            } else await refreshTickets();
+          }
+          if (isCurrentRun(run) && data.notes_chat && data.request_started !== false) newChatPending = false;
+          acceptNotesResponse(data, isCurrentRun(run) ? submittedQuery : null);
+          if (!isCurrentRun(run)) return;
+          displayRunResult(data, run.elapsed);
         } catch (error) {
+          run.error = error.message;
+          if (!run.data) run.data = {status:'error', message:error.message, route:run.route};
+          if (!isCurrentRun(run)) return;
           output.classList.add('error');
-          outputText.textContent = error.message;
+          output.className = 'output visible error';
+          output.textContent = error.message;
           status.textContent = 'Could not complete the request.';
         } finally {
+          clearInterval(clock);
+          run.state = run.data?.status === 'cancelled' ? 'cancelled' : run.error || !run.data || ['error','timeout','contract_error','configuration_error'].includes(run.data.status) ? 'error' : 'finished';
+          run.elapsed = ((performance.now() - started) / 1000).toFixed(2);
+          markVisibleResultRead();
+          renderRequestActivity();
+          if (!isCurrentRun(run)) { renderNotesChat(); return; }
+          workflowContinue.disabled = false;
+          workflowButtons.querySelectorAll('button').forEach(button => { button.disabled = false; });
+          workState.hidden = true;
+          showElapsedTime(run.elapsed);
+          runInFlight = false;
+          renderRequestRecovery(run);
+          input.disabled = false;
+          document.querySelector('#ticket-check').disabled = !activeTicket;
+          if (activeTicket && isCurrentRun(run)) document.querySelector('#ticket-badge').textContent = `Ticket #${activeTicket}`;
+          renderNotesChat();
           submit.disabled = false;
-          submit.textContent = 'Enter';
+          submit.textContent = 'Run ↑';
           input.focus();
+        }
+      }
+      document.querySelector('#stop-request').addEventListener('click', async () => {
+        const run = [...requestRuns().values()].find(item => isCurrentRun(item) && item.state === 'running');
+        if (!run || run.stopping) return;
+        run.stopping = true;
+        const button = document.querySelector('#stop-request');
+        button.disabled = true; button.textContent = 'Stopping…';
+        try {
+          const response = await fetch(`${API_BASE}/api/stop`, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({request_id:run.id})});
+          const data = await response.json();
+          if (!response.ok || data.status === 'error') throw new Error(data.message || 'Could not request stop.');
+          if (isCurrentRun(run) && run.state === 'running') workDetail.textContent = data.message;
+        } catch (error) {
+          run.stopping = false;
+          if (isCurrentRun(run)) { button.disabled = false; button.textContent = 'Stop'; workDetail.textContent = error.message; }
+        }
+      });
+      document.querySelector('#new-request').addEventListener('click', () => {
+        try { localStorage.removeItem('skill-router-ticket'); } catch {}
+        activeTicket = null; selectedXaRoute = null; workflowMode.value = 'auto';
+        newChatPending = true; notesAction = 'new_call';
+        clearForm();
+        document.querySelector('#ticket-history').hidden = true;
+        renderNotesChat(); input.focus();
+        const button = document.querySelector('#new-request');
+        const label = document.querySelector('#new-request-label');
+        label.textContent = '✓ New chat';
+        clearTimeout(button.feedbackTimer);
+        button.feedbackTimer = setTimeout(() => { label.textContent = '+ New chat'; }, 1400);
+        if (!notesChat.ready && !notesChat.instructions_changed && !notesChat.attention && !notesChat.needs_input) void prepareNotes(false, {background:true});
+      });
+      form.addEventListener('submit', event => {
+        event.preventDefault();
+        const query = input.value.trim();
+        return runRequest(query, activeWorkflow && !ticketPayload(query).ticket_id ? 'reply' : null);
+      });
+      workflowForm.addEventListener('submit', event => {
+        event.preventDefault();
+        const reply = workflowReply.value.trim();
+        if (!reply) { workflowReply.focus(); return; }
+        return runRequest(reply, 'reply');
+      });
+      workflowReply.addEventListener('keydown', event => {
+        if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+          event.preventDefault();
+          workflowForm.requestSubmit();
         }
       });
     </script>
+    <script src="/sidebar.js"></script>
   </body>
 </html>

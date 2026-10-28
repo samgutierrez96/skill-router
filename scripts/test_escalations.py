@@ -1,0 +1,384 @@
+"""Escalation actions, native continuations and partial results; no external writes."""
+import json
+import sys
+import threading
+import tempfile
+import os
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+from http.client import HTTPConnection
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import escalations
+import server
+from test_support import isolate_app_state
+
+SLACK = "https://opendoor.slack.com/archives/C026P10RHLY/p1793020000123456"
+CUSTOMER = "https://opshub.apps.opendoor.com/customers/customer-one"
+PROPERTY = "https://opshub.apps.opendoor.com/property/property-one"
+NOTE = "```\nProperty Address: Example address\n\nReason for Call: Buyer called.\n\nCustomer Concerns: Needs property information.\n\nSolution Offered: Escalated to the verified owner.\n\nFollow Up Link: " + SLACK + "\n\n" + PROPERTY + "\n```"
+
+
+def result(stage="drafted", text=NOTE, **kwargs):
+    state = {"stage": stage, "message": "Test workflow status", **kwargs}
+    if stage == "drafted":
+        state.setdefault("draft_id", "verified-draft")
+    return {"status": "finished", "thread_id": "native-session-one", "session_id": "native-session-one", "result": text + "\nROUTER_STATE: " + json.dumps(state)}
+
+
+class EscalationTests(unittest.TestCase):
+    def setUp(self):
+        isolate_app_state(self)
+        replacement = patch.object(server, '_escalation_workflows', escalations.Workflows())
+        replacement.start()
+        self.addCleanup(replacement.stop)
+
+    def test_confirmed_completion_survives_text_fence_and_formatting_issue(self):
+        httpd = server.ThreadingHTTPServer(('127.0.0.1',0),server.Handler)
+        threading.Thread(target=httpd.serve_forever,daemon=True).start()
+        try:
+            for name, text, valid in [('text',NOTE.replace('```\n','```text\n',1),True),('malformed','Confirmed posted note; '+SLACK,False)]:
+                with patch.object(server,'run_project',return_value=result('complete',text=text,slack_url=SLACK,note_id='receipt',customer_url=CUSTOMER)):
+                    conn=HTTPConnection('127.0.0.1',httpd.server_port)
+                    conn.request('POST','/api/run',json.dumps({'query':'Escalate to owner','workflow_route':'xa-quick-slack','escalation_mode':'send_and_post','request_id':'format-'+name}))
+                    data=json.loads(conn.getresponse().read());conn.close()
+                    self.assertEqual(data['status'],'finished')
+                    self.assertEqual(data['workflow']['stage'],'complete')
+                    self.assertEqual(data['has_note'],valid)
+                    self.assertEqual('output_warning' in data,not valid)
+                    saved=server._escalation_workflows.public(data['workflow_id'])
+                    self.assertEqual(saved['status'],'finished')
+                    self.assertEqual(saved['workflow']['stage'],'complete')
+        finally:
+            httpd.shutdown();httpd.server_close()
+        self.assertFalse(server.output_contract_ok('xa-quick-slack',NOTE.replace('```\n','```python\n',1)))
+
+    def test_restart_preserves_native_session_and_verify_is_read_only(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'workflows.json'
+            flows = escalations.Workflows(path)
+            first = flows.execute('original call', lambda *args: result('slack_sent', slack_url=SLACK, customer_url=CUSTOMER), requested='send_and_post', request_id='first')
+            handle = first['workflow_id']
+            flows = escalations.Workflows(path)
+            calls=[]
+            def verify(query, mode, session, context):
+                calls.append((query,mode,session,context))
+                return {'status':'timeout','message':'Verification paused', 'session_id':session}
+            flows.execute('',verify,workflow_id=handle,action='verify',request_id='verify')
+            self.assertEqual(calls[0][1:3],('verify','native-session-one'))
+            self.assertEqual(calls[0][0], 'Verify the previous outcome without making changes.')
+            self.assertEqual(calls[0][3], '')
+            self.assertEqual(flows.items[handle]['mode'],'send_and_post')
+            self.assertEqual(flows.items[handle]['state']['slack_url'],SLACK)
+            public=flows.public(handle)
+            self.assertNotIn('session_id',json.dumps(public))
+            self.assertNotIn('original call',path.read_text())
+            self.assertEqual(os.stat(path).st_mode & 0o777,0o600)
+            resumed=escalations.Workflows(path)
+            blocked=resumed.execute('',verify,workflow_id=handle,action='verify',request_id='verify')
+            self.assertEqual(blocked['status'],'error')
+            self.assertEqual(len(calls),1)
+
+    def test_imperative_escalation_overrides_routine_note_keywords(self):
+        for verb in ('escalate to', 'please escalate this to', 'escalated to', 'escalating to'):
+            query = f'seller called to discuss their final offer it expires in one day. {verb} Andrea.'
+            self.assertEqual(server.search(query)[0]['id'], 'xa-quick-slack', query)
+        for query in ('seller called about their Final Offer', 'seller called about Final Offer; do not escalate to Andrea.', 'seller said no escalation needed.'):
+            self.assertEqual(server.search(query)[0]['id'], 'xa-notes', query)
+        self.assertEqual(server.search('ticket 5018827 escalated to engineering')[0]['id'], 'escalation')
+
+    def test_http_imperative_selects_escalation_adapter_and_send_then_post(self):
+        httpd = server.ThreadingHTTPServer(('127.0.0.1', 0), server.Handler)
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        try:
+            fake = result('complete', slack_url=SLACK, note_id='confirmed-note', customer_url=CUSTOMER)
+            with patch.object(server, 'run_project', return_value=fake) as native:
+                conn = HTTPConnection('127.0.0.1', httpd.server_port)
+                conn.request('POST', '/api/run', json.dumps({
+                    'query':'seller called to discuss their final offer it expires in one day. escalate to Andrea.',
+                    'escalation_mode':'send_and_post', 'request_id':'imperative-route-test', 'workflow_route':'auto'}))
+                response = json.loads(conn.getresponse().read())
+                conn.close()
+                self.assertEqual(response['route'], 'xa-quick-slack')
+                self.assertEqual(response['workflow_label'], 'XA escalation')
+                self.assertEqual(response['workflow']['stage'], 'complete')
+                self.assertEqual(native.call_args.kwargs['timeout'], 900)
+                self.assertIn('/Escalations/', str(native.call_args.args[1]) + '/')
+                self.assertTrue(native.call_args.kwargs['project_native'])
+                self.assertNotIn('shared_sources', native.call_args.kwargs)
+                self.assertNotIn('adapter_context', native.call_args.kwargs)
+                self.assertEqual(native.call_args.args[0], 'send and post it\n\nseller called to discuss their final offer it expires in one day. escalate to Andrea.')
+            with patch.object(server, 'run_project', return_value=result('drafted')) as native:
+                conn = HTTPConnection('127.0.0.1', httpd.server_port)
+                conn.request('POST', '/api/run', json.dumps({'query':'a freeform call', 'workflow_route':'xa-quick-slack', 'escalation_mode':'draft', 'request_id':'manual-route-test'}))
+                response = json.loads(conn.getresponse().read())
+                conn.close()
+                self.assertEqual(response['route'], 'xa-quick-slack')
+                self.assertEqual(native.call_args.args[0], 'a freeform call')
+                self.assertTrue(native.call_args.kwargs['project_native'])
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+
+    def test_xa_escalation_keeps_nested_account_cleanup_in_scope(self):
+        for query in ("fo escalate hsa", "buyer info escalated to Lisa duplicate accounts"):
+            self.assertEqual(server.search(query)[0]["id"], "xa-quick-slack")
+
+    def test_action_modes_and_explicit_draft_precedence(self):
+        for query, expected in (
+            ("buyer questions escalated to verified owner", "send_and_post"),
+            ("buyer questions escalated to verified owner draft it", "draft"),
+            ("draft it/post it", "draft"),
+            ("do not send this", "draft"),
+            ("do not escalate to Andrea", "draft"),
+            ("post it", "post_note"),
+            ("yes send the slack message then post the ops hub note", "send_and_post"),
+            ("send it then post it after", "send_and_post"),
+            ("send and post", "send_and_post"),
+            ("post it after", "send_and_post"),
+            ("I already sent Slack; post the note", "post_note"),
+            ("post-close concern escalated to verified owner", "send_and_post"),
+            ("keep primary@example.test", "send_and_post"),
+        ):
+            self.assertEqual(escalations.choose_mode(query, "send_and_post"), expected, query)
+
+    def test_multi_link_note_and_no_extra_fields(self):
+        self.assertTrue(server.output_contract_ok("xa-quick-slack", NOTE))
+        self.assertFalse(server.output_contract_ok("xa-quick-slack", NOTE.replace("Solution Offered:", "Resolution:")))
+        self.assertFalse(server.output_contract_ok("xa-quick-slack", NOTE.replace("\n```", "\nFollow Up Required: Yes\n```")))
+
+    def test_transport_removed_and_receipts_required_for_completion(self):
+        text, state = escalations.parse_result(result("complete")["result"])
+        self.assertEqual(text, NOTE)
+        self.assertEqual(state["stage"], "uncertain")
+        text, state = escalations.parse_result(result("complete", slack_url=SLACK, note_id="note-one", customer_url=CUSTOMER)["result"])
+        self.assertEqual(state["stage"], "complete")
+        self.assertNotIn("ROUTER_STATE", text)
+        _, state = escalations.parse_result(result("complete", slack_url="javascript:alert(1)", note_id="note-one", customer_url=CUSTOMER)["result"])
+        self.assertEqual(state["stage"], "uncertain")
+
+    def test_real_restriction_code_overrides_a_repeated_confirmation_question(self):
+        workflows = escalations.Workflows()
+        calls = []
+        def run(*args):
+            calls.append(args)
+            response = result('needs_input', text=NOTE, question='Send again?')
+            response['blockers'] = ['slack_channel_restricted']
+            return response
+        first = workflows.execute('escalation', run, requested='send_and_post', request_id='first')
+        self.assertEqual(first['workflow']['stage'], 'integration_blocked')
+        self.assertEqual(first['workflow']['question'], '')
+        again = workflows.execute('yes send the Slack message then post the note', run, workflow_id=first['workflow_id'], action='reply', request_id='again')
+        self.assertEqual(again['workflow']['stage'], 'integration_blocked')
+        self.assertEqual(len(calls), 1, 'Another yes must not retry a connector restriction')
+        with patch('builtins.print'):
+            workflows.execute('', run, workflow_id=first['workflow_id'], action='draft', request_id='draft')
+        self.assertEqual(calls[-1][1], 'draft')
+        self.assertEqual(calls[-1][0], 'draft it')
+
+    def test_selected_action_is_a_literal_operator_command(self):
+        calls = []
+        flows = escalations.Workflows()
+        flows.execute('seller final offer escalate to owner', lambda *args: calls.append(args) or result(),
+                      requested='send_and_post', request_id='selected-action')
+        self.assertEqual(calls[0][0], 'send and post it\n\nseller final offer escalate to owner')
+        self.assertEqual(calls[0][3], '')
+
+    def test_native_plain_response_preserved_without_completion_claim(self):
+        flows = escalations.Workflows()
+        first = flows.execute('draft it', lambda *args: {'status':'finished', 'session_id':'native', 'result':NOTE}, request_id='plain')
+        self.assertEqual(first['result'], NOTE)
+        self.assertEqual(first['workflow']['stage'], 'prepared')
+        second = flows.execute('send and post it', lambda *args: {'status':'finished', 'session_id':'native', 'result':'Sent and posted.'},
+                               workflow_id=first['workflow_id'], request_id='post')
+        self.assertEqual(second['result'], 'Sent and posted.')
+        self.assertEqual(second['workflow']['stage'], 'uncertain')
+
+    def test_verify_saved_native_receipts_does_not_resume_model(self):
+        from test_escalation_receipts import native
+        first = server._escalation_workflows.execute('send and post it',
+            lambda *args: {'status':'finished', 'session_id':'synthetic', 'result':'Sent and posted.'},
+            request_id='legacy-warning', provider_id='codex-' + server.PROJECT_NATIVE_MODE)
+        with patch.object(server, 'read_last_project_turn', return_value=native()) as reader, patch.object(server, 'run_project') as model:
+            repaired = server.execute_with_codex('verify', 'xa-quick-slack', query='',
+                workflow_id=first['workflow_id'], workflow_action='verify', request_id='verify-recorded')
+        model.assert_not_called()
+        self.assertTrue(reader.call_args.kwargs['all_turns'])
+        self.assertEqual(repaired['workflow']['stage'], 'complete')
+        self.assertIn('Property Address:', repaired['result'])
+
+    def test_legacy_session_cannot_receive_a_native_followup(self):
+        flows = escalations.Workflows()
+        first = flows.execute('draft it', lambda *args: result(), request_id='old', provider_id='codex')
+        with patch('server.run_project') as native:
+            response = flows.execute('post it', native, workflow_id=first['workflow_id'], request_id='new', provider_id='codex-project-native-v1')
+        self.assertEqual(response['status'], 'error')
+        native.assert_not_called()
+        self.assertEqual(len(flows.items), 1)
+
+    def test_native_request_has_no_router_behavioral_context(self):
+        flows = escalations.Workflows()
+        calls = []
+        def run(*args):
+            calls.append(args)
+            return result('drafted')
+        flows.execute('  exact shorthand\nwith spacing  ', run, request_id='native')
+        self.assertEqual(calls[0][0], '  exact shorthand\nwith spacing  ')
+        self.assertEqual(calls[0][3], '')
+
+    def test_other_integration_blocker_is_not_mislabeled_as_externally_shared(self):
+        workflows = escalations.Workflows()
+        response = workflows.execute('escalation', lambda *args: result(
+            'integration_blocked', blocker_code='channel_not_found', message='Required channel could not be found.'),
+            requested='send_and_post', request_id='other-integration-blocker')
+        self.assertEqual(response['workflow']['blocker_code'], 'channel_not_found')
+        self.assertEqual(response['workflow']['message'], 'Required channel could not be found.')
+
+    def test_draft_then_post_resumes_only_that_session(self):
+        workflows = escalations.Workflows()
+        calls = []
+        def run(query, mode, thread_id, context):
+            calls.append((query, mode, thread_id, context))
+            return result() if len(calls) == 1 else result("complete", slack_url=SLACK, note_id="note-one", customer_url=CUSTOMER)
+        first = workflows.execute("buyer info draft it", run, requested="send_and_post", request_id="first")
+        self.assertEqual(calls[0][1], "draft")
+        second = workflows.execute("post it", run, workflow_id=first["workflow_id"], request_id="second", action="reply")
+        self.assertEqual(calls[1][1:3], ("post_note", "native-session-one"))
+        self.assertEqual(calls[1][0], "post it")
+        self.assertEqual(calls[1][3], "")
+        self.assertEqual(second["workflow"]["stage"], "complete")
+        duplicate = workflows.execute("", run, workflow_id=first["workflow_id"], request_id="third", action="post_note")
+        self.assertEqual(duplicate["status"], "error")
+        self.assertEqual(len(calls), 2)
+
+    def test_native_email_choice_without_state_marker_retains_continuation(self):
+        question = 'Caller has two profiles. Which email should remain primary: **primary@example.invalid** or **alternate@example.invalid**?'
+        for response in (
+            {'result': question},
+            {'result': question + '\nROUTER_INPUT: ' + json.dumps({'question': question})},
+            {'result': question, 'needs_input': True, 'input_question': question},
+        ):
+            with self.subTest(response=response):
+                flows = escalations.Workflows()
+                calls = []
+                def run(query, mode, session, context):
+                    calls.append((query, mode, session))
+                    return {'status': 'finished', 'session_id': 'retained-session', **response}
+                first = flows.execute('Escalate caller', run, requested='send_and_post', request_id='first')
+                self.assertEqual(first['workflow']['stage'], 'needs_input')
+                self.assertEqual(first['workflow']['question'], question)
+                self.assertNotIn('ROUTER_INPUT:', first['result'])
+                flows.execute('primary@example.invalid', run, workflow_id=first['workflow_id'], action='reply', request_id='reply')
+                self.assertEqual(calls[1], ('primary@example.invalid', 'send_and_post', 'retained-session'))
+
+    def test_native_completion_and_copy_box_questions_do_not_become_pending_choices(self):
+        for text in ('Account merge completed; primary email verified.', '```\nReason for Call: Which email should remain primary?\n```'):
+            result = escalations.Workflows().execute('Escalate caller', lambda *args: {
+                'status':'finished', 'session_id':'retained-session', 'result':text},
+                requested='send_and_post', request_id='first')
+            self.assertEqual(result['workflow']['stage'], 'uncertain')
+
+    def test_primary_email_reply_keeps_original_send_and_post_action(self):
+        workflows = escalations.Workflows()
+        calls = []
+        def run(query, mode, thread_id, context):
+            calls.append((query, mode, thread_id, context))
+            return result("needs_input", text="Which email should remain primary?", question="Which email should remain primary?")
+        first = workflows.execute("escalation", run, requested="send_and_post", request_id="first")
+        workflows.execute("keep primary@example.test", run, workflow_id=first["workflow_id"], action="reply", request_id="reply")
+        self.assertEqual(calls[1][0:3], ("keep primary@example.test", "send_and_post", "native-session-one"))
+        self.assertEqual(calls[1][3], "")
+
+    def test_duplicate_request_and_concurrent_continuation_do_not_run_twice(self):
+        workflows = escalations.Workflows()
+        entered, release = threading.Event(), threading.Event()
+        calls = []
+        def run(*args):
+            calls.append(args)
+            entered.set()
+            release.wait(2)
+            return result()
+        finished = []
+        thread = threading.Thread(target=lambda: finished.append(workflows.execute("draft it", run, request_id="first")))
+        thread.start()
+        self.assertTrue(entered.wait(1))
+        duplicate = workflows.execute("draft it", run, request_id="first")
+        self.assertIn("already running", duplicate["message"])
+        release.set()
+        thread.join()
+        again = workflows.execute("draft it", run, request_id="first")
+        self.assertEqual(again, finished[0])
+        self.assertEqual(len(calls), 1)
+        entered.clear()
+        release.clear()
+        thread = threading.Thread(target=lambda: workflows.execute("post it", run, workflow_id=again["workflow_id"], action="reply", request_id="second"))
+        thread.start()
+        self.assertTrue(entered.wait(1))
+        overlap = workflows.execute("post it", run, workflow_id=again["workflow_id"], action="reply", request_id="third")
+        self.assertIn("still running", overlap["message"])
+        release.set()
+        thread.join()
+        self.assertEqual(len(calls), 2)
+
+    def test_pending_workflow_stays_with_its_selected_agent(self):
+        workflows = escalations.Workflows()
+        calls = []
+        def run(*args):
+            calls.append(args)
+            return result()
+        first = workflows.execute('draft it', run, request_id='first', provider_id='agent-a')
+        response = workflows.execute('post it', run, workflow_id=first['workflow_id'], action='reply', request_id='second', provider_id='agent-b')
+        self.assertEqual(response['status'], 'error')
+        self.assertEqual(len(calls), 1)
+
+    def test_expired_context_never_starts_a_fresh_post(self):
+        calls = []
+        response = escalations.Workflows().execute("post it", lambda *args: calls.append(args), workflow_id="not-found", action="reply", request_id="first")
+        self.assertEqual(response["status"], "error")
+        self.assertEqual(calls, [])
+
+    def test_sent_slack_partial_success_does_not_offer_a_resend(self):
+        workflows = escalations.Workflows()
+        calls = []
+        def run(*args):
+            calls.append(args)
+            return result("slack_sent", slack_url=SLACK)
+        first = workflows.execute("escalation", run, requested="send_and_post", request_id="first")
+        self.assertEqual(first["workflow"]["slack_url"], SLACK)
+        blocked = workflows.execute("", run, workflow_id=first["workflow_id"], action="send_and_post", request_id="send-again")
+        self.assertEqual(blocked["status"], "error")
+        self.assertEqual(len(calls), 1)
+        workflows.execute("", run, workflow_id=first["workflow_id"], action="post_note", request_id="post-only")
+        self.assertEqual(calls[-1][1], "post_note")
+
+    def test_http_retains_a_question_instead_of_output_contract_error(self):
+        httpd = server.ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        try:
+            with patch.object(server, "run_project", return_value=result("needs_input", text="Which email should remain primary?", question="Which email should remain primary?")) as native:
+                conn = HTTPConnection("127.0.0.1", httpd.server_port)
+                conn.request("POST", "/api/run", json.dumps({"query": "buyer info escalated to named owner", "escalation_mode": "send_and_post", "request_id": "http-test"}))
+                response = json.loads(conn.getresponse().read())
+                conn.close()
+                self.assertEqual(response["status"], "partial")
+                self.assertEqual(response["result"], "Which email should remain primary?")
+                self.assertEqual(response["workflow"]["stage"], "needs_input")
+                self.assertTrue(native.call_args.kwargs["retain_session"])
+                self.assertTrue(native.call_args.kwargs["project_native"])
+                self.assertNotIn("adapter_context", native.call_args.kwargs)
+            with patch.object(server, "run_project") as native:
+                conn = HTTPConnection("127.0.0.1", httpd.server_port)
+                conn.request("POST", "/api/run", json.dumps({"query": "escalated to owner", "request_id": "hostile-origin", "escalation_mode": "send_and_post"}), {"Origin": "https://unrelated.example"})
+                response = conn.getresponse()
+                self.assertEqual(response.status, 403)
+                response.read()
+                conn.close()
+                native.assert_not_called()
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+
+
+if __name__ == "__main__":
+    unittest.main()

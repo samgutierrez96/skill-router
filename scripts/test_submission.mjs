@@ -1,0 +1,665 @@
+// Exercise the actual page handlers with delayed responses, without connectors.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import vm from 'node:vm';
+import {webcrypto} from 'node:crypto';
+import HistoryView from '../history-view.js';
+
+const html = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+const submitHandler = html.slice(html.indexOf('      function renderWorkflow'), html.lastIndexOf('    </script>'));
+const commandRouting = html.slice(html.indexOf('      function explicitWorkflowRoute('), html.indexOf('      function ticketPayload('));
+const clearHandler = html.slice(html.indexOf('      function clearForm()'), html.indexOf('      function resizeInput()'));
+let submitRequest;
+let continueRequest;
+const payloads = [];
+function element() {
+  return {hidden:false, value:'', children:[], dataset:{}, focus() {}, setAttribute() {}, removeAttribute() {},
+    replaceChildren() {this.children = [];}, append(...children) {this.children.push(...children);},
+    querySelectorAll() {return this.children;}, addEventListener(type, handler) {this[type] = handler;}};
+}
+let finish;
+let fail;
+let requests = 0;
+const rendered = [];
+const requestTime = element();
+const context = vm.createContext({
+  HistoryView,
+  form: { addEventListener: (_, handler) => { submitRequest = handler; } },
+  input: { value: 'Ticket #5124277', focus() {} },
+  submittedRequest: {}, submittedText: {}, workState: {}, workStage: {}, workDetail: {}, workTime: {},
+  runDetails: {}, runBreakdown: {}, runActivity: {replaceChildren() {}, append() {}},
+  escalationMode: {value:'send_and_post'}, workflowMode:{value:'auto'}, routeStatus:{},
+  workflowPanel:element(), workflowHeading:element(), workflowMessage:element(),
+  workflowLinks:element(), workflowButtons:element(), workflowQuestion:element(),
+  workflowContinue:element(), workflowReply:element(), workflowHelp:element(),
+  workflowForm:{addEventListener: (type,handler) => {continueRequest = handler;}},
+  document:{createElement:element, createTextNode:text => ({textContent:text}), querySelector:selector => selector === '#request-time' ? requestTime : element()}, crypto:webcrypto,
+  submit: {}, status: element(), saveTools: {}, setInterval, clearInterval, TextDecoder,
+  output: { replaceChildren() {}, classList: { add() {} } },
+  resizeInput() {}, API_BASE: '', performance,
+  saveRequest:async () => ({status:'finished'}),
+  renderOutput: (text) => rendered.push(text),
+  ticketPayload() { return {}; }, activeTicket:null, refreshTickets:async () => {},
+  notesBusy:false, notesChat:{}, notesAction:'new_call', notesPreparationPromise:null,
+  renderNotesChat() {}, notesPayload() { return {}; }, acceptNotesResponse() {}, prepareNotes() {},
+  fetch: (url, options) => {
+    payloads.push(JSON.parse(options.body));
+    requests++;
+    return new Promise((resolve, reject) => {
+      finish = (result, extra = {}) => resolve({ json: async () => ({ status: 'finished', result, route: 'zendesk', ...extra }) });
+      fail = reject;
+    });
+  },
+});
+vm.runInContext(commandRouting, context);
+vm.runInContext(`let newChatPending = false; let runInFlight = false; let outputVersion = 0; let activeWorkflow = null; let selectedXaRoute = null; let correctionModeTicket = null; let renderedTicket = null; let outputHasEdits = false;\n${clearHandler}\n${submitHandler}`, context);
+const event = { preventDefault() {} };
+const first = submitRequest(event);
+await submitRequest(event);
+await submitRequest(event);
+assert.equal(context.input.value, '', 'Submission clears the composer immediately');
+assert.equal(context.submittedText.textContent, 'Ticket #5124277', 'Submitted text stays reviewable');
+assert.equal(context.workState.hidden, false, 'Progress card is visible during the request');
+assert.equal(requestTime.hidden, false);
+assert.match(requestTime.textContent, /^Elapsed time: [0-9.]+s$/);
+assert.equal(context.output.className, 'output', 'No blank output card while waiting');
+assert.equal(requests, 1, 'Repeated Enter must start only one run');
+finish('final result');
+await first;
+assert.deepEqual(rendered, ['final result']);
+assert.equal(requestTime.hidden, false, 'Processing time remains visible after progress disappears');
+assert.match(requestTime.textContent, /^Processing time: [0-9.]+s$/);
+assert.equal(context.submit.disabled, false);
+
+context.input.value = 'Second ticket';
+const second = submitRequest(event);
+vm.runInContext('clearForm()', context);
+finish('stale result');
+await second;
+assert.deepEqual(rendered, ['final result'], 'Clear must suppress the pending result');
+assert.equal(context.status.textContent, '');
+assert.equal(context.submittedRequest.hidden, true);
+assert.equal(context.workState.hidden, true);
+assert.equal(requestTime.hidden, true, 'Clearing the view hides its processing time');
+
+context.input.value = 'Another ticket';
+const third = submitRequest(event);
+vm.runInContext('clearForm()', context);
+fail(new Error('stale failure'));
+await third;
+assert.equal(context.status.textContent, '', 'Clear must suppress pending errors too');
+assert.equal(context.submit.disabled, false);
+console.log('PASS: duplicate submissions blocked; cleared results and errors stay cleared.');
+
+// Progress must render before completion, including split UTF-8 / JSON chunks.
+let push;
+let completeStream;
+const streamedResponse = {
+  headers: {get: () => 'application/x-ndjson'},
+  body: new ReadableStream({start(controller) {
+    push = text => controller.enqueue(new TextEncoder().encode(text));
+    completeStream = () => controller.close();
+  }}),
+};
+context.streamedResponse = streamedResponse;
+context.progress = [];
+const streamed = vm.runInContext('readRunResponse(streamedResponse, event => progress.push(event))', context);
+push('{"type":"progress","label":"Codex ');
+push('started"}\n');
+await new Promise(resolve => setTimeout(resolve, 0));
+assert.equal(context.progress[0].label, 'Codex started', 'Progress arrives before result');
+push('{"type":"result","data":{"status":"finished","result":"done"}}');
+completeStream();
+assert.equal((await streamed).result, 'done');
+const brokenResponse = {headers:streamedResponse.headers, body:new ReadableStream({start(c) {c.close();}})};
+context.brokenResponse = brokenResponse;
+await assert.rejects(vm.runInContext('readRunResponse(brokenResponse, () => {})', context), /check OpsHub/);
+console.log('PASS: input clears immediately; submitted text preserved; live stream and disconnect handling.');
+
+context.input.value = 'buyer info escalated to verified owner, draft it';
+const draft = submitRequest(event);
+finish('Draft note', {route:'xa-quick-slack', has_note:true, workflow_id:'workflow-one', workflow:{stage:'drafted',draft_id:'draft-one',message:'Saved, not sent.'}});
+await draft;
+assert.equal(context.workflowPanel.hidden, false);
+assert.equal(context.workflowButtons.children[0].textContent, 'Post it');
+context.workflowReply.value = 'post it';
+const post = continueRequest(event);
+assert.equal(context.workflowPanel.hidden, true, 'Prior workflow warnings and actions stay hidden while the continuation runs');
+assert.equal(payloads.at(-1).workflow_id, 'workflow-one', 'Follow-up stays in original escalation');
+assert.equal(payloads.at(-1).workflow_action, 'reply');
+assert.equal(payloads.at(-1).query, 'post it');
+assert.notEqual(payloads.at(-1).request_id, payloads.at(-2).request_id);
+finish('Posted note', {route:'xa-quick-slack', workflow_id:'workflow-one', workflow:{stage:'complete',slack_url:'https://opendoor.slack.com/archives/CTEST/p1234567890',message:'Sent and posted.'}});
+await post;
+assert.equal(context.workflowForm.hidden, true, 'Completed escalation has no resend controls');
+assert.equal(context.workflowButtons.children.length, 0, 'Confirmed completion clears verification');
+assert.deepEqual(Array.from(context.workflowMessage.children, child => child.textContent),
+  ['✓ Slack message sent', '✓ OpsHub note posted']);
+
+context.input.value = 'Escalation with duplicate accounts';
+const pending = submitRequest(event);
+finish('Which email should remain primary?', {route:'xa-quick-slack', status:'partial', has_note:false, workflow_id:'workflow-two', workflow:{stage:'needs_input',question:'Which email should remain primary?'}});
+await pending;
+assert.equal(context.workflowQuestion.textContent, 'Which email should remain primary?');
+assert.equal(context.workflowForm.hidden, false);
+context.workflowReply.value = 'keep primary@example.test';
+const reply = continueRequest(event);
+assert.equal(payloads.at(-1).workflow_id, 'workflow-two');
+finish('Still pending', {route:'xa-quick-slack', workflow_id:'workflow-two', workflow:{stage:'blocked'}});
+await reply;
+console.log('PASS: draft-to-post and merge replies keep their escalation context; partial results remain visible.');
+
+context.input.value = 'seller final offer escalate to verified owner';
+const restricted = submitRequest(event);
+finish('Prepared message', {route:'xa-quick-slack', workflow_id:'restricted-flow', workflow:{stage:'integration_blocked',message:'Connector blocks sending.'}});
+await restricted;
+assert.equal(context.workflowHeading.textContent, 'Slack sending blocked by connector');
+assert.equal(context.workflowButtons.children[0].textContent, 'Create Slack draft');
+assert.equal(context.workflowQuestion.textContent, 'After sending Slack manually, type “post it” here');
+const safeDraft = context.workflowButtons.children[0].click();
+assert.equal(payloads.at(-1).workflow_action, 'draft');
+assert.equal(payloads.at(-1).workflow_id, 'restricted-flow');
+finish('Draft note', {route:'xa-quick-slack',workflow_id:'restricted-flow',workflow:{stage:'drafted',draft_id:'confirmed-draft'}});
+await safeDraft;
+assert.equal(context.workflowButtons.children[0].textContent, 'Post it');
+context.input.value = 'Escalation with existing saved draft';
+const existingDraft = submitRequest(event);
+finish('Left in drafts', {route:'xa-quick-slack',workflow_id:'manual-send-flow',workflow:{stage:'integration_blocked',draft_id:'existing-draft',message:'Left the Slack message in drafts.'}});
+await existingDraft;
+assert.equal(context.workflowHeading.textContent, 'Left in Slack drafts');
+assert.equal(context.workflowButtons.children.length, 1);
+assert.equal(context.workflowButtons.children[0].textContent, 'Post it');
+const manualPost = context.workflowButtons.children[0].click();
+assert.equal(payloads.at(-1).workflow_action, 'post_note', 'Post it only posts the note after the manual Slack send');
+assert.equal(payloads.at(-1).workflow_id, 'manual-send-flow');
+finish('Posted note', {route:'xa-quick-slack',workflow_id:'manual-send-flow',workflow:{stage:'complete',slack_url:'https://opendoor.enterprise.slack.com/archives/CTEST/p1234567890123456',message:'Slack delivery and the OpsHub note are confirmed.'}});
+await manualPost;
+assert.equal(context.workflowButtons.children.length, 0, 'Manual-send completion has no verify or draft buttons');
+assert.equal(context.workflowForm.hidden, true);
+console.log('PASS: connector restrictions offer a draft rather than a repeated send confirmation.');
+
+// Operational XA replies stay on their retained session even when Auto is selected.
+context.input.value = 'synthetic verification';
+vm.runInContext("selectedXaRoute = 'agent-verification'", context);
+const taskStart = submitRequest(event);
+assert.equal(payloads.at(-1).workflow_route, 'agent-verification');
+finish('Case: closed | Outcome: allow | Agent: verified | Confidence: High 100', {
+  route:'agent-verification', task_workflow_id:'opaque-task', workflow_label:'XA agent verification'
+});
+await taskStart;
+assert.equal(context.workflowForm.hidden, false);
+assert.equal(context.workflowContinue.textContent, 'Continue workflow');
+context.workflowMode.value = 'auto';
+vm.runInContext('selectedXaRoute = null', context);
+context.workflowReply.value = 'answer for the same case';
+const taskReply = continueRequest(event);
+assert.equal(payloads.at(-1).task_workflow_id, 'opaque-task');
+assert.equal(payloads.at(-1).workflow_id, undefined);
+finish('Continued original case', {route:'agent-verification', task_workflow_id:'opaque-task'});
+await taskReply;
+console.log('PASS: XA operational replies retain their original workflow without starting a new case.');
+
+const chooserButtons = ['xa-admin-account-merge', 'agent-verification'].map(route => ({
+  dataset:{xaRoute:route}, attributes:{},
+  addEventListener(type, handler) {this[type]=handler;},
+  setAttribute(name, value) {this.attributes[name]=value;}
+}));
+const help = {};
+const chooserMode = {value:'auto',addEventListener(type,handler) {this[type]=handler;}};
+const chooserContext = vm.createContext({
+  renderNotesChat() {}, clearForm() {},
+  workflowMode:chooserMode,input:{focus() {}},
+  document:{querySelectorAll:selector=>selector === "[data-xa-route]" ? chooserButtons : [],querySelector:()=>help}
+});
+const chooserScript = html.slice(html.indexOf("      document.querySelectorAll('[data-xa-route]')"), html.indexOf('      function renderWorkflow'));
+vm.runInContext(`let runInFlight = false; let selectedXaRoute = null;\n${chooserScript}`,chooserContext);
+chooserButtons[1].click();
+assert.equal(chooserMode.value,'auto');
+assert.equal(vm.runInContext('selectedXaRoute',chooserContext),'agent-verification');
+assert.equal(chooserButtons[1].attributes['aria-pressed'],'true');
+assert.match(help.textContent,/phone or email/);
+chooserButtons[0].click();
+assert.equal(chooserMode.value,'auto');
+assert.equal(vm.runInContext('selectedXaRoute',chooserContext),'xa-admin-account-merge');
+assert.match(help.textContent,/primary email/);
+vm.runInContext('runInFlight = true',chooserContext);
+chooserButtons[1].click();
+assert.equal(vm.runInContext('selectedXaRoute',chooserContext),'agent-verification','Workflow navigation stays available during a run');
+console.log('PASS: XA workflow section selects each real route and shows its required inputs.');
+
+context.workflowMode.value = 'xa-notes';
+context.input.value = 'caller post it';
+const noteQuestion = submitRequest(event);
+finish('Which primary email should remain?', {route:'xa-notes', task_route:'xa-notes',
+  task_workflow_id:'pending-note', needs_input:true, input_question:'Which primary email should remain?'});
+await noteQuestion;
+assert.equal(context.workflowForm.hidden,false);
+assert.equal(context.workflowQuestion.textContent,'Which primary email should remain?');
+assert.match(context.status.textContent,/Waiting for your reply/);
+context.workflowReply.value = 'primary@example.test';
+const primaryReply = continueRequest(event);
+assert.equal(payloads.at(-1).task_workflow_id,'pending-note');
+finish('Completed note', {route:'xa-notes',task_route:'xa-notes',task_workflow_id:'pending-note'});
+await primaryReply;
+assert.equal(context.workflowPanel.hidden,true,'Completed notes do not show an unnecessary merge question');
+console.log('PASS: XA note primary-email questions remain visible and resume the original posting session.');
+
+// Switching workspace must detach the composer from an invisible saved ticket.
+const ticketRouting = vm.createContext({workflowMode:{value:'zendesk'}});
+const ticketFunction = html.slice(html.indexOf('      function ticketPayload('), html.indexOf('      function renderTicketChat('));
+vm.runInContext(commandRouting, ticketRouting);
+vm.runInContext(`let selectedXaRoute = null; let activeTicket = '5123456';\n${ticketFunction}`, ticketRouting);
+const routeTicket = query => JSON.parse(vm.runInContext(`JSON.stringify(ticketPayload(${JSON.stringify(query)}))`, ticketRouting));
+assert.equal(routeTicket('Draft a follow-up').ticket_id, '5123456');
+ticketRouting.workflowMode.value = 'auto';
+assert.deepEqual(routeTicket('iwt reschedule seller'), {});
+assert.equal(routeTicket('Ticket #5789012').ticket_id, '5789012');
+ticketRouting.workflowMode.value = 'xa-notes';
+assert.deepEqual(routeTicket('post it'), {});
+console.log('PASS: Auto detect and call notes never inherit a saved Zendesk ticket from another workspace.');
+
+// Explicit operator commands override stale workspace and saved ticket context.
+const commandCases = [
+  ['Property offer address. Post it.', 'xa-notes'],
+  ['Mentioned ticket #5123456 during the call. Post it!', 'xa-notes'],
+  ['Property access. Escalate to Eric Mangin.', 'xa-quick-slack'],
+  ['Find the existing thread. Escalate to #support-hsa-escalations.', 'xa-quick-slack'],
+  ['Do not escalate to Eric. Post it.', 'xa-notes'],
+];
+vm.runInContext(ticketFunction, context);
+for (const [query, route] of commandCases) {
+  vm.runInContext("clearForm(); selectedXaRoute = null; activeTicket = '5123456';", context);
+  context.workflowMode.value = 'zendesk';
+  context.input.value = query;
+  const pendingCommand = submitRequest(event);
+  assert.equal(payloads.at(-1).workflow_route, route);
+  assert.equal(payloads.at(-1).ticket_id, undefined, 'Action commands detach from the previous ticket');
+  assert.equal(payloads.at(-1).query, query, 'Person, channel and thread context reach the workflow unchanged');
+  finish('Command fixture complete', {route});
+  await pendingCommand;
+}
+assert.deepEqual(routeTicket('Property access. Escalate to Eric.'), {});
+console.log('PASS: explicit Post it and Escalate to commands select their workflows over stale Zendesk context.');
+
+// Resolve independent requests out of order using the real request/view handlers.
+const overlapping = [];
+context.fetch = (url, options) => new Promise(resolve => {
+  overlapping.push({payload:JSON.parse(options.body), finish:data => resolve({json:async () => ({status:'finished', ...data})})});
+});
+context.ticketPayload = query => ({ticket_id:query.includes('5789012') ? '5789012' : '5123456'});
+vm.runInContext('clearForm(); selectedXaRoute = null;', context);
+context.workflowMode.value = 'zendesk';
+context.input.value = 'Ticket #5123456';
+const pendingA = submitRequest(event);
+const idA = overlapping[0].payload.request_id;
+vm.runInContext('clearForm()', context);
+assert.equal(context.submit.disabled, false, 'New request unlocks the composer while an earlier stream is pending');
+context.input.value = 'Ticket #5789012';
+const pendingB = submitRequest(event);
+const idB = overlapping[1].payload.request_id;
+assert.equal(overlapping.length, 2, 'Independent tickets can both be submitted before either completes');
+overlapping[0].finish({result:'A completed in the background', route:'zendesk', ticket_id:'5123456'});
+await pendingA;
+assert.equal(context.workState.hidden, false, 'An older completion must not hide the current request progress');
+assert.equal(context.submit.disabled, true, 'An older completion must not change the current request controls');
+assert.notEqual(rendered.at(-1), 'A completed in the background');
+vm.runInContext(`showRequest(${JSON.stringify(idA)})`, context);
+assert.equal(rendered.at(-1), 'A completed in the background', 'Completed background work can be reopened');
+overlapping[1].finish({result:'B completed in the background', route:'zendesk', ticket_id:'5789012'});
+await pendingB;
+assert.equal(rendered.at(-1), 'A completed in the background', 'Another completion cannot replace the selected result');
+vm.runInContext(`showRequest(${JSON.stringify(idB)})`, context);
+assert.equal(rendered.at(-1), 'B completed in the background');
+vm.runInContext('clearForm()', context);
+context.input.value = 'Ticket #5123456';
+const guarded = submitRequest(event);
+vm.runInContext('clearForm()', context);
+context.input.value = 'Ticket #5123456';
+await submitRequest(event);
+assert.equal(overlapping.length, 3, 'A conversation already running cannot be submitted twice');
+overlapping[2].finish({result:'Guarded result', route:'zendesk', ticket_id:'5123456'});
+await guarded;
+console.log('PASS: overlapping ticket requests keep separate progress/results; background completion never changes the active request; duplicate ticket work is blocked.');
+
+// A fresh ticket must override a helper left selected by an earlier workflow.
+ticketRouting.workflowMode.value = 'auto';
+vm.runInContext("selectedXaRoute = 'agent-verification'", ticketRouting);
+assert.equal(routeTicket('5138842').ticket_id, '5138842');
+assert.equal(routeTicket('5138842?').ticket_id, '5138842');
+assert.equal(routeTicket('ticket: 5138842').ticket_id, '5138842');
+console.log('PASS: bare ticket IDs and ticket: IDs override stale XA helper selection.');
+
+// Correct & remember carries the current pair of boxes into the same ticket turn.
+context.currentOutput = () => '```\nEdited customer reply.\n```\n\n```\nEdited internal note.\n```';
+vm.runInContext("clearForm(); correctionModeTicket = '5123456';", context);
+context.input.value = 'Include the other customer question too.';
+const correction = submitRequest(event);
+assert.equal(overlapping.at(-1).payload.ticket_correction, true);
+assert.match(overlapping.at(-1).payload.correction_example, /Edited internal note/);
+assert.equal(overlapping.at(-1).payload.ticket_id, '5123456');
+overlapping.at(-1).finish({result:context.currentOutput(), route:'zendesk', ticket_id:'5123456',
+  correction_save:{status:'saved', paths:['/temporary/project/AGENTS.md'], changes:[], message:'Verified local save'}});
+await correction;
+assert.equal(vm.runInContext('correctionModeTicket',context), null, 'Correction mode does not transfer to another request');
+console.log('PASS: correction requests include both edited boxes, retain their ticket, and consume correction mode after submission.');
+
+// The sidebar start action submits immediately; opening saved history remains separate.
+const entryControls = new Map();
+const originalSelector = context.document.querySelector;
+context.document.querySelector = selector => {
+  if (!entryControls.has(selector)) entryControls.set(selector, element());
+  return entryControls.get(selector);
+};
+context.syncXaTools = () => {};
+const entryScript = html.slice(html.indexOf('      function ticketEntryNumber('), html.indexOf("      document.querySelector('#ticket-check').addEventListener"));
+vm.runInContext(entryScript, context);
+for (const value of ['5123456', '#5123456', 'Ticket #5123456', 'ticket: 5123456', 'https://example.zendesk.com/agent/tickets/5123456']) {
+  assert.equal(vm.runInContext(`ticketEntryNumber(${JSON.stringify(value)})`,context),'5123456');
+}
+entryControls.get('#ticket-number').value = 'Ticket #5123456';
+const startCount = overlapping.length;
+const fromSidebar = entryControls.get('#ticket-open').click();
+assert.equal(overlapping.length, startCount + 1, 'Start ticket must submit immediately, without a second main-composer action');
+assert.equal(overlapping.at(-1).payload.query, 'Ticket #5123456');
+assert.equal(overlapping.at(-1).payload.workflow_route, 'zendesk');
+assert.equal(vm.runInContext("[...requestRuns().values()].filter(run => run.ticketId === '5123456' && run.state === 'running').length",context),1);
+entryControls.get('#ticket-open').click();
+assert.equal(overlapping.length, startCount + 1, 'Repeated Start ticket reopens progress without submitting twice');
+overlapping.at(-1).finish({result:'Sidebar ticket completed',route:'zendesk',ticket_id:'5123456'});
+await fromSidebar;
+entryControls.get('#ticket-number').value = 'invalid';
+entryControls.get('#ticket-open').click();
+assert.equal(overlapping.length,startCount + 1);
+assert.match(entryControls.get('#ticket-help').textContent,/Enter a ticket number/);
+context.document.querySelector = originalSelector;
+console.log('PASS: sidebar Start ticket accepts Ticket # IDs and starts visible work immediately; duplicate clicks do not duplicate requests.');
+
+// Follow-up corrections remain one conversation even with many request records.
+context.ticketPayload = () => ({ticket_id:'5123456'});
+vm.runInContext('clearForm()', context);
+context.fetch = async () => ({json:async () => ({status:'finished', result:'Corrected draft', ticket_id:'5123456', route:'zendesk'})});
+context.input.value = 'Please correct the draft';
+await submitRequest(event);
+const rows = vm.runInContext('conversationRows()', context);
+assert.equal(rows.filter(row => row.ticketId === '5123456').length, 1);
+assert.ok(!html.includes('id="correct-ticket"'));
+assert.ok(!html.includes('id="save-draft"'));
+console.log('PASS: corrections keep one conversation row; redundant correction/export buttons are removed.');
+
+// Public workflow commentary remains visible across later generic tool events.
+let stageStream;
+const stageBody = new ReadableStream({start(controller) { stageStream = controller; }});
+context.fetch = async () => ({headers:{get:()=>'application/x-ndjson'},body:stageBody});
+context.ticketPayload = () => ({ticket_id:'5678901'});
+vm.runInContext('clearForm()', context);
+context.input.value = 'Ticket #5678901';
+const stageRun = submitRequest(event);
+await new Promise(resolve => setTimeout(resolve, 0));
+const sendStage = value => stageStream.enqueue(new TextEncoder().encode(JSON.stringify(value)+'\n'));
+sendStage({type:'progress',label:'Workflow update',detail:'Contact cleanup verified. Preparing the escalation.'});
+await new Promise(resolve => setTimeout(resolve, 0));
+assert.equal(context.workDetail.textContent,'Contact cleanup verified. Preparing the escalation.');
+sendStage({type:'progress',label:'Running a workflow tool'});
+await new Promise(resolve => setTimeout(resolve, 0));
+assert.equal(context.workDetail.textContent,'Contact cleanup verified. Preparing the escalation.');
+sendStage({type:'result',data:{status:'finished',route:'zendesk',ticket_id:'5678901',result:'Fixture completed'}});
+stageStream.close();
+await stageRun;
+console.log('PASS: actual workflow-stage details remain visible while tools run.');
+
+// Outcome messages must never erase the independent processing time.
+vm.runInContext("displayRunResult({status:'finished', result:'Posted note', route:'xa-notes', post_status:'posted'}, '12.34')", context);
+assert.equal(requestTime.textContent, 'Processing time: 12.3s');
+vm.runInContext("displayRunResult({status:'partial', result:'Question', needs_input:true}, '25.67')", context);
+assert.equal(requestTime.textContent, 'Processing time: 25.7s');
+vm.runInContext("displayRunResult({status:'finished', result:'Saved', timing:{total_ms:4567}}, undefined)", context);
+assert.equal(requestTime.textContent, 'Processing time: 4.6s', 'Saved responses use their recorded timing');
+vm.runInContext('clearForm()', context);
+context.input.value = 'Failure fixture';
+context.fetch = async () => { throw new Error('Fixture connection failure'); };
+await submitRequest(event);
+assert.equal(requestTime.hidden, false);
+assert.match(requestTime.textContent, /^Processing time: [0-9.]+s$/, 'Failed requests keep elapsed time');
+console.log('PASS: live and completed timing survives posting, questions, saved responses and failures; clearing hides it.');
+
+// Retrying keeps the failed request's identity even after switching workspaces.
+const recoveryElements = new Map(['#request-recovery','#retry-request','#recovery-message'].map(id => [id, element()]));
+const previousSelector = context.document.querySelector;
+context.document.querySelector = selector => recoveryElements.get(selector) || previousSelector(selector);
+vm.runInContext('clearForm()', context);
+context.failedRetry = {id:'retry-fixture', query:'Correct the SMS for this caller', route:'zendesk', ticketId:'5140909', state:'error', elapsed:'18.2',
+  data:{status:'error',message:'Incomplete response'}, payload:{workflow_route:'zendesk', ticket_id:'5140909', ticket_correction:true, correction_example:'Edited SMS'}};
+vm.runInContext("requestRuns().set(failedRetry.id, failedRetry); renderRequestRecovery(failedRetry)", context);
+assert.equal(recoveryElements.get('#request-recovery').hidden, false);
+assert.equal(recoveryElements.get('#retry-request').textContent, 'Check previous request');
+const retryPayloads = [];
+let finishRetry;
+context.fetch = (url, options) => {
+  retryPayloads.push(JSON.parse(options.body));
+  return new Promise(resolve => { finishRetry = () => resolve({json:async () => ({status:'finished',route:'zendesk',ticket_id:'5140909',result:'Recovered draft'})}); });
+};
+context.workflowMode.value = 'xa-notes';
+vm.runInContext("selectedXaRoute = 'agent-verification'; activeTicket = '9999999';", context);
+const retryPromise = vm.runInContext('retryRequest(failedRetry)', context);
+await vm.runInContext('retryRequest(failedRetry)', context);
+assert.equal(retryPayloads.length, 1, 'Double-clicking Retry starts only one request');
+assert.equal(retryPayloads[0].ticket_id, '5140909');
+assert.equal(retryPayloads[0].workflow_route, 'zendesk');
+assert.equal(retryPayloads[0].ticket_correction, undefined);
+assert.equal(retryPayloads[0].correction_example, undefined);
+assert.equal(retryPayloads[0].query, 'Check the outcome of my previous request.');
+assert.notEqual(retryPayloads[0].request_id, 'retry-fixture');
+assert.equal(recoveryElements.get('#request-recovery').hidden, true, 'Retry controls hide while work is running');
+finishRetry();
+await retryPromise;
+assert.equal(recoveryElements.get('#request-recovery').hidden, true, 'Successful retry has no Retry control');
+assert.equal(context.failedRetry.elapsed, '18.2', 'Failed attempt keeps its own processing time');
+
+// Saved errors without a browser payload can still recover their original ticket.
+context.failedRetry = {...context.failedRetry, id:'restored-failure', query:'Ticket #5140909', payload:undefined};
+const restoredRetry = vm.runInContext('retryRequest(failedRetry)', context);
+assert.equal(retryPayloads.at(-1).ticket_id, '5140909');
+finishRetry(); await restoredRetry;
+vm.runInContext("renderRequestRecovery({state:'error',data:{workflow_id:'existing-escalation'}})", context);
+assert.equal(recoveryElements.get('#request-recovery').hidden, true, 'Escalations use their existing Verify control');
+context.failedRetry = {id:'missing-call',query:'Post my call note',route:'xa-notes',state:'error',data:{}};
+const beforeMissingCall = retryPayloads.length;
+await vm.runInContext('retryRequest(failedRetry)', context);
+assert.equal(retryPayloads.length, beforeMissingCall, 'Missing call identity must not start a new caller session');
+assert.match(recoveryElements.get('#recovery-message').textContent, /saved call identity is unavailable/);
+context.failedRetry = {id:'known-call',query:'yes',route:'xa-notes',state:'error',data:{notes_chat:{id:'notes-one',call_id:'call-one'}}};
+const verifyNotes = vm.runInContext('retryRequest(failedRetry)', context);
+assert.equal(retryPayloads.at(-1).notes_recovery, 'verify');
+assert.equal(retryPayloads.at(-1).notes_chat_context.action, 'follow_up');
+assert.equal(retryPayloads.at(-1).notes_chat_context.call_id, 'call-one');
+finishRetry(); await verifyNotes;
+// An explicit preflight rejection can retry the original new call, never a verification prompt.
+context.failedRetry = {id:'unstarted-call', query:'Seller called to reschedule. Post it.', route:'xa-notes', state:'error',
+  data:{request_started:false,recovery_action:'new_call'}};
+context.saveRequest = async () => ({notes_chat:{id:'current-notes',call_id:'settled-call'}});
+vm.runInContext('renderRequestRecovery(failedRetry)', context);
+assert.equal(recoveryElements.get('#retry-request').textContent, 'Try note again');
+const beforeUnstarted = retryPayloads.length;
+const retryUnstarted = vm.runInContext('retryRequest(failedRetry)', context);
+await vm.runInContext('retryRequest(failedRetry)', context);
+assert.equal(retryPayloads.length, beforeUnstarted + 1);
+assert.equal(retryPayloads.at(-1).query, context.failedRetry.query);
+assert.equal(retryPayloads.at(-1).notes_chat_context.action, 'new_call');
+assert.equal(retryPayloads.at(-1).notes_chat_context.id, 'current-notes');
+assert.equal(retryPayloads.at(-1).notes_recovery, undefined);
+finishRetry(); await retryUnstarted;
+assert.equal(vm.runInContext("unstartedNotesCall({route:'xa-notes',data:{request_started:false,recovery_action:'follow_up'}})", context), false);
+vm.runInContext('clearForm()', context);
+assert.equal(recoveryElements.get('#request-recovery').hidden, true);
+console.log('PASS: Retry preserves ticket/instructions/corrections, blocks duplicate clicks, retains failed timing and avoids replaying escalation actions or losing call identity.');
+
+// A background completion stays new until its completed result is opened.
+vm.runInContext('clearForm()', context);
+context.document.hasFocus = () => false;
+const unreadRequests = [];
+const readReceipts = [];
+context.saveRequest = async (endpoint, payload) => { readReceipts.push(payload); return {status:'finished'}; };
+context.fetch = (url, options) => new Promise(resolve => {
+  const payload = JSON.parse(options.body);
+  unreadRequests.push({payload, finish:() => resolve({json:async () => ({status:'finished',route:'zendesk',ticket_id:payload.ticket_id,result:'Completed draft'})})});
+});
+context.ticketPayload = () => ({ticket_id:'5143306'});
+context.input.value = 'Ticket #5143306';
+const unreadFirst = submitRequest(event);
+vm.runInContext('clearForm()', context);
+context.ticketPayload = () => ({ticket_id:'5143085'});
+context.input.value = 'Ticket #5143085';
+const unreadSecond = submitRequest(event);
+unreadRequests[0].finish(); await unreadFirst;
+assert.equal(vm.runInContext("conversationRows().find(row => row.ticketId === '5143306').unread", context), true);
+assert.equal(readReceipts.length, 0, 'Background completion is not marked read');
+vm.runInContext("showRequest(conversationRows().find(row => row.ticketId === '5143306').run.id)", context);
+assert.equal(vm.runInContext("conversationRows().find(row => row.ticketId === '5143306').unread", context), false);
+assert.equal(readReceipts.length, 1, 'Opening a completed result saves a read receipt');
+unreadRequests[1].finish(); await unreadSecond;
+assert.equal(vm.runInContext("conversationRows().find(row => row.ticketId === '5143085').unread", context), true);
+vm.runInContext("showRequest(conversationRows().find(row => row.ticketId === '5143085').run.id)", context);
+assert.equal(vm.runInContext("conversationRows().find(row => row.ticketId === '5143085').unread", context), false);
+assert.equal(readReceipts.length, 2);
+context.document.hasFocus = () => true;
+console.log('PASS: background completions remain New until opened; read state is saved independently for each ticket.');
+
+vm.runInContext(`showRunDetails({timing:{routing_ms:1,preparation_ms:2,execution_ms:65000,total_ms:96000},runtime_timing:{instruction_queue_ms:31000,pool_queue_ms:0,queue_ms:0,completed_ms:65000}})`, context);
+assert.match(context.runBreakdown.textContent, /Shared instruction wait: 31\.00s/);
+assert.match(context.runBreakdown.textContent, /Ticket slot wait: 0\.00s/);
+assert.match(context.runBreakdown.textContent, /Turn completed 65\.00s/);
+console.log('PASS: shared instruction and ticket queue waits are shown separately from Codex completion.');
+
+vm.runInContext('clearForm(); activeWorkflow=null; selectedXaRoute=null;', context);
+context.workflowMode.value = 'auto';
+context.ticketPayload = () => ({});
+context.input.value = 'Seller called about their appointment. Draft only.';
+let readyFinished;
+context.notesPreparationPromise = new Promise(resolve => {readyFinished = resolve;});
+let noteSubmissions = 0;
+context.fetch = async () => {
+  noteSubmissions++;
+  return {json:async () => ({status:'finished',route:'xa-notes',result:'Synthetic draft'})};
+};
+const waitingNote = submitRequest(event);
+await Promise.resolve();
+assert.equal(noteSubmissions,0,'A note must wait for the already-running ready turn');
+assert.equal(context.input.value,'Seller called about their appointment. Draft only.');
+context.notesPreparationPromise = null;
+readyFinished({status:'finished'});
+await waitingNote;
+assert.equal(noteSubmissions,1,'Submit exactly once after preparation, without another ready turn');
+console.log('PASS: A note entered during automatic preparation waits, preserves the text and submits exactly once afterward.');
+
+const mergeQuestion = 'Which email should be primary: primary@example.invalid or alternate@example.invalid? Posting is pending account consolidation.';
+context.legacyPendingNote = {status:'partial',route:'xa-notes',task_post_requested:true,
+  notes_chat:{id:'loaded-notes',call_id:'pending-call',call_count:1,attention:true},
+  result:'```\nProperty Address: N/A\n\nFollow Up Link: N/A\n```\n\n' + mergeQuestion};
+vm.runInContext("displayRunResult(legacyPendingNote, '23.4')", context);
+assert.equal(context.workflowPanel.hidden,false,'A saved merge question must open the continuation panel');
+assert.equal(context.workflowForm.hidden,false,'The operator must have an editable reply field');
+assert.equal(context.workflowQuestion.textContent,mergeQuestion);
+assert.match(context.workflowHeading.textContent,/Account merge/);
+assert.match(context.status.textContent,/Posting pending/);
+assert.equal(vm.runInContext('activeWorkflow',context),'notes','The email answer must remain attached to the original notes workflow');
+console.log('PASS: Legacy merge questions open the reply workflow instead of remaining hidden in Operator context.');
+
+const emailChoices = context.workflowButtons.children;
+assert.deepEqual(emailChoices.map(button => button.textContent), ['primary@example.invalid','alternate@example.invalid']);
+let choicePayloads = [], finishChoice;
+context.notesChat = {id:'loaded-notes',call_id:'pending-call'};
+context.notesPayload = () => ({notes_chat_enabled:true, notes_chat_context:{
+  id:context.notesChat.id,call_id:context.notesChat.call_id,action:context.notesAction}});
+context.fetch = (url, options) => {
+  choicePayloads.push(JSON.parse(options.body));
+  return new Promise(resolve => {finishChoice = () => resolve({json:async () => ({status:'finished',route:'xa-notes',result:'Synthetic completed note'})});});
+};
+vm.runInContext(`requestRuns().set('pending-original', {id:'pending-original', route:'xa-notes',
+  query:'Synthetic original caller note', state:'finished', createdAt:Date.now()-1000,
+  data:{status:'partial',needs_input:true,notes_chat:{id:'loaded-notes',call_id:'pending-call'},result:'Which email?'}});`,context);
+const chooseEmail = emailChoices[1].click();
+emailChoices[1].click();
+assert.equal(choicePayloads.length,1,'Repeated email clicks must not submit a second continuation');
+const pendingConversation = vm.runInContext("conversationRows().filter(row => row.key === 'notes:pending-call')",context);
+assert.equal(pendingConversation.length,1,'The working reply stays inside the original caller conversation');
+assert.equal(pendingConversation[0].runs.length,2,'Original note and in-flight email answer share one row');
+assert.equal(pendingConversation[0].title,'Synthetic original caller note','The email does not replace the original chat title');
+assert.equal(pendingConversation[0].state,'running');
+
+assert.equal(choicePayloads[0].query,'alternate@example.invalid');
+assert.equal(choicePayloads[0].workflow_route,'xa-notes');
+assert.equal(choicePayloads[0].notes_chat_context.id,'loaded-notes');
+assert.equal(choicePayloads[0].notes_chat_context.call_id,'pending-call');
+assert.equal(choicePayloads[0].notes_chat_context.action,'follow_up');
+assert.equal(choicePayloads[0].new_chat,undefined,'Choosing email must not start a fresh chat');
+assert.ok(emailChoices.every(button => button.disabled),'Disable both choices while the request runs');
+finishChoice(); await chooseEmail;
+assert.equal(vm.runInContext("conversationRows().find(row => row.key === 'notes:pending-call').runs.length",context),2,'A response without call metadata keeps the captured continuation identity');
+
+vm.runInContext("displayRunResult(legacyPendingNote, '23.4')", context);
+context.notesChat = {id:'other-session',call_id:'other-call'};
+context.workflowButtons.children[0].click();
+assert.equal(choicePayloads.length,1,'A historical email choice cannot act on another caller');
+assert.match(context.status.textContent,/Open the current call/);
+console.log('PASS: Email buttons submit the chosen email once in the same call, disable while running and reject stale caller choices.');
+
+for (const [question, expected] of [
+  ['Which name is correct: Alex Example or Jordan Example?', ['Alex Example','Jordan Example']],
+  ['Is this Alex Example or Jordan Example?', ['Alex Example','Jordan Example']],
+  ['Which name is correct—Alex Example or Jordan Example?', ['Alex Example','Jordan Example']],
+  ['Which profile belongs to the caller?\n1. Alex Example\n2. Jordan Example', ['Alex Example','Jordan Example']],
+  ['Which name is correct?\n- **Alex Example**\n- **Jordan Example**', ['Alex Example','Jordan Example']],
+  ['What is the caller’s name?', []],
+  ['Please clarify:\n- Which email should be primary?\n- What is the name?', []],
+]) {
+  context.choiceQuestion = question;
+  assert.deepEqual(JSON.parse(vm.runInContext('JSON.stringify(replyChoices(choiceQuestion))',context)),expected);
+}
+context.notesChat = {id:'loaded-notes',call_id:'pending-call'};
+context.namePendingNote = {...context.legacyPendingNote,result:'```\nProperty Address: N/A\n\nFollow Up Link: N/A\n```\n\nWhich name is correct: Alex Example or Jordan Example?'};
+vm.runInContext("displayRunResult(namePendingNote, '23.4')",context);
+assert.deepEqual(context.workflowButtons.children.map(button => button.textContent),['Alex Example','Jordan Example']);
+context.fetch = async (url, options) => {
+  choicePayloads.push(JSON.parse(options.body));
+  return {json:async () => ({status:'finished',route:'xa-notes',result:'Synthetic completed note'})};
+};
+await context.workflowButtons.children[0].click();
+assert.equal(choicePayloads.at(-1).query,'Alex Example');
+assert.equal(choicePayloads.at(-1).notes_chat_context.call_id,'pending-call');
+assert.equal(choicePayloads.at(-1).notes_chat_context.action,'follow_up');
+console.log('PASS: Offered names and numbered/bulleted choices become exact-answer buttons; missing names are never invented.');
+
+// Escalations expose email choices in the retained continuation panel.
+context.notesChat = {};
+context.fetch = (url, options) => {
+  payloads.push(JSON.parse(options.body));
+  return new Promise(resolve => {
+    finish = (result, extra = {}) => resolve({json:async () => ({status:'finished',result,...extra})});
+  });
+};
+vm.runInContext("activeWorkflow = null; selectedXaRoute = null; notesAction = 'new_call';", context);
+context.input.value = 'Escalate synthetic caller';
+const emailChoiceRun = submitRequest(event);
+const emailQuestion = 'Which email should remain primary: **primary@example.invalid** or **alternate@example.invalid**?';
+finish(emailQuestion, {route:'xa-quick-slack',workflow_id:'email-choice-flow',workflow:{stage:'needs_input',question:emailQuestion}});
+await emailChoiceRun;
+assert.equal(context.workflowHeading.textContent, 'Your input is needed');
+assert.deepEqual(context.workflowButtons.children.map(button => button.textContent), ['primary@example.invalid','alternate@example.invalid']);
+const emailAnswerRun = context.workflowButtons.children[0].click();
+assert.equal(payloads.at(-1).workflow_id, 'email-choice-flow');
+assert.equal(payloads.at(-1).query, 'primary@example.invalid');
+finish('Completed', {route:'xa-quick-slack',workflow_id:'email-choice-flow',workflow:{stage:'complete'}});
+await emailAnswerRun;
+assert.equal(context.workflowForm.hidden, true);
+
+// Exercise the real output renderer: details start closed on every result.
+const renderContext = vm.createContext({document:{createElement:element}, output:element(),
+  invalidateProposal() {}, saveStatus:element(), saveTools:element(), correctionProject:element(), activeTicket:null});
+renderContext.output.classList = {add() {}};
+vm.runInContext(html.slice(html.indexOf('      function renderOutput('), html.indexOf('      const workspaceObserver')), renderContext);
+renderContext.sampleOutput = '```\nSynthetic note\n```\n\nCompleted workflow details';
+vm.runInContext("renderOutput(sampleOutput, 'xa-quick-slack')", renderContext);
+const details = renderContext.output.children.find(child => child.className === 'operator-context');
+assert.ok(details);
+assert.equal(Boolean(details.open), false, 'Escalation details expand only when the user opens them');
+console.log('PASS: escalation email choice buttons resume the retained workflow; details start collapsed.');

@@ -7,3 +7,14 @@ __pycache__/
 .env.*
 !.env.example
 *.log
+.runtime/
+
+# Private local credentials, exports and operational state
+.skill-router/
+credentials*.json
+*token.json
+*token*.json
+*.pem
+*.key
+backups/
+exports/
