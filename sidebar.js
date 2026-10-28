@@ -116,7 +116,9 @@
   }, true);
   function resize() {
     const focusedInside = sidebar.contains(document.activeElement);
-    drawer = false;
+    // Compact breakpoints share the drawer. A queued media event must not
+    // dismiss a drawer the operator just opened after resizing.
+    if (wide.matches) drawer = false;
     render();
     if (focusedInside && sidebar.inert) (mobile.matches ? mobileToggle : railToggle).focus();
   }

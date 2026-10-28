@@ -1,3 +1,16 @@
+# Sidebar validation correction — October 28, 2026
+
+The compact sidebar now preserves an open drawer when a delayed screen-size
+notification arrives after Command+B or Control+B. Previously that notification
+unconditionally closed it, producing an intermittent validation failure.
+The deterministic browser check delivers the delayed notification after opening;
+it fails against the old behavior and passes with the correction. The full
+sidebar suite passed five consecutive runs after the fix. Publication guard,
+160 Python tests, submission tests and 17 routing / 9 helper regressions pass.
+The correction is included in the reviewed end-of-day integration; earlier
+pending-publication entries below describe historical checkpoints.
+No live send/post, deployment or service restart was performed for validation.
+
 # End-of-day publication validation — October 28, 2026
 
 The reviewed working snapshot is prepared for GitHub publication from an isolated

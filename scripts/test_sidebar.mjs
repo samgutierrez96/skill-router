@@ -38,6 +38,18 @@ const browser = await chromium.launch({headless:true});
 try {
   const page = await browser.newPage({viewport:{width:1440,height:900}});
   const errors = [];
+  await page.addInitScript(() => {
+    const original = window.matchMedia.bind(window);
+    window.matchMedia = query => {
+      const media = original(query);
+      const add = media.addEventListener.bind(media);
+      media.addEventListener = (type, callback, options) => {
+        if (type === 'change') window.addEventListener('sidebar-test-resize', () => callback({matches:media.matches, media:query}));
+        return add(type, callback, options);
+      };
+      return media;
+    };
+  });
   page.on('pageerror', error => errors.push(error.message));
   await page.goto(`http://127.0.0.1:${server.address().port}/`);
   await page.waitForFunction(() => document.querySelectorAll('.conversation-row').length === 24);
@@ -99,6 +111,9 @@ try {
       await page.locator('#query').focus();
       await page.keyboard.press(`${modifier}+b`);
       assert.equal(await mode(), 'drawer', `${modifier}+B opens compact history`);
+      // Reproduce a compact media notification delivered after the shortcut.
+      await page.evaluate(() => window.dispatchEvent(new Event('sidebar-test-resize')));
+      assert.equal(await mode(), 'drawer', 'A delayed compact media event preserves the open drawer');
       await page.keyboard.press(`${modifier}+b`);
       assert.equal(await mode(), 'rail', `${modifier}+B closes compact history`);
       assert.equal(await page.locator('#query').evaluate(el => el === document.activeElement), true, 'Closing returns to the composer');
