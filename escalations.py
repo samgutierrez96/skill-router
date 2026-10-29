@@ -95,7 +95,12 @@ def input_question(result):
     outside = re.sub(r'```.*?```', '', text, flags=re.S)
     match = re.search(r'[^\n?]*\b(?:which|choose|select)\b[^\n?]*\b(?:primary|keep|remain)\b[^\n?]*\?', outside, re.I)
     if match and re.search(r'\bemail\b', match.group(), re.I):
-        return match.group().strip()
+        question = match.group().strip()
+        # Keep the offered list with the question so the UI can render choices.
+        choices = re.match(r'(?:[ \t]*\r?\n)+(?:[ \t]*(?:[-*•]|\d+[.)])[ \t]+[^\r\n]+(?:\r?\n|$))+', outside[match.end():])
+        if choices:
+            question += '\n' + choices.group().strip()
+        return question
     return ''
 
 
@@ -134,7 +139,7 @@ class Workflows:
                     'workflow':copy.deepcopy(item.get('state',{})), 'result':item.get('public_result','')}
 
     def execute(self, query, runner, *, requested="draft", workflow_id=None,
-                action=None, request_id=None, provider_id="default", project_native=True):
+                action=None, request_id=None, provider_id="default", project_native=True, source_revision=None):
         if not request_id or len(request_id) > 100:
             return {"status": "error", "message": "Start this escalation from the updated Skill Router page."}
         with self.lock:
@@ -150,6 +155,11 @@ class Workflows:
                     return {"status": "error", "message": "This escalation uses a different runtime or older Router instructions. Verify existing Slack and OpsHub actions before starting a new escalation. Previous records are preserved."}
                 if item["running"]:
                     return {"status": "error", "message": "This escalation is still running. Wait for its result before continuing."}
+                if source_revision and item.get('source_revision') != source_revision and action != 'verify':
+                    message = 'This escalation retains older source instructions. Verify prior Slack/OpsHub outcomes, then start a fresh escalation context. No action was replayed.'
+                    return {'status':'needs_input', 'source_refresh_required':True,
+                            'workflow_id':workflow_id, 'workflow':{**copy.deepcopy(item.get('state',{})), 'message':message},
+                            'result':message, 'message':message}
                 if action not in {None, "reply", "post_note", "send_and_post", "draft", "verify"}:
                     return {"status": "error", "message": "Unknown escalation action."}
                 if action == "send_and_post" and item.get("state", {}).get("stage") in {"uncertain", "slack_sent", "complete"}:
@@ -175,7 +185,8 @@ class Workflows:
             else:
                 workflow_id = str(uuid.uuid4())
                 mode = choose_mode(query, requested)
-                item = {"created": time.time(), "running": False, "mode": mode, "session_id": None, "provider_id": provider_id}
+                item = {"created": time.time(), "running": False, "mode": mode, "session_id": None, "provider_id": provider_id,
+                        'source_revision':source_revision}
                 self.items[workflow_id] = item
             item["running"] = True
             self.requests[request_id] = {"created": time.time()}

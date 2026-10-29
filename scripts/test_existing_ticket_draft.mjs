@@ -1,0 +1,138 @@
+// Actual warning controls with synthetic tickets; no model or live connectors.
+import assert from 'node:assert/strict';
+import {createServer} from 'node:http';
+import {readFile} from 'node:fs/promises';
+import {createRequire} from 'node:module';
+const {chromium} = createRequire(import.meta.url)('playwright');
+const root = new URL('../', import.meta.url);
+const chats = ['5123456', '5123457'].map((ticket_id, i) => ({
+  ticket_id, has_session:true, instruction_mode:i ? 'project-native-v1' : 'legacy',
+  context_version:'saved-version', running:false, turn_count:2,
+  turns:[{role:'user', text:`Ticket #${ticket_id}`},
+    {role:'assistant', status:'finished', text:`Saved draft for fixture ticket ${ticket_id}.`}],
+}));
+const requests = [];
+const freshDraft = '```\nFresh customer reply for latest activity.\n```\n\n```\nFresh internal note for latest activity.\n```';
+let failCheck = false;
+const server = createServer(async (req, res) => {
+  const path = new URL(req.url, 'http://localhost').pathname;
+  if (path.startsWith('/api/')) {
+    let body = ''; for await (const chunk of req) body += chunk;
+    const payload = body ? JSON.parse(body) : {};
+    requests.push({path, payload});
+    if (path === '/api/run' && failCheck === 'disconnect') {
+      res.writeHead(200, {'Content-Type':'application/x-ndjson'});
+      res.write(JSON.stringify({type:'progress', label:'Reading synthetic ticket'}) + '\n');
+      setTimeout(() => res.destroy(), 10);
+      return;
+    }
+    const chat = chats.find(chat => chat.ticket_id === payload.ticket_id);
+    const saveEdit = /^Don't say/.test(payload.query || '') && /Save this/.test(payload.query || '');
+    const edit = /^Revise the customer reply/.test(payload.query || '') || saveEdit;
+    if (path === '/api/run' && !failCheck) {
+      chat.turns.push({role:'user', text:payload.query}, {role:'assistant', status:'finished',
+        ...(edit ? {draft_edit:true,draft_edit_draft:true} : {reply_check:true,reply_check_draft:true}), text:freshDraft});
+      chat.turn_count = chat.turns.length;
+    }
+    const data = path === '/api/run' ? {route:'zendesk', ...(edit ? {draft_edit:true} : {reply_check:true}),
+      ...(saveEdit ? {source_save_draft:true,response_kind:'maintenance',correction_save:{status:'saved',source_verified:true,paths:['/synthetic/owner/AGENTS.md']}} : {}),
+      ...(failCheck ? {status:'error', message:'Synthetic ticket lookup failed.'} : {result:freshDraft,
+        ...(edit ? {draft_edit_draft:true} : {reply_check_draft:true})}),
+      ticket_id:chat.ticket_id, ticket_chat:chat}
+      : path === '/api/ticket-chats'
+      ? {tickets:chats, ticket_chat:chats.find(chat => chat.ticket_id === payload.ticket_id)}
+      : path === '/api/chat-history' ? {runs:[], preferences:{}, ticket_history:chats}
+      : path === '/api/notes-chat' ? {notes_chat:{id:'fixture', ready:true}}
+      : {zendesk_project_native:false}; // Reading a draft must not need an updated model runtime.
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({status:'finished', ...data}));
+    return;
+  }
+  const files = {'/':'index.html','/history-view.js':'history-view.js','/sidebar.js':'sidebar.js','/sidebar.css':'sidebar.css'};
+  if (!files[path]) {res.writeHead(404);res.end();return;}
+  res.setHeader('Content-Type', path.endsWith('.js') ? 'text/javascript' : path.endsWith('.css') ? 'text/css' : 'text/html');
+  res.end(await readFile(new URL(files[path], root)));
+});
+await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+let browser;
+try {
+  browser = await chromium.launch({headless:true});
+  const page = await browser.newPage();
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('dialog', () => {throw Error('Opening a saved draft must not prompt to reset it');});
+  await page.goto(`http://127.0.0.1:${server.address().port}/`);
+  await page.waitForFunction(() => typeof renderCleanSessionNotice === 'function');
+  for (const chat of chats) {
+    await page.evaluate(chat => renderCleanSessionNotice(chat, 'Start a clean draft to use only the current Codex project.'), chat);
+    assert.doesNotMatch(await page.locator('#clean-session-message').textContent(), /Start a clean draft/, 'Old server responses must not recommend the removed action');
+    const liveTicket = page.locator('#clean-session-ticket');
+    assert.equal(await liveTicket.getAttribute('href'), `https://opendoor.zendesk.com/agent/tickets/${chat.ticket_id}`);
+    assert.equal(await liveTicket.getAttribute('target'), '_blank');
+    await page.getByRole('button', {name:'Open existing draft', exact:true}).click();
+    await page.waitForFunction(id => document.querySelector('#output').textContent.includes(`Saved draft for fixture ticket ${id}.`), chat.ticket_id);
+    assert.equal(await page.locator('#workflow-mode').inputValue(), 'zendesk');
+    assert.equal(await page.locator('#workspace-title').textContent(), `Ticket #${chat.ticket_id}`);
+    assert.ok(requests.some(request => request.path === '/api/ticket-chats' && request.payload.ticket_id === chat.ticket_id));
+  }
+  assert.deepEqual(errors, []);
+  assert.equal(requests.filter(request => request.path === '/api/run').length, 0, 'No draft generation or reply check is submitted');
+  await page.evaluate(chat => displayRunResult({route:'zendesk',ticket_id:chat.ticket_id,status:'needs_input',
+    needs_clean_session:true,ticket_chat:chat,message:'Old action session.'}, '0.1'), chats[1]);
+  assert.ok((await page.locator('#output').textContent()).includes('Saved draft for fixture ticket 5123457.'), 'Blocked stale actions must not blank the existing draft');
+  assert.match(await page.locator('#clean-session-message').textContent(), /Ask for wording changes below/);
+  await page.evaluate(() => {nativeProjectAvailable = true; outputHasEdits = true;});
+  const checksBefore = requests.length;
+  await page.evaluate(() => displayRunResult({route:'zendesk',ticket_id:'5123457',status:'finished',response_kind:'maintenance',
+    result:'Source-only correction saved.',correction_save:{status:'saved',source_verified:true,paths:['/synthetic/owner/SKILL.md']}}, '1.0'));
+  assert.equal(requests.slice(checksBefore).filter(request => request.path === '/api/run').length,0,'Showing a source-only receipt must not generate drafts automatically');
+  assert.ok((await page.locator('#output').textContent()).includes('Saved draft for fixture ticket 5123457.'), 'A source-only receipt must not hide the existing draft');
+  assert.equal(await page.getByRole('button', {name:'Update reply & internal note',exact:true}).count(), 0, 'No extra update step is required after a correction');
+  await page.locator('#query').fill('Don\'t say "first version". Say "second version". Save this.');
+  await page.locator('#submit').click();
+  await page.waitForFunction(() => document.querySelector('#output').textContent.includes('Fresh internal note for latest activity.'));
+  assert.ok((await page.locator('#output').textContent()).includes('Fresh customer reply for latest activity.'));
+  assert.ok((await page.locator('#output').textContent()).includes('Updated drafts, not sent'));
+  assert.equal(await page.locator('#correction-receipt > details').evaluate(node=>node.open), false, 'Successful save details start collapsed');
+  assert.equal(await page.locator('#output .copy-card').count(), 2, 'Both new copyable draft boxes must render');
+  assert.ok(!(await page.locator('#output').textContent()).includes('Saved draft for fixture ticket 5123457.'), 'Do not display an older draft as the reply-check result');
+  let checks = requests.slice(checksBefore).filter(request => request.path === '/api/run');
+  assert.equal(checks.length, 1);
+  assert.equal(checks[0].payload.ticket_id, '5123457');
+  assert.equal(checks[0].payload.query, 'Don\'t say "first version". Say "second version". Save this.');
+  assert.doesNotMatch(checks[0].payload.query, /check for new replies/i, 'Updating a draft must not ask for another ticket lookup');
+  assert.equal(checks[0].payload.correction_example, undefined, 'Edited draft boxes must not be submitted by a read-only check');
+  assert.equal(checks[0].payload.ticket_correction, undefined);
+  await page.evaluate(() => openTicket('5123457'));
+  assert.ok((await page.locator('#output').textContent()).includes('Fresh internal note for latest activity.'), 'Reopening must restore the latest generated pair, not the old draft');
+  failCheck = true;
+  await page.getByRole('button', {name:'Check for new replies', exact:true}).click();
+  await page.waitForFunction(() => document.querySelector('#output').textContent.includes('Synthetic ticket lookup failed.'));
+  assert.ok((await page.locator('#output').textContent()).includes('Fresh internal note for latest activity.'), 'A failed check must not hide the latest saved draft');
+  assert.ok((await page.locator('#output').textContent()).includes('could not finish'));
+  checks = requests.slice(checksBefore).filter(request => request.path === '/api/run');
+  assert.equal(checks.length, 2, 'One request per explicit check, including failures; no auto-retries');
+  assert.match(checks[1].payload.query, /^Check for new replies/, 'The actual reply-check control retains its distinct intent');
+  failCheck = 'disconnect';
+  await page.getByRole('button', {name:'Check for new replies', exact:true}).click();
+  await page.waitForFunction(() => document.querySelector('#output').textContent.includes('Reply check could not finish'));
+  assert.ok((await page.locator('#output').textContent()).includes('Fresh internal note for latest activity.'), 'A disconnected check must preserve the latest saved draft too');
+  await page.waitForFunction(() => !document.querySelector('#ticket-check').disabled);
+  assert.equal(requests.slice(checksBefore).filter(request => request.path === '/api/run').length, 3);
+  failCheck = true;
+  await page.evaluate(() => {
+    const query = 'Revise the customer reply with the missing details.';
+    return runRequest(query, null, {query, workflow_route:'zendesk', ticket_id:'5123457'});
+  });
+  assert.ok((await page.locator('#output').textContent()).includes('Draft edit could not finish'));
+  assert.ok((await page.locator('#output').textContent()).includes('Fresh internal note for latest activity.'), 'Failed draft edits preserve the successful pair');
+  await page.evaluate(() => openTicket('5123457'));
+  assert.ok((await page.locator('#output').textContent()).includes('Fresh internal note for latest activity.'));
+  assert.deepEqual(errors, []);
+  assert.equal(requests.filter(request => request.payload.action === 'clean_session').length, 0, 'Existing sessions must not be reset');
+  assert.equal(requests.filter(request => request.payload.action && !['status','mark_read'].includes(request.payload.action)).length, 0);
+  console.log('PASS: one submitted wording correction saves and returns both drafts in-place; source-only saves and edit/check failures keep drafts; receipts collapse; no reset, send, post or automatic retries.');
+} finally {
+  await browser?.close();
+  await new Promise(resolve => server.close(resolve));
+}

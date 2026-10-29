@@ -1,0 +1,206 @@
+"""Synthetic feedback and recovery tests; no provider or connector execution."""
+import copy
+import json
+from http.client import HTTPConnection
+from pathlib import Path
+import sys
+import tempfile
+import threading
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import server
+import workflow_feedback as feedback
+from test_support import isolate_app_state
+
+
+class WorkflowFeedbackTests(unittest.TestCase):
+    def setUp(self):
+        isolate_app_state(self)
+
+    def test_process_feedback_is_not_a_new_customer_task(self):
+        for query in ('any reason this took as long as it did?', 'Why was this so slow?',
+                      'How can we speed up this process?', 'Can we use fewer tokens?',
+                      'How do we improve output quality?', 'The outcome was correct; optimize token usage.',
+                      'Why did that take 80 seconds?'):
+            with self.subTest(query=query):
+                self.assertTrue(feedback.is_process_review(query))
+                self.assertFalse(feedback.requires_ticket_draft(query, has_session=True))
+        for query in ('Seller called says the app is slow', 'agent asked about an access token',
+                      'Rewrite the reply to use fewer tokens.', 'Can you rewrite the customer reply to use fewer tokens?',
+                      'Ticket #5123456 customer says the app is slow; how do I fix it?', 'post it', 'keep primary@example.invalid'):
+            self.assertFalse(feedback.is_process_review(query), query)
+
+    def test_real_drafts_still_require_their_contract(self):
+        for query in ('Revise it.', 'Include the missing topic.', "Don't forget the other topic.",
+                      'Correct the internal note.', 'Update that reply.', 'Make it shorter.',
+                      'Rewrite the reply to use fewer tokens.'):
+            self.assertTrue(feedback.requires_ticket_draft(query, has_session=True))
+        self.assertTrue(feedback.requires_ticket_draft('Ticket #5123456', has_session=False))
+        self.assertTrue(feedback.requires_ticket_draft('Why so slow?', has_session=True, correction_requested=True))
+        self.assertTrue(feedback.requires_ticket_draft('Why so slow?', has_session=True, edited_example=True))
+
+    def test_draft_edit_detection_does_not_unlock_actions_or_source_saves(self):
+        for query in ('Please include their primary email.', 'Add the missing information to the email.',
+                      'Revise the reply.', "Revise the reply, don't send it.",
+                      'Make it shorter.', 'This is incorrect, you did not add my details.'):
+            self.assertTrue(feedback.is_ticket_draft_edit(query), query)
+        for query in ('Send it', 'Add the email and send it', 'Update the customer email in OpsHub',
+                      'Save this rule and revise the reply', 'Check for new replies', 'Post the note',
+                      'Merge the accounts', 'Please remember this correction'):
+            self.assertFalse(feedback.is_ticket_draft_edit(query), query)
+
+    def test_wording_corrections_are_drafts_even_when_replacement_mentions_actions(self):
+        for query in ('Don\'t say "if you need help." Say "you can also contact us."',
+                      'Do not write "send it now". Use "reply here" instead.',
+                      'Replace "first version" with "second version".',
+                      "Don't say 'post this'. Say 'draft this' instead."):
+            self.assertTrue(feedback.is_ticket_draft_edit(query), query)
+            self.assertTrue(feedback.requires_ticket_draft(query, has_session=True), query)
+        text = 'Don\'t say "first version". Say "second version". Save this.'
+        self.assertFalse(feedback.is_ticket_draft_edit(text))
+        self.assertTrue(feedback.is_ticket_draft_edit(text, allow_source_save=True))
+        self.assertFalse(feedback.is_ticket_draft_edit(text + ' Then send it.', allow_source_save=True))
+
+    def test_recovery_is_display_only_and_does_not_bless_invalid_drafts(self):
+        raw = {'status':'contract_error', 'result':'The outcome was correct. The retrieval was redundant.',
+               'correction_save':{'status':'unverified'}, 'runtime_timing':{'completed_ms':6000}}
+        original = copy.deepcopy(raw)
+        recovered = feedback.recover_format_error('Why was this slow?', raw)
+        self.assertEqual(recovered['status'], 'finished')
+        self.assertEqual(recovered['result'], raw['result'])
+        self.assertEqual(recovered['correction_save']['status'], 'unverified')
+        self.assertNotIn('post_status', recovered)
+        self.assertEqual(raw, original)
+        for query, metadata in [('Revise the reply.', {}), ('Why was this slow?', {'correction_requested':True}),
+                                ('Why was this slow?', {'example_hash':'hash'})]:
+            self.assertIsNone(feedback.recover_format_error(query, raw, metadata))
+        self.assertIsNone(feedback.recover_format_error('Why was this slow?', {**raw, 'result':''}))
+
+    def test_saved_ticket_recovery_preserves_source_state_and_receipts(self):
+        chats = server._ticket_chats
+        chats.execute('5123456', 'Ticket #5123456', lambda *a: {
+            'status':'finished', 'result':'```\n[No reply recommended. Close ticket.]\n```\n\n```\nAlready addressed.\n```',
+            'session_id':'original'}, request_id='first')
+        chats.execute('5123456', 'Why was this slow?', lambda *a: {
+            'status':'contract_error', 'result':'Focused lookups would reduce overhead.',
+            'session_id':'original'}, request_id='review')
+        before = chats.path.read_bytes()
+        recovered = chats.recorded_response('5123456', 'review')
+        self.assertEqual(recovered['status'], 'finished')
+        self.assertEqual(chats.open('5123456')['turns'][-1]['status'], 'finished')
+        self.assertEqual(chats.path.read_bytes(), before)
+        self.assertIsNone(chats.recorded_response('5123456', 'missing'))
+        self.assertEqual(chats.items['5123456']['session_id'], 'original')
+
+    def test_history_can_show_an_existing_answer_without_rerunning(self):
+        history = server._chat_history
+        history.start('old-review', 'Why did this take 80 seconds?', {'workflow_route':'zendesk', 'ticket_id':'5123456'})
+        history.finish('old-review', {'status':'contract_error', 'result':'Avoid oversized responses.'})
+        before = history.path.read_bytes()
+        row = history.list()[0]
+        self.assertEqual(row['state'], 'finished')
+        self.assertEqual(row['data']['result'], 'Avoid oversized responses.')
+        self.assertEqual(history.path.read_bytes(), before)
+
+    def test_review_uses_only_selected_context_and_measured_metadata(self):
+        history = server._chat_history
+        for request_id, ticket, answer in [('chosen', '5123456', 'Correct no-reply disposition.'),
+                                           ('unrelated', '5123457', 'UNRELATED CASE MUST NOT APPEAR')]:
+            history.start(request_id, 'Synthetic request', {'workflow_route':'zendesk', 'ticket_id':ticket})
+            history.finish(request_id, {'route':'zendesk', 'status':'finished', 'result':answer,
+                'timing':{'total_ms':80000}, 'usage':{'total':{'totalTokens':1234}}})
+        with patch.object(server, 'run_project', return_value={'status':'finished','result':'Reuse focused evidence.'}) as run:
+            result = server.execute_workflow_review('Can we use fewer tokens?', 'zendesk', {'review_context_id':'chosen'})
+        prompt = run.call_args.args[0]
+        self.assertIn('Correct no-reply disposition.', prompt)
+        self.assertIn('80000', prompt)
+        self.assertIn('1234', prompt)
+        self.assertNotIn('UNRELATED CASE', prompt)
+        self.assertIn('unknown, not zero', prompt)
+        self.assertIn('do not measure total model tokens', prompt)
+        self.assertNotIn('resume_thread', run.call_args.kwargs)
+        self.assertNotIn('retain_session', run.call_args.kwargs)
+        self.assertEqual(result['response_kind'], 'review')
+        self.assertEqual(result['review_anchor_id'], 'chosen')
+
+    def test_ambiguous_context_is_not_inferred_from_last_customer(self):
+        server._chat_history.start('other', 'SECRET OTHER CUSTOMER', {'workflow_route':'xa-notes'})
+        server._chat_history.finish('other', {'status':'finished', 'result':'PRIVATE OTHER ANSWER'})
+        with patch.object(server,'run_project',return_value={'status':'finished','result':'Select a request to review.'}) as run:
+            server.execute_workflow_review('How can we use fewer tokens?', 'xa-notes', {})
+        self.assertNotIn('PRIVATE OTHER ANSWER', run.call_args.args[0])
+
+    def test_cross_conversation_review_reference_is_rejected(self):
+        history = server._chat_history
+        history.start('other', 'Synthetic ticket', {'workflow_route':'zendesk','ticket_id':'5123456'})
+        history.finish('other', {'status':'finished','route':'zendesk','result':'Private case context.'})
+        with patch.object(server,'run_project') as run:
+            with self.assertRaisesRegex(ValueError, 'another conversation'):
+                server.execute_workflow_review('Why was this slow?', 'zendesk',
+                    {'review_context_id':'other','ticket_id':'5123457'})
+            run.assert_not_called()
+
+    def test_followup_save_uses_only_verified_same_conversation_receipts(self):
+        history=server._chat_history
+        receipt={'status':'saved','source_verified':True,'paths':['/synthetic/owner/SKILL.md']}
+        history.start('original','Synthetic draft',{'workflow_route':'zendesk','ticket_id':'5123456'})
+        history.finish('original',{'route':'zendesk','status':'finished','result':'Original draft'})
+        history.start('saved','Save this reusable rule.',{'workflow_route':'zendesk','ticket_id':'5123456'})
+        history.finish('saved',{'route':'zendesk','status':'finished','result':'Saved.','correction_save':receipt})
+        for i in range(6):
+            history.start(f'blocked-{i}','Synthetic blocked turn',{'workflow_route':'zendesk','ticket_id':'5123456'})
+            history.finish(f'blocked-{i}',{'route':'zendesk','status':'needs_input','needs_clean_session':True})
+        query='Also include the verified secondary identifier... save this'
+        payload={'ticket_id':'5123456','review_context_id':'blocked-5','correction_example':'Edited draft'}
+        self.assertTrue(server.source_save_requested(query,'zendesk',payload))
+        _, context=server.saved_workflow_evidence('zendesk',payload)
+        self.assertLessEqual(len(context),5)
+        self.assertTrue(any(row['correction_save'].get('source_verified') for row in context))
+        self.assertFalse(server.source_save_requested(query,'zendesk',{'ticket_id':'5123457'}))
+        self.assertFalse(server.source_save_requested(query,'zendesk',{}))
+        self.assertFalse(server.source_save_requested(query,'zendesk',{**payload,'new_chat':True}))
+        self.assertFalse(server.source_save_requested(query,'zendesk',{**payload,'notes_chat_context':{'action':'new_call'}}))
+        self.assertFalse(server.source_save_requested(query,'zendesk',{**payload,'workflow_action':'send_and_post'}))
+        with self.assertRaises(ValueError):
+            server.source_save_requested(query,'zendesk',{'ticket_id':'5123457','review_context_id':'saved'})
+        for unverified in ({'status':'saved','source_verified':False},{'status':'unverified'}, {'status':'blocked'}):
+            history.items['saved']['data']['correction_save']=unverified
+            self.assertFalse(server.source_save_requested(query,'zendesk',payload))
+
+    def test_http_review_bypasses_action_paths_for_every_registered_workflow(self):
+        httpd = server.ThreadingHTTPServer(('127.0.0.1', 0), server.Handler)
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        self.addCleanup(httpd.server_close)
+        self.addCleanup(httpd.shutdown)
+        server._notes_chat.state.update(post_requested=True, needs_input=True, attention=True)
+        for entry in server.load_registry():
+            route = entry['id']
+            if route == 'escalation':
+                continue  # Registry reference, not a selectable operational workflow.
+            with self.subTest(route=route), patch.object(server, 'run_project', return_value={
+                    'status':'finished','result':'The output is correct. Reuse known schemas; actual token savings are not measured.'}) as run, \
+                    patch.object(server, 'execute_ticket_chat', side_effect=AssertionError('Operational ticket invoked')), \
+                    patch.object(server, 'execute_notes_chat', side_effect=AssertionError('Operational call invoked')), \
+                    patch.object(server, 'execute_with_codex', side_effect=AssertionError('Operational workflow invoked')), \
+                    patch.object(server, 'prepare_notes_chat', side_effect=AssertionError('Warm-up invoked')):
+                pending = copy.deepcopy(server._notes_chat.state)
+                payload = {'query':'How can we speed up this process and use fewer tokens?',
+                           'workflow_route':route, 'request_id':'review-' + route, 'escalation_mode':'send_and_post'}
+                if route == 'xa-notes': payload['notes_chat_enabled'] = True
+                if route == 'zendesk': payload['ticket_id'] = '5123456'
+                connection = HTTPConnection('127.0.0.1', httpd.server_port, timeout=5)
+                connection.request('POST', '/api/run', json.dumps(payload), {'Content-Type':'application/json'})
+                response = json.loads(connection.getresponse().read())
+                connection.close()
+                self.assertEqual(response['status'], 'finished', response)
+                self.assertEqual(response['response_kind'], 'review')
+                self.assertNotIn('post_status', response)
+                self.assertNotIn('workflow', response)
+                self.assertEqual(server._notes_chat.state, pending)
+                self.assertEqual(run.call_count, 1)
+
+
+if __name__ == '__main__':
+    unittest.main()

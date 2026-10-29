@@ -56,6 +56,40 @@ class CorrectionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             corrections.apply_proposal(result["proposal_id"], self.root / "backups")
 
+    def test_known_saved_owner_is_included_even_outside_top_ranked_sources(self):
+        owner='/synthetic/known-recipe.md'
+        files={f'/synthetic/ranked-{i}.md':{'route':'zendesk','text':'Secondary identifier. '*20} for i in range(12)}
+        files[owner]={'route':'zendesk','text':'Exact existing owner passage.'}
+        example=json.dumps([{'correction_save':{'status':'saved','source_verified':True,'paths':[owner,'/unknown/not-in-inventory.md']}}])
+        prompt,_=corrections.prepare_prompt({'zendesk':self.root},'zendesk','Require the secondary identifier.',example,files=files,guarded=True)
+        self.assertIn(f'FILE: {owner}\nExact existing owner passage.',prompt)
+        self.assertNotIn('FILE: /unknown/not-in-inventory.md',prompt)
+        self.assertIn('evidence is REQUIRED',prompt)
+        self.assertIn('EVERY requested qualification',prompt)
+
+    def test_focused_draft_correction_keeps_governing_and_known_owners_with_less_context(self):
+        files = {f'/synthetic/recipe-{i:02}.md':{'route':'zendesk','text':f'# Recipe {i}\n' + 'Secondary identifier instruction.\n' * 120} for i in range(12)}
+        files['/synthetic/AGENTS.md'] = {'route':'zendesk','text':'Owning project guidance.'}
+        owner = '/synthetic/known-owner.md'
+        files[owner] = {'route':'zendesk','text':'Exact existing owner passage.'}
+        example = json.dumps([{'selected_ticket_draft':'Synthetic current output.',
+            'correction_save':{'status':'saved','source_verified':True,'paths':[owner]}}])
+        args = ({'zendesk':self.root}, 'zendesk', 'Include the secondary identifier.', example)
+        broad, snapshots = corrections.prepare_prompt(*args, files=files, guarded=True)
+        focused, guarded = corrections.prepare_prompt(*args, files=files, guarded=True, focused=True)
+        self.assertLess(len(focused), len(broad) * .7)
+        self.assertIn('FILE: /synthetic/AGENTS.md\nOwning project guidance.', focused)
+        self.assertIn('FILE: ' + owner + '\nExact existing owner passage.', focused)
+        self.assertEqual(set(guarded), set(snapshots), 'All owning sources remain guarded, not just prompt excerpts')
+
+    def test_source_passage_matching_only_normalizes_unambiguous_internal_whitespace(self):
+        source='Keep notes clear\nand complete.\n'
+        self.assertEqual(corrections.exact_source_passage(source,'Keep notes clear and complete.'),'Keep notes clear\nand complete.')
+        self.assertIsNone(corrections.exact_source_passage(source,'Keep notes short and complete.'))
+        self.assertIsNone(corrections.exact_source_passage(source,'Keep notes clear and complete!'))
+        self.assertIsNone(corrections.exact_source_passage(source+'Keep notes clear  and complete.\n','Keep notes clear and complete.'))
+        self.assertIsNone(corrections.exact_source_passage(source,'  Keep notes clear and complete.'))
+
 
 if __name__ == "__main__":
     unittest.main()

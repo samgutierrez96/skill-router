@@ -501,20 +501,21 @@ async function planCorrection(prompt) {
 }
 // Start the OpsHub-enabled agent while the local server is coming up. This
 // keeps uvx/MCP startup out of the user's first explicit post request.
-const opshubPrewarm = getAgent(["opshub"]).catch(() => null);
-opshubPrewarm.then(() => {
+const prewarmEnabled = process.env.SKILL_ROUTER_WORKER_PREWARM !== '0';
+const opshubPrewarm = prewarmEnabled ? getAgent(["opshub"]).catch(() => null) : Promise.resolve(null);
+opshubPrewarm.then(agent => {
   const readyFile = process.env.SKILL_ROUTER_OPSHUB_READY_FILE;
-  if (readyFile) fs.writeFileSync(readyFile, "ready\n");
+  if (agent && readyFile) fs.writeFileSync(readyFile, "ready\n");
 }).catch(() => {});
 // Warm the escalation agent independently so Slack/OpsHub setup is not paid
 // on the first escalation request. Authentication failures remain non-fatal;
 // the request path will return the paste-ready draft instead.
-getAgent(["opshub", "browser-mcp", "slack"]).catch(() => null);
+if (prewarmEnabled) getAgent(["opshub", "browser-mcp", "slack"]).catch(() => null);
 // Warm the Zendesk profile independently so MCP/agent initialization is not
 // paid on the first ticket draft. This does not perform a customer lookup.
 // Authentication failures remain non-fatal and are surfaced on the request.
-getAgent(["zendesk", "glean", "browser-mcp", "opshub"]).catch(() => null);
-getAgent(["zendesk"]).catch(() => null);
+if (prewarmEnabled) getAgent(["zendesk", "glean", "browser-mcp", "opshub"]).catch(() => null);
+if (prewarmEnabled) getAgent(["zendesk"]).catch(() => null);
 for await (const line of rl) {
   if (!line.trim()) continue;
   try {

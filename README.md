@@ -1,3 +1,212 @@
+# Correction-save efficiency — October 29, 2026
+
+Correction planning emits overlapping excerpt windows once, preserving every
+previously selected source character. The same source inventory, ownership checks,
+conflict/duplicate review and guarded writes remain in place. Repeated identical
+previews can reuse an unconsumed, unexpired proposal only after the current owning
+sources and canonical inventory have been validated again. Hash keys cover the
+workflow, exact correction, selected context, source content and inventory. Changed
+inputs, changed sources, expired previews and consumed plans invalidate reuse.
+Concurrent identical requests coalesce into one planning pass. The bounded
+in-memory cache is review state, never a workflow rule overlay or caller session.
+
+A correction-only SDK worker defaults to no unrelated operational-agent/MCP
+prewarming. An explicit `SKILL_ROUTER_WORKER_PREWARM` setting is preserved, and
+other legacy worker modes keep their previous startup default. The selected models
+are unchanged. Source saving serializes the same context with compact JSON; save
+verification and canonical reconciliation use local checks, not another model.
+
+Five representative synthetic correction requests using current local packages
+fell from 238,943 to 204,177 prompt characters in aggregate (14.5%); Merge fell
+67.1%, Escalations 18.0%, Zendesk 2.5%, and the other two were effectively unchanged.
+These are prompt-text measurements, not actual provider tokens, cost or live
+end-to-end timing. Preview responses expose planning call/cache metadata and
+provider usage only when actually returned. Tests cover preservation, invalidation,
+expiry, consumed plans, concurrent deduplication and correction-only startup.
+
+# Guarded direct-source corrections — October 29, 2026
+
+All five selectable workflows can save corrections back to the exact Codex
+project, skill or registered agent source they use. The app owns routing and save
+verification, not an extra workflow-rule overlay. `registry.json` selects the
+runtime source; agent-skills' existing provenance inventory establishes active
+sources, canonical distribution copies and supported packaging transformations.
+
+Correct a current output in its existing workflow. A question such as “why was
+this slow?” remains a read-only review. To persist an accepted improvement from
+the main composer, say “Save this reusable workflow correction: …”. This uses a
+tool-free proposal followed by the guarded local transaction, without a customer
+lookup, pending post/send, or new caller warm-up. For an explicit preview first,
+use **Save a correction to source** below any result, review the exact file diff,
+then **Save reviewed changes**. No manual filename selection is required.
+Once a result has a verified source-save receipt, its save-correction button is
+hidden; the receipt and available change review remain visible. Unverified or
+blocked saves retain the action, and new unsaved results offer it again.
+
+The save flow compares related owning rules, requires reusable scope and a
+conflict/duplicate review, rejects unknown/cross-workflow targets, validates
+supported configuration syntax, screens added text for customer identifiers and
+secrets, and checks exact preconditions on all governing sources. Already-covered
+claims require a real source excerpt and do not create another rule. The planner
+schema explicitly requires exact evidence for every requested qualification;
+an intentional narrower requirement is not equivalent just because the topic
+matches. Verified prior-save paths remain in the supplied inventory-backed
+source excerpts even when other files rank higher. If an already-covered claim
+lacks valid evidence, the tool-free planner gets at most one repair pass against
+the same unchanged sources. A valid repair can cite the existing passage or
+propose a genuine refinement. Both paths keep the existing semantic, ownership,
+conflict, privacy and canonical-copy checks. A second invalid claim remains
+blocked without writes or operational retries. Planning metadata reports both
+calls and per-call usage when available. The UI distinguishes verified coverage
+from a new save, and displays the checked excerpt rather than claiming a rule
+was applied. Opening a known source is not delegated back to the operator.
+A misquoted replacement can use that same single repair budget; it cannot start
+another retry loop. Internal-whitespace-only differences can resolve locally to
+one unique exact source span. Changed words/punctuation, ambiguous matches and
+leading/trailing indentation differences are never guessed. The saved diff and
+write precondition use the resolved original bytes, and all ordinary source,
+privacy, duplicate and canonical-copy checks still apply afterward.
+Validation: 215 Python tests with the existing fixture-model override, synthetic
+source-save UI tests, submission tests and routing/helper regressions pass.
+No live correction or customer action was replayed during validation.
+Ambiguous ownership or conflicting copies stop the save rather than guessing. These checks
+are safeguards, not a claim that arbitrary natural-language contradictions or
+every form of personal data can be mechanically detected.
+
+Successful saves atomically replace existing owning passages, update the required
+canonical copies and provenance hashes, read content back, and return exact paths,
+before/after hashes, a diff and a private recoverable backup. Guarded retries read
+the saved receipt rather than rewriting sources. GitHub publication remains a
+separate scheduled step. A recommendation or corrected answer alone never proves
+a reusable save. Existing agent configurations without a registered owner or an
+available syntax validator are blocked, not guessed or silently relocated.
+
+Native project edits receive the same ownership/canonical verification. An
+unsupported or unreconciled native edit is reported as blocked, not undone or
+called saved. Hash-only private integrity state blocks later workflow actions
+until that source is restored or reconciled; it stores no business rules. Current
+output and external-action receipts remain separate. Old escalation contexts
+cannot run further actions with stale instructions; verification remains available.
+Notes/tickets retain their existing freshness checks and merge/verification
+sessions reload their authoritative skill when its revision changes.
+
+Synthetic source and browser tests cover all five save flows, main-composer saves,
+native receipts, existing-rule evidence, conflicts, stale previews, exact target
+validation, backups/rollback, safe retry, and no operational invocation. No live
+customer action or benchmark is required for these checks.
+
+# Workflow feedback and efficiency reviews — October 29, 2026
+
+Operator questions about slow processing, output quality and token usage now use
+a read-only review path across all selectable workflows. Reviews use bounded
+saved evidence from the selected conversation, including available timing and
+provider usage; they do not resume an operational session, inherit a pending
+post/send, warm up a new call or force workflow copy boxes. Missing context or
+usage is not invented. Suggested improvements retain required evidence and
+identity/privacy gates. Use the existing reviewed correction-save flow to apply
+source changes; a review alone does not save them or prove a latency improvement.
+
+Zendesk explanations and outcome checks no longer require customer/internal-note
+boxes. New drafts and actual draft corrections still require both, including a
+no-reply disposition in the first box. Saved conversational format errors expose
+their existing answer without replaying the request; the original records and
+receipts remain unchanged. Recovered answers are not a live state verification.
+Historical responses without saved answer text cannot be reconstructed locally.
+
+The matching feedback/output guidance is saved in the active Zendesk, XA Notes
+and Escalations project rules and their canonical agent-skills adapters. Source
+and app changes are local, awaiting scheduled publication. Synthetic tests cover
+review routing, context isolation, timing/usage evidence, retained draft validation,
+saved recovery and no operational invocation. Live end-to-end latency and token
+savings remain unmeasured; no real ticket was replayed.
+
+# Copy original text from stopped requests — October 29, 2026
+
+Stopped requests keep the operator's original submitted text expanded under
+**Stopped request**, with a **Copy request** button. The button copies that text,
+including line breaks, not an assistant-generated note or stop-status message.
+This works for saved stopped chats after a refresh as well as newly stopped
+requests. Collapsing the section leaves its heading visible so it can be opened
+again. Existing conversation turns open automatically when a stopped call has
+earlier saved turns. No request is replayed by opening or copying it.
+
+This is a static UI change using the existing branded request/copy controls;
+refresh port 4178 to load it. The synthetic browser test covers visible text,
+exact multiline copying, restored saved history after reload and no extra run
+requests. Submission, New Chat, automatic Ready and whitespace checks pass.
+Saved locally on `codex/work` for the scheduled 7 p.m. sync; no backend/model,
+posting or sending behavior was changed.
+
+# New chat after a stopped note — October 29, 2026
+
+After a stopped or unresolved XA call, **New chat** now lets the next notes
+request start in a separate native session. This happens only after routing to
+notes, without replaying the old request or spending an extra Ready turn.
+Healthy, settled notes sessions still reuse their warm thread as before.
+**Next caller** and session reset retain their unresolved-call safety checks.
+
+The previous session's caller/thread identity, pending posting intent, question
+state, receipts and request-ID deduplication records remain in private runtime
+storage. Saved-call follow-ups and **Verify outcome** reconnect that exact
+session; they cannot accidentally continue the new caller. Verification clears
+the original New chat flag and sends only the read-only outcome-check request.
+It does not mark an uncertain post as completed or automatically repost it.
+New chat from another stale tab, or while the notes turn is running, still
+cannot replace the active session.
+
+Validation: 28 notes Python tests, submission/New Chat/automatic Ready checks,
+the synthetic full-page stopped-call/new-chat/saved-follow-up/recovery flow,
+17 routing and 9 helper regressions, and whitespace checks pass. The full Python
+suite has 169 passing tests and the existing unrelated model-name fixture
+failure (configured-model versus the application model pin). No live model,
+customer post or send was used for validation.
+
+The idle local service was reloaded on port 4178; `/api/runtime` confirms
+`xa_new_chat_after_stop`. All 91 existing runtime JSON files were byte-for-byte
+preserved. Refresh the browser before using New chat. Saved locally on
+`codex/work`; publication remains pending the scheduled 7 p.m. synchronization.
+The older descriptions below of unresolved calls blocking New chat are
+superseded by this change.
+
+# Completed corrections and New chat status — October 29, 2026
+
+A completed correction can return a confirmation instead of a note copy box.
+When a posting request was inherited from the current caller, Router now accepts
+that confirmation only with a verified source save and one successful runtime
+note receipt. A save without posting evidence still requires verification;
+real questions and ambiguous receipts remain blocked. The existing receipt-check
+action can repair the old false reply-needed state only when the saved response
+matches the latest completed native turn and that turn has the post receipt.
+It never runs the model or posts again.
+
+After New chat, a visible status explains whether the next note will continue
+the existing notes session, automatically start a fresh session with saved
+corrections, rotate at the context limit, or separate an unresolved caller.
+No manual new thread is required after a saved correction. Caller history entries
+remain separate even when they share the same underlying notes session.
+
+Saved locally on `codex/work`; GitHub publication remains assigned to the
+scheduled 7 p.m. America/New_York synchronization. The status copy reuses the
+existing Opendoor-branded UI without changing its layout or visual system.
+
+# Clickable email lists and drafting during processing — October 29, 2026
+
+Primary-email questions preserve the following offered list so each email becomes
+a continuation button. Saved escalations whose workflow state kept only the
+question recover the list from the displayed response outside copy boxes.
+Choices retain the original workflow and sending mode.
+
+The main composer stays editable while processing; Run and duplicate submission
+remain blocked until completion. Draft text survives the response. Refresh the
+page on port 4178 to load these UI fixes; saved-response recovery also works with
+the currently running backend, without restarting an active workflow.
+
+Validation: submission tests, 25 escalation tests and a synthetic browser check
+(`scripts/test_composer_choices.mjs`) passed. The browser check clicks an email,
+types during a delayed response, checks duplicate prevention and confirms draft
+preservation. No live customer action was submitted. Saved locally on codex/work;
+publication remains pending the scheduled 7 p.m. synchronization.
+
 # Sidebar validation correction — October 28, 2026
 
 The compact sidebar now preserves an open drawer when a delayed screen-size
@@ -10,6 +219,33 @@ sidebar suite passed five consecutive runs after the fix. Publication guard,
 The correction is included in the reviewed end-of-day integration; earlier
 pending-publication entries below describe historical checkpoints.
 No live send/post, deployment or service restart was performed for validation.
+
+# Prose-listed merge choices and collapsed submitted requests — October 29, 2026
+
+Name-conflict confirmations with one explicitly selected primary email now offer
+“Yes—merge using the primary email’s name.” Clicking submits an explicit same-person
+confirmation and asks the existing workflow to keep that email and the full name
+already on its profile, then continue the original request after verification.
+The UI does not invent a name from an email or choose the conflicting profile's
+name. Free-text corrections remain available; ambiguous prompts do not offer the
+shortcut. This uses the existing branded secondary-button styling and guarded
+same-caller continuation, not a new merge policy or automatic merge.
+Validation: synthetic Playwright choice/composer checks, submission checks and
+`git diff --check` passed. No live merge, post or service restart was performed.
+Saved locally on `codex/work`; publication awaits the scheduled GitHub sync.
+
+Merge questions that say the number matches two or more named people before
+asking which person called now render those exact names as continuation buttons.
+The original caller and pending post remain attached; an accompanying open-ended
+primary-email question still accepts a typed reply. Tests use synthetic names
+only and do not perform real merges or posts.
+
+Submitted request starts collapsed on submission, reopening running or stopped
+requests, and history search. Click its summary to review or copy the original
+text. Saved locally on `codex/work`, awaiting the scheduled GitHub sync.
+Page-handler, browser choice/composer, stopped-request/session-reuse, history,
+new-chat and sidebar checks passed, along with `git diff --check`. Browser tests
+use an isolated fixture server, not live customer workflows.
 
 # Merge choices and collapsed escalation details — October 28, 2026
 
@@ -73,6 +309,69 @@ sections below are historical where they say New chat resets call notes.
 
 # Skill Router
 
+## Refining a completed source save — October 29, 2026
+
+After a verified reusable correction in the same conversation, a follow-up such
+as “Also include the verified secondary identifier... save this” uses the guarded
+direct-source save flow, not the operational ticket session. Saving the first
+correction can make that session's revision stale; this does not block a second
+source-only refinement. Auto-attached draft edits do not override explicit save
+intent. The latest verified save receipt remains in bounded context even after
+intervening blocked turns. Planning reads the current owning source, and each
+save still checks ownership, conflicts, canonical copies and inventory hashes.
+An unrelated conversation, unverified receipt, customer quote, question or
+negated save is not authorization for a contextual reusable save. External
+send/post actions do not take this route. Completed saves hide stale operational
+warnings without resetting sessions, bypassing their guards or replaying actions.
+Save commands can be followed by another sentence; a trailing comment no longer
+changes their routing. The contextual `svae this` transposition is also accepted
+only with a verified save in the same conversation. Customer quotes, questions,
+negated saves, unrelated tickets and new callers remain excluded.
+
+Saving does not automatically request new drafts. The existing tool-free planner
+returns `draft_refresh: requested|not_requested` and a reason based on the operator
+request and selected output. Corrections to the current customer reply/internal
+note, or a request for revised output, can request drafts. Source-only efficiency,
+process or general company-information updates default to no draft refresh;
+ambiguous intent also defaults to no extra drafting turn. For a Zendesk ticket
+whose draft refresh is requested, the source save (or verified existing coverage)
+finishes first, then one isolated current-instruction draft turn returns the new
+customer reply and internal note alongside the source receipt. It cannot resume
+stale action sessions, send, post, repeat completed actions or save the correction
+again. A blocked/unverified save cannot start this turn. A drafting failure keeps
+the verified save receipt and labels any displayed draft as previous. Save-only
+updates never invoke the ticket runtime. This is output intent and transport, not
+a second store of company or workflow instructions.
+The contact-data guard distinguishes a standing Opendoor support destination from
+customer contact data. A support number can be reused only when a prior,
+inventory-backed owning source explicitly declares it as Opendoor support and
+the proposed use is for support/assistance. Router does not hard-code the number
+or trust one introduced by the proposal/customer example. Country-prefix and
+punctuation variants normalize to the same destination. New/unregistered numbers,
+customer phone uses and addresses remain blocked. The source declaring the
+destination stays in the transaction's unchanged-source guards.
+Wrapped support references are checked as a passage, not as isolated physical
+lines. Only the first phone immediately following an explicit standing support
+number/line declaration is eligible, not all numbers mentioned in that source.
+Planning receives the latest successful ticket draft separately from blocked
+maintenance turns when deciding whether revised output is wanted. A verified
+save-only Zendesk result also offers **Update reply & internal note**. This
+optional action starts only a draft check with current instructions; it does not
+re-plan or repeat the source save. It preserves source-only updates without
+forcing customer work while providing an explicit path when draft intent was
+ambiguous.
+Current validation: 226 Python tests with the fixture-model override, both
+synthetic browser suites, submission tests and routing/helper regressions pass.
+The previously rejected support-reference proposal was also validated in an
+isolated, proposal-only diagnostic, without saving it or generating live drafts.
+Conditional-output validation: 219 Python tests with the existing fixture-model
+override, save-only/save-plus-draft browser checks, submission tests and routing
+regressions pass. The fixtures do not execute live customer actions or source saves.
+Changes are local and await the scheduled 7 p.m. GitHub synchronization.
+Validation: 210 Python tests with the existing fixture-model override, synthetic
+save UI tests, submission tests, 17 routing and 9 helper regressions pass. No
+live source correction, customer send/post or ticket action was replayed.
+
 ## New Chat and verified note posts — October 28, 2026
 
 **New Chat** clears the visible workspace, selects Auto detect and does no
@@ -128,14 +427,82 @@ This preserves the draft while avoiding an unsupported completion badge.
 Fresh matched comparisons are still required for quality and latency; identical
 wording and elapsed time are not guaranteed across model runs.
 
+### One correction, one result — October 29, 2026
+
+In a saved Zendesk ticket, normal wording corrections such as “Don't say X;
+say Y” are draft edits, including when the old action session is stale. Adding
+“save this” to a current draft correction performs the guarded owning-source
+save and then returns the updated customer reply and internal note in the same
+request. An explicit current-output correction does not depend on the planner
+also recognizing draft-refresh intent. A first save can use the selected draft;
+it does not require an earlier save receipt. Source-only process/company updates
+remain source-only. Saves still require verified ownership, current canonical
+copies, exact reviewed edits, validation and readback; nothing is sent or posted.
+
+The current ticket and draft remain visible during work, source-only receipts
+and blocked old actions. Successful save details start collapsed, with paths and
+diffs still available. A successful save-and-revise displays both copy boxes and
+one compact status; it requires no separate “Update reply” click or ticket search.
+
+Simple draft-correction source reviews start with four ranked source excerpts,
+all governing AGENTS files and known verified owners rather than ten ranked
+files. All inventory sources remain guarded. A missing-context result widens once
+automatically; conflicts, unknown ownership and unverified saves still stop.
+Planning context contains the selected draft, recent operator requests and prior
+ownership receipt, not duplicate drafts or timing/provider payloads. Resumed
+draft-only threads receive only intervening saved turns after a persisted,
+session-bound history-hash checkpoint. Missing or changed checkpoints, changed
+history and new instruction revisions retain the full-context handoff.
+These reduce input duplication; provider billing and live latency savings are
+not established by character counts or synthetic regression tests.
+
 Existing Zendesk sessions contain the former wrapper instructions. They stay
-readable but cannot silently resume through the new path. **Start clean draft**
-requires an explicit confirmation that prior action outcomes have been checked.
-It preserves history, request deduplication records and archived native handles,
-then requests a fresh ticket draft. It never replays the old action request.
-A changed project/recipe revision similarly requires a clean start; stale tabs
-and active chats cannot replace a newer session. No old conversations are reset
-automatically. Display-history cleanup and its hidden-ticket settings are preserved.
+readable but cannot silently resume through the new path. The warning's
+**Open existing draft** button reopens the saved ticket and draft using local
+history only. It does not reset the session, submit a model request, spend model
+credits, or replay an action. **View new replies in Zendesk** opens that same
+ticket in Zendesk for checking live replies without a Router model request.
+The explicit clean-session backend remains guarded by prior-outcome verification;
+the warning no longer invokes it or requests a fresh draft.
+**Check for new replies** runs an explicit draft-only ticket command in a
+separate project-native conversation, with current instructions and the selected
+ticket's saved conversation, including operator corrections and prior drafts. It requests
+both a customer reply and internal note for the latest activity, without sending,
+posting, updating records or repeating prior actions. It does not resume, reset
+or replace the action-bearing session. The fresh pair renders in the two copy
+boxes; the older draft is retained in history rather than shown as new output.
+Check handles are retained by instruction revision and command version, so the
+former no-drafts check session is not resumed. Request IDs remain deduplicated,
+and the per-ticket running lock prevents overlapping work. Missing draft boxes
+fail validation instead of being labeled new drafts. Lookup failures preserve
+the latest saved pair, clearly labeled as previous. Reopening restores the latest
+successful pair, including one produced by a reply check.
+Reply checks use a model turn; opening the saved draft or Zendesk link does not.
+Run `node scripts/test_existing_ticket_draft.mjs` with Playwright available via
+`node_modules` or `NODE_PATH` for the synthetic browser regression. It verifies
+saved-draft navigation, the live-ticket link, and draft-only checks on success and
+failure without resets or action replays. All requests use fixture responses.
+Local validation on October 29: browser success/error/disconnect checks,
+submission tests, 17 routing and 9 helper regressions, and whitespace checks pass.
+All 207 Python tests pass with the fixture model explicitly selected using
+`SKILL_ROUTER_CODEX_MODEL=configured-model`. Without that test-only override,
+the existing transport fixture expects `configured-model` while the app's
+production default is `opendoor/gpt-6.1-sol`; that model-expectation test fails.
+The production model setting was not changed by this reply-check fix.
+A changed project/recipe revision still blocks stale action-bearing sessions.
+Ordinary draft edits (such as “include the missing information in the email”)
+instead use a separate revision-keyed draft-only conversation with the selected
+ticket's complete saved transcript. They are not converted into reply checks.
+Source-save draft updates receive the same history handoff without requesting a
+new-reply check. The “Update reply & internal note” button now submits a revision
+request rather than silently invoking “Check for new replies.” Historical requests are quoted as evidence, never replayed as
+actions, and assistant action claims are not treated as verified receipts. Only
+current project sources own workflow/retrieval rules; Router transports request
+intent and context, not a second policy overlay. Draft edits preserve the original
+action-session ID, instruction revision, receipts and interrupted state. Explicit
+send/post requests remain subject to the original stale-session guard. Versioned
+check handles prevent resuming old context-free checks. No old conversations are
+reset automatically. Display-history cleanup remains preserved.
 
 Ordinary Zendesk requests contain no correction receipt protocol. The explicit
 Correct & remember action transmits that selected user request and any edited
@@ -196,8 +563,10 @@ is preserved for pending workflows; the launcher now opens 4177.
 Each ticket has its own retained native conversation, drafts and visible history.
 Select a saved ticket to resume it, then type follow-ups in the main input.
 Entering a different explicit ticket number selects that ticket's conversation.
-**Check for new replies** asks the same conversation to read current ticket messages
-and status and draft a response if needed. It does not authorize sending or updating.
+**Check for new replies** uses a separate current-instruction conversation to read
+ticket messages and prepare a fresh customer reply and internal note, without
+sending, posting or updating records. The new pair replaces the visible older
+draft; earlier drafts stay saved and stale action sessions remain protected.
 There is no background polling. **Leave ticket chat** detaches the composer without
 removing saved history. **Clear** clears the form while retaining the active ticket.
 
@@ -458,8 +827,9 @@ The production request path no longer uses the legacy local XA templates or
 sentence parser. Ordinary notes follow the project's tool-use rules; explicit posts
 follow the current XA posting workflow in the same AI run. The app extracts the
 customer-page status link separately from the note's Follow Up Link. It does not
-launch a second posting run. Codex uses its configured model unless
-SKILL_ROUTER_CODEX_MODEL is explicitly set. Standard `--approve-for-me` approval
+launch a second posting run. `server.py` pins `SKILL_ROUTER_CODEX_MODEL` to
+`opendoor/gpt-6.1-sol` by default; an explicit environment value still overrides
+it. Standard `--approve-for-me` approval
 review remains enabled; no sandbox/approval bypass is used. Unavailable connectors
 are reported, never replaced silently with another model. Independent runs can
 vary in wording and latency; this does not guarantee 10–12 seconds. The separate

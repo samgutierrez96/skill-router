@@ -76,7 +76,37 @@ class NotesChat:
     def error(message):
         return {'status': 'error', 'message': message}
 
-    def prepare(self, revision, runner, *, reset=False, expected_id=None, new_call=False, defer=False):
+    @staticmethod
+    def _archive(state):
+        # Keep action state and handles, not just the visible conversation.
+        return {key: value for key, value in state.items() if key != 'archived_sessions'}
+
+    def restore(self, chat_id, call_id):
+        """Reconnect an explicitly selected saved caller without replaying work."""
+        if not self.lock.acquire(blocking=False):
+            raise ValueError('The XA notes chat is working. Wait before reopening a saved call.')
+        try:
+            s = self.state
+            if s.get('storage_error') or s.get('running'):
+                raise ValueError('The current XA notes chat cannot be replaced while it needs recovery or is running.')
+            archived = list(s.get('archived_sessions', []))
+            previous = next((item for item in archived
+                             if item.get('id') == chat_id and item.get('call_id') == call_id
+                             and chat_id and call_id and item.get('thread_id')), None)
+            if previous is None:
+                raise ValueError('This saved call cannot be resumed. No new call was started.')
+            archived.remove(previous)
+            if s.get('id'):
+                archived.append(self._archive(s))
+            # Deduplication remains global across archived and active sessions.
+            requests = list(dict.fromkeys([*previous.get('requests', []), *s.get('requests', [])]))
+            self.state = {**previous, 'requests': requests, 'archived_sessions': archived}
+            self.verified = False
+            self._save()
+        finally:
+            self.lock.release()
+
+    def prepare(self, revision, runner, *, reset=False, expected_id=None, new_call=False, defer=False, separate=False):
         if not self.lock.acquire(blocking=False):
             return {'status': 'busy', 'notes_chat': self.public(revision),
                     'message': 'The XA notes chat is working. Wait for the current turn.'}
@@ -84,20 +114,22 @@ class NotesChat:
             s = self.state
             if s.get('storage_error'):
                 return self.error('The saved XA notes chat could not be read. Recover its state before starting another chat.')
-            if reset and expected_id != s.get('id'):
+            if (reset or separate) and expected_id != s.get('id'):
                 return self.error('The XA notes chat changed in another tab. Reconnect first.')
+            if s.get('running'):
+                return self.error('The XA notes chat is working. Wait for the current turn.')
             changed = bool(s.get('revision') and s['revision'] != revision)
-            if changed and not (reset or new_call):
+            if changed and not (reset or new_call or separate):
                 return self.error('Saved instructions changed. Start the next settled call for a fresh session, or use Reset notes session after verifying previous outcomes.')
             rotate = bool(new_call and self.context_status()['rotation_due'])
-            if (reset or changed or rotate) and (s.get('needs_input') or s.get('attention')):
+            if not separate and (reset or changed or rotate) and (s.get('needs_input') or s.get('attention')):
                 return self.error('Resolve or verify the current call before replacing its XA notes chat.')
-            if reset or changed or rotate or not s.get('id'):
+            if separate or reset or changed or rotate or not s.get('id'):
                 archived = list(s.get('archived_sessions', []))
-                if s.get('thread_id'):
-                    archived.append({key: s.get(key) for key in ('id', 'thread_id', 'call_id', 'revision', 'post_receipts', 'context_tokens', 'context_window', 'call_count')})
+                if s.get('id'):
+                    archived.append(self._archive(s))
                 self.state = s = {'id': uuid.uuid4().hex, 'revision': revision,
-                                 'rotation_reason': 'manual' if reset else 'instructions_changed' if changed else 'context_limit' if rotate else 'first_use',
+                                 'rotation_reason': 'separate_call' if separate else 'manual' if reset else 'instructions_changed' if changed else 'context_limit' if rotate else 'first_use',
                                  'call_count': 0, 'requests': list(s.get('requests', [])),
                                  'archived_sessions': archived}
                 self.verified = False
@@ -132,18 +164,18 @@ class NotesChat:
         finally:
             self.lock.release()
 
-    def confirm_recorded_post(self, chat_id, call_id, thread_id, receipt):
+    def confirm_recorded_post(self, chat_id, call_id, thread_id, receipt, *, resolved_correction=False):
         """Reconcile a checked runtime receipt, without invoking the workflow."""
         with self.lock:
             s = self.state
             if s.get('running') or (s.get('id'), s.get('call_id'), s.get('thread_id')) != (chat_id, call_id, thread_id):
                 raise ValueError('The active call changed. No saved state was updated.')
-            if s.get('needs_input'):
+            if s.get('needs_input') and not resolved_correction:
                 raise ValueError('The call still has an unanswered question; receipt verification cannot dismiss it.')
             saved = {'call_id': call_id, **receipt}
             if saved not in s.get('post_receipts', []):
                 s['post_receipts'] = [*s.get('post_receipts', []), saved]
-            s.update(attention=False, post_requested=False)
+            s.update(attention=False, post_requested=False, needs_input=False)
             self._save()
             return self.public()
 

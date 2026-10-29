@@ -13,7 +13,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import server
 from test_support import isolate_app_state
-from ticket_chats import TicketChats, ticket_number
+from ticket_chats import TicketChats, ticket_number, reply_check_query
 
 
 class TicketChatTests(unittest.TestCase):
@@ -280,6 +280,8 @@ class TicketChatTests(unittest.TestCase):
             request_id='blocked', instruction_mode='native-test', source_revision='revision-a')
         self.assertTrue(blocked['needs_clean_session'])
         self.assertFalse(blocked['turn_submitted'])
+        self.assertIn('Open the saved draft without starting another request', blocked['message'])
+        self.assertNotIn('Start a clean draft', blocked['message'])
         self.assertEqual(self.chats.open('5123456')['turns'], before['turns'])
         for version, confirmed in [(before['context_version'], False), ('stale-tab', True)]:
             with self.assertRaises(ValueError): self.chats.clean_session('5123456', version, confirmed)
@@ -306,6 +308,157 @@ class TicketChatTests(unittest.TestCase):
         self.chats.items['5123456']['running'] = True
         version = self.chats.open('5123456')['context_version']
         with self.assertRaises(ValueError): self.chats.clean_session('5123456', version, True)
+
+    def test_reply_checks_use_separate_current_sessions_and_preserve_stale_draft(self):
+        self.submit()
+        original = dict(self.chats.items['5123456'])
+        self.chats.items['5123456']['reply_check_sessions'] = {'project-native-v1:current-revision':'old-no-drafts-thread'}
+        query = reply_check_query('5123456')
+        with patch.object(server, '_ticket_chats', self.chats), \
+             patch.object(server, 'project_revision', return_value='current-revision'), \
+             patch.object(server, 'run_project', return_value={
+                 'status':'finished', 'result':'```\nLatest customer reply\n```\n\n```\nLatest internal note\n```', 'thread_id':'check-thread'}) as native:
+            first = server.execute_ticket_chat(query, '5123456', 'read-one')
+            self.assertEqual(first['status'], 'finished')
+            self.assertTrue(first['reply_check'])
+            self.assertTrue(first['reply_check_draft'])
+            self.assertIn('Draft the customer reply and internal note for the latest activity.', query)
+            self.assertNotIn('do not draft', query)
+            self.assertIn('do not send, post, update records, or repeat previous actions', query)
+            prompt = native.call_args.args[0]
+            self.assertIn(json.dumps(query), prompt)
+            self.assertIn('Synthetic reply', prompt)
+            self.assertIn('conversation evidence', prompt)
+            self.assertIsNone(native.call_args.kwargs['resume_thread'])
+            self.assertEqual(native.call_args.kwargs['runtime_scope'], 'zendesk:5123456:reply-check')
+            self.assertTrue(native.call_args.kwargs['project_native'])
+            server.execute_ticket_chat(query, '5123456', 'read-one')
+            self.assertEqual(native.call_count, 1, 'Duplicate check requests must not spend another turn')
+            self.chats = TicketChats(self.path)
+            server._ticket_chats = self.chats
+            server.execute_ticket_chat(query, '5123456', 'read-two')
+            self.assertEqual(native.call_args.kwargs['resume_thread'], 'check-thread')
+            with patch.object(server, 'project_revision', return_value='newer-revision'):
+                server.execute_ticket_chat(query, '5123456', 'read-three')
+            self.assertIsNone(native.call_args.kwargs['resume_thread'])
+            calls = native.call_count
+            blocked = server.execute_ticket_chat('Send it', '5123456', 'send-blocked')
+            self.assertTrue(blocked['needs_clean_session'])
+            self.assertEqual(native.call_count, calls, 'Checks cannot unlock a stale action session')
+        current = self.chats.items['5123456']
+        for field in ['session_id', 'instruction_mode', 'source_revision', 'interrupted']:
+            self.assertEqual(current.get(field), original.get(field))
+        self.assertEqual(current['turns'][1]['text'], 'Synthetic reply')
+        self.assertTrue(current['turns'][-1]['reply_check'])
+        self.assertTrue(current['turns'][-1]['reply_check_draft'])
+        self.assertEqual(len(current['reply_check_sessions']), 3)
+        self.assertEqual(current['reply_check_sessions']['project-native-v1:current-revision'], 'old-no-drafts-thread')
+        with self.assertRaises(ValueError):
+            self.chats.execute('5123456', 'Send it', self.runner, request_id='forged', reply_check=True)
+
+    def test_reply_check_requires_both_new_draft_boxes(self):
+        self.submit()
+        with patch.object(server, '_ticket_chats', self.chats), \
+             patch.object(server, 'run_project', return_value={
+                 'status':'finished', 'result':'There is only a thumbs-up reaction.', 'thread_id':'summary-only'}):
+            result = server.execute_ticket_chat(reply_check_query('5123456'), '5123456', 'summary-only')
+        self.assertEqual(result['status'], 'contract_error')
+        self.assertFalse(result['reply_check_draft'])
+        self.assertIn('both the customer reply and internal note', result['message'])
+        self.assertFalse(self.chats.items['5123456']['turns'][-1]['reply_check_draft'])
+
+    def test_draft_edit_keeps_operator_context_across_revisions_and_restart(self):
+        self.submit(text='Ticket #5123456. I already verified the requester information.')
+        original = dict(self.chats.items['5123456'])
+        self.submit(number='5123457', text='UNRELATED TICKET FACTS', request='other')
+        query = 'Please include the verified information in the email.'
+        answer = '```\nRevised reply\n```\n\n```\nRevised note\n```'
+        with patch.object(server, '_ticket_chats', self.chats), \
+             patch.object(server, 'project_revision', return_value='current-revision'), \
+             patch.object(server, 'run_project', return_value={
+                 'status':'finished', 'result':answer, 'thread_id':'edit-thread'}) as native:
+            result = server.execute_ticket_chat(query, '5123456', 'edit-one')
+            self.assertEqual(result['status'], 'finished')
+            self.assertTrue(result['draft_edit'])
+            prompt = native.call_args.args[0]
+            self.assertIn('I already verified the requester information.', prompt)
+            self.assertIn('Synthetic reply', prompt)
+            self.assertIn(json.dumps(query), prompt)
+            self.assertIn('not a request to check for new replies', prompt)
+            self.assertIn('do not send, post, update records, save instructions, or replay actions', prompt)
+            self.assertNotIn('UNRELATED TICKET', prompt)
+            self.assertIsNone(native.call_args.kwargs['resume_thread'])
+            self.assertEqual(native.call_args.kwargs['runtime_scope'], 'zendesk:5123456:draft-edit')
+            server.execute_ticket_chat(query, '5123456', 'edit-one')
+            self.assertEqual(native.call_count, 1)
+            restored = TicketChats(self.path)
+            server._ticket_chats = restored
+            server.execute_ticket_chat('Add the other topic too.', '5123456', 'edit-two')
+            self.assertEqual(native.call_args.kwargs['resume_thread'], 'edit-thread')
+            self.assertNotIn('Revised reply', native.call_args.args[0], 'Do not resend an answer already in this same model thread')
+            self.assertIn('New saved ticket turns', native.call_args.args[0])
+            with patch.object(server, 'project_revision', return_value='newer-revision'):
+                server.execute_ticket_chat('Revise the email reply.', '5123456', 'edit-three')
+            self.assertIsNone(native.call_args.kwargs['resume_thread'])
+            self.assertIn('I already verified the requester information.', native.call_args.args[0])
+            count = native.call_count
+            blocked = server.execute_ticket_chat('Send it', '5123456', 'send-blocked')
+            self.assertTrue(blocked['needs_clean_session'])
+            self.assertEqual(native.call_count, count)
+        for key in ('session_id', 'instruction_mode', 'source_revision', 'interrupted'):
+            self.assertEqual(restored.items['5123456'].get(key), original.get(key))
+        self.assertEqual(restored.items['5123456']['requests']['edit-one']['query'], query)
+
+    def test_reply_check_carries_prior_corrections_not_only_original_ticket(self):
+        self.submit(text='Ticket #5123456')
+        self.submit(text='The requester needs verification. Include their missing primary email.', request='correction')
+        self.chats.execute('5123456', reply_check_query('5123456'), self.runner,
+                           request_id='check-context', reply_check=True)
+        self.assertIn('Include their missing primary email.', self.calls[-1][0])
+        self.assertIn('Synthetic reply', self.calls[-1][0])
+        self.assertIsNone(self.calls[-1][1])
+
+    def test_context_checkpoint_sends_only_new_turns_and_fails_closed_on_changed_history(self):
+        self.submit(text='Initial verified context. ' * 600)
+        self.chats.execute('5123456', 'Add the first topic.', self.runner, request_id='edit-one',
+                           draft_edit=True, instruction_mode='native', source_revision='v1')
+        first_length = len(self.calls[-1][0])
+        restored = TicketChats(self.path)
+        restored.execute('5123456', 'Add the second topic.', self.runner, request_id='edit-two',
+                         draft_edit=True, instruction_mode='native', source_revision='v1')
+        self.assertLess(len(self.calls[-1][0]), first_length // 5)
+        self.assertNotIn('Initial verified context.', self.calls[-1][0])
+        # A different same-ticket session can add facts while the edit thread is idle.
+        restored.execute('5123456', 'Intervening verified topic.', self.runner, request_id='other-session')
+        restored.execute('5123456', 'Add the third topic.', self.runner, request_id='edit-three',
+                         draft_edit=True, instruction_mode='native', source_revision='v1')
+        self.assertIn('Intervening verified topic.', self.calls[-1][0])
+        self.assertNotIn('Initial verified context.', self.calls[-1][0])
+        restored.items['5123456']['turns'][0]['text'] = 'Corrected original evidence.'
+        restored.execute('5123456', 'Add the fourth topic.', self.runner, request_id='edit-four',
+                         draft_edit=True, instruction_mode='native', source_revision='v1')
+        self.assertIn('Corrected original evidence.', self.calls[-1][0])
+        self.assertIn('Saved ticket conversation', self.calls[-1][0])
+
+    def test_isolated_edit_failure_preserves_original_session_and_draft(self):
+        self.submit()
+        original = self.chats.open('5123456')
+        result = self.chats.execute('5123456', 'Add the missing topic.',
+            lambda *_: {'status':'error', 'message':'Synthetic failure'},
+            request_id='failed-edit', draft_edit=True, instruction_mode='new', source_revision='new')
+        self.assertTrue(result['draft_edit'])
+        self.assertFalse(self.chats.items['5123456']['interrupted'])
+        self.assertEqual(self.chats.items['5123456']['session_id'], 'session-1')
+        self.assertEqual(self.chats.open('5123456')['turns'][:2], original['turns'])
+
+    def test_failed_reply_check_does_not_mark_original_draft_interrupted(self):
+        self.submit()
+        result = self.chats.execute('5123456', reply_check_query('5123456'),
+            lambda *_: {'status':'error', 'message':'Ticket unavailable'}, request_id='check-failed',
+            reply_check=True, instruction_mode='project-native-v1', source_revision='new')
+        self.assertTrue(result['reply_check'])
+        self.assertFalse(self.chats.items['5123456']['interrupted'])
+        self.assertEqual(self.chats.items['5123456']['session_id'], 'session-1')
 
 
 if __name__ == '__main__':

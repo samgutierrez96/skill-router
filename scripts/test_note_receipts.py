@@ -130,6 +130,99 @@ class ReceiptTests(unittest.TestCase):
         self.assertEqual(server._chat_history.list()[0]['data']['status'], 'finished')
         self.assertEqual(server._notes_chat.state['thread_id'], 'synthetic-thread')
 
+    def correction(self, receipts, *, text='Posted the pending note. Saved the correction locally.'):
+        self.warm()
+        state = server._notes_chat.state
+        state.update(call_id='synthetic-call', post_requested=True, needs_input=True)
+        with patch.object(server, 'notes_revision', return_value='synthetic-revision'), patch.object(
+                server, 'run_project', return_value={'status':'finished', 'result':text,
+                    'thread_id':'synthetic-thread', 'note_receipts':receipts}), patch.object(
+                server.zendesk_corrections, 'verify', return_value=(text, {'status':'saved'})):
+            return server.execute_notes_chat('Save this correction and finish the pending note.', {
+                'notes_chat_id':state['id'], 'notes_call_id':state['call_id'],
+                'notes_action':'follow_up', 'request_id':f'correction-{len(state.get("requests", []))}'})
+
+    def test_correction_with_inherited_post_and_actual_receipt_is_complete(self):
+        result = self.correction([note_receipts.from_item(item())])
+        self.assertEqual(result['status'], 'finished')
+        self.assertEqual(result['response_kind'], 'maintenance')
+        self.assertEqual(result['post_status'], 'posted')
+        self.assertFalse(result.get('needs_input'))
+        self.assertFalse(result['notes_chat']['needs_input'])
+        self.assertFalse(result['notes_chat']['attention'])
+        self.assertFalse(server._notes_chat.state['post_requested'])
+
+    def test_correction_save_alone_cannot_confirm_inherited_post(self):
+        result = self.correction([])
+        self.assertEqual(result['status'], 'partial')
+        self.assertFalse(result.get('needs_input'), 'An unverified post is not an unanswered question')
+        self.assertTrue(result['notes_chat']['attention'])
+        self.assertTrue(server._notes_chat.state['post_requested'])
+
+    def test_prose_post_marker_cannot_replace_correction_post_evidence(self):
+        result = self.correction([], text='Saved the correction.\nPOSTED: invented-note')
+        self.assertEqual(result['status'], 'partial')
+        self.assertTrue(result['notes_chat']['attention'])
+        self.assertTrue(server._notes_chat.state['post_requested'])
+
+    def test_correction_cannot_dismiss_real_question_or_ambiguous_posts(self):
+        receipt = note_receipts.from_item(item())
+        result = self.correction([receipt], text='Saved the correction. Which email should be primary?')
+        self.assertTrue(result['needs_input'])
+        self.assertTrue(result['notes_chat']['needs_input'])
+        self.assertTrue(server._notes_chat.state['post_requested'])
+        server._notes_chat.responses.clear()
+        result = self.correction([receipt, {**receipt, 'note_id':'second-note'}])
+        self.assertEqual(result['status'], 'partial')
+        self.assertTrue(result['notes_chat']['attention'])
+
+    def test_repair_stale_correction_requires_same_completed_turn_and_post_receipt(self):
+        result = self.correction([note_receipts.from_item(item())])
+        text = result['result']
+        stale = {**result, 'needs_input':True, 'input_question':text,
+                 'message':'Review the project response and continue this call. No action completion was inferred.'}
+        server._notes_chat.state.update(needs_input=True, post_requested=True)
+        server._chat_history.start('saved-correction', 'Synthetic correction', {})
+        server._chat_history.finish('saved-correction', stale)
+        state = result['notes_chat']
+        for saved in [{'result':text, 'note_receipts':[]},
+                      {'result':'A different turn.', 'note_receipts':result['note_receipts']}]:
+            with patch.object(server, 'read_last_project_turn', return_value=saved), self.assertRaises(ValueError):
+                server.verify_recorded_notes_post(state['id'], state['call_id'])
+            self.assertTrue(server._notes_chat.state['needs_input'])
+        with patch.object(server, 'read_last_project_turn', return_value={
+                'result':text, 'note_receipts':result['note_receipts']}), patch.object(server, 'run_project') as model:
+            repaired = server.verify_recorded_notes_post(state['id'], state['call_id'])
+        model.assert_not_called()
+        self.assertFalse(repaired['notes_chat']['needs_input'])
+        self.assertFalse(repaired['latest_response']['needs_input'])
+        self.assertFalse(server._notes_chat.state['post_requested'])
+        self.assertEqual(repaired['latest_response']['response_kind'], 'maintenance')
+
+    def test_http_correction_keeps_verified_post_status_without_a_note_box(self):
+        self.warm()
+        state = server._notes_chat.state
+        state.update(call_id='synthetic-call', post_requested=True, needs_input=True)
+        text = 'Posted the pending note. Saved the correction locally.'
+        httpd = server.ThreadingHTTPServer(('127.0.0.1', 0), server.Handler)
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        try:
+            with patch.object(server, 'notes_revision', return_value='synthetic-revision'), patch.object(
+                    server, 'run_project', return_value={'status':'finished', 'result':text,
+                        'thread_id':'synthetic-thread', 'note_receipts':[note_receipts.from_item(item())]}), patch.object(
+                    server.zendesk_corrections, 'verify', return_value=(text, {'status':'saved'})):
+                conn = HTTPConnection('127.0.0.1', httpd.server_port)
+                conn.request('POST', '/api/run', json.dumps({'query':'Fix the current note and finish the pending post.',
+                    'workflow_route':'xa-notes', 'notes_chat_enabled':True, 'request_id':'http-correction',
+                    'notes_chat_context':{'id':state['id'], 'call_id':state['call_id'], 'action':'follow_up'}}),
+                    {'Content-Type':'application/json'})
+                result = json.loads(conn.getresponse().read()); conn.close()
+            self.assertEqual(result['status'], 'finished')
+            self.assertEqual(result['post_status'], 'posted')
+            self.assertFalse(result['notes_chat']['needs_input'])
+        finally:
+            httpd.shutdown(); httpd.server_close()
+
     def test_mismatched_receipt_cannot_clear_saved_warning(self):
         self.warm(); result, _ = self.post(receipt=False)
         server._chat_history.start('saved-request', 'Synthetic shorthand', {})
