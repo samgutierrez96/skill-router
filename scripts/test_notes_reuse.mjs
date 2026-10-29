@@ -6,6 +6,7 @@ import {createRequire} from 'node:module';
 const {chromium} = createRequire(import.meta.url)('playwright');
 const root = new URL('../', import.meta.url);
 const calls = [];
+let savedRuns = [];
 let notes = {id:'synthetic-notes', call_id:'synthetic-call', call_count:2, ready:true,
   context:{tokens:500, window:1000, percent:50, limit:800}};
 const server = createServer(async (req, res) => {
@@ -14,8 +15,16 @@ const server = createServer(async (req, res) => {
     let body = ''; for await (const chunk of req) body += chunk;
     const payload = body ? JSON.parse(body) : {};
     calls.push({path,payload});
+    if (path === '/api/run') {
+      notes = payload.new_chat
+        ? {id:'separate-notes',call_id:'separate-call',ready:true,call_count:1}
+        : {...notes,id:payload.notes_chat_context.id,call_id:payload.notes_chat_context.call_id};
+      res.setHeader('Content-Type','application/json');
+      res.end(JSON.stringify({status:'finished',route:'xa-notes',notes_chat:notes,
+        result:'Synthetic result. No external action performed.'})); return;
+    }
     const data = path === '/api/notes-chat' ? {notes_chat:notes}
-      : path === '/api/chat-history' ? {runs:[],preferences:{},ticket_history:[]}
+      : path === '/api/chat-history' ? {runs:savedRuns,preferences:{},ticket_history:[]}
       : {tickets:[],zendesk_project_native:true,xa_notes_session_reuse:true};
     res.setHeader('Content-Type','application/json');
     res.end(JSON.stringify({status:'finished',...data})); return;
@@ -38,6 +47,7 @@ try {
     await page.locator('#new-request').click();
     assert.equal(await page.evaluate(() => notesChat.id),'synthetic-notes');
     assert.equal(await page.evaluate(() => notesAction),'new_call');
+    assert.match(await page.locator('#notes-preparation-status').textContent(),/continuing the existing notes session/);
   }
   await page.evaluate(() => chooseWorkspace('xa-notes'));
   assert.match(await page.locator('#notes-description').textContent(),/Context: 50%/);
@@ -51,8 +61,76 @@ try {
   notes = {...notes,instructions_changed:false,rotation_due:true};
   await page.evaluate(() => refreshNotesStatus());
   assert.match(await page.locator('#notes-description').textContent(),/Context limit reached/);
+  await page.locator('#new-request').click();
+  assert.match(await page.locator('#notes-preparation-status').textContent(),/fresh session automatically at the context limit/);
+  notes = {...notes,instructions_changed:true,rotation_due:false};
+  await page.evaluate(() => refreshNotesStatus());
+  assert.match(await page.locator('#notes-preparation-status').textContent(),/fresh session automatically with your saved corrections/);
+  notes = {...notes,needs_input:true};
+  await page.evaluate(() => refreshNotesStatus());
+  assert.match(await page.locator('#notes-preparation-status').textContent(),/next note starts a separate session/);
+  assert.match(await page.locator('#notes-preparation-status').textContent(),/previous call stays saved for verification/);
+  assert.ok(await page.locator('#notes-preparation-status').isVisible());
   assert.equal(calls.filter(call => call.path === '/api/notes-chat' && call.payload.action !== 'status').length,0,'Switching workflows and New chat never prepare/reset a ready session');
   assert.equal(calls.filter(call => call.path === '/api/run').length,0);
+  await page.evaluate(() => {
+    notesChat = {...notesChat,attention:true,needs_input:false};
+    const stopped = {id:'stopped-fixture',route:'xa-notes',query:'Synthetic stopped request\nKeep this second line exactly as submitted.',
+      payload:{new_chat:true},state:'cancelled',elapsed:'1.0',createdAt:Date.now(),
+      data:{status:'cancelled',route:'xa-notes',notes_chat:{...notesChat},message:'Stopped.'}};
+    requestRuns().set(stopped.id,stopped); showRequest(stopped.id);
+  });
+  const originalText = 'Synthetic stopped request\nKeep this second line exactly as submitted.';
+  async function checkCopyRequest() {
+    assert.equal(await page.locator('#submitted-request').isVisible(),true);
+    assert.equal(await page.locator('#submitted-request').getAttribute('open'),null,'Stopped requests also start collapsed');
+    assert.equal(await page.locator('#submitted-label').textContent(),'Stopped request');
+    assert.equal(await page.locator('#submitted-text').textContent(),originalText);
+    await page.locator('#submitted-label').click();
+    assert.equal(await page.locator('#submitted-request').getAttribute('open'),'','Clicking opens the original request');
+    await page.evaluate(() => Object.defineProperty(navigator,'clipboard',{
+      configurable:true,value:{writeText:async text => {window.copiedRequest = text;}}
+    }));
+    await page.locator('#copy-submitted-request').click();
+    assert.equal(await page.evaluate(() => window.copiedRequest),originalText);
+  }
+  await checkCopyRequest();
+  await page.locator('#new-request').click();
+  await page.locator('#query').fill('Synthetic next caller. Draft only.');
+  await page.locator('#query').press('Enter');
+  await page.waitForFunction(() => !runInFlight && notesChat.id === 'separate-notes');
+  let submissions = calls.filter(call => call.path === '/api/run');
+  assert.equal(submissions.length,1);
+  assert.equal(submissions[0].payload.new_chat,true);
+  assert.equal(submissions[0].payload.notes_chat_context.action,'new_call');
+  await page.evaluate(() => showRequest('stopped-fixture'));
+  // A normal follow-up must capture the saved caller before the new output version.
+  await page.locator('#query').fill('Check this saved caller. Draft only.');
+  await page.locator('#query').press('Enter');
+  await page.waitForFunction(() => !runInFlight && notesChat.id === 'synthetic-notes');
+  submissions = calls.filter(call => call.path === '/api/run');
+  assert.deepEqual(submissions[1].payload.notes_chat_context,
+    {id:'synthetic-notes',call_id:'synthetic-call',action:'follow_up'});
+  await page.evaluate(() => showRequest('stopped-fixture'));
+  await page.locator('#retry-request').click();
+  await page.waitForFunction(() => !runInFlight);
+  submissions = calls.filter(call => call.path === '/api/run');
+  assert.equal(submissions.length,3);
+  assert.equal(submissions[2].payload.new_chat,false);
+  assert.equal(submissions[2].payload.notes_recovery,'verify');
+  assert.equal(submissions[2].payload.query,'Verify the previous outcome without making changes.');
+  assert.deepEqual(submissions[2].payload.notes_chat_context,
+    {id:'synthetic-notes',call_id:'synthetic-call',action:'follow_up'});
+  savedRuns = [{id:'restored-stopped',route:'xa-notes',query:originalText,state:'cancelled',
+    createdAt:Date.now()-1000,updatedAt:Date.now(),
+    data:{status:'cancelled',route:'xa-notes',message:'Stopped.',notes_chat:{...notes}}}];
+  await page.reload();
+  await page.waitForFunction(() => requestRuns().has('restored-stopped'));
+  await page.evaluate(() => showRequest('restored-stopped'));
+  await checkCopyRequest();
+  assert.equal(calls.filter(call => call.path === '/api/run').length,3,'Reopening and copying stopped text must not resubmit it');
+  await page.evaluate(() => {submittedRequest.open = false;});
+  assert.equal(await page.locator('#submitted-request').isVisible(),true,'Collapsed original requests remain discoverable');
   assert.deepEqual(errors,[]);
-  console.log('PASS: Full-page workflow switching preserves notes, shows source/context changes and performs no model preparation or reset.');
+  console.log('PASS: Stopped requests stay visible and copy exactly after reopening/reload, without resubmission; session reuse and recovery remain isolated.');
 } finally {await browser.close();await new Promise(resolve => server.close(resolve));}

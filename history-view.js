@@ -13,6 +13,7 @@
     return !payload?.new_chat && payload?.notes_chat_context?.action === 'follow_up' ? payload.notes_chat_context.call_id : null;
   }
   function key(run) {
+    if (['review','maintenance'].includes(run.data?.response_kind) && run.data.review_conversation_key) return run.data.review_conversation_key;
     if (run.ticketId) return `ticket:${run.ticketId}`;
     const data = run.data || {};
     if (run.route === 'xa-notes') return `notes:${data.notes_chat?.call_id || run.notesCallId || followupCallId(run.payload) || run.id}`;
@@ -39,14 +40,15 @@
     if (row.state === 'running') return 'Working';
     if (row.state === 'cancelled') return 'Stopped';
     if (row.state === 'error') return 'Needs attention';
-    if (row.run?.data?.needs_clean_session) return 'Clean start needed';
+    if (row.run?.data?.needs_clean_session) return 'Action needs review';
     if (row.run?.data?.status === 'needs_input' || row.run?.data?.needs_input) return 'Needs input';
     if (data.workflow?.draft_id && ['drafted','integration_blocked','approval_blocked'].includes(data.workflow.stage)) return 'Slack draft saved · Note pending';
     if (data.status === 'partial') return 'Needs attention';
     if (['posted','already_posted'].includes(data.post_status)) return 'Posted';
     if (data.workflow?.stage === 'complete') return 'Slack sent · Note posted';
     if (data.workflow?.stage === 'completed' || row.category === 'other') return 'Completed';
-    if (data.response_kind === 'maintenance') return data.correction_save?.status === 'saved' ? 'Saved locally' : 'Reviewed';
+    if (data.response_kind === 'maintenance') return data.source_save_draft && data.reply_check_draft
+      ? 'Saved locally · Draft ready' : data.correction_save?.status === 'saved' ? 'Saved locally' : 'Reviewed';
     return 'Draft ready';
   }
   function dateGroup(timestamp, now = Date.now()) {

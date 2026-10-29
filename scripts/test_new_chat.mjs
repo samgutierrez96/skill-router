@@ -14,6 +14,7 @@ const context = vm.createContext({
  setTimeout:() => 1, clearTimeout() {}, notesNewCall:element(), notesFollowUp:element(),
  notesChat:{id:'loaded-session',call_id:'old-call',ready:true}, notesAction:'follow_up',
  notesBusy:false, runInFlight:false, activeTicket:'5123456', selectedXaRoute:'agent-verification',
+ requestRuns:() => new Map(), isCurrentRun:() => false,
  clearForm() {clears++;context.input.value='';}, renderNotesChat() {},
  fetch() {modelCalls++;throw Error('Unexpected network request');},
  prepareNotes(reset, options) {preparations.push({reset, options});},
@@ -40,7 +41,18 @@ assert.equal(context.notesAction,'new_call');
 context.notesFollowUp.click();
 assert.equal(context.notesAction,'follow_up');
 assert.equal(context.notesChat.call_id,'old-call');
-assert.equal(clears,2);
+context.notesChat.attention = true;
+select('#new-request').click();
+assert.equal(vm.runInContext('notesPayload().new_chat',context),true,'New chat stays explicit even after an interruption');
+assert.equal(context.notesAction,'new_call');
+assert.equal(preparations.length,0,'New chat must not run or replay the interrupted caller');
+vm.runInContext('newChatPending=false;',context);
+context.requestRuns = () => new Map([['saved', {data:{notes_chat:{id:'archived-session',call_id:'archived-call'}}}]]);
+context.isCurrentRun = () => true;
+assert.deepEqual(JSON.parse(JSON.stringify(vm.runInContext('notesPayload().notes_chat_context',context))),
+  {id:'archived-session',call_id:'archived-call',action:'follow_up'},'A saved caller must never send its follow-up into the new caller');
+context.requestRuns = () => new Map();
+assert.equal(clears,3);
 assert.equal(preparations.length,0,'Next Caller and Follow-up must not warm up again');
 context.notesChat = {ready:false};
 select('#new-request').click();

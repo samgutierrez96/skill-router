@@ -14,6 +14,9 @@ const records = [
 const prefs = {'workflow:esc-one':{title:'Closing follow-up',pinned:true}};
 const snapshots = [{ticket_id:'5123456',turns:[{role:'user',text:'Older message with phone +1 (202) 555-0123'}]}];
 const rows = History.build(records, [], prefs, snapshots);
+const review = run('feedback','xa-notes','How can this be faster?','Reuse existing schemas.',
+  {data:{response_kind:'review',review_conversation_key:'notes:call-one',result:'Reuse existing schemas.'}});
+assert.equal(History.key(review), 'notes:call-one', 'Read-only reviews remain with the selected caller without resuming its action session');
 assert.equal(rows.length,5);
 assert.equal(rows[0].key,'workflow:esc-one');
 assert.equal(rows[0].title,'Closing follow-up');
@@ -37,6 +40,8 @@ assert.equal(History.filter(rows,'all','Closing follow-up').length,1,'Display ti
 assert.equal(History.status({state:'finished',run:{data:{status:'partial'}}}),'Needs attention');
 assert.equal(History.status({state:'finished',run:{data:{post_status:'posted'}}}),'Posted');
 assert.equal(History.status({state:'finished',category:'other'}),'Completed');
+assert.equal(History.status({state:'finished',run:{data:{needs_clean_session:true}}}),'Action needs review');
+assert.equal(History.status({state:'finished',run:{data:{response_kind:'maintenance',source_save_draft:true,reply_check_draft:true}}}),'Saved locally · Draft ready');
 assert.equal(History.build([run('late','zendesk','Earlier creation','Newest completion',{ticketId:'5123456',createdAt:now-100000,updatedAt:now+20000}),records[4]])[0].run.id,'late');
 console.log('PASS: workflow grouping, per-call identity, local full-text/phone search, pins, dates and immutable requests.');
 

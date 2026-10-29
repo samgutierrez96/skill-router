@@ -9,6 +9,7 @@ import threading
 import app_server
 import note_receipts
 import escalation_receipts
+import corrections
 from types import SimpleNamespace
 from pathlib import Path
 
@@ -41,7 +42,12 @@ def _instruction_snapshot(workspace, source, entry_source=None):
     # locally for freshness; do not put their unrelated bodies into the prompt.
     dependencies = [(str(path.relative_to(Path(entry_source).parent)),
                      hashlib.sha256(path.read_bytes()).hexdigest())
-                    for path in sorted(Path(entry_source).parent.rglob('*.md'))] if entry_source else []
+                    for path in sorted(Path(entry_source).parent.rglob('*.md'))
+                    if not any(part in {'.runtime','backups','exports','.git','.venv','node_modules','saved-drafts'}
+                               for part in path.relative_to(Path(entry_source).parent).parts)
+                    and path.is_file() and not path.is_symlink()] if entry_source else []
+    dependencies.extend((path,hashlib.sha256(item['text'].encode()).hexdigest())
+                        for path,item in sorted(corrections.instruction_files({'workflow':Path(workspace)}).items()))
     # Watch full-playbook corrections without attaching its unrelated sections.
     revision = hashlib.sha256((str(Path(source).resolve()) + "\0" + agents + "\0" + skill
                               + "\0" + str(entry_source or source) + "\0" + entry + json.dumps(dependencies)).encode()).hexdigest()
@@ -343,6 +349,7 @@ def run_project(query, workspace, source, *, post=False, timeout=240, on_progres
             if previous_revision != revision:
                 prompt += ("\n\nProject instructions changed or their prior version is unknown. "
                            "Continue this SAME workflow under the complete current project instructions below. "
+                           "Previously loaded on-demand references may now be stale: reread only the exact owning references needed for this request. "
                            "Preserve verified records and successful action receipts. Never repeat a completed send, merge or note.\n"
                            f"<current_project_agents>\n{agents_text}\n</current_project_agents>\n")
                 prompt += _entry_context(entry_source, skill_text) if entry_source else _skill_context(source, skill_text)

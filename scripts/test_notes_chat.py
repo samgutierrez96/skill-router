@@ -11,7 +11,7 @@ from http.client import HTTPConnection
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from notes_chat import NotesChat
 import server
-from test_support import isolate_app_state
+from test_support import isolate_app_state, owning_catalog_fixture
 
 NOTE = '```\nProperty Address: N/A\n\nReason for Call: Seller called.\n\nCustomer Concerns: Offer refresh.\n\nSolution Offered: Confirmed the refresh.\n\nFollow Up Link: N/A\n```'
 
@@ -169,6 +169,99 @@ class NotesChatTests(unittest.TestCase):
         self.assertTrue(result['notes_chat']['attention'])
         self.assertEqual(chat.prepare('revision-one', self.warm, defer=True)['status'], 'error')
         self.assertEqual(len(self.warms), 1)
+
+    def test_separate_chat_preserves_unresolved_state_and_dedup_across_restart(self):
+        self.submit_note(post=True, result={'status':'cancelled'}, request='stopped-request')
+        self.chat.state['post_receipts'] = [{'call_id':self.chat.state['call_id'], 'note_id':'synthetic-note'}]
+        original = dict(self.chat.state)
+        result = self.chat.prepare('revision-one', self.warm, separate=True,
+                                   expected_id=original['id'], new_call=True, defer=True)
+        self.assertEqual(result['status'], 'finished')
+        self.assertNotEqual(result['notes_chat']['id'], original['id'])
+        self.assertFalse(result['notes_chat']['attention'])
+        self.assertNotIn('post_requested', self.chat.state)
+        archived = self.chat.state['archived_sessions'][-1]
+        self.assertTrue(archived['attention'])
+        self.assertTrue(archived['post_requested'])
+        self.assertEqual(archived['post_receipts'], original['post_receipts'])
+        self.assertEqual(archived['call_id'], original['call_id'])
+        self.assertEqual(len(self.warms), 1, 'Separating does not warm up or replay a note')
+        restored = NotesChat(self.path)
+        restored.restore(original['id'], original['call_id'])
+        self.assertTrue(restored.public()['attention'])
+        self.assertTrue(restored.state['post_requested'])
+        self.assertEqual(restored.state['thread_id'], 'native-one')
+        runner = unittest.mock.Mock()
+        replay = restored.execute('Do not replay', 'revision-one', runner,
+            chat_id=original['id'], call_id=original['call_id'], action='follow_up',
+            request_id='stopped-request', post_requested=True)
+        self.assertEqual(replay['status'], 'error')
+        runner.assert_not_called()
+
+    def test_separate_chat_requires_matching_idle_state(self):
+        self.submit_note(result={'needs_input':True})
+        original = self.chat.public()
+        self.assertEqual(self.chat.prepare('revision-one', self.warm, separate=True,
+                         expected_id='stale-tab', defer=True)['status'], 'error')
+        self.assertEqual(self.chat.public()['id'], original['id'])
+        self.chat.lock.acquire()
+        try:
+            self.assertEqual(self.chat.prepare('revision-one', self.warm, separate=True,
+                             expected_id=original['id'], defer=True)['status'], 'busy')
+            with self.assertRaises(ValueError):
+                self.chat.restore(original['id'], original['call_id'])
+        finally:
+            self.chat.lock.release()
+        result = self.chat.prepare('revision-one', self.warm, separate=True,
+                                   expected_id=original['id'], defer=True)
+        self.assertEqual(result['status'], 'finished')
+        self.assertTrue(self.chat.state['archived_sessions'][-1]['needs_input'])
+        current = self.chat.public()['id']
+        with self.assertRaises(ValueError):
+            self.chat.restore(original['id'], 'wrong-call')
+        self.assertEqual(self.chat.public()['id'], current)
+
+    def test_http_new_chat_after_stop_is_separate_and_old_verification_resumes_original(self):
+        self.submit_note(post=True, result={'status':'cancelled'})
+        original = self.chat.public()
+        httpd = server.ThreadingHTTPServer(('127.0.0.1', 0), server.Handler)
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        def submit(query, context, request_id, **extra):
+            conn = HTTPConnection('127.0.0.1', httpd.server_port)
+            conn.request('POST', '/api/run', json.dumps({
+                'query':query, 'workflow_route':'xa-notes', 'request_id':request_id,
+                'notes_chat_enabled':True, 'notes_chat_context':context, **extra
+            }), {'Content-Type':'application/json'})
+            result = json.loads(conn.getresponse().read())
+            conn.close()
+            return result
+        try:
+            with patch.object(server, '_notes_chat', self.chat), patch.object(server, 'notes_revision', return_value='revision-one'), patch.object(server, 'run_project', return_value={'status':'finished', 'result':NOTE, 'thread_id':'separate-native'}) as run:
+                new = submit('Seller called about appointment. Draft only.',
+                    {'id':original['id'], 'call_id':original['call_id'], 'action':'new_call'},
+                    'separate-request', new_chat=True)
+                self.assertEqual(new['status'], 'finished')
+                self.assertNotEqual(new['notes_chat']['id'], original['id'])
+                self.assertNotEqual(new['notes_chat']['call_id'], original['call_id'])
+                self.assertEqual(new['notes_chat']['rotation_reason'], 'separate_call')
+                self.assertFalse(new['task_post_requested'], 'Old posting intent must not leak into the new caller')
+                self.assertEqual(run.call_count, 1)
+                self.assertIsNone(run.call_args.kwargs['resume_thread'])
+                run.return_value = {'status':'finished', 'result':'Outcome checked. No changes made.', 'thread_id':'native-one'}
+                checked = submit('Verify the previous outcome without making changes.',
+                    {'id':original['id'], 'call_id':original['call_id'], 'action':'follow_up'},
+                    'verify-original', new_chat=False, notes_recovery='verify')
+                self.assertEqual(checked['response_kind'], 'verification')
+                self.assertEqual(checked['notes_chat']['id'], original['id'])
+                self.assertEqual(checked['notes_chat']['call_id'], original['call_id'])
+                self.assertTrue(checked['notes_chat']['attention'], 'Checking must not silently settle an uncertain post')
+                self.assertEqual(run.call_args.kwargs['resume_thread'], 'native-one')
+                self.assertEqual(run.call_count, 2, 'Recovery has no new Ready turn or original-post replay')
+                self.assertTrue(self.chat.state['post_requested'], 'Pending intent remains only on the original caller')
+                self.assertEqual(self.chat.state['archived_sessions'][-1]['id'], new['notes_chat']['id'])
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
 
     def test_ready_once_same_thread_many_distinct_calls_and_explicit_post(self):
         self.ready()
@@ -376,12 +469,15 @@ class NotesChatTests(unittest.TestCase):
         project.mkdir()
         agents = project / 'AGENTS.md'
         agents.write_text('Existing instructions.\n')
+        source = project / 'SKILL.md'
+        source.write_text('---\nname: xa-notes\ndescription: Synthetic notes\n---\nUse existing rules.\n')
+        catalog = owning_catalog_fixture(self, project, 'xa-notes', source, [source, agents])
         def model(query, workspace, source, **kwargs):
             agents.write_text('Existing instructions.\nKeep the corrected expansion.\n')
             return {'status':'finished', 'thread_id':'native-one', 'result':
                 'Saved the correction.'}
         state = self.chat.public()
-        with patch.object(server, '_notes_chat', self.chat), patch.object(server, 'workflow_workspace', return_value=project), patch.object(server, 'notes_revision', return_value='revision-one'), patch.object(server, 'run_project', side_effect=model):
+        with patch.object(server, '_notes_chat', self.chat), patch.object(server, 'workflow_workspace', return_value=project), patch.object(server, 'notes_revision', return_value='revision-one'), patch.object(server, 'run_project', side_effect=model), patch.object(server, 'resolve_source', return_value=source), patch.object(server,'owning_source_catalog',side_effect=catalog):
             result = server.execute_notes_chat('Save this standing correction.', {
                 'notes_chat_id':state['id'], 'notes_call_id':state['call_id'],
                 'notes_action':'follow_up', 'request_id':'maintenance'})
@@ -475,7 +571,10 @@ class NotesChatTests(unittest.TestCase):
         # A separate empty persisted chat exercises real warm-up through HTTP.
         test_chat = NotesChat(self.path.with_name('http.json'))
         try:
-            with patch.object(server, '_notes_chat', test_chat), patch.object(server, 'run_project', side_effect=model):
+            with patch.object(server, '_notes_chat', test_chat), patch.object(server, 'run_project', side_effect=model), patch.object(
+                    server,'preview_source_correction',return_value={'edits':[], 'save_status':'already_covered',
+                        'classification':'execution_issue', 'summary':'Existing source guidance applies.',
+                        'evidence':[{'path':'/synthetic/SKILL.md','text':'Existing standing guidance is already present.'}]}) as source_review:
                 ready = request('/api/notes-chat', {'action': 'ready'})
                 state = ready['notes_chat']
                 for index, (text, action) in enumerate([('Seller called about refresh.', 'new_call'), ('post it', 'follow_up'), ('Save standing guidance', 'follow_up'), ('Agent called for appointment.', 'new_call')]):
@@ -486,7 +585,8 @@ class NotesChatTests(unittest.TestCase):
                     state = result['notes_chat']
                     if text == 'Save standing guidance':
                         self.assertEqual(result['response_kind'], 'maintenance')
-                        self.assertNotIn('correction_save', result, 'Prose alone does not prove a source save')
+                        self.assertEqual(result['correction_save']['status'],'already_covered')
+                        self.assertTrue(result['correction_save']['evidence_verified'])
                         self.assertNotIn('ROUTER_CORRECTION', result['result'])
                         self.assertFalse(state['attention'])
                     if text == 'post it':
@@ -497,7 +597,8 @@ class NotesChatTests(unittest.TestCase):
                         saved = request('/api/notes-chat', {'action':'status'})
                         self.assertEqual(saved['latest_response']['post_status'], 'posted')
                 self.assertEqual(state['call_count'], 2)
-                self.assertEqual([text for text, _ in model_calls], ['ready', 'Seller called about refresh.', 'post it', 'Save standing guidance', 'Agent called for appointment.'])
+                self.assertEqual([text for text, _ in model_calls], ['ready', 'Seller called about refresh.', 'post it', 'Agent called for appointment.'])
+                self.assertEqual(source_review.call_count,1)
                 for _, kwargs in model_calls:
                     self.assertTrue(kwargs['project_native'])
                     self.assertNotIn('adapter_context', kwargs)

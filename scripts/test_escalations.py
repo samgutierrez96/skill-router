@@ -272,6 +272,16 @@ class EscalationTests(unittest.TestCase):
                 flows.execute('primary@example.invalid', run, workflow_id=first['workflow_id'], action='reply', request_id='reply')
                 self.assertEqual(calls[1], ('primary@example.invalid', 'send_and_post', 'retained-session'))
 
+    def test_native_email_question_preserves_following_choices(self):
+        question = 'Which email should remain primary for Example Caller?'
+        choices = '- primary@example.invalid\n- alternate@example.invalid\n- third@example.invalid'
+        response = escalations.Workflows().execute('Escalate caller', lambda *args: {
+            'status': 'finished', 'session_id': 'retained-session',
+            'result': question + '\n\n' + choices + '\n\nNothing sent yet.'},
+            requested='send_and_post', request_id='listed-emails')
+        self.assertEqual(response['workflow']['stage'], 'needs_input')
+        self.assertEqual(response['workflow']['question'], question + '\n' + choices)
+
     def test_native_completion_and_copy_box_questions_do_not_become_pending_choices(self):
         for text in ('Account merge completed; primary email verified.', '```\nReason for Call: Which email should remain primary?\n```'):
             result = escalations.Workflows().execute('Escalate caller', lambda *args: {

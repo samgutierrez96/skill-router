@@ -9,6 +9,19 @@ The application source is at the repository root. The skill packages loaded by
 registry.json remain owned by their active projects and the separate agent-skills
 repository; do not duplicate or silently replace those sources here.
 
+## Direct-source correction boundary
+
+Skill Router owns transport, request state, source ownership checks and verified
+save receipts, not a second set of workflow instructions. Zendesk, XA Notes,
+Escalations, Account Merge and Agent Verification use their registry-selected
+Codex sources. Resolve editable owners from the existing agent-skills provenance
+inventory; do not infer them from filenames or create a Router rule overlay.
+Save reusable workflow corrections in their owning project, skill or registered
+agent file. An application bug belongs in this repository, not a skill rule that
+works around it. Unknown ownership, conflicting copies and incomplete validation
+must stop a verified-save claim. Keep source content, canonical local mirrors and
+inventory hashes consistent; do not publish during ordinary daytime saves.
+
 ## Daytime work and end-of-day integration
 
 Sam updated this workflow on October 28, 2026: save changes locally immediately.

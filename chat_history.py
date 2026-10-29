@@ -6,6 +6,7 @@ import tempfile
 import threading
 import time
 from pathlib import Path
+from workflow_feedback import recover_format_error
 
 
 class ChatHistory:
@@ -83,7 +84,12 @@ class ChatHistory:
 
     def list(self):
         with self.lock:
-            return copy.deepcopy(sorted(self.items.values(), key=lambda item: item['createdAt']))
+            rows = copy.deepcopy(sorted(self.items.values(), key=lambda item: item['createdAt']))
+            for row in rows:
+                recovered = recover_format_error(row['query'], row.get('data') or {})
+                if recovered:
+                    row.update(data=recovered, state='finished')
+            return rows
 
     def display_preferences(self):
         with self.lock:
@@ -109,6 +115,8 @@ class ChatHistory:
 
     @staticmethod
     def conversation_key(item):
+        if (item.get('data') or {}).get('response_kind') in {'review','maintenance'} and (item.get('data') or {}).get('review_conversation_key'):
+            return item['data']['review_conversation_key']
         if item.get('ticketId'): return 'ticket:' + str(item['ticketId'])
         data = item.get('data') or {}
         if item.get('route') == 'xa-notes':

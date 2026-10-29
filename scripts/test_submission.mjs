@@ -35,7 +35,7 @@ const context = vm.createContext({
   workflowForm:{addEventListener: (type,handler) => {continueRequest = handler;}},
   document:{createElement:element, createTextNode:text => ({textContent:text}), querySelector:selector => selector === '#request-time' ? requestTime : element()}, crypto:webcrypto,
   submit: {}, status: element(), saveTools: {}, setInterval, clearInterval, TextDecoder,
-  output: { replaceChildren() {}, classList: { add() {} } },
+  output: {...element(), classList: { add() {} }},
   resizeInput() {}, API_BASE: '', performance,
   saveRequest:async () => ({status:'finished'}),
   renderOutput: (text) => rendered.push(text),
@@ -59,14 +59,22 @@ await submitRequest(event);
 await submitRequest(event);
 assert.equal(context.input.value, '', 'Submission clears the composer immediately');
 assert.equal(context.submittedText.textContent, 'Ticket #5124277', 'Submitted text stays reviewable');
+assert.equal(context.submittedRequest.open, false, 'Submitted request starts collapsed while running');
+assert.doesNotMatch(html.match(/<details[^>]+id="submitted-request"[^>]*>/)[0], /\sopen(?:\s|>)/, 'Initial markup must not expand the submitted request');
 assert.equal(context.workState.hidden, false, 'Progress card is visible during the request');
 assert.equal(requestTime.hidden, false);
 assert.match(requestTime.textContent, /^Elapsed time: [0-9.]+s$/);
 assert.equal(context.output.className, 'output', 'No blank output card while waiting');
 assert.equal(requests, 1, 'Repeated Enter must start only one run');
+assert.equal(context.input.disabled, false, 'Composer stays editable during a run');
+assert.equal(context.submit.disabled, true, 'Submission stays blocked during a run');
+context.input.value = 'Drafting my next answer';
+await submitRequest(event);
+assert.equal(requests, 1, 'Typing and Enter cannot submit while running');
 finish('final result');
 await first;
 assert.deepEqual(rendered, ['final result']);
+assert.equal(context.input.value, 'Drafting my next answer', 'Completion preserves the draft');
 assert.equal(requestTime.hidden, false, 'Processing time remains visible after progress disappears');
 assert.match(requestTime.textContent, /^Processing time: [0-9.]+s$/);
 assert.equal(context.submit.disabled, false);
@@ -309,6 +317,7 @@ overlapping[1].finish({result:'B completed in the background', route:'zendesk', 
 await pendingB;
 assert.equal(rendered.at(-1), 'A completed in the background', 'Another completion cannot replace the selected result');
 vm.runInContext(`showRequest(${JSON.stringify(idB)})`, context);
+assert.equal(context.submittedRequest.open,false,'Reopening a running request must keep its submitted text collapsed');
 assert.equal(rendered.at(-1), 'B completed in the background');
 vm.runInContext('clearForm()', context);
 context.input.value = 'Ticket #5123456';
@@ -447,13 +456,39 @@ assert.equal(retryPayloads[0].ticket_id, '5140909');
 assert.equal(retryPayloads[0].workflow_route, 'zendesk');
 assert.equal(retryPayloads[0].ticket_correction, undefined);
 assert.equal(retryPayloads[0].correction_example, undefined);
-assert.equal(retryPayloads[0].query, 'Check the outcome of my previous request.');
+assert.match(retryPayloads[0].query, /^Check the outcome of my previous request\./);
+assert.match(retryPayloads[0].query, /do not send, post, merge, close, create Slack drafts/);
 assert.notEqual(retryPayloads[0].request_id, 'retry-fixture');
 assert.equal(recoveryElements.get('#request-recovery').hidden, true, 'Retry controls hide while work is running');
 finishRetry();
 await retryPromise;
 assert.equal(recoveryElements.get('#request-recovery').hidden, true, 'Successful retry has no Retry control');
 assert.equal(context.failedRetry.elapsed, '18.2', 'Failed attempt keeps its own processing time');
+
+// A valid saved explanation rejected by the old format gate needs no new run.
+const previousSaveRequest = context.saveRequest;
+const previousFailedRetry = context.failedRetry;
+const savedRecoveryCalls = [];
+context.saveRequest = async (endpoint, payload) => {
+  savedRecoveryCalls.push({endpoint,payload});
+  return payload.action === 'recover_answer'
+    ? {status:'finished',saved_response:{status:'finished',route:'zendesk',ticket_id:'5140909',
+        response_kind:'review',recovered_from_format_error:true,result:'The outcome was correct; use focused lookups.'}}
+    : {status:'finished'};
+};
+context.failedRetry = {id:'saved-explanation',query:'Why was this slow?',route:'zendesk',ticketId:'5140909',
+  state:'error',elapsed:'6.5',data:{status:'contract_error',result:'The outcome was correct; use focused lookups.'}};
+vm.runInContext('requestRuns().set(failedRetry.id, failedRetry)',context);
+const beforeSavedRecovery = retryPayloads.length;
+await vm.runInContext('retryRequest(failedRetry)',context);
+assert.equal(savedRecoveryCalls[0].payload.action,'recover_answer');
+assert.equal(savedRecoveryCalls[0].payload.request_id,'saved-explanation');
+assert.equal(retryPayloads.length,beforeSavedRecovery,'Saved-answer recovery never calls /api/run');
+assert.equal(context.failedRetry.state,'finished');
+assert.equal(context.failedRetry.elapsed,'6.5','Original elapsed time is retained');
+assert.equal(recoveryElements.get('#request-recovery').hidden,true);
+context.saveRequest = previousSaveRequest;
+context.failedRetry = previousFailedRetry;
 
 // Saved errors without a browser payload can still recover their original ticket.
 context.failedRetry = {...context.failedRetry, id:'restored-failure', query:'Ticket #5140909', payload:undefined};
@@ -467,9 +502,10 @@ const beforeMissingCall = retryPayloads.length;
 await vm.runInContext('retryRequest(failedRetry)', context);
 assert.equal(retryPayloads.length, beforeMissingCall, 'Missing call identity must not start a new caller session');
 assert.match(recoveryElements.get('#recovery-message').textContent, /saved call identity is unavailable/);
-context.failedRetry = {id:'known-call',query:'yes',route:'xa-notes',state:'error',data:{notes_chat:{id:'notes-one',call_id:'call-one'}}};
+context.failedRetry = {id:'known-call',query:'yes',route:'xa-notes',state:'error',payload:{new_chat:true},data:{notes_chat:{id:'notes-one',call_id:'call-one'}}};
 const verifyNotes = vm.runInContext('retryRequest(failedRetry)', context);
 assert.equal(retryPayloads.at(-1).notes_recovery, 'verify');
+assert.equal(retryPayloads.at(-1).new_chat, false, 'Recovery must never carry the original New chat flag into verification');
 assert.equal(retryPayloads.at(-1).notes_chat_context.action, 'follow_up');
 assert.equal(retryPayloads.at(-1).notes_chat_context.call_id, 'call-one');
 finishRetry(); await verifyNotes;
@@ -609,6 +645,11 @@ for (const [question, expected] of [
   ['Which name is correct—Alex Example or Jordan Example?', ['Alex Example','Jordan Example']],
   ['Which profile belongs to the caller?\n1. Alex Example\n2. Jordan Example', ['Alex Example','Jordan Example']],
   ['Which name is correct?\n- **Alex Example**\n- **Jordan Example**', ['Alex Example','Jordan Example']],
+  ['Not posted yet. This number matches Alex Example and Jordan Example, with duplicate Alex profiles. Which person called, and what primary email should I keep?', ['Alex Example','Jordan Example']],
+  ['This phone number matches Alex Example, Jordan Example, and Casey Example. Which person called?', ['Alex Example','Jordan Example','Casey Example']],
+  ['This number matches Alex Example and Alex Example. Which person called?', []],
+  ['This number matches two profiles and needs review. Which person called?', []],
+  ['This number matches Alex Example and Jordan Example. What primary email should I keep?', []],
   ['What is the caller’s name?', []],
   ['Please clarify:\n- Which email should be primary?\n- What is the name?', []],
 ]) {
@@ -616,7 +657,7 @@ for (const [question, expected] of [
   assert.deepEqual(JSON.parse(vm.runInContext('JSON.stringify(replyChoices(choiceQuestion))',context)),expected);
 }
 context.notesChat = {id:'loaded-notes',call_id:'pending-call'};
-context.namePendingNote = {...context.legacyPendingNote,result:'```\nProperty Address: N/A\n\nFollow Up Link: N/A\n```\n\nWhich name is correct: Alex Example or Jordan Example?'};
+context.namePendingNote = {...context.legacyPendingNote,result:'```\nProperty Address: N/A\n\nFollow Up Link: N/A\n```\n\nNot posted yet. This number matches Alex Example and Jordan Example, with duplicate Alex profiles. Which person called, and what primary email should I keep?'};
 vm.runInContext("displayRunResult(namePendingNote, '23.4')",context);
 assert.deepEqual(context.workflowButtons.children.map(button => button.textContent),['Alex Example','Jordan Example']);
 context.fetch = async (url, options) => {
@@ -663,3 +704,16 @@ const details = renderContext.output.children.find(child => child.className === 
 assert.ok(details);
 assert.equal(Boolean(details.open), false, 'Escalation details expand only when the user opens them');
 console.log('PASS: escalation email choice buttons resume the retained workflow; details start collapsed.');
+
+// Restore choices from older saved responses whose state omitted the list.
+const listedQuestion = 'Which email should remain primary for Example Caller?';
+const listedResponse = `${listedQuestion}\n\n- primary@example.invalid\n- alternate@example.invalid\n- third@example.invalid\n\nNothing sent yet.`;
+context.savedEmailResponse = listedResponse;
+vm.runInContext(`renderWorkflow({route:'xa-quick-slack',result:savedEmailResponse,workflow_id:'saved-choice',workflow:{stage:'needs_input',question:'Which email should remain primary for Example Caller?'}})`, context);
+assert.deepEqual(context.workflowButtons.children.map(button => button.textContent), ['primary@example.invalid','alternate@example.invalid','third@example.invalid']);
+const savedChoiceRun = context.workflowButtons.children[1].click();
+assert.equal(payloads.at(-1).query, 'alternate@example.invalid');
+assert.equal(payloads.at(-1).workflow_id, 'saved-choice');
+finish('Done', {route:'xa-quick-slack',workflow_id:'saved-choice',workflow:{stage:'complete'}});
+await savedChoiceRun;
+console.log('PASS: Saved multiline email lists recover clickable choices in the original escalation.');

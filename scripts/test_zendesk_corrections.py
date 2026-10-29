@@ -10,6 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import codex_runner
 import server
 from ticket_chats import TicketChats
+from test_support import owning_catalog_fixture
 import zendesk_corrections as learning
 
 OUTPUT = '```\nCorrected customer reply.\n```\n\n```\nCorrected internal note.\n```'
@@ -27,6 +28,10 @@ class ZendeskCorrectionTests(unittest.TestCase):
         self.skill.write_text('---\nname: zendesk\ndescription: Ticket workflow\n---\nUse verified context.\n')
         self.backups = self.root / 'backups'
         self.skill.with_name('FAST-INDEX.md').write_text('Read the matching project recipe.')
+        catalog = owning_catalog_fixture(self, self.root, 'zendesk', self.skill,
+            [self.agents, self.skill, self.skill.with_name('FAST-INDEX.md')])
+        catalog_patch = patch.object(server, 'owning_source_catalog', side_effect=catalog)
+        catalog_patch.start(); self.addCleanup(catalog_patch.stop)
         source_patch = patch.object(server, 'resolve_source', return_value=self.skill)
         source_patch.start(); self.addCleanup(source_patch.stop)
 
@@ -108,6 +113,18 @@ class ZendeskCorrectionTests(unittest.TestCase):
             response=server.execute_ticket_chat('Revise it.','5123456','fix',correction_requested=True)
             self.assertEqual(response['status'],'contract_error')
             self.assertEqual(response['correction_save']['status'],'unverified')
+
+    def test_conversational_followups_do_not_require_two_draft_boxes(self):
+        for query in ('Why was this slow?', 'Check the outcome of my previous request.', 'Is that the right next step?'):
+            chats=TicketChats(self.root/'tickets.json')
+            self.start_native_ticket(chats, 'same')
+            with self.subTest(query=query), patch.object(server,'_ticket_chats',chats), \
+                    patch.object(server,'workflow_workspace',return_value=self.root), patch.object(server,'run_project',return_value={
+                        'status':'finished','result':'The disposition was correct. Reuse focused evidence.', 'thread_id':'same'}):
+                response=server.execute_ticket_chat(query, '5123456', query)
+                self.assertEqual(response['status'],'finished')
+                self.assertEqual(response['response_kind'],'conversation')
+                self.assertNotIn('correction_save',response)
 
     def test_natural_chat_correction_saves_without_requiring_the_button(self):
         chats=TicketChats(self.root/'tickets.json')
