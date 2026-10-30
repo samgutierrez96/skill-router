@@ -9,7 +9,8 @@ const chats = ['5123456', '5123457'].map((ticket_id, i) => ({
   ticket_id, has_session:true, instruction_mode:i ? 'project-native-v1' : 'legacy',
   context_version:'saved-version', running:false, turn_count:2,
   turns:[{role:'user', text:`Ticket #${ticket_id}`},
-    {role:'assistant', status:'finished', text:`Saved draft for fixture ticket ${ticket_id}.`}],
+    {role:'assistant', status:'finished', text:`\`\`\`\nSaved draft for fixture ticket ${ticket_id}.\n\`\`\`\n\n\`\`\`\nSaved fixture internal note.\n\`\`\``},
+    {role:'assistant', status:'finished', text:'Synthetic source-save confirmation, not a draft.'}],
 }));
 const requests = [];
 const freshDraft = '```\nFresh customer reply for latest activity.\n```\n\n```\nFresh internal note for latest activity.\n```';
@@ -71,11 +72,17 @@ try {
     assert.equal(await liveTicket.getAttribute('target'), '_blank');
     await page.getByRole('button', {name:'Open existing draft', exact:true}).click();
     await page.waitForFunction(id => document.querySelector('#output').textContent.includes(`Saved draft for fixture ticket ${id}.`), chat.ticket_id);
+    assert.equal(await page.locator('#output .copy-card').count(), 2, 'Restore the real draft pair, not a later save confirmation');
+    assert.doesNotMatch(await page.locator('#output').textContent(), /Synthetic source-save confirmation/);
     assert.equal(await page.locator('#workflow-mode').inputValue(), 'zendesk');
     assert.equal(await page.locator('#workspace-title').textContent(), `Ticket #${chat.ticket_id}`);
     assert.ok(requests.some(request => request.path === '/api/ticket-chats' && request.payload.ticket_id === chat.ticket_id));
   }
   assert.deepEqual(errors, []);
+  assert.equal(await page.evaluate(() => savedTicketDraft({turns:[
+    {role:'assistant',status:'finished',text:'Saved correction.'},
+    {role:'assistant',status:'finished',text:'```\nOnly one block\n```'},
+  ]}) === undefined), true, 'Prose and incomplete output must never count as a draft');
   assert.equal(requests.filter(request => request.path === '/api/run').length, 0, 'No draft generation or reply check is submitted');
   await page.evaluate(chat => displayRunResult({route:'zendesk',ticket_id:chat.ticket_id,status:'needs_input',
     needs_clean_session:true,ticket_chat:chat,message:'Old action session.'}, '0.1'), chats[1]);

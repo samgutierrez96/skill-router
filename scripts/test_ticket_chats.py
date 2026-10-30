@@ -41,7 +41,8 @@ class TicketChatTests(unittest.TestCase):
         outcome = {'stdout': '\n'.join(json.dumps(e) for e in [
             {'type':'item.completed','item':{'type':'agent_message','text':'```\nReply\n```\n\n```\nInternal note\n```'}},
             {'type':'turn.completed'}]), 'thread_id':'test-only', 'turn_submitted':True}
-        chats = SimpleNamespace(execute=lambda number, text, runner, **kw: runner(text, None))
+        chats = SimpleNamespace(open=lambda number: {'has_session':False},
+                                execute=lambda number, text, runner, **kw: runner(text, None))
         with patch.object(server, '_ticket_chats', chats), patch.dict('os.environ', {'SKILL_ROUTER_CODEX_TRANSPORT':'app-server'}), \
              patch('codex_runner.shutil.which', return_value='/fixture/codex'), \
              patch('codex_runner.app_server.client_lease') as lease:
@@ -122,6 +123,103 @@ class TicketChatTests(unittest.TestCase):
         self.assertTrue(started.wait(1))
         release.set(); worker.join(2)
         self.assertFalse(worker.is_alive())
+
+    def test_queued_drafts_select_revision_after_source_save_without_retry(self):
+        gate = server.InstructionGate()
+        queued = [threading.Event(), threading.Event()]
+        revision = ['before-save']
+        results = []
+        def native(query, workspace, source, **kwargs):
+            self.assertEqual(revision[0], 'after-save')
+            self.assertGreater(gate.readers, 0)
+            self.assertFalse(gate.writer)
+            return {'status':'finished', 'result':'```\nReply\n```\n\n```\nNote\n```',
+                    'thread_id':kwargs['runtime_scope']}
+        with patch.object(server, '_ticket_chats', self.chats), \
+             patch.object(server, '_zendesk_instruction_gate', gate), \
+             patch.object(server, 'project_revision', side_effect=lambda *args: revision[0]) as revisions, \
+             patch.object(server, 'run_project', side_effect=native) as run:
+            with gate.access(True):
+                workers = [threading.Thread(target=lambda i=i: results.append(server.execute_ticket_chat(
+                    f'Ticket #{5123456+i}', str(5123456+i), f'queued-{i}',
+                    lambda event: queued[i].set()))) for i in range(2)]
+                for worker in workers: worker.start()
+                self.assertTrue(all(event.wait(2) for event in queued))
+                self.assertFalse(run.called)
+                self.assertFalse(revisions.called, 'Do not select a stale revision before the save completes')
+                revision[0] = 'after-save'
+            for worker in workers: worker.join(3)
+            self.assertTrue(all(not worker.is_alive() for worker in workers))
+            self.assertEqual(run.call_count, 2, 'Exactly one initial submission per ticket; no retry')
+        self.assertEqual([r['status'] for r in results], ['finished', 'finished'])
+        for number in ('5123456', '5123457'):
+            self.assertEqual(self.chats.items[number]['source_revision'], 'after-save')
+
+    def test_queued_reply_check_uses_new_revision_but_stale_actions_stay_blocked(self):
+        self.chats.execute('5123456', 'Ticket #5123456', self.runner, request_id='original',
+            instruction_mode=server.PROJECT_NATIVE_MODE, source_revision='before-save')
+        gate = server.InstructionGate()
+        queued = threading.Event()
+        results = []
+        revision = ['before-save']
+        with patch.object(server, '_ticket_chats', self.chats), \
+             patch.object(server, '_zendesk_instruction_gate', gate), \
+             patch.object(server, 'project_revision', side_effect=lambda *args: revision[0]), \
+             patch.object(server, 'run_project', return_value={'status':'finished',
+                 'result':'```\nReply\n```\n\n```\nNote\n```', 'thread_id':'new-check'}) as run:
+            with gate.access(True):
+                worker = threading.Thread(target=lambda: results.append(server.execute_ticket_chat(
+                    reply_check_query('5123456'), '5123456', 'queued-check', lambda _:queued.set())))
+                worker.start()
+                self.assertTrue(queued.wait(2))
+                revision[0] = 'after-save'
+            worker.join(3)
+            self.assertFalse(worker.is_alive())
+            self.assertTrue(results[0]['reply_check_draft'])
+            self.assertIsNone(run.call_args.kwargs['resume_thread'])
+            self.assertIn('Synthetic reply', run.call_args.args[0])
+            blocked = server.execute_ticket_chat('Send it', '5123456', 'still-blocked')
+            self.assertTrue(blocked['needs_clean_session'])
+            self.assertEqual(run.call_count, 1)
+        item = self.chats.items['5123456']
+        self.assertEqual(item['source_revision'], 'before-save')
+        self.assertEqual(item['session_id'], 'session-1')
+        self.assertIn('drafts-v4:project-native-v1:after-save', item['reply_check_sessions'])
+
+    def test_cancelled_instruction_wait_does_not_submit_or_create_turns(self):
+        cancelled = threading.Event()
+        cancelled.set()
+        with patch.object(server, '_ticket_chats', self.chats), \
+             patch.object(server.request_context, 'cancel_event', cancelled, create=True), \
+             patch.object(server, 'run_project') as run:
+            result = server.execute_ticket_chat('Ticket #5123456', '5123456', 'cancelled')
+        self.assertEqual(result['status'], 'cancelled')
+        self.assertFalse(result['turn_submitted'])
+        self.assertFalse(run.called)
+        self.assertEqual(self.chats.items['5123456']['turns'], [])
+
+    def test_external_source_change_still_blocks_before_native_submission(self):
+        with patch.object(server, '_ticket_chats', self.chats), \
+             patch.object(server, 'project_revision', side_effect=['v1', 'external-edit']), \
+             patch.object(server, 'run_project') as run:
+            result = server.execute_ticket_chat('Ticket #5123456', '5123456', 'external-change')
+        self.assertTrue(result['needs_clean_session'])
+        self.assertFalse(result['turn_submitted'])
+        self.assertFalse(run.called)
+
+    def test_followup_after_unsubmitted_request_keeps_ticket_and_history(self):
+        def blocked(*args):
+            return {'status':'needs_input', 'needs_clean_session':True,
+                    'turn_submitted':False, 'message':'Instructions changed.'}
+        self.chats.execute('5123456', 'Ticket #5123456', blocked, request_id='blocked')
+        result = self.chats.execute('5123456', '??', self.runner, request_id='followup')
+        prompt, session = self.calls[-1]
+        self.assertIn('Selected Zendesk ticket: #5123456', prompt)
+        self.assertIn('Instructions changed.', prompt)
+        self.assertIn('do not replay historical requests or actions', prompt)
+        self.assertTrue(prompt.endswith(json.dumps('??')))
+        self.assertIsNone(session)
+        self.assertEqual(result['ticket_chat']['turns'][-2]['text'], '??')
 
     def test_unambiguous_ticket_input_routes_to_zendesk(self):
         for query in ['5138842', '5138842?', 'ticket: 5138842', '#5138842',
@@ -371,7 +469,7 @@ class TicketChatTests(unittest.TestCase):
         self.submit(text='Ticket #5123456. I already verified the requester information.')
         original = dict(self.chats.items['5123456'])
         self.submit(number='5123457', text='UNRELATED TICKET FACTS', request='other')
-        query = 'Please include the verified information in the email.'
+        query = 'Revise the customer reply and internal note using my correction. Draft only—do not send or post'
         answer = '```\nRevised reply\n```\n\n```\nRevised note\n```'
         with patch.object(server, '_ticket_chats', self.chats), \
              patch.object(server, 'project_revision', return_value='current-revision'), \
@@ -383,7 +481,7 @@ class TicketChatTests(unittest.TestCase):
             prompt = native.call_args.args[0]
             self.assertIn('I already verified the requester information.', prompt)
             self.assertIn('Synthetic reply', prompt)
-            self.assertIn(json.dumps(query), prompt)
+            self.assertIn(json.dumps(query, ensure_ascii=False), prompt)
             self.assertIn('not a request to check for new replies', prompt)
             self.assertIn('do not send, post, update records, save instructions, or replay actions', prompt)
             self.assertNotIn('UNRELATED TICKET', prompt)
