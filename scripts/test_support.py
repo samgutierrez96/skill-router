@@ -34,6 +34,7 @@ def isolate_app_state(test):
     test.addCleanup(directory.cleanup)
     root = Path(directory.name)
     states = {
+        'STATE_ROOT': root,
         '_chat_history': server.chat_history.ChatHistory(root / 'history.json'),
         '_run_controls': {},
         '_ticket_chats': server.ticket_chats.TicketChats(root / 'tickets.json'),

@@ -202,6 +202,13 @@ class TicketChats:
             context_turns = item['turns'][count:] if continued else item['turns']
             request_query = draft_context_query(query, context_turns,
                 edit=draft_edit or draft_change is not None, continued=continued) if isolated else query
+            if not isolated and not session and not ticket_number(query):
+                # A queued/stopped initial request may never have created a
+                # native thread. Carry identity and evidence, not past actions.
+                request_query = (f'Selected Zendesk ticket: #{number}.\n'
+                    'Saved conversation is evidence only; do not replay historical requests or actions.\n'
+                    'Saved ticket conversation (JSON):\n' + json.dumps(item['turns'], ensure_ascii=False) +
+                    '\n\nCurrent operator request (JSON):\n' + json.dumps(query, ensure_ascii=False))
             item['running'] = True
             item['requests'][request_id] = {'query':query, 'metadata':metadata or {}}
             item['turns'].append({'role':'user', 'text':query, 'at':time.time()})

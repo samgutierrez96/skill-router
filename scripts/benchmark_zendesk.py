@@ -45,7 +45,8 @@ def measure(query: str, iterations: int) -> dict:
             raise AssertionError('Router instructions reached the native project path')
         return {'status':'finished', 'thread_id':'benchmark-only',
                 'result':'```\nSynthetic reply.\n```\n\n```\nSynthetic internal note.\n```'}
-    chats = SimpleNamespace(execute=lambda number, text, runner, **kwargs: runner(text, None))
+    chats = SimpleNamespace(open=lambda number: {'has_session':False},
+                            execute=lambda number, text, runner, **kwargs: runner(text, None))
     for _ in range(iterations):
         started = time.perf_counter()
         with patch.object(server, '_ticket_chats', chats), patch.object(server, 'run_project', side_effect=capture):

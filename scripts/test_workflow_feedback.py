@@ -63,6 +63,20 @@ class WorkflowFeedbackTests(unittest.TestCase):
         self.assertTrue(feedback.is_ticket_draft_edit(text, allow_source_save=True))
         self.assertFalse(feedback.is_ticket_draft_edit(text + ' Then send it.', allow_source_save=True))
 
+    def test_coordinated_action_prohibitions_remain_draft_only(self):
+        for prohibition in ('do not send or post', "don't send and post",
+                            'never send, post, or merge', 'do not send, post, nor publish'):
+            query = 'Revise the customer reply and internal note. Draft only—' + prohibition
+            with self.subTest(prohibition=prohibition):
+                self.assertTrue(feedback.is_ticket_draft_edit(query))
+                self.assertTrue(feedback.requires_ticket_draft(query, has_session=True))
+                for action in ('. Then send it.', '; post the note.', ' and then merge the accounts.'):
+                    self.assertFalse(feedback.is_ticket_draft_edit(query + action))
+        for query in ('Revise the reply. Do not send it and post the note.',
+                      'Revise the reply. Do not send, but post the note.',
+                      'Revise the reply. Do not send or post. Save this rule.'):
+            self.assertFalse(feedback.is_ticket_draft_edit(query), query)
+
     def test_recovery_is_display_only_and_does_not_bless_invalid_drafts(self):
         raw = {'status':'contract_error', 'result':'The outcome was correct. The retrieval was redundant.',
                'correction_save':{'status':'unverified'}, 'runtime_timing':{'completed_ms':6000}}

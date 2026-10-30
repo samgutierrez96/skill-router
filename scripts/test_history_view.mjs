@@ -42,6 +42,8 @@ assert.equal(History.status({state:'finished',run:{data:{post_status:'posted'}}}
 assert.equal(History.status({state:'finished',category:'other'}),'Completed');
 assert.equal(History.status({state:'finished',run:{data:{needs_clean_session:true}}}),'Action needs review');
 assert.equal(History.status({state:'finished',run:{data:{response_kind:'maintenance',source_save_draft:true,reply_check_draft:true}}}),'Saved locally · Draft ready');
+assert.equal(History.status({state:'finished',run:{data:{response_kind:'maintenance',source_save_draft:true,reply_check_draft:true,
+  correction_save:{status:'already_covered',evidence_verified:true}}}}),'Existing rule applied · Draft ready');
 assert.equal(History.build([run('late','zendesk','Earlier creation','Newest completion',{ticketId:'5123456',createdAt:now-100000,updatedAt:now+20000}),records[4]])[0].run.id,'late');
 console.log('PASS: workflow grouping, per-call identity, local full-text/phone search, pins, dates and immutable requests.');
 

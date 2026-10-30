@@ -52,6 +52,50 @@
       .save-help { color:var(--muted); font-size:13px; }
       .change-preview pre { max-height:340px; overflow:auto; padding:12px; background:var(--wash); white-space:pre-wrap; overflow-wrap:anywhere; font:12px/1.6 ui-monospace,monospace; }
       .save-status { white-space:pre-wrap; overflow-wrap:anywhere; }
+      #save-tools .correction-panel { border-color:#DEDAD7; border-radius:8px; background:#FFFFFF; color:#403E3C; }
+      #correction-options { margin:12px 0; color:#736D68; }
+      #correction-options summary { font-size:13px; }
+      #apply-correction { background:#0040E6; border-radius:6px; }
+      #correction-refresh-option { display:flex; align-items:flex-start; gap:8px; color:#403E3C; font-size:13px; }
+      #correction-refresh-option input { margin-top:4px; accent-color:#0040E6; }
+      .source-correction-action { margin-top:8px; }
+      .composer-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; margin:0 4px 8px; }
+      .composer-heading .composer-label { margin:0; }
+      #composer-guide-open { display:flex; align-items:center; gap:6px; min-height:26px; padding:2px 5px; background:transparent; color:#736D68; font-size:11px; font-weight:400; box-shadow:none; transform:none; }
+      #composer-guide-open:hover { color:#0040E6; background:#FAF8F7; }
+      .guide-help-icon { display:inline-grid; place-items:center; width:15px; height:15px; border:1px solid #DEDAD7; border-radius:50%; font-size:10px; }
+      #composer-guide { width:min(740px,calc(100% - 32px)); max-height:84dvh; padding:0; border:1px solid #DEDAD7; border-radius:16px; background:#FFFFFF; color:#403E3C; box-shadow:0 24px 80px #21201F26; font:14px/1.5 'Graphik','DM Sans','Inter',system-ui,sans-serif; }
+      #composer-guide[open] { display:flex; flex-direction:column; }
+      #composer-guide::backdrop { background:#21201F45; backdrop-filter:blur(3px); }
+      .guide-header { display:flex; align-items:flex-start; justify-content:space-between; gap:18px; padding:22px 24px 14px; }
+      .guide-eyebrow { margin:0 0 5px; color:#9D9893; font-size:10px; letter-spacing:.1em; }
+      .guide-header h2 { margin:0; color:#21201F; font-size:23px; font-weight:500; letter-spacing:-.03em; }
+      .guide-header p:last-child { margin:6px 0 0; color:#736D68; font-size:12px; }
+      #composer-guide button { min-height:30px; padding:4px 11px; border-radius:6px; font-size:12px; font-weight:500; box-shadow:none; transform:none; transition:none; }
+      #composer-guide-close { flex:none; width:30px; padding:0; background:#FAF8F7; color:#736D68; font-size:20px !important; }
+      .guide-tabs { display:flex; gap:5px; overflow-x:auto; flex-shrink:0; padding:0 24px 14px; border-bottom:1px solid #ECE9E7; }
+      .guide-tabs button { flex:none; background:transparent; color:#736D68; white-space:nowrap; }
+      .guide-tabs button[aria-selected="true"] { background:#F2F4F7; color:#0040E6; }
+      .guide-body { min-height:0; overflow-y:auto; padding:18px 24px 20px; }
+      .guide-panel-heading { margin:0 0 4px; color:#21201F; font-size:15px; font-weight:500; }
+      .guide-panel-description { margin:0 0 14px; color:#736D68; font-size:12px; }
+      .guide-examples { display:grid; gap:10px; }
+      .guide-example { padding:13px 14px; border:1px solid #ECE9E7; border-radius:10px; }
+      .guide-example-heading { display:flex; align-items:center; justify-content:space-between; gap:10px; }
+      .guide-example h3 { margin:0; color:#403E3C; font-size:13px; font-weight:500; }
+      .guide-actions { display:flex; gap:5px; flex:none; }
+      .guide-actions .guide-copy { background:#FAF8F7; color:#736D68; }
+      .guide-actions .guide-insert { background:#0040E6; color:#FFFFFF; }
+      .guide-description { margin:6px 0 9px; color:#736D68; font-size:11px; }
+      .guide-phrase { margin:0; padding:10px 12px; border-radius:7px; background:#FAF8F7; color:#403E3C; font-size:12px; line-height:1.65; overflow-wrap:anywhere; }
+      .guide-live-action { margin:8px 0 0; color:#736D68; font-size:10px; }
+      .guide-corrections { margin-top:14px; border-top:1px solid #ECE9E7; padding-top:12px; }
+      .guide-corrections>summary { color:#403E3C; font-size:12px; cursor:pointer; }
+      .guide-corrections .guide-examples { margin-top:10px; }
+      .guide-footer { flex:none; padding:12px 24px 16px; border-top:1px solid #ECE9E7; color:#736D68; font-size:11px; }
+      .guide-footer p { margin:0; }
+      #guide-status { margin-top:6px; color:#0040E6; }
+      @media (max-width:540px) { #composer-guide { width:calc(100% - 20px); max-height:88dvh; border-radius:12px; } .guide-header { padding:18px 16px 12px; } .guide-tabs { padding:0 16px 12px; } .guide-body { padding:14px 16px; } .guide-footer { padding:12px 16px 14px; } .guide-header h2 { font-size:21px; } .guide-example { padding:12px; } }
       .output-tools { display:flex; justify-content:flex-end; margin-top:16px; }
       .copy { min-height:38px; padding:0 14px; font-size:13px; }
       .submitted-request { margin:22px 0 12px; padding:16px 20px; border:1px solid var(--line); border-radius:12px; background:var(--panel); }
@@ -439,21 +483,6 @@
       <details class="run-details" id="run-details" hidden>
         <summary>Run details</summary><p id="run-breakdown"></p><ol id="run-activity"></ol>
       </details>
-      <section id="save-tools" class="save-tools" hidden>
-
-        <details class="correction-panel" id="correction-panel">
-          <summary>Save correction to Codex source</summary>
-          <p class="save-help">Describe the reusable correction. Review the exact owning project, skill or agent-file edits, then save. Checks cover conflicting copies, duplicate rules and customer data; uncertain ownership or unsafe changes stop the save. Skill Router does not keep a separate rule overlay.</p>
-          <label for="correction-project">Current workflow</label>
-          <select id="correction-project"><option value="xa-notes">XA Notes</option><option value="xa-quick-slack">Escalations</option><option value="zendesk">Zendesk</option><option value="xa-admin-account-merge">Account merge</option><option value="agent-verification">Agent verification</option></select>
-          <label for="correction-text">What should change going forward?</label>
-          <textarea id="correction-text" maxlength="8000" placeholder="Explain the correction in your own words. You don't need to choose a file."></textarea>
-          <button id="preview-correction" type="button">Find where it belongs</button>
-          <div id="correction-preview" class="change-preview"></div>
-          <button id="apply-correction" type="button" hidden>Save reviewed changes</button>
-        </details>
-        <p id="save-status" class="save-help save-status" role="status"></p>
-      </section>
 </div>
           </div></details>
         </header>
@@ -469,7 +498,7 @@
         </div>
 
       </section>
-          <div class="history-notice" id="clean-session-notice" hidden><p id="clean-session-message"></p><button type="button" id="clean-session-open">Open existing draft</button> <a id="clean-session-ticket" target="_blank" rel="noopener noreferrer">View new replies in Zendesk</a></div>
+          <div class="history-notice" id="clean-session-notice" hidden><p id="clean-session-message"></p><button type="button" id="clean-session-open">Open existing draft</button> <button type="button" id="clean-session-draft">Draft using current instructions</button> <a id="clean-session-ticket" target="_blank" rel="noopener noreferrer">View new replies in Zendesk</a></div>
           <div id="ticket-context" class="ticket-context" hidden><span class="notes-badge" id="ticket-badge" role="status">Choose a ticket</span>          <button type="button" class="secondary" id="ticket-check" disabled>Check for new replies</button></div>
       <label class="escalation-mode" id="escalation-controls">Escalation action
         <select id="escalation-mode" aria-label="Escalation action">
@@ -504,6 +533,25 @@
         <button type="button" id="retry-request">Retry request</button>
       </section>
       <section class="output" id="output" aria-live="polite"></section>
+      <section id="save-tools" class="save-tools" hidden aria-label="Save correction for future use">
+        <details class="correction-panel" id="correction-panel">
+          <summary>For future use</summary>
+          <p class="save-help">Check existing instructions first. Save only a genuinely new reusable correction. Case details are not future instructions. Nothing is sent or posted.</p>
+          <div id="correction-preview" class="change-preview"></div>
+          <details id="correction-options">
+            <summary>Adjust correction</summary>
+            <label for="correction-project">Current workflow</label>
+            <select id="correction-project"><option value="xa-notes">XA Notes</option><option value="xa-quick-slack">Escalations</option><option value="zendesk">Zendesk</option><option value="xa-admin-account-merge">Account merge</option><option value="agent-verification">Agent verification</option></select>
+            <label for="correction-text">What should change going forward?</label>
+            <textarea id="correction-text" maxlength="8000" placeholder="What should be different in future drafts?"></textarea>
+            <button id="preview-correction" type="button">Review correction</button>
+          </details>
+          <p id="save-status" class="save-help save-status" role="status"></p>
+          <button id="retry-correction" type="button" hidden>Retry verification</button>
+          <label id="correction-refresh-option" hidden><input id="correction-refresh-draft" type="checkbox" checked>Also update this reply and internal note. Nothing will be sent or posted.</label>
+          <button id="apply-correction" type="button" hidden>Save for future use</button>
+        </details>
+      </section>
       <section class="correction-receipt" id="correction-receipt" hidden aria-label="Correction save status" role="status"></section>
       <section class="workflow-panel" id="workflow-panel" hidden aria-label="Continue workflow">
         <h2 id="workflow-heading">Escalation</h2>
@@ -519,7 +567,7 @@
         </form>
       </section>
         </div>
-        <footer class="composer-area"><label class="composer-label" for="query" id="composer-label">New request</label>
+        <footer class="composer-area"><div class="composer-heading"><label class="composer-label" for="query" id="composer-label">New request</label><button id="composer-guide-open" type="button" aria-haspopup="dialog" aria-controls="composer-guide"><span class="guide-help-icon" aria-hidden="true">?</span>What can I say?</button></div>
       <div class="correction-mode" id="ticket-correction-mode" hidden><span>Correct this ticket’s draft and internal note. Save the reusable lesson where it belongs.</span><button type="button" id="cancel-ticket-correction">Cancel</button></div>
       <form class="search" id="search-form">
         <textarea id="query" autofocus autocomplete="off" rows="1" placeholder="Enter a ticket number, call notes, or a question…" aria-label="Request"></textarea>
@@ -546,6 +594,12 @@
         </footer>
       </section>
     </main>
+    <dialog id="composer-guide" aria-labelledby="composer-guide-title" aria-describedby="composer-guide-description">
+      <header class="guide-header"><div><p class="guide-eyebrow">QUICK GUIDE</p><h2 id="composer-guide-title">What can I say?</h2><p id="composer-guide-description">Pick a workflow. Copy a phrase, then make it yours.</p></div><button type="button" id="composer-guide-close" aria-label="Close message guide">×</button></header>
+      <div class="guide-tabs" id="guide-tabs" role="tablist" aria-label="Message examples by workflow"></div>
+      <div class="guide-body" id="guide-panel" role="tabpanel" tabindex="0"></div>
+      <footer class="guide-footer"><p>Insert adds an example to your message—it never runs it. Edit the brackets before running. Viewing examples does not switch your chat.</p><p id="guide-status" role="status" aria-live="polite"></p></footer>
+    </dialog>
     <script src="/history-view.js"></script>
     <script>
       const form = document.querySelector('#search-form');
@@ -589,7 +643,13 @@
       const correctionPreview = document.querySelector('#correction-preview');
       const previewCorrection = document.querySelector('#preview-correction');
       const applyCorrection = document.querySelector('#apply-correction');
+      const correctionRefresh = document.querySelector('#correction-refresh-draft');
+      const correctionRefreshOption = document.querySelector('#correction-refresh-option');
       let proposalId = null;
+      let proposalCoverage = null;
+      let correctionRevision = 0;
+      let correctionEvidence = [];
+      let correctionTicket = null;
       let runInFlight = false;
       let outputVersion = 0;
       const notesPanel = document.querySelector('#notes-chat');
@@ -614,6 +674,132 @@
       let outputHasEdits = false;
       let ticketsLoading = false;
       let ticketsLoadVersion = 0;
+      const messageGuide = {
+        corrections:{label:'Corrections', title:'Say what should change', description:'Use the main message box. Only treat future guidance as saved after a verified source-save receipt. Source review can fail; draft-only edits do not need that step.', examples:[
+          ['Change this draft only', 'For a one-time wording or case correction.', 'Revise the draft: [what should change]. For this case only. Do not save instructions. Do not send. Do not post.'],
+          ['Save new reusable guidance', 'Saves future guidance only. A save receipt does not prove the current output changed; use the saved-guidance example next if needed.', 'Save this reusable guidance for future use: [general rule, no case details]. No customer messages, posts, or record changes.'],
+          ['Apply guidance already saved', 'Be specific about how the current draft should change. No duplicate rule is needed.', 'Revise the draft using the saved guidance about [topic]: [what should change]. Do not save instructions again. Do not send. Do not post.'],
+          ['Check what already happened', 'Verify an uncertain outcome without requesting the action again.', 'Check the outcome of my previous request. Read-only verification only. Do not repeat any completed action.'],
+        ]},
+        zendesk:{label:'Zendesk', title:'Replies & internal notes', description:'Open the matching ticket first. Use Corrections for one-time edits, new guidance or an existing saved rule.', examples:[
+          ['Open a ticket draft', 'Start a new chat when moving to a different ticket.', 'Ticket #[ticket number]'],
+          ['Revise both copy boxes', 'Change the customer reply and internal note without saving a rule.', 'Revise the reply and internal note: [what should change]. Draft only. Do not save instructions. Do not send. Do not post.'],
+          ['Check for new replies', 'Request fresh drafts for the latest ticket activity; no sending or posting.', ticketReplyCheckQuery('[ticket number]')],
+          ['Verify the previous outcome', 'Useful after a timeout or an uncertain action result.', 'Check the outcome of my previous request. Read-only verification only. Do not repeat any completed action.'],
+        ]},
+        'xa-notes':{label:'Call notes', title:'One caller at a time', description:'Use New chat for a different caller and Follow-up for the current call. The workflow owns the note format and required checks.', examples:[
+          ['Draft a call note', 'Use your shorthand and describe what actually happened.', 'Draft this call note: [caller’s request and what I actually did]. Draft only. Do not post. Do not save instructions.'],
+          ['Correct the current note', 'Use Follow-up in the current caller’s chat.', 'Revise the current call note: [correction]. For this call only. Do not post. Do not update records. Do not save instructions.'],
+          ['Post the reviewed note', 'Review the caller and note before running.', 'Post it.', true],
+          ['Verify whether it posted', 'Check the existing outcome instead of requesting another post.', 'Check the outcome of my previous request. Read-only verification only. Do not repeat any completed action.'],
+        ]},
+        'xa-quick-slack':{label:'Escalations', title:'Prepare, review, then act', description:'Stay in the matching issue’s chat. Drafting, Slack delivery and OpsHub posting are different outcomes.', examples:[
+          ['Prepare an escalation draft', 'Include the issue and intended destination.', 'Prepare a Slack escalation and OpsHub note for [issue and destination]. Draft only. Do not send. Do not post.'],
+          ['Revise the Slack draft', 'Keep this as a draft while you review it.', 'Revise the Slack draft: [correction]. Draft only. Do not send. Do not post. Do not save instructions.'],
+          ['Request send & post', 'Review the content, destination and caller before running.', 'Send the reviewed Slack escalation and post the OpsHub note.', true],
+          ['Verify delivery and posting', 'Do not resend just because an outcome is uncertain.', 'Check the outcome of my previous request. Read-only verification only. Do not repeat any completed action.'],
+        ]},
+        'xa-admin-account-merge':{label:'Account merge', title:'Review profiles before merging', description:'Use the Account merge workflow with the matching caller. Its identity checks and permissions still apply.', examples:[
+          ['Review possible duplicates', 'Read-only review; no profile changes requested.', 'Review these profiles for a possible duplicate: [identifiers]. Read-only. Do not merge or change records.'],
+          ['Request the confirmed merge', 'Supply the primary email and verified caller context; the workflow checks what is still needed.', 'Merge the confirmed duplicate profiles. Keep [confirmed primary email]. Caller context and reason: [verified details].', true],
+          ['Verify a previous merge', 'Inspect the outcome without repeating the merge.', 'Check the outcome of my previous request. Read-only verification only. Do not repeat any completed action.'],
+        ]},
+        'agent-verification':{label:'Agent verification', title:'Review or complete verification', description:'Use the Agent verification workflow. The owning workflow determines required evidence, allowed outcomes and case closure.', examples:[
+          ['Review the verification record', 'Read-only review of the matching agent or case.', 'Review agent verification for [agent identifier or Alfred case]. Read-only. Do not change the record or close the case.'],
+          ['Request verification completion', 'This requests the workflow’s checks and supported outcome, not automatic approval.', 'Complete agent verification using the required checks for [agent identifier or Alfred case].', true],
+          ['Verify the previous outcome', 'Check the record and case without replaying completed actions.', 'Check the outcome of my previous request. Read-only verification only. Do not repeat any completed action.'],
+        ]},
+      };
+      const guideDialog = document.querySelector('#composer-guide');
+      const guideOpen = document.querySelector('#composer-guide-open');
+      const guideTabs = document.querySelector('#guide-tabs');
+      const guidePanel = document.querySelector('#guide-panel');
+      const guideStatus = document.querySelector('#guide-status');
+      let guideFocusComposer = false;
+      function renderMessageGuide(key) {
+        const guide = messageGuide[key];
+        guidePanel.replaceChildren();
+        guidePanel.setAttribute('aria-labelledby', `guide-tab-${key}`);
+        for (const tab of guideTabs.children) {
+          const selected = tab.dataset.guide === key;
+          tab.setAttribute('aria-selected', String(selected)); tab.tabIndex = selected ? 0 : -1;
+        }
+        const heading = document.createElement('h3'); heading.className = 'guide-panel-heading'; heading.textContent = guide.title;
+        const activeWorkflow = selectedXaRoute || workflowMode.value;
+        const matchingWorkflow = key === 'corrections' || key === activeWorkflow;
+        const description = document.createElement('p'); description.className = 'guide-panel-description';
+        description.textContent = guide.description + (matchingWorkflow ? '' : ' Copy is available here; open the matching workflow to insert examples into its message box.');
+        const examples = document.createElement('div'); examples.className = 'guide-examples';
+        function exampleCard([title, explanation, phrase, liveAction]) {
+          const card = document.createElement('section'); card.className = 'guide-example';
+          const top = document.createElement('div'); top.className = 'guide-example-heading';
+          const label = document.createElement('h3'); label.textContent = title;
+          const actions = document.createElement('div'); actions.className = 'guide-actions';
+          const copy = document.createElement('button'); copy.type = 'button'; copy.className = 'guide-copy'; copy.textContent = 'Copy';
+          copy.setAttribute('aria-label', `Copy example: ${title}`);
+          copy.addEventListener('click', () => { void copyText(phrase, copy); guideStatus.textContent = 'Example copied. Edit the brackets before running.'; });
+          const insert = document.createElement('button'); insert.type = 'button'; insert.className = 'guide-insert'; insert.textContent = 'Insert';
+          insert.setAttribute('aria-label', `Insert example: ${title}`);
+          insert.addEventListener('click', () => {
+            const active = selectedXaRoute || workflowMode.value;
+            if (key !== 'corrections' && active !== key) {
+              guideStatus.textContent = `This example is for ${guide.label}. Copy it, then open the matching workflow or chat. Your current message is unchanged.`;
+              return;
+            }
+            input.value += (input.value ? '\n\n' : '') + phrase;
+            resizeInput(); guideFocusComposer = true; guideDialog.close(); input.focus();
+            input.setSelectionRange(input.value.length, input.value.length);
+          });
+          actions.append(copy); if (matchingWorkflow) actions.append(insert); top.append(label, actions);
+          const help = document.createElement('p'); help.className = 'guide-description'; help.textContent = explanation;
+          const text = document.createElement('p'); text.className = 'guide-phrase'; text.textContent = phrase;
+          card.append(top, help, text);
+          if (liveAction) { const notice = document.createElement('p'); notice.className = 'guide-live-action'; notice.textContent = matchingWorkflow
+            ? 'Live action request · Insert only prepares the message. Run only after reviewing.'
+            : 'Live action request · Copy prepares text only. Review it in the matching workflow before running.'; card.append(notice); }
+          return card;
+        }
+        guide.examples.forEach(example => examples.append(exampleCard(example)));
+        if (key !== 'corrections') {
+          const subjects = {zendesk:'reply and internal note','xa-notes':'call note','xa-quick-slack':'Slack draft and OpsHub note',
+            'xa-admin-account-merge':'account-merge explanation','agent-verification':'agent-verification response'};
+          const subject = subjects[key];
+          const corrections = document.createElement('details'); corrections.className = 'guide-corrections';
+          const summary = document.createElement('summary'); summary.textContent = `Correct or save guidance for ${guide.label}`;
+          const cards = document.createElement('div'); cards.className = 'guide-examples';
+          const tailored = [
+            ['Correct this output only', 'Changes the response, not a completed action or customer record.', `Revise the ${subject}: [what should change]. For this case only. Do not save instructions. Read-only; no sending, posting, or customer-record changes.`],
+            ['Save reusable guidance for this workflow', 'Future guidance only. Verify the save receipt; then request a draft-only revision if needed.', `Save this reusable ${guide.label} guidance for future use: [general rule, no case details]. Source-only change. No customer messages, posts, or record changes.`],
+            ['Apply the rule already saved', 'Describe the change you expect in this output. No duplicate source save is needed.', `Revise the ${subject} using the saved guidance about [topic]: [what should change]. Do not save instructions again. Read-only; no sending, posting, or customer-record changes.`],
+          ];
+          tailored.forEach(example => cards.append(exampleCard(example)));
+          corrections.append(summary, cards); examples.append(corrections);
+        }
+        guidePanel.append(heading, description, examples); guidePanel.scrollTop = 0; guideStatus.textContent = '';
+      }
+      for (const [key, guide] of Object.entries(messageGuide)) {
+        const tab = document.createElement('button'); tab.type = 'button'; tab.id = `guide-tab-${key}`;
+        tab.dataset.guide = key; tab.textContent = guide.label; tab.setAttribute('role', 'tab'); tab.setAttribute('aria-controls', 'guide-panel');
+        tab.addEventListener('click', () => renderMessageGuide(key)); guideTabs.append(tab);
+      }
+      guideTabs.addEventListener('keydown', event => {
+        if (!['ArrowLeft','ArrowRight','Home','End'].includes(event.key)) return;
+        const tabs = [...guideTabs.children]; const index = tabs.indexOf(document.activeElement); if (index < 0) return;
+        event.preventDefault();
+        const next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 : (index + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
+        renderMessageGuide(tabs[next].dataset.guide); tabs[next].focus();
+      });
+      guideOpen.addEventListener('click', () => {
+        const current = selectedXaRoute || workflowMode.value;
+        renderMessageGuide(messageGuide[current] ? current : 'corrections'); guideFocusComposer = false; guideDialog.showModal();
+      });
+      document.querySelector('#composer-guide-close').addEventListener('click', () => guideDialog.close());
+      guideDialog.addEventListener('close', () => { (guideFocusComposer ? input : guideOpen).focus(); guideFocusComposer = false; });
+      guideDialog.addEventListener('click', event => {
+        if (event.target !== guideDialog) return;
+        const box = guideDialog.getBoundingClientRect();
+        if (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom) guideDialog.close();
+      });
       function explicitWorkflowRoute(query) {
         const text = query.toLowerCase().replace(/\s+/g, ' ').trim()
           .replace(/\b(?:do not|don't|dont|never|did not|didn't|not)\s+(?:want to\s+)?escalat(?:e|ed|ing|ion)\b(?:\s+to\s+[^.;]+)?/g, '');
@@ -632,7 +818,8 @@
       }
       function savedTicketDraft(chat) {
         return [...(chat?.turns || [])].reverse().find(turn => turn.role === 'assistant' && turn.status === 'finished'
-          && (!turn.reply_check || turn.reply_check_draft) && (!turn.draft_edit || turn.draft_edit_draft));
+          && (!turn.reply_check || turn.reply_check_draft) && (!turn.draft_edit || turn.draft_edit_draft)
+          && (String(turn.text || '').match(/```[^\n]*\n[\s\S]*?```/g) || []).length >= 2);
       }
       function ticketChatFor(data) {
         const cached = (requestRuns.ticketHistory || []).find(chat => chat.ticket_id === data.ticket_id);
@@ -693,6 +880,8 @@
                 if (last.status === 'finished') renderOutput(last.text, 'zendesk');
                 else output.textContent = last.text;
                 renderCorrectionSave(last.correction_save);
+                offerSourceCorrection({route:'zendesk', ticket_id:data.ticket_chat.ticket_id, result:last.text,
+                  correction_save:last.correction_save, draft_edit:last.draft_edit, draft_edit_draft:last.draft_edit_draft});
               }
             }
           }
@@ -712,6 +901,7 @@
         activeTicket = number;
         selectedXaRoute = null; workflowMode.value = 'zendesk'; syncXaTools();
         await refreshTickets(number, true);
+        if (activeTicket === number) markConversationRead(`ticket:${number}`);
       }
       function ticketEntryNumber(value) {
         const text = String(value || '').trim();
@@ -948,9 +1138,14 @@
       window.addEventListener('focus', refreshNotesStatus);
       setInterval(() => { if (!document.hidden) void refreshNotesStatus(); }, 30000);
       function invalidateProposal() {
+        correctionRevision += 1;
         proposalId = null;
+        proposalCoverage = null;
         applyCorrection.hidden = true;
+        correctionRefreshOption.hidden = true;
         correctionPreview.replaceChildren();
+        document.querySelector('#retry-correction').hidden = true;
+        previewCorrection.disabled = false;
       }
       correctionText.addEventListener('input', invalidateProposal);
       correctionProject.addEventListener('change', invalidateProposal);
@@ -965,29 +1160,97 @@
 
       async function saveRequest(endpoint, payload) {
         const response = await fetch(`${API_BASE}/api/${endpoint}`, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload)});
-        const data = await response.json();
+        let data;
+        try { data = await response.json(); }
+        catch (error) {
+          if (endpoint === 'preview-correction') throw new Error('The review service returned an invalid response.');
+          throw error;
+        }
+        if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('The service returned an invalid response.');
         if (!response.ok || data.status === 'error') throw new Error(data.message || 'Could not save.');
         return data;
       }
 
-      previewCorrection.addEventListener('click', async () => {
+      function draftCorrectionEvidence(data) {
+        const run = [...requestRuns().values()].findLast(item => isCurrentRun(item)
+          && item.route === data.route && item.data?.result === data.result
+          && (!data.ticket_id || item.ticketId === data.ticket_id));
+        const turns = ticketChatFor(data)?.turns || [];
+        const selected = turns.findLastIndex(turn => turn.role === 'assistant' && turn.text === data.result);
+        const preceding = selected < 0 ? [] : turns.slice(0, selected);
+        const request = run?.query || [...preceding].reverse().find(turn => turn.role === 'user')?.text || '';
+        const before = run?.correctionBefore || [...preceding].reverse().find(turn => turn.role === 'assistant')?.text || '';
+        // Historical receipts locate owners; only the server can verify current coverage.
+        const receipt = [data.correction_save, run?.data?.correction_save, turns[selected]?.correction_save,
+          ...preceding.slice().reverse().map(turn => turn.correction_save)].find(info =>
+            hasVerifiedSourceSave(info) || (info?.status === 'already_covered' && info.evidence_verified === true));
+        const ownerHint = receipt ? {status:receipt.status, source_verified:receipt.source_verified,
+          evidence_verified:receipt.evidence_verified, paths:receipt.paths} : undefined;
+        return {request, before, receipt:ownerHint};
+      }
+
+      function beginSourceCorrection(data) {
+        if (previewCorrection.disabled || applyCorrection.disabled || runInFlight) return;
+        const context = draftCorrectionEvidence(data);
+        const cards = [...output.querySelectorAll('.copy-card')];
+        const directEdit = hasDirectDraftCorrection();
+        correctionTicket = data.route === 'zendesk' && activeTicket && cards.length >= 2
+          && (!data.ticket_id || data.ticket_id === activeTicket) ? activeTicket : null;
+        correctionRefresh.checked = true;
         invalidateProposal();
+        correctionProject.value = data.route;
+        correctionText.value = directEdit
+          ? 'Use the reusable wording or formatting correction demonstrated by my direct draft edits going forward. Do not generalize case-specific facts. If the intended reusable change is unclear, ask one focused question instead of guessing.'
+          : data.draft_edit === true && data.draft_edit_draft === true ? context.request.slice(0, 8000) : '';
+        correctionEvidence = [{
+          ...(directEdit ? {direct_draft_edit:true, before_draft:cards.map(card => '```\n' + card.dataset.originalText + '\n```').join('\n\n')}
+            : {operator_request:context.request, before_draft:context.before}),
+          ...(context.receipt ? {correction_save:context.receipt} : {}),
+        }];
+        saveTools.hidden = false;
+        document.querySelector('#correction-panel').open = true;
+        document.querySelector('#correction-options').open = !correctionText.value.trim();
+        document.querySelector('#correction-receipt').hidden = true;
+        if (correctionText.value.trim()) void previewSourceCorrection();
+        else {
+          saveStatus.textContent = 'What should be different in future drafts?';
+          correctionText.focus();
+        }
+      }
+
+      async function previewSourceCorrection() {
+        invalidateProposal();
+        const revision = correctionRevision;
+        const view = outputVersion;
         previewCorrection.disabled = true;
         const requestedText = correctionText.value;
         const requestedRoute = correctionProject.value;
+        const selectedOutput = currentOutput();
+        const example = JSON.stringify([...correctionEvidence, {selected_ticket_draft:selectedOutput}]);
         saveStatus.textContent = 'Checking existing rules and preparing a proposal…';
         try {
-          const data = await saveRequest('preview-correction', {route:requestedRoute, text:requestedText, example:currentOutput()});
-          if (requestedText !== correctionText.value || requestedRoute !== correctionProject.value) {
-            saveStatus.textContent = 'Your correction changed. Generate a fresh preview.';
-            return;
+          const data = await saveRequest('preview-correction', {route:requestedRoute, text:requestedText, example});
+          if (revision !== correctionRevision || view !== outputVersion) return;
+          if (!Array.isArray(data.edits) || typeof data.summary !== 'string'
+              || !['update','execution_issue','app_issue','needs_context','conflict','case_only'].includes(data.classification)
+              || (data.classification === 'update') !== Boolean(data.edits.length)
+              || (data.classification === 'execution_issue' && (data.save_status !== 'already_covered'
+                || data.evidence_verified !== true || !Array.isArray(data.evidence) || !data.evidence.length
+                || !data.evidence.every(item => item && typeof item.path === 'string' && typeof item.text === 'string')))) {
+            throw new Error('The review service returned an incomplete verification result.');
           }
+          const covered = data.save_status === 'already_covered' && data.evidence_verified === true;
+          const sourceAction = output.querySelector('[data-source-correction-action]');
+          if (sourceAction && covered) sourceAction.textContent = 'Recheck existing instructions';
           const summary = document.createElement('p');
-          summary.textContent = data.summary;
+          summary.textContent = covered ? 'Existing instructions verified. Nothing new to save.' : data.summary;
           correctionPreview.append(summary);
+          const details = document.createElement('details');
+          const label = document.createElement('summary'); label.textContent = covered ? 'Review existing source evidence' : 'Review exact source changes';
+          details.append(label);
           for (const item of data.evidence || []) {
             const evidence = document.createElement('pre'); evidence.textContent = `${item.path}\n\n${item.text}`;
-            correctionPreview.append(evidence);
+            details.append(evidence);
           }
           data.edits.forEach(edit => {
             const path = document.createElement('p');
@@ -996,33 +1259,94 @@
             reason.textContent = edit.reason;
             const diff = document.createElement('pre');
             diff.textContent = edit.diff;
-            correctionPreview.append(path, reason, diff);
+            details.append(path, reason, diff);
           });
+          if (data.edits.length || data.evidence?.length) correctionPreview.append(details);
           proposalId = data.proposal_id;
+          const coveredDraft = covered && data.classification === 'execution_issue'
+            && data.evidence?.length && requestedRoute === 'zendesk' && correctionTicket;
+          proposalCoverage = coveredDraft ? {status:'already_covered', evidence_verified:true, route:requestedRoute,
+            review_id:data.proposal_id, evidence:data.evidence, paths:[...new Set(data.evidence.map(item=>item.path))],
+            message:'Existing owning instructions were verified. No new rule was saved.'} : null;
+          if (covered) correctionRefresh.checked = false;
           applyCorrection.hidden = !data.edits.length;
-          saveStatus.textContent = data.edits.length ? 'Review the exact direct-source edits above. Nothing has been saved yet.'
+          correctionRefreshOption.hidden = (!data.edits.length && !coveredDraft) || requestedRoute !== 'zendesk' || !correctionTicket;
+          applyCorrection.textContent = coveredDraft ? 'Update drafts using existing rule'
+            : !correctionRefreshOption.hidden && correctionRefresh.checked ? 'Save & update drafts' : 'Save for future use';
+          document.querySelector('#correction-options').open = data.classification === 'needs_context';
+          saveStatus.textContent = data.edits.length ? 'Nothing has been saved yet. Save only if this should apply to future requests.'
+            : coveredDraft ? 'Already covered. Nothing new to save; your current drafts are unchanged. Updating them again is optional.'
             : data.save_status === 'already_covered' ? 'Already covered by the verified source excerpt above. No duplicate rule was added.'
             : data.classification === 'conflict' ? 'Conflicting guidance needs resolution. Nothing was saved.'
             : data.classification === 'case_only' ? 'This correction is case-specific; it was not saved as a reusable rule.'
             : 'No files changed. See the explanation above.';
-        } catch (error) { saveStatus.textContent = error.message; }
-        finally { previewCorrection.disabled = false; }
+          const reviewTarget = !applyCorrection.hidden ? applyCorrection : correctionPreview;
+          reviewTarget.style.scrollMarginBottom = `${document.querySelector('.composer-area').getBoundingClientRect().height + 24}px`;
+          reviewTarget.scrollIntoView({block:'nearest'});
+        } catch (error) {
+          if (revision === correctionRevision && view === outputVersion) {
+            invalidateProposal();
+            saveStatus.textContent = "Couldn't verify existing instructions. Nothing was saved; your draft and correction text are unchanged. "
+              + (/expecting value|JSON|line \d+ column/i.test(error.message) ? 'The review response was invalid.' : error.message);
+            const retry = document.querySelector('#retry-correction');
+            retry.hidden = false;
+            retry.style.scrollMarginBottom = `${document.querySelector('.composer-area').getBoundingClientRect().height + 24}px`;
+            retry.scrollIntoView({block:'nearest'});
+            // Retry checks the same input, not a request to explain the correction again.
+            document.querySelector('#correction-options').open = false;
+          }
+        } finally { if (revision === correctionRevision) previewCorrection.disabled = false; }
+      }
+      previewCorrection.addEventListener('click', previewSourceCorrection);
+      document.querySelector('#retry-correction').addEventListener('click', () => {
+        if (!previewCorrection.disabled && !applyCorrection.disabled && !runInFlight) void previewSourceCorrection();
+      });
+      correctionRefresh.addEventListener('change', () => {
+        if (proposalCoverage) {
+          applyCorrection.hidden = !correctionRefresh.checked;
+          applyCorrection.textContent = 'Update drafts using existing rule';
+        } else applyCorrection.textContent = correctionRefresh.checked ? 'Save & update drafts' : 'Save for future use';
       });
 
       applyCorrection.addEventListener('click', async () => {
-        if (!proposalId) return;
+        if (!proposalId || applyCorrection.disabled) return;
+        const revision = correctionRevision;
+        const view = outputVersion;
+        const route = correctionProject.value;
+        const coverage = proposalCoverage;
+        const refreshTicket = (coverage || (!correctionRefreshOption.hidden && correctionRefresh.checked)) ? correctionTicket : null;
+        const savedText = correctionText.value;
+        const savedExample = currentOutput();
+        if (refreshTicket && !(coverage ? inlineExistingRuleDraftsAvailable : inlineCorrectionDraftsAvailable)) {
+          saveStatus.textContent = 'Draft updates require the refreshed local service. Refresh after the service update; nothing was saved by this click. Uncheck the draft option only if you want a source-only save.';
+          return;
+        }
         applyCorrection.disabled = true;
+        saveStatus.textContent = coverage ? 'Updating both drafts using the verified existing rule…'
+          : refreshTicket ? 'Saving the correction, then updating both drafts…' : 'Saving the correction…';
         try {
-          const data = await saveRequest('apply-correction', {proposal_id:proposalId});
-          if (['xa-notes','xa-admin-account-merge'].includes(correctionProject.value)) {
+          const data = coverage || await saveRequest('apply-correction', {proposal_id:proposalId});
+          if (['xa-notes','xa-admin-account-merge'].includes(route)) {
             const chatStatus = await saveRequest('notes-chat', {action:'status'});
             acceptNotesResponse(chatStatus);
           }
+          if (view !== outputVersion || revision !== correctionRevision) return;
           renderCorrectionSave(data);
-          saveStatus.textContent = `${data.message}\n\nUpdated:\n${data.paths.join('\n')}\n\nBackup: ${data.backup}`;
+          const verified = hasVerifiedSourceSave(data) || (data.status === 'already_covered' && data.evidence_verified === true);
+          saveStatus.textContent = hasVerifiedSourceSave(data)
+            ? 'Saved locally and verified. GitHub publication awaits the scheduled sync.' : data.message;
+          document.querySelector('#correction-panel').open = !verified;
+          if (verified) saveTools.hidden = true;
           proposalId = null;
           applyCorrection.hidden = true;
-        } catch (error) { saveStatus.textContent = error.message; }
+          if (verified && refreshTicket && !runInFlight) {
+            const query = 'Revise the customer reply and internal note using this correction: ' + savedText;
+            await runRequest(query, null, {query, workflow_route:'zendesk', ticket_id:refreshTicket,
+              ...(coverage ? {reviewed_correction_id:data.review_id} : {saved_correction_id:data.save_id}),
+              saved_correction_text:savedText, saved_correction_example:savedExample}, null,
+              {preserveComposer:true, sourceReceipt:data});
+          }
+        } catch (error) { if (view === outputVersion && revision === correctionRevision) saveStatus.textContent = error.message; }
         finally { applyCorrection.disabled = false; }
       });
       const photoFiles = document.querySelector('#photo-files');
@@ -1169,8 +1493,8 @@
         output.replaceChildren();
         invalidateProposal();
         saveStatus.textContent = '';
-        saveTools.hidden = !['xa-notes', 'xa-quick-slack', 'zendesk', 'xa-admin-account-merge', 'agent-verification'].includes(route);
-        if (!saveTools.hidden) correctionProject.value = route;
+        saveTools.hidden = true;
+        correctionEvidence = [];
         // Each plain fence is an independent copyable deliverable. Preserve
         // its contents; never strip Markdown from customer-facing copy.
         const fences = [...text.matchAll(/^```[^\r\n]*\r?\n([\s\S]*?)\r?\n```[ \t]*(?=\r?\n|$)/gm)];
@@ -1190,6 +1514,7 @@
           const content = match[1];
           const card = document.createElement('section');
           card.className = 'copy-card';
+          card.dataset.originalText = content;
           const header = document.createElement('div');
           header.className = 'copy-card-header';
           const title = document.createElement('h2');
@@ -1223,6 +1548,7 @@
             editButton.textContent = editing ? 'Done' : 'Edit';
             if (editing) editor.focus();
             invalidateProposal();
+            if (!editing && (editor.value !== content || output.querySelectorAll('[data-source-correction-action]').length)) offerSourceCorrection({route});
           });
           editor.addEventListener('input', () => { outputHasEdits = true; invalidateProposal(); });
           button.addEventListener('click', () => copyText(editor.hidden ? pre.textContent : editor.value, button));
@@ -1527,6 +1853,32 @@
         runDetails.hidden = false;
       }
 
+      function hasDirectDraftCorrection() {
+        return [...output.querySelectorAll('.copy-card')].some(card => {
+          const editor = card.querySelector?.('textarea');
+          return editor && card.dataset.originalText !== (editor.hidden ? card.querySelector('pre').textContent : editor.value);
+        });
+      }
+
+      function offerSourceCorrection(data) {
+        if (!['xa-notes','xa-quick-slack','zendesk','xa-admin-account-merge','agent-verification'].includes(data.route)
+            || hasVerifiedSourceSave(data.correction_save)) return;
+        let button = output.querySelectorAll('[data-source-correction-action]')[0];
+        // Edit/Done refreshes the action without discarding its generated-turn context.
+        if (data.result == null && button?.correctionContext?.route === data.route) data = button.correctionContext;
+        if (!button) {
+          button = document.createElement('button');
+          button.dataset.sourceCorrectionAction = '';
+          button.type = 'button'; button.className = 'secondary source-correction-action';
+          output.append(button);
+        }
+        button.correctionContext = data;
+        button.hidden = false;
+        button.textContent = hasDirectDraftCorrection() || (data.draft_edit === true && data.draft_edit_draft === true)
+          ? 'Use this correction going forward' : 'Suggest a correction';
+        button.onclick = () => beginSourceCorrection(data);
+      }
+
       function hasVerifiedSourceSave(info) {
         return info?.status === 'saved' && info.source_verified === true;
       }
@@ -1539,7 +1891,7 @@
         panel.replaceChildren(); panel.hidden = !info || info.status === 'not_applicable';
         if (panel.hidden) return;
         const title = document.createElement('strong');
-        const titles = {saved:info.source_verified ? 'Saved to Codex source — verified' : 'Source change observed', already_covered:info.evidence_verified ? 'Already covered by existing source — verified' : 'Existing source coverage unverified', case_only:'Current case only — no reusable rule saved', ticket_only:'Ticket drafts corrected', blocked:'Correction save blocked', unverified:'Correction save needs verification'};
+        const titles = {saved:info.source_verified ? 'Saved locally and verified' : 'Source change observed', already_covered:info.evidence_verified ? 'Already covered by existing source — verified' : 'Existing source coverage unverified', case_only:'Current case only — no reusable rule saved', ticket_only:'Ticket drafts corrected', blocked:'Correction save blocked', unverified:'Correction save needs verification'};
         title.textContent = titles[info.status] || 'Correction status';
         const message = document.createElement('p'); message.textContent = info.message || '';
         const disclosure = document.createElement('details');
@@ -1633,7 +1985,11 @@
         if (run.route === 'xa-notes' && !taskId) { payload.notes_recovery = 'verify'; payload.new_chat = false; }
         const original = run.originalQuery || run.query;
         const instruction = run.ticketId ? 'Check the outcome of my previous request. Read-only verification only: do not send, post, merge, close, create Slack drafts, or repeat completed actions. Explain any remaining uncertainty.' : ['xa-notes','xa-quick-slack'].includes(run.route) ? 'Verify the previous outcome without making changes.' : 'Draft only. Do not post. Recovery after an incomplete response. First inspect the current ticket/customer and existing action receipts. Do not send messages, post notes, merge profiles or perform other external changes during this recovery attempt. Never repeat a completed action. Return verified existing outcomes and finish any remaining read-only research or drafts for the original request. If an external change is still needed, explain what remains. Original request:\n' + original;
-        if (run.ticketId) { delete payload.ticket_correction; delete payload.correction_example; }
+        if (run.ticketId) {
+          delete payload.ticket_correction; delete payload.correction_example;
+          delete payload.saved_correction_id; delete payload.saved_correction_text; delete payload.saved_correction_example;
+          delete payload.reviewed_correction_id;
+        }
         showRequest(run.id);
         await runRequest(run.ticketId ? instruction : original, null, {...payload, query:instruction}, original);
       }
@@ -1672,6 +2028,7 @@
             const draft = savedTicketDraft(chat);
             output.className = 'output visible';
             if (fresh) renderOutput(data.result, 'zendesk');
+            else if (data.previous_draft_text) renderOutput(data.previous_draft_text, 'zendesk');
             else if (draft) {
               renderOutput(draft.text, 'zendesk');
               renderCorrectionSave(draft.correction_save);
@@ -1679,7 +2036,10 @@
             const summary = document.createElement('section'); summary.className = 'history-notice';
             const heading = document.createElement('strong');
             heading.textContent = data.source_save_draft
-              ? fresh ? 'Saved for future replies · Updated drafts, not sent' : 'Correction verified — draft update did not finish; previous draft below'
+              ? fresh ? data.correction_save?.status === 'already_covered'
+                ? 'Existing instructions applied · Updated drafts, not sent' : 'Saved for future replies · Updated drafts, not sent'
+                : data.correction_save?.status === 'blocked' ? 'Draft update blocked — previous draft below'
+                  : 'Correction verified — draft update did not finish; previous draft below'
               : ticketMaintenance ? hasVerifiedSourceSave(data.correction_save) ? 'Saved locally · Your existing drafts are below' : 'Source review · Your existing drafts are below'
               : data.draft_edit ? fresh ? 'Revised drafts, not sent' : 'Draft edit could not finish — previous saved draft below'
               : fresh ? 'Latest reply — updated drafts, not sent'
@@ -1692,6 +2052,7 @@
             summary.append(heading, text); output.prepend(summary);
             if (data.source_save_draft || ticketMaintenance) renderCorrectionSave(data.correction_save);
             if (fresh) document.querySelector('#clean-session-notice').hidden = true;
+            if (fresh) offerSourceCorrection(data);
             return;
           }
           if (data.status === 'cancelled') {
@@ -1704,7 +2065,7 @@
             return;
           }
           if (data.needs_clean_session) {
-            renderCleanSessionNotice(data.ticket_chat || cleanTicketChat, data.message);
+            renderCleanSessionNotice(ticketChatFor(data) || {ticket_id:data.ticket_id}, data.message);
             const draft = savedTicketDraft(ticketChatFor(data));
             output.className = draft ? 'output visible' : 'output';
             if (draft) renderOutput(draft.text, 'zendesk');
@@ -1743,19 +2104,7 @@
             });
             output.append(refreshDrafts);
           }
-          if (['xa-notes','xa-quick-slack','zendesk','xa-admin-account-merge','agent-verification'].includes(data.route)
-              && !hasVerifiedSourceSave(data.correction_save)) {
-            const saveSource = document.createElement('button');
-            saveSource.dataset.sourceCorrectionAction = '';
-            saveSource.type = 'button'; saveSource.className = 'secondary'; saveSource.textContent = 'Save a correction to source';
-            saveSource.addEventListener('click', () => {
-              correctionProject.value = data.route;
-              document.querySelector('#chat-options').open = true;
-              document.querySelector('#correction-panel').open = true;
-              correctionText.focus();
-            });
-            output.append(saveSource);
-          }
+          offerSourceCorrection(data);
           if (['review','maintenance'].includes(data.response_kind) && data.review_anchor_id && requestRuns().has(data.review_anchor_id)) {
             const back = document.createElement('button');
             back.type = 'button'; back.className = 'secondary'; back.textContent = 'Return to workflow';
@@ -1827,6 +2176,8 @@
             }
             const run = {...saved, elapsed:saved.elapsed ?? (saved.data?.timing?.total_ms != null ? saved.data.timing.total_ms / 1000 : saved.updatedAt > saved.createdAt ? (saved.updatedAt - saved.createdAt) / 1000 : null), restored:true, started:performance.now() - (Date.now() - saved.createdAt),
               viewVersion:existing?.viewVersion ?? -1};
+            // A poll started before a successful read receipt must not undo it.
+            if (existing?.seenAt != null && existing.updatedAt === saved.updatedAt) run.seenAt = existing.seenAt;
             run.scope = run.ticketId ? `ticket:${run.ticketId}` : run.workflowId ? `workflow:${run.workflowId}` : run.route === 'xa-notes' ? 'notes-chat' : null;
             requestRuns().set(run.id, run);
             if (existing && isCurrentRun(existing) && existing.state === 'running' && run.state !== 'running') changedCurrent = run.id;
@@ -1909,7 +2260,15 @@
       function markVisibleResultRead() {
         if (document.visibilityState === 'hidden' || (document.hasFocus && !document.hasFocus())) return;
         const run = [...requestRuns().values()].find(isCurrentRun);
-        if (run) markRunRead(run);
+        if (run) markConversationRead(conversationKey(run));
+        else if (activeTicket) markConversationRead(`ticket:${activeTicket}`);
+      }
+      function markConversationRead(key) {
+        // The sidebar badge belongs to the conversation, not just its latest run.
+        // markRunRead skips working results so their future completion stays new.
+        for (const run of requestRuns().values()) {
+          if (conversationKey(run) === key) markRunRead(run);
+        }
       }
       if (typeof window !== 'undefined') {
         window.addEventListener('focus', markVisibleResultRead);
@@ -1918,15 +2277,24 @@
 
       let cleanTicketChat = null;
       let nativeProjectAvailable = typeof window === 'undefined';
+      let inlineCorrectionDraftsAvailable = typeof window === 'undefined';
+      let inlineExistingRuleDraftsAvailable = typeof window === 'undefined';
       function renderCleanSessionNotice(chat, message = '') {
         const notice = document.querySelector('#clean-session-notice');
         const legacy = chat?.has_session && chat.instruction_mode !== 'project-native-v1';
+        const latest = [...requestRuns().values()].filter(run => run.ticketId === chat?.ticket_id)
+          .sort((a,b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0))[0];
+        if (!message && latest?.data?.needs_clean_session) message = latest.data.message;
+        if (!message && latest?.data?.status === 'contract_error' && !savedTicketDraft(chat)) message = latest.data.message;
         notice.hidden = !chat || (!legacy && !message);
         if (!notice.hidden) {
           cleanTicketChat = chat;
-          // Older running servers and saved responses may still recommend a
-          // clean start. This control only reopens history; never offer a rerun.
-          document.querySelector('#clean-session-message').textContent = 'Your draft is preserved. Ask for wording changes below; no restart or ticket lookup is needed. Sending or posting from this older session still requires review.';
+          const draft = savedTicketDraft(chat);
+          document.querySelector('#clean-session-message').textContent = draft
+            ? 'Your draft is preserved. Ask for wording changes below, or explicitly generate a draft using current instructions. Sending or posting from this older session still requires review.'
+            : 'This request did not produce a draft. The saved request is preserved. Use Draft using current instructions to generate the customer reply and internal note. Nothing will be sent or posted.';
+          document.querySelector('#clean-session-open').hidden = !draft;
+          document.querySelector('#clean-session-draft').disabled = runInFlight || Boolean(chat.running);
           document.querySelector('#clean-session-ticket').href = `https://opendoor.zendesk.com/agent/tickets/${encodeURIComponent(chat.ticket_id)}`;
         }
       }
@@ -2072,6 +2440,8 @@
       if (typeof window !== 'undefined') {
         fetch(`${API_BASE}/api/runtime`).then(response => response.json()).then(data => {
           nativeProjectAvailable = data.zendesk_project_native === true;
+          inlineCorrectionDraftsAvailable = data.inline_correction_draft_updates === true;
+          inlineExistingRuleDraftsAvailable = data.inline_existing_rule_draft_updates === true;
         }).catch(() => { nativeProjectAvailable = false; });
         document.querySelector('#clean-session-open').addEventListener('click', async () => {
           const chat = cleanTicketChat;
@@ -2081,6 +2451,13 @@
             await openTicket(chat.ticket_id);
           } catch (error) { document.querySelector('#clean-session-message').textContent = error.message; }
           finally { button.disabled = false; }
+        });
+        document.querySelector('#clean-session-draft').addEventListener('click', () => {
+          const chat = cleanTicketChat;
+          if (!chat?.ticket_id || runInFlight || chat.running) return;
+          selectedXaRoute = null; workflowMode.value = 'zendesk'; syncXaTools();
+          const query = ticketReplyCheckQuery(chat.ticket_id);
+          return runRequest(query, null, {query, workflow_route:'zendesk', ticket_id:chat.ticket_id});
         });
         document.querySelector('#history-filters').addEventListener('change', event => {historyScope=event.target.value;renderRequestActivity(true);});
         document.querySelector('#history-search').addEventListener('input', event => {historyQuery=event.target.value;renderRequestActivity(true);});
@@ -2127,14 +2504,14 @@
           }
           catch (error) { output.className = 'output visible error'; output.textContent = error.message; }
         }
-        if (run.state !== 'running') markRunRead(run);
+        markConversationRead(conversationKey(run));
         renderRequestRecovery(run);
         renderSavedTurns(run);
         renderNotesChat(); renderRequestActivity();
         if (run.ticketId) refreshTickets(run.ticketId);
       }
 
-      async function runRequest(query, action = null, retryPayload = null, originalQuery = null) {
+      async function runRequest(query, action = null, retryPayload = null, originalQuery = null, {preserveComposer = false, sourceReceipt = null} = {}) {
         if (runInFlight) return;
         if (notesPreparationPromise && !ticketPayload(query).ticket_id && !selectedXaRoute && ['auto', 'xa-notes'].includes(workflowMode.value) && explicitWorkflowRoute(query) !== 'xa-quick-slack') {
           const prepared = await notesPreparationPromise;
@@ -2179,6 +2556,7 @@
           ...notesContext,
           ...(continuation && workflowId !== 'notes' ? (workflowId.startsWith('task:') ? {task_workflow_id:workflowId.slice(5)} : {workflow_id:workflowId, workflow_action:action}) : {})};
         const run = {id:crypto.randomUUID(), createdAt:Date.now(), workflowId, payload, viewVersion:version, ticketId:ticketContext.ticket_id || null,
+          correctionBefore:reviewContext?.route === route && (!ticketContext.ticket_id || reviewContext.ticketId === ticketContext.ticket_id) ? reviewContext.data?.result : undefined,
           route, scope, query:submittedQuery, state:'running', stage:'Starting…', started:performance.now()};
         requestRuns().set(run.id, run);
         if (run.ticketId) {
@@ -2191,7 +2569,7 @@
         renderRequestActivity();
         submit.disabled = true;
         submit.textContent = 'Working…';
-        input.value = '';
+        if (!preserveComposer) input.value = '';
         input.placeholder = 'Type your next request…';
         resizeInput();
         submittedText.textContent = submittedQuery;
@@ -2209,7 +2587,8 @@
         routeStatus.hidden = true;
         output.className = 'output';
         output.replaceChildren();
-        const previousDraft = run.ticketId && savedTicketDraft(ticketChatFor({ticket_id:run.ticketId}));
+        const previousDraft = run.ticketId && (run.payload.saved_correction_example
+          ? {text:run.payload.saved_correction_example} : savedTicketDraft(ticketChatFor({ticket_id:run.ticketId})));
         if (previousDraft) {
           output.className = 'output visible';
           renderOutput(previousDraft.text, 'zendesk');
@@ -2217,6 +2596,7 @@
           output.prepend(label);
         }
         saveTools.hidden = true;
+        if (sourceReceipt) renderCorrectionSave(sourceReceipt);
         runDetails.hidden = true;
         workflowContinue.disabled = true;
         workflowButtons.querySelectorAll('button').forEach(button => { button.disabled = true; });
@@ -2247,6 +2627,11 @@
             }
             workDetail.textContent = run.detail || 'This chat is processing your request. You can open another chat while it finishes.';
           });
+          if (sourceReceipt) {
+            data.correction_save ||= sourceReceipt;
+            Object.assign(data, {source_save_draft:true, response_kind:'maintenance', ticket_id:run.ticketId});
+            if (!data.reply_check_draft) data.previous_draft_text = run.payload.saved_correction_example;
+          }
           run.data = {...data};
           delete run.data.ticket_chat;
           run.elapsed = ((performance.now() - started) / 1000).toFixed(2);
@@ -2268,6 +2653,12 @@
           run.error = error.message;
           if (!run.data) run.data = {status:'error', message:error.message, route:run.route};
           if (!isCurrentRun(run)) return;
+          if (sourceReceipt) {
+            run.data = {...run.data, source_save_draft:true, response_kind:'maintenance', ticket_id:run.ticketId,
+              correction_save:sourceReceipt, previous_draft_text:run.payload.saved_correction_example};
+            displayRunResult(run.data, run.elapsed);
+            return;
+          }
           if (run.ticketId && run.payload?.query === ticketReplyCheckQuery(run.ticketId)) {
             run.data = {...run.data, reply_check:true, ticket_id:run.ticketId};
             displayRunResult(run.data, run.elapsed);

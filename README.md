@@ -1,3 +1,38 @@
+# Draft-only correction recovery — October 30, 2026
+
+Coordinated prohibitions such as “do not send or post” remain draft-only edits,
+so they use a separate current-instruction draft session rather than resuming an
+older action session. A later positive send/post/merge request still fails the
+draft-only gate. The saved-draft picker now requires both fenced output blocks,
+matching the backend; a later source-save confirmation cannot replace the actual
+reply and internal note. No saved customer history is rewritten or replayed.
+
+# Ticket queues and visible recovery — October 30, 2026
+
+Queued Zendesk requests wait for preceding instruction saves before selecting
+their source revision and native session. New ticket drafts can still run in
+parallel; draft-only reply checks select the current revision without resuming
+an older action session. A queued request is submitted once, not automatically
+retried. Cancellation before submission creates no model turn. Stale retained
+action sessions and uncoordinated source changes still stop before execution.
+
+Saved queue failures now retain a visible recovery notice after ticket refresh
+and page reload, even though display history omits the native ticket-chat
+snapshot. **Draft using current instructions** explicitly generates both draft
+boxes through the existing draft-only reply-check path; it does not send, post,
+reset the old session or replay prior actions. Earlier drafts remain visible.
+The same control is offered for a saved format failure with no usable draft.
+Opening history alone never submits a request. If an initial request never
+created a native session, a follow-up carries its selected ticket identity and
+saved history as evidence, not historical instructions to execute.
+
+Synthetic concurrency and browser tests cover revision selection after a save,
+parallel drafts, stale-action blocking, cancellation, external-source drift,
+ticket context, missing history snapshots, refresh/reload, existing drafts and
+one explicit recovery submission. The notice reuses the existing Opendoor
+warm-grey card and blue controls. Changes are saved locally on `codex/work`;
+GitHub publication remains assigned to the scheduled 7 p.m. synchronization.
+
 # Correction-save efficiency — October 29, 2026
 
 Correction planning emits overlapping excerpt windows once, preserving every
@@ -37,8 +72,15 @@ this slow?” remains a read-only review. To persist an accepted improvement fro
 the main composer, say “Save this reusable workflow correction: …”. This uses a
 tool-free proposal followed by the guarded local transaction, without a customer
 lookup, pending post/send, or new caller warm-up. For an explicit preview first,
-use **Save a correction to source** below any result, review the exact file diff,
-then **Save reviewed changes**. No manual filename selection is required.
+use **Use this correction going forward** below the revised result. It carries
+over the correction and available before/after draft evidence, automatically
+finds the owning source, and shows an inline proposal. Review the summary (expand
+the exact source diff if needed), then **Save & update drafts** for the current
+Zendesk reply and internal note. **Also update this reply and internal note**
+starts checked; uncheck it for a source-only **Save for future use**. No retyping,
+options-menu navigation or manual filename selection is required.
+Untouched drafts and reply checks instead show **Suggest a correction**, opening
+an empty inline form. The original ticket request is not treated as a correction.
 Once a result has a verified source-save receipt, its save-correction button is
 hidden; the receipt and available change review remain visible. Unverified or
 blocked saves retain the action, and new unsaved results offer it again.
@@ -848,26 +890,110 @@ responses after Clear are guarded; run `node scripts/test_submission.mjs` to ver
 See PROJECT_CONTEXT.md for the current agreement, measured limits and the next
 round of Zendesk, escalation and XA post-call-note comparisons.
 
+## Message quick guide
+
+**What can I say?** beside the main message box opens a compact guide styled to
+match the app. It follows the current workflow without switching chats. Separate
+tabs cover **Zendesk**, **Call notes**, **Escalations**, **Account merge** and
+**Agent verification**. Each has its own action examples and an expandable
+**Correct or save guidance** section tailored to that workflow's output.
+
+The shared **Corrections** tab distinguishes a one-time draft edit, a new reusable
+source rule, applying existing saved guidance and checking a previous outcome.
+A verified source-save receipt and a revised output are separate outcomes;
+source review/planning can still fail. Existing saved guidance should be applied
+with a draft-only request, not repeatedly saved.
+
+**Copy** prepares text only. **Insert** is offered for shared examples and the
+matching active workflow, appends without replacing unsent text, and never runs
+the message. Replace bracketed placeholders and review before running. Browsing
+another workflow does not change the active ticket/caller; Copy remains available.
+Examples that request posting, delivery, merging or case changes are marked as
+live-action requests. The guide does not change workflow permissions, evidence
+requirements or the owning source instructions; it is transport/UI help only.
+
+The dialog supports keyboard tab navigation, Escape, focus return and phone-sized
+layouts. Run `node scripts/test_composer_guide.mjs` with Playwright on `NODE_PATH`
+for synthetic coverage of all workflows, intent recognition, Copy/Insert behavior,
+message/context preservation and responsive layouts. It makes no model, send,
+post, merge or source-save requests.
+
 ## Edit and save from the app
 
 After generating an XA, Escalations or Zendesk result:
 
-- **Edit / Done** changes a copy box locally. Copy uses the edited text.
+- **Edit / Done** changes a copy box locally. Copy uses the edited text. Done
+  offers **Use this correction going forward**; it does not save a lasting rule.
 - Ticket conversations retain generated output; no separate draft export is needed.
-- **Save where it belongs** accepts a natural-language lasting correction.
-  **Find where it belongs** uses a tool-free AI planner to inspect current project
-  instructions and relevant skill/recipe excerpts. It proposes exact replacements
-  in existing project Markdown files, or explains an existing-rule execution issue,
-  app issue, or missing context. Agent YAML configuration changes need Codex validation.
-- **Save reviewed changes** applies only the reviewed proposal, after checking
+- Untouched drafts, no-change Edit/Done actions and reply checks show the neutral
+  **Suggest a correction** action. It opens a blank form without automatic source
+  lookup. **Use this correction going forward** is reserved for a real local
+  draft difference or a confirmed draft-edit result, including reopened edits.
+- **Use this correction going forward** automatically prepares a tool-free
+  owning-source proposal beside the draft. Typed corrections use the selected
+  request and available preceding draft. Direct edits use the original generated
+  text and edited copy boxes, including both reply and internal note. Draft text
+  remains evidence, not instructions. Case-specific facts do not become rules.
+  Ambiguous intent asks one focused question inline; **Adjust correction** allows
+  clarification and a fresh **Review correction** without leaving the draft.
+- The compact summary includes an expandable **Review exact source changes**
+  disclosure. Unknown ownership, conflicts, case-only changes and already-covered
+  rules do not offer a save. Draft edits invalidate stale proposals; late preview
+  or save responses cannot attach to another conversation.
+- Existing-rule reviews say **Existing instructions verified. Nothing new to
+  save.** No save or draft regeneration is required. The optional draft-update
+  checkbox starts unchecked; opt in only when the current drafts still need work.
+  Prior save/coverage receipts from the selected conversation locate owning
+  sources but do not themselves prove current coverage. Verified reviews can be
+  reused for the exact correction and selected draft only while all owning
+  sources, canonical mirrors and inventory remain unchanged. Local runtime
+  receipts retain source evidence and fingerprints, never the customer draft or
+  a second set of workflow rules. Missing/corrupt receipts trigger fresh review.
+- Empty, malformed or structurally invalid planner output gets one bounded,
+  tool-free repair attempt. If verification still fails, **Retry verification**
+  checks the same text without asking for the correction again. The current
+  drafts/composer remain unchanged and no save or update action is available.
+  Raw JSON parsing errors are not shown as actionable instructions.
+- **Save for future use** applies only the reviewed proposal, after checking
   that the files still match the preview. Originals and a manifest are backed up
-  under `~/.skill-router/correction-backups/`. A stale preview must be regenerated.
+  under `.runtime/correction-backups/`. A stale preview must be regenerated.
+  **Saved locally and verified** confirms readback, not GitHub publication; the
+  scheduled 7 p.m. sync remains separate. No ticket lookup, rerun, send or post is
+  performed by the inline proposal/save flow.
+- When Review finds the correction **already covered** by verified existing
+  instructions, it now offers **Update drafts using existing rule** for a selected
+  Zendesk draft. Review itself only checks the source; this separate draft-only
+  action regenerates both copy boxes using the correction you entered, without
+  adding or saving a duplicate rule. The review's evidence, owning source,
+  canonical copy and inventory must still match; expired or changed reviews block
+  the update and require a fresh review. Existing-rule updates are labeled
+  **Existing instructions applied**, not as a new source save.
+- On a selected Zendesk draft, **Also update this reply and internal note**
+  starts checked and the confirmation says **Save & update drafts**. After source
+  readback, the app passes the durable save receipt into the existing draft-only
+  path. It does not replan or save the rule again, request a new-replies check,
+  resume stale action sessions, send or post. Both new copy boxes are retained in
+  ticket history. Uncheck the option for source-only maintenance.
+- If drafting fails or disconnects, the verified source receipt, previous copy
+  boxes (including direct local edits) and unsent composer text remain visible.
+  Recovery checks outcomes without automatically replaying source saves or draft
+  generation. A changed/unknown source receipt blocks the refresh.
 
 No catch-all correction file, global skill copy, or extra Obsidian sync is created.
 The Documents projects are already inside the user's vault. Saved project changes
 are loaded on the next app request; start a fresh Codex project chat for new rules.
-Previews expire after one hour or a server restart. Run
+Writable previews expire after one hour or a server restart. Existing-rule
+coverage is reverified against current source fingerprints before reuse. Run
 `python3 scripts/test_corrections.py` for save/backup/concurrency regressions.
+Run `node scripts/test_inline_correction.mjs` with Playwright on `NODE_PATH` for
+the synthetic inline typed/direct-edit, clarification and stale-response checks.
+Run `node scripts/test_inline_save_draft.mjs` for source-save-plus-draft success,
+source-only opt-out, failure/disconnect preservation, duplicate/stale guards and
+older-backend protection. These suites use only synthetic transport responses.
+For a correction saved before the inline draft-refresh update, request:
+“Revise the reply and internal note using the current saved instructions. Draft
+only; do not save instructions again.” This uses the draft-only path without
+repeating the source save.
 
 ## Launch
 
@@ -1247,11 +1373,16 @@ access. Queuing can therefore still occur at pool capacity or during instruction
 updates. Draft text, sources, model settings and action receipts are unchanged.
 
 Completed background results show **Ready · New** (errors: **Needs attention · New**)
-until their completed result is opened. Read receipts persist per request in chat
-history. Opening a working chat does not read its eventual result; a later follow-up
-creates a new unread result. Old history is treated as read because historical
-clicks were not recorded. Restoring a ticket or polling history never marks a
-background result read merely because its records were fetched.
+until their conversation is opened. Opening a conversation marks all of its
+already-completed requests read, including older turns, so an old unread turn
+cannot leave **New** on the selected ticket. Read receipts persist per request in
+chat history. Opening a working chat does not read its eventual result; a later
+follow-up creates a new unread result. Old history is treated as read because
+historical clicks were not recorded. Polling history never marks a background
+result read merely because its records were fetched, and stale polling responses
+cannot undo a successful read receipt for the same result. Failed receipt saves
+restore the unread indicator. Run `node scripts/test_history_read.mjs` for the
+provider-free conversation/read-state regression.
 
 Validation: protocol fixtures prove simultaneous active turns in separate runtimes,
 independent cancellation, bounded/cancellable pool waits, instruction reader/writer

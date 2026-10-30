@@ -36,7 +36,12 @@ def is_ticket_draft_edit(query, *, allow_source_save=False):
     text = str(query).lower().replace('’', "'")
     # Quoted replacement wording is content, not an operational command.
     intent = re.sub(r'"[^"\n]*"|“[^”\n]*”|(?<!\w)\x27[^\x27\n]+\x27(?!\w)', ' quoted wording ', text)
-    action_text = re.sub(r"\b(?:do not|don't|never)\s+(?:send|post|submit|merge|close|schedule|unlock|save|remember|publish)\b", '', intent)
+    # Negation covers coordinated bare verbs ("do not send or post"), but
+    # stops at objects/clauses so a later positive action still fails closed.
+    verb = r"(?:send|post|submit|merge|close|schedule|unlock|save|remember|publish)\b"
+    separator = r"(?:\s*,\s*(?:(?:and|or|nor)\s+)?|\s+(?:and|or|nor)\s+)"
+    action_text = re.sub(r"\b(?:do not|don't|never)\s+" + verb
+                         + r"(?:" + separator + verb + r")*", '', intent)
     actions = r"\b(?:send|post|submit|merge|close|schedule|unlock|publish" + ('' if allow_source_save else '|save|svae|remember') + r")\b"
     if re.search(actions, action_text):
         return False

@@ -1,3 +1,240 @@
+# October 30 end-of-day publication validation
+
+Reviewed the completed daytime changes against fetched GitHub main in an isolated
+checkout. All 259 Python tests passed with the documented fixture override
+`SKILL_ROUTER_CODEX_MODEL=configured-model`. Indexed publication guard, submission
+tests, 17 routing/9 helper cases, all 15 additional synthetic JavaScript suites
+and whitespace checks passed. This batch covers instruction-queue revision
+selection, visible draft recovery, inline source corrections, existing-rule
+verification, conversation read receipts and the composer guide. No live customer
+action, deployment or service restart was used for synchronization. Earlier dated
+local/pending sections record their state before this publication batch.
+
+# Draft-only correction detection and draft restoration — local, October 30, 2026
+
+Fixed coordinated negative action lists such as “do not send or post” being
+misclassified as action-bearing requests. Draft edits now retain the existing
+isolated current-instruction path, while subsequent positive action commands
+still fail closed. The frontend saved-draft selector now requires both fenced
+blocks, matching the backend, so a later source-save acknowledgment cannot hide
+the real customer reply and internal note. Existing customer history is untouched.
+
+Validation: 259 provider-free Python tests pass with the documented fixture-only
+`SKILL_ROUTER_CODEX_MODEL=configured-model` override. The default invocation has
+the existing configured-model assertion mismatch; the production model was not
+changed. Submission tests, five focused synthetic browser suites, history-read
+checks, 17 routing cases, 9 helper cases and `git diff --check` pass. No provider
+call, live source correction, ticket replay, send or post was used for validation.
+The idle service was reloaded on port 4178, readiness confirmed, and all four
+persisted conversation/workflow state file hashes were unchanged. Refresh the
+browser to load the frontend change; no need to regenerate a recovered draft.
+
+Saved in the canonical active checkout on `codex/work`, reconciled with fetched
+`origin/main` (`119ebbb`), preserving prior local changes. No owning skill source
+was edited. Publication validation, commits, pushes and main integration remain
+deferred to the existing 7 p.m. America/New_York sync.
+
+# Opened conversation unread badges — local, October 30, 2026
+
+Opening a saved conversation now marks all already-completed runs in that
+conversation read, not only its selected/latest run. This clears the conversation
+and workflow-filter **New** indicators without consuming another conversation or
+pre-reading a working request's future result. Saved ticket transcript views use
+the same receipts. A failed receipt save restores unread state; stale history
+polls cannot restore unread state for a successfully read, unchanged result.
+
+Validation: new provider-free history-read regression, history-view checks,
+submission checks, 10 chat-history Python tests and `git diff --check` pass.
+Synthetic fixtures only; no customer reply, ticket change or operational send/post.
+Saved in the canonical active checkout on `codex/work`, reconciled with fetched
+`origin/main` (`119ebbb`) and preserving existing local work. Browser refresh is
+required to load the frontend change; no service restart is needed. Publication
+validation, commit, push and main integration remain deferred to the existing
+7 p.m. America/New_York sync.
+
+# Existing correction verification and safe review failures — local, October 30, 2026
+
+Corrected the flow that offered another save after an already-covered draft edit.
+The inline review now carries bounded owner hints from prior save/coverage receipts
+in the selected conversation; neither historical success nor correct draft wording
+is accepted as current source proof. Reviews distinguish a new reusable proposal,
+verified existing coverage, and failed verification. Covered reviews say
+**Existing instructions verified. Nothing new to save.** Draft regeneration is
+optional and unchecked by default; selecting it reveals the existing draft-only
+action, never a source save. This supersedes the earlier default below that
+immediately offered another draft update for every already-covered review.
+
+Empty, malformed and structurally invalid planner output receives at most one
+tool-free repair attempt. A repeated failure returns an explicit verification
+failure, no usable proposal/save action and a visible **Retry verification** button
+above the composer. Drafts, correction text and unsent composer text are preserved;
+raw JSON parsing errors are not shown. Existing case-only/conflict/ownership and
+stale-response protections remain in place.
+
+Verified coverage is remembered in ignored runtime evidence receipts keyed by the
+exact correction/context and all source/canonical/inventory content. Reopening an
+unchanged correction can reuse that review across service restarts without another
+model call. New context, changed source content or unreadable receipts require
+fresh review. Runtime receipts contain fingerprints/source evidence, not customer
+drafts or a workflow-rule overlay; writable previews still expire normally.
+
+Validation: 253 provider-free Python tests pass with the documented fixture-model
+override, along with submission checks, 17 routing and 9 helper cases, and the
+synthetic inline-correction, source-save, paired-save/draft and existing-ticket
+browser suites. Mobile covered/failure screenshots were visually inspected.
+Tests cover format repair, repeated failure, prior receipt hints, opt-in draft
+updates, changed sources/context, corrupt receipts and restart reuse. No real
+customer fixture, operational action or live provider call was used.
+
+Saved locally in the canonical skill-router checkout on `codex/work`, reconciled
+with fetched `origin/main` (`119ebbb`) while preserving prior work. The idle local
+service was reloaded on port 4178 after checking workflows and request sockets;
+its verification capability is live and all four saved-state file hashes were
+unchanged. Refresh the browser tab to load the updated flow. No commit, push,
+main integration or publication validation was performed; publication remains
+assigned to the existing 7 p.m. America/New_York synchronization task.
+
+# All-workflow message guide — local, October 30, 2026
+
+Added **What can I say?** beside the main composer. A compact, Opendoor-styled
+dialog has a shared Corrections tab plus separate Zendesk, Call notes,
+Escalations, Account merge and Agent verification tabs. Every workflow includes
+its own expandable correction/save/existing-guidance examples, not only Zendesk.
+The guide distinguishes source saves, revised outputs, verification and live
+action requests, and acknowledges that source planning can fail.
+
+Copy never submits; Insert appends to unsent text and is limited to shared
+examples or the matching active workflow. Browsing examples never changes the
+active caller, ticket or workflow. Keyboard navigation, Escape, focus return,
+and desktop/phone layouts are covered. No owning workflow instructions or backend
+execution behavior were changed; examples are UI/request help, not a rule overlay.
+
+Validation: the new synthetic guide browser test passes for all five workflows,
+including real intent-classifier checks for one-time edits, source-only saves,
+existing guidance and outcome checks. Submission, sidebar, source-save, inline
+correction, paired save/draft, saved-ticket draft and whitespace checks pass.
+The guide's desktop and mobile screenshots were visually reviewed. Tests use
+synthetic data and make zero operational, source-save or provider calls.
+
+Saved locally in the canonical workspace on `codex/work`, after fetching and
+reconciling with `origin/main` (`119ebbb`), preserving prior local work. The active
+service serves the new HTML directly; no service restart or live customer action
+was needed. Refresh the browser tab when ready. No commit, push, main integration
+or publication validation was performed; GitHub sync remains with the 7 p.m. task.
+
+# Existing-rule reviews can update drafts — local, October 30, 2026
+
+Fixed the remaining already-covered branch: Review correctly found the rule in
+the owning source but offered no action to regenerate the still-unchanged draft.
+A selected Zendesk pair now gets **Update drafts using existing rule**. It reuses
+the entered correction plus selected draft evidence, verifies the reviewed source
+excerpts and all source/canonical/inventory guards, and enters the existing isolated
+draft-only path. No proposal is applied, no source is saved and no duplicate rule
+is added. Review is clearly labeled as source inspection, not draft regeneration.
+
+Success says **Existing instructions applied · Updated drafts, not sent** and
+retains the already-covered receipt rather than falsely claiming a new save.
+The sidebar likewise says **Existing rule applied · Draft ready**, not a new save.
+Missing, expired, changed or wrong-owner reviews block without a model turn or
+verified-source claim. Existing source-save refreshes and automatic project-owned
+saves remain available. Older runtimes cannot misroute this draft-only operation
+into a source save. Recovery strips both source-save and review refresh IDs.
+
+Validation: 245 Python tests with the documented fixture-model override, submission
+tests, focused inline/source-save/saved-draft/history browser suites, 17 routing
+and 9 helper cases, and whitespace checks pass. Synthetic tests reproduce an
+already-covered review with unchanged drafts, then verify both new copy boxes,
+one draft request, zero save requests, preserved composer, failure behavior and
+rejected stale evidence. No real customer data was added to fixtures or sources;
+no live customer action or provider call was used in validation.
+
+Saved in the canonical checkout on `codex/work`, reconciled with fetched
+`origin/main` (`119ebbb`) and preserving previous local work. GitHub publication
+and publication validation remain assigned to the existing 7 p.m. task. No commit,
+push or main integration was performed.
+The idle service was reloaded on port 4178 with the existing-rule draft capability
+verified; saved conversation/state hashes were unchanged. Refresh the browser,
+review the correction, then use **Update drafts using existing rule**.
+
+# Inline save now returns corrected drafts — local, October 30, 2026
+
+Fixed the inline source-save path stopping after its verified save receipt while
+leaving the selected Zendesk reply and internal note unchanged. On a current
+draft, the existing inline panel now defaults **Also update this reply and
+internal note** on and confirms with **Save & update drafts**. Unchecking it
+retains a source-only save. The panel keeps the existing Opendoor styling.
+
+After source readback, a normal tracked request verifies the durable save ID,
+unchanged source/canonical hashes, Zendesk ownership and an existing paired
+ticket draft, then uses the existing isolated draft-only context. It bypasses
+source-save classification, planning and application, preserving the original
+action session. Both updated copy boxes and the receipt survive reopening.
+Failures/disconnects preserve the source receipt, previous/local-edited drafts
+and unsent composer; recovery strips the refresh payload for read-only outcome
+verification. Late results cannot replace another selected conversation, and
+older backends cannot silently perform only the source-save half of the action.
+
+Validation: 241 Python tests pass with the documented fixture-only model override,
+submission tests and twelve additional synthetic JavaScript suites pass, and all
+17 routing/9 helper cases and whitespace checks pass. Success, source-only choice,
+invalid/changed receipts, old action sessions, duplicate requests, failed updates,
+disconnects, local edits, composer preservation and background completions are
+covered. Desktop/mobile layouts were visually inspected. No live customer action
+or provider/model call was used for validation. The idle local service was reloaded
+on port 4178; the new runtime capability is present and saved state hashes did not
+change. Refresh the browser tab to load the updated UI. Existing rules saved before
+this fix can be used by a draft-only revision without saving them again.
+
+Saved in the canonical checkout on `codex/work`, reconciled with fetched
+`origin/main` (`119ebbb`) and preserving unrelated local work. No owning workflow
+sources were edited for this application fix. No commit, push, main integration
+or publication validation was performed; GitHub synchronization remains assigned
+to the existing 7 p.m. task.
+
+# Correction-action wording follow-up — local, October 30, 2026
+
+Fixed the inline action incorrectly saying **Use this correction going forward**
+on ordinary drafts. Untouched results and reply checks now show **Suggest a
+correction**, which opens a blank form without promoting the original ticket
+request or automatically planning a source change. Real local draft differences
+and confirmed draft-edit results keep the one-click prepared review; reopened
+ticket drafts retain their edit flags. No-change Edit/Done is not a correction.
+
+Focused inline and five-workflow source-save browser suites and submission tests
+pass, covering untouched drafts, no-op edits, reply checks, actual typed/direct
+edits and restored correction metadata. This is a frontend-only follow-up; the
+existing automatic project-owned save path is unchanged. Saved locally on
+`codex/work`, preserving earlier work; fetched `origin/main` remains `119ebbb`.
+No service restart, live customer action, commit or push was performed. Refresh
+the browser tab after current work finishes. GitHub publication awaits the 7 p.m.
+sync.
+
+# Inline correction reviews — local changes, October 30, 2026
+
+Saved in the canonical Skill Router workspace on `codex/work`, after fetching
+and reconciling the relevant files with `origin/main` (`119ebbb`). Existing local
+work is preserved. No workflow-package changes, commits, pushes or main integration;
+publication validation and publication remain assigned to the existing 7 p.m. sync.
+
+Revised drafts and direct Edit/Done changes offer **Use this correction going
+forward**. The action carries over the selected operator request and available
+before/after draft evidence, automatically prepares an owning-source proposal,
+and opens it inline beside the draft. **Save for future use** is the only write
+confirmation. Exact diffs remain expandable; missing context asks one focused
+question. Case-only, covered, conflicting and unknown-owner changes do not save.
+Draft changes invalidate proposals, duplicate clicks are guarded, and late
+preview/save responses cannot claim success in another conversation. The
+**Saved locally and verified** receipt does not imply GitHub publication.
+
+Validation: all 236 Python tests pass with the documented fixture-only
+`SKILL_ROUTER_CODEX_MODEL=configured-model` override; the production model is
+unchanged. Submission tests, eleven additional synthetic JavaScript suites,
+17 routing and 9 helper cases, and `git diff --check` pass. Desktop and phone
+layouts were visually reviewed using synthetic drafts. No model/provider call,
+customer send, post, ticket rerun or live source correction was used for testing.
+The idle local service was reloaded on port 4178; saved conversation/state file
+hashes were unchanged. Refresh the existing browser tab to load the new UI.
+
 # October 29 end-of-day publication validation
 
 Reviewed the completed daytime changes against fetched GitHub main in an isolated
@@ -384,3 +621,31 @@ inventory hash now keep property lookup in the workflow. All 160 Python tests,
 submission UI tests, 17 routing/9 fast-path regressions and diff checks pass.
 Idle service reloaded on 4178; no live sends/posts. Publication validation,
 commits, pushes and main integration remain for the scheduled 7 p.m. task.
+
+# Ticket queue/recovery fix — October 30, 2026
+
+Local changes on `codex/work`: select Zendesk source revision and session after
+the instruction queue; retain parallel new drafts and exclusive correction
+ownership; preserve stale-action and uncoordinated-source checks. Carry selected
+ticket/history evidence into a first native follow-up when no thread exists.
+Restore persistent recovery notices for saved queue/empty-draft format failures,
+with one explicit draft-only recovery control. No automatic request replay,
+session reset, customer send or post is part of this change.
+
+New regression coverage: `scripts/test_ticket_queue_recovery.mjs` and provider-free
+cases in `scripts/test_ticket_chats.py`. Browser fixtures use synthetic ticket
+IDs only. Existing draft/source-save/submission/history/New Chat checks remain
+in scope. Full Python checks use an isolated `SKILL_ROUTER_STATE_DIR` and the
+documented `SKILL_ROUTER_CODEX_MODEL=configured-model` fixture override, not a
+production model change. Bundled Playwright is supplied through `NODE_PATH`.
+
+Validation: all 258 Python tests pass, along with queue-recovery/existing-draft,
+source-save/New Chat browser tests, submission/history checks, 17 routing cases,
+9 fast-path cases and `git diff --check`. The recovery notice fits desktop and
+narrow viewports. Reloaded the idle local service on port 4178; runtime confirms
+`ticket_instruction_queue_refresh` and `ticket_fresh_followup_context`. All 650
+pre-existing runtime JSON files checked were byte-for-byte unchanged by reload.
+No real ticket was replayed and no live sends/posts were used for validation.
+
+Saved locally, not committed or pushed. Publication validation and GitHub/main
+integration remain assigned to the existing 7 p.m. America/New_York sync.

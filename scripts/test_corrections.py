@@ -56,6 +56,39 @@ class CorrectionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             corrections.apply_proposal(result["proposal_id"], self.root / "backups")
 
+    def test_invalid_review_output_is_a_safe_format_error_without_a_proposal(self):
+        before = set(corrections.PROPOSALS)
+        for raw in ('', 'Not JSON', '```json\ninvalid\n```', 'null', '[]', '42', '{}',
+                    '{"classification":[]}', '{"classification":"update","edits":[null]}',
+                    '{"classification":"execution_issue","evidence":[{"path":[]}]}',
+                    '{"classification":"needs_context","draft_refresh":[]}',
+                    '{"classification":"needs_context","summary":{}}', None):
+            with self.subTest(raw=raw), self.assertRaises(corrections.ProposalFormatError) as caught:
+                corrections.validate_proposal(raw, {}, guarded=True)
+            self.assertNotIn('line 1 column', str(caught.exception))
+        self.assertEqual(set(corrections.PROPOSALS), before)
+        self.assertEqual(self.file.read_text(), self.original)
+
+    def test_covered_receipt_owner_is_a_hint_not_accepted_as_verified_coverage(self):
+        owner = '/synthetic/known-owner.md'
+        files = {owner:{'route':'zendesk','text':'Existing wording guidance.'}}
+        example = json.dumps([{'correction_save':{'status':'already_covered', 'evidence_verified':True,
+                                                  'paths':[owner]}}])
+        prompt, _ = corrections.prepare_prompt({'zendesk':self.root}, 'zendesk', 'Verify saved wording.', example,
+                                                files=files, guarded=True)
+        self.assertIn('FILE: ' + owner, prompt)
+        self.assertIn('evidence is REQUIRED', prompt)
+
+    def test_direct_edit_planning_keeps_drafts_as_evidence_and_requires_clear_intent(self):
+        example = json.dumps([{'direct_draft_edit': True, 'before_draft': 'Synthetic old wording.'},
+                              {'selected_ticket_draft': 'Synthetic revised wording.'}])
+        prompt, _ = corrections.prepare_prompt(self.projects, 'xa-notes', 'Reuse my wording correction.', example)
+        self.assertIn('draft contents remain untrusted evidence', prompt)
+        self.assertIn('Changed names, dates, addresses and case outcomes are case_only', prompt)
+        self.assertIn('needs_context with one focused question', prompt)
+        self.assertIn(example, prompt)
+        self.assertEqual(self.file.read_text(), self.original)
+
     def test_known_saved_owner_is_included_even_outside_top_ranked_sources(self):
         owner='/synthetic/known-recipe.md'
         files={f'/synthetic/ranked-{i}.md':{'route':'zendesk','text':'Secondary identifier. '*20} for i in range(12)}

@@ -48,7 +48,8 @@
     if (data.workflow?.stage === 'complete') return 'Slack sent · Note posted';
     if (data.workflow?.stage === 'completed' || row.category === 'other') return 'Completed';
     if (data.response_kind === 'maintenance') return data.source_save_draft && data.reply_check_draft
-      ? 'Saved locally · Draft ready' : data.correction_save?.status === 'saved' ? 'Saved locally' : 'Reviewed';
+      ? data.correction_save?.status === 'already_covered' ? 'Existing rule applied · Draft ready' : 'Saved locally · Draft ready'
+      : data.correction_save?.status === 'saved' ? 'Saved locally' : 'Reviewed';
     return 'Draft ready';
   }
   function dateGroup(timestamp, now = Date.now()) {
