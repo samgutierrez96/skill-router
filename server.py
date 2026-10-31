@@ -191,7 +191,9 @@ def run_owned_project(query, project, source, *, owner_route=None, instruction_g
         blocked = source_integrity(route,owned=owned)
         if blocked:
             return {'status':'needs_input','needs_input':True,'response_kind':'maintenance',
-                    'result':blocked['message'],'correction_save':blocked,'thread_id':kwargs.get('resume_thread')}
+                    'result':blocked['message'],'message':blocked['message'],
+                    'request_started':False,'turn_submitted':False,
+                    'correction_save':blocked,'thread_id':kwargs.get('resume_thread')}
         result = dict(run_project(query, project, source, **kwargs))
         after_all = corrections.instruction_files({route:Path(project)})
         changed = {name for name in before_all.keys() | after_all.keys()
@@ -386,19 +388,20 @@ def saved_workflow_evidence(skill_id, payload):
 
 
 def source_save_requested(query, route, payload):
-    if payload.get('workflow_action') in {'post_note','send_and_post','draft'}:
+    if payload.get('workflow_action') in {'post_note','send_and_post','draft','verify'}:
         return False
     if workflow_feedback.is_source_correction(query):
         return True
     if payload.get('new_chat') or (payload.get('notes_chat_context') or {}).get('action') == 'new_call':
         return False
-    if not workflow_feedback.is_source_correction(query, has_saved_correction=True):
+    if not workflow_feedback.is_source_correction(query, has_saved_correction=True, has_workflow_context=True):
         return False
     if route == 'zendesk' and payload.get('ticket_id') and workflow_feedback.is_ticket_draft_edit(query, allow_source_save=True):
         if ticket_chats.latest_draft(_ticket_chats.open(payload['ticket_id']).get('turns', [])):
             return True
     _, context = saved_workflow_evidence(route, payload)
-    return any(verified_correction_save(row['correction_save']) for row in context)
+    return bool(context and workflow_feedback.is_source_correction(query, has_workflow_context=True)
+        or any(verified_correction_save(row['correction_save']) for row in context))
 
 
 def execute_workflow_review(query, skill_id, payload, on_progress=None):
@@ -1899,6 +1902,9 @@ class Handler(SimpleHTTPRequestHandler):
                             "xa_new_chat_after_stop": True,
                             "xa_completed_correction_receipts": True,
                             "escalations_project_native": True,
+                            "escalation_question_controls": True,
+                            "source_edit_recovery": True,
+                            "source_contextual_save_requests": True,
                             "xa_correction_responses": True,
                             "xa_pending_post_recovery": True,
                             "workflow_efficiency_reviews": True,
@@ -2104,6 +2110,7 @@ class Handler(SimpleHTTPRequestHandler):
             streaming = False
             control = None
             history_started = False
+            source_requested = False
             try:
                 request_started = time.perf_counter()
                 origin = self.headers.get("Origin")
@@ -2200,6 +2207,7 @@ class Handler(SimpleHTTPRequestHandler):
                 if streaming:
                     self.send_run_event({"type": "progress", "label": route_label(selected["id"]),
                                          "route": selected["id"], "workflow_label": route_label(selected["id"]),
+                                         **({'request_kind':'source_save'} if source_requested else {}),
                                          "elapsed_ms": routing_ms})
                 preparation_started = time.perf_counter()
                 if not review_requested and selected['id'] == 'xa-notes' and payload.get('notes_chat_enabled') and not payload.get('task_workflow_id'):
@@ -2371,6 +2379,8 @@ class Handler(SimpleHTTPRequestHandler):
                     self.send_json(response)
             except ValueError as exc:
                 failure = {"status":"error", "message":str(exc)}
+                if source_requested:
+                    failure.update(route=selected['id'], response_kind='maintenance', recovery_action='source_save')
                 if history_started: _chat_history.finish(request_id, failure)
                 if streaming:
                     self.send_run_event({"type":"result", "data":failure})
@@ -2378,6 +2388,9 @@ class Handler(SimpleHTTPRequestHandler):
                     self.send_json(failure, 400)
             except Exception:
                 failure = {"status": "error", "message": "The run could not complete. If a post was requested, verify the customer record before retrying; its outcome is unconfirmed."}
+                if source_requested:
+                    failure.update(route=selected['id'], response_kind='maintenance', recovery_action='source_save',
+                        message='The instruction edit could not complete. Its save is unconfirmed. Retry the owning-source checks; no operational action will be replayed.')
                 if history_started: _chat_history.finish(request_id, failure)
                 if streaming:
                     self.send_run_event({"type": "result", "data": failure})

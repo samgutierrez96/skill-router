@@ -76,6 +76,29 @@ def parse_result(text):
     return public, state
 
 
+def native_question(text):
+    """Find an operator question, not a question quoted in a note or URL.
+
+    Native projects do not promise Router markers or particular business nouns.
+    Retain the question's paragraph and offered list; never infer an answer or
+    a successful external action from this presentation fallback.
+    """
+    outside = re.sub(r'```.*?(?:```|\Z)', '', text, flags=re.S)
+    outside = re.sub(r'(?m)^[ \t]*>[^\n]*', '', outside)
+    paragraphs = re.split(r'\n[ \t]*\n', outside.strip())
+    direct = r'(?:^|[.!?,:][ \t]+|\n)[ \t]*(?:which|what|who|where|when|how|should|would|could|can|may|will|do|does|did|is|are|was|were|have|has|had)\b[^\n?]*\?'
+    for index, paragraph in enumerate(paragraphs):
+        if not re.search(direct, paragraph, re.I):
+            continue
+        question = paragraph.strip()
+        if index + 1 < len(paragraphs):
+            choices = re.match(r'(?:[ \t]*(?:[-*•]|\d+[.)])[ \t]+[^\r\n]+(?:\r?\n|$))+', paragraphs[index + 1])
+            if choices:
+                question += '\n' + choices.group().strip()
+        return question
+    return ''
+
+
 def input_question(result):
     """Recover a pending choice without treating generic prose as a receipt."""
     text = result.get('result', '')
@@ -90,18 +113,7 @@ def input_question(result):
             pass
     if result.get('needs_input') and isinstance(result.get('input_question'), str):
         return result['input_question'].strip()
-    # Native project responses may omit transport markers. Only recognize a
-    # direct primary-email question outside copy boxes, never a completed note.
-    outside = re.sub(r'```.*?```', '', text, flags=re.S)
-    match = re.search(r'[^\n?]*\b(?:which|choose|select)\b[^\n?]*\b(?:primary|keep|remain)\b[^\n?]*\?', outside, re.I)
-    if match and re.search(r'\bemail\b', match.group(), re.I):
-        question = match.group().strip()
-        # Keep the offered list with the question so the UI can render choices.
-        choices = re.match(r'(?:[ \t]*\r?\n)+(?:[ \t]*(?:[-*•]|\d+[.)])[ \t]+[^\r\n]+(?:\r?\n|$))+', outside[match.end():])
-        if choices:
-            question += '\n' + choices.group().strip()
-        return question
-    return ''
+    return native_question(text)
 
 
 class Workflows:
@@ -205,8 +217,8 @@ class Workflows:
             if result.get("session_id"):
                 item["session_id"] = result["session_id"]
             if mode != "verify": item["mode"] = mode
-            if result.get("status") == "finished":
-                question = input_question(result)
+            question = input_question(result) if result.get('status') in {'finished', 'partial', 'needs_input'} else ''
+            if result.get("status") == "finished" or question:
                 public, state = parse_result(result.get("result", ""))
                 if project_native and not re.search(r'^ROUTER_STATE:', result.get('result', ''), re.M):
                     state = {"stage": "prepared" if mode == "draft" else "uncertain",

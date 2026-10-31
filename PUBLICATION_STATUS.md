@@ -1,3 +1,135 @@
+# End-of-day validation — October 31, 2026
+
+Reviewed the October 31 canonical app changes against fetched origin/main
+(dd0ffbe), in an isolated checkout without changing the authoring branch/index.
+This batch includes answer buttons and saved-question restoration, guarded
+preflight recovery, and context-bound source corrections with instruction-edit
+retry. No runtime records, customer fixtures, credentials or generated output
+are included. No live external actions or service restart were performed.
+
+Validation: 272 Python tests pass with the documented fixture-only
+SKILL_ROUTER_CODEX_MODEL=configured-model setting; submission checks, all 16
+additional synthetic browser suites, 17 routing cases and 9 helper cases pass.
+The indexed publication guard and whitespace checks pass.
+GitHub publication and main integration are verified by the daily task separately.
+Earlier local-save entries below are historical snapshots of daytime work.
+
+# Profile-identity answer buttons — local, October 31, 2026
+
+Fixed the missing answer controls for direct profile-ownership questions, including
+an unnamed profile remaining after a partial merge. The shared renderer now offers
+Yes—same person / No—not the same person while retaining the guarded original-call
+continuation. Answers do not add merge instructions or change the owning skill's
+verification policy. Existing saved questions get controls on reopening; rendering
+never submits. Open-ended, multi-question, negated and ambiguous prompts stay typed.
+
+Synthetic Playwright tests cover both answers, saved-history restoration, retained
+account-merge workflows, same-call payloads and stale/double-click protection. The
+submission suite and whitespace checks pass. The running local service serves the
+updated static HTML; refresh the page to load it. No live merge, send, post, skill
+edit or service restart was used. Saved in the canonical Skill Router workspace on
+codex/work, preserving existing work after reconciliation with fetched origin/main
+(dd0ffbe). No commit or push; publication remains with the daily 7 p.m. sync.
+
+# Context-bound saves and scoped thread correction — local, October 31, 2026
+
+Removed the previous-successful-save prerequisite for explicit contextual save
+requests bound to selected saved conversation evidence, including “save this where
+it needs to be saved.” Source review still validates the route/conversation,
+reusable scope, ownership, case-data exclusions, conflicts and canonical copies.
+Context is never inferred from the last customer in a route. Explicit action,
+quoted/customer, storage-only, speculative and prohibited requests retain their
+boundaries. Older contextual failures get display-only instruction-edit recovery.
+
+Also saved the actual Escalations clarification in its owning active runtime and
+canonical agent-skills package: continue matching/reusing existing threads, with
+the latest explicit thread-specific customer-name/link instruction overriding an
+earlier omission instruction or stylistic omission. The exception does not change
+other threads. No customer identity or thread-specific record was committed to
+reusable source. The active/package content and provenance hashes were verified;
+the legacy global copy is not the selected project source and was not replaced.
+
+Validation: 268 Python tests pass with the documented fixture-only model setting,
+submission checks, contextual-save browser/reload/retry checks, 17 routing cases,
+9 helpers, skill quick validation, exact active/canonical comparison, owning-source
+inventory snapshot and both repositories' whitespace checks pass. No live send,
+post, merge, customer-note edit or operational model invocation was used. Existing
+local work remains preserved; no commits or pushes were made. Publication remains
+with the daily 7 p.m. America/New_York sync for both configured repositories.
+
+# Instruction edit routing and recovery — local, October 31, 2026
+
+Fixed explicit “save this for the future” / “remember this going forward” requests
+falling into a completed operational session when they omitted rule/skill nouns
+and had no prior verified save. Source maintenance now recognizes that explicit
+future-use scope before the duplicate-action guard. Case-only, owning-source,
+conflict, canonical and verified-save checks remain unchanged. Quoted/fenced text,
+customer narration, prohibited/coordinated negative saves and speculative save
+questions are not permission to edit instructions; Verify remains read-only.
+
+Failed instruction edits use **Retry instruction edit**, carrying only the edit,
+selected review evidence and optional ticket identity. No operational session,
+send/post command or stale caller context crosses into this retry. Older saved
+failures get display-only recovery without changing the failed status, stored
+history or receipts. Source-save intent survives a disconnected progress stream.
+Actual uncertain operational requests retain their receipt-aware verification.
+
+Validation: 266 Python tests passed with the existing documented fixture setting
+`SKILL_ROUTER_CODEX_MODEL=configured-model`; production settings were unchanged.
+Submission tests, new synthetic source-edit/reload/retry/disconnection browser
+checks, all five source-save browser flows, history checks, 17 routing cases,
+9 helpers and whitespace checks passed. The tests did not invoke live operational
+models, save the screenshot's workflow instruction, or send/post/merge customer
+records. Source-save transactions were mocked or used temporary synthetic owners.
+
+The idle local service was reloaded on port 4178 after checking running flags and
+request sockets. Runtime capability `source_edit_recovery` and the served retry
+handler were confirmed; hashes of conversation history and all three persisted
+workflow stores were unchanged across reload. Refresh and reopen the failed edit
+to load its edit-specific recovery control; opening it performs no source save.
+
+Saved in the canonical active repository on `codex/work`, reconciled with fetched
+`origin/main` (`dd0ffbe`) and preserving prior local changes. No business skill
+source was edited and no publication validation, commit or push was performed.
+GitHub publication/main integration remains assigned to the existing daily 7 p.m.
+America/New_York synchronization task.
+
+# Escalation question controls — local, October 31, 2026
+
+Corrected a presentation/state gap: the prior native-question fallback required
+particular primary-email wording, so ordinary confirmation and caller-choice
+questions fell into the unconfirmed-action warning and skipped answer controls.
+The adapter now recognizes direct operator questions outside fenced/quoted
+content, retaining their paragraph/list and original session/action. Partial and
+needs-input results also retain actionable questions. Explicit caller alternatives
+and proposed-primary-email confirmations use exact offered answers. Typed replies
+remain available; no identity, email, action receipt or merge decision is inferred.
+
+Older saved generic-warning results recover controls at display time only, with
+no replay, model turn or history rewrite. Terminal receipts and connector/approval
+blocks retain their states. Stale answers for a changed question in the same
+workflow are rejected, alongside existing duplicate/caller/session protections.
+
+Validation: 261 Python tests pass using the existing documented fixture setting
+`SKILL_ROUTER_CODEX_MODEL=configured-model`. The unmodified default invocation
+retains the previously documented single configured-model assertion mismatch;
+production model settings were not changed. Submission tests, synthetic browser
+reload/history/click tests for both reported patterns, notes-reuse/history checks,
+17 routing cases, 9 helper cases and `git diff --check` passed. Synthetic names and
+reserved example addresses only; no live send, post, merge or customer-case replay.
+
+Reloaded the idle local service on port 4178 after checking all persisted running
+flags and request sockets. Its runtime reports `escalation_question_controls`;
+the served page contains the recovery/choice handlers. Hashes of escalation,
+conversation-history, notes and Zendesk state files were unchanged across reload.
+Refresh the browser to load the frontend change and reopen the saved escalation.
+
+Saved in the canonical active repository on `codex/work`, reconciled with fetched
+`origin/main` (`dd0ffbe`), preserving existing local work. No business skill or
+canonical skill mirror was changed. No publication validation, commit or push was
+performed; the existing 7 p.m. America/New_York synchronization remains responsible
+for GitHub publication and main integration.
+
 # October 30 end-of-day publication validation
 
 Reviewed the completed daytime changes against fetched GitHub main in an isolated

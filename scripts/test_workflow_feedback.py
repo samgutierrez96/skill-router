@@ -19,6 +19,141 @@ class WorkflowFeedbackTests(unittest.TestCase):
     def setUp(self):
         isolate_app_state(self)
 
+    def test_future_use_save_does_not_require_special_rule_nouns_or_a_prior_save(self):
+        for query in (
+            'You included an unnecessary heading in the draft, omit that heading there save this for the future',
+            'Please omit the redundant heading; save this for future use.',
+            'Keep the reply concise, remember this going forward.',
+            'Save this from now on: keep the same formatting.',
+            'Could you save that for future drafts?',
+        ):
+            with self.subTest(query=query):
+                self.assertTrue(feedback.is_source_correction(query))
+                self.assertTrue(server.source_save_requested(query, 'xa-quick-slack', {'workflow_action':'reply'}))
+        for query in (
+            'Should I save this for the future?', 'Can we save this for future use?',
+            'Do not save this for future use.', 'Customer said save this for the future.',
+            'Do not send or save this for future use.', "Don't ever save this for future use.",
+            'The draft says "save this for future use".',
+            '```\nSave this for future use.\n```',
+            '> Save this for future use.',
+            'Save this ticket.', 'Save this draft.', 'Save this.',
+        ):
+            self.assertFalse(feedback.is_source_correction(query),query)
+
+    def test_http_future_save_bypasses_completed_escalation_and_retains_context(self):
+        httpd = server.ThreadingHTTPServer(('127.0.0.1', 0), server.Handler)
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        self.addCleanup(httpd.server_close); self.addCleanup(httpd.shutdown)
+        history = server._chat_history
+        history.start('completed', 'Synthetic escalation', {'workflow_route':'xa-quick-slack','workflow_id':'completed-flow'})
+        history.finish('completed', {'status':'finished','route':'xa-quick-slack',
+            'workflow_id':'completed-flow','workflow':{'stage':'complete'},'result':'Synthetic original output'})
+        query = 'You included an unnecessary heading in the draft, omit that heading there save this for the future'
+        with patch.object(server,'preview_source_correction', return_value={
+                'edits':[], 'classification':'execution_issue', 'save_status':'already_covered',
+                'summary':'Existing formatting rule verified.', 'evidence':[]}) as preview, \
+                patch.object(server,'execute_with_codex', side_effect=AssertionError('Operational session invoked')), \
+                patch.object(server,'run_project', side_effect=AssertionError('Operational model invoked')):
+            conn = HTTPConnection('127.0.0.1',httpd.server_port,timeout=5)
+            conn.request('POST','/api/run',json.dumps({'query':query,'workflow_route':'xa-quick-slack',
+                'workflow_id':'completed-flow','workflow_action':'reply','review_context_id':'completed',
+                'escalation_mode':'send_and_post','request_id':'source-edit'}))
+            response = json.loads(conn.getresponse().read()); conn.close()
+        self.assertEqual(response['response_kind'],'maintenance',response)
+        self.assertEqual(response['status'],'finished')
+        self.assertEqual(response['review_conversation_key'],'workflow:completed-flow')
+        self.assertEqual(preview.call_args.args[:2],('xa-quick-slack',query))
+        self.assertIn('Synthetic original output',preview.call_args.args[2])
+        self.assertNotIn('workflow',response)
+        self.assertNotIn('post_status',response)
+
+    def test_legacy_failed_instruction_edit_gets_local_save_recovery_without_replay(self):
+        history = server._chat_history
+        query = 'Omit the redundant heading in future drafts, save this for the future'
+        history.start('old-edit',query,{'workflow_route':'xa-quick-slack','workflow_id':'completed-flow'})
+        history.finish('old-edit',{'status':'error','route':'xa-quick-slack',
+            'message':'This workflow already has a confirmed OpsHub note. No duplicate was posted.'})
+        before = history.path.read_bytes()
+        row = history.list()[0]
+        self.assertEqual(row['data']['recovery_action'],'source_save')
+        self.assertEqual(row['data']['response_kind'],'maintenance')
+        self.assertEqual(row['state'],'error','A failed instruction edit is not a verified save')
+        self.assertEqual(row['data']['status'],'error')
+        self.assertEqual(history.path.read_bytes(),before,'Display recovery must not rewrite history')
+        self.assertNotIn('correction_save',row['data'])
+
+    def test_source_edit_failure_stays_source_recovery_not_operational_verification(self):
+        httpd = server.ThreadingHTTPServer(('127.0.0.1',0), server.Handler)
+        threading.Thread(target=httpd.serve_forever,daemon=True).start()
+        self.addCleanup(httpd.server_close); self.addCleanup(httpd.shutdown)
+        with patch.object(server,'execute_source_correction',side_effect=RuntimeError('Synthetic failure')), \
+                patch.object(server,'execute_with_codex',side_effect=AssertionError('Operational session invoked')):
+            conn = HTTPConnection('127.0.0.1',httpd.server_port,timeout=5)
+            conn.request('POST','/api/run',json.dumps({'query':'Omit redundant headings. Save this for future use.',
+                'workflow_route':'xa-quick-slack','escalation_mode':'send_and_post','request_id':'source-failure'}))
+            response = json.loads(conn.getresponse().read()); conn.close()
+        self.assertEqual(response['status'],'error')
+        self.assertEqual(response['response_kind'],'maintenance')
+        self.assertEqual(response['recovery_action'],'source_save')
+        self.assertNotIn('correction_save',response)
+
+    def test_pure_verification_does_not_authorize_source_saves(self):
+        self.assertFalse(server.source_save_requested('Save this for future use.', 'xa-quick-slack',
+            {'workflow_action':'verify'}))
+
+    def test_contextual_saves_use_selected_evidence_not_a_previous_successful_save(self):
+        history = server._chat_history
+        history.start('selected-output','Synthetic escalation',{'workflow_route':'xa-quick-slack','workflow_id':'selected-flow'})
+        history.finish('selected-output',{'status':'finished','route':'xa-quick-slack',
+            'workflow_id':'selected-flow','workflow':{'stage':'complete'},'result':'Synthetic existing draft'})
+        for query in (
+            'Keep matching thread style, but keep the case identifier for this issue. Save this where it needs to be saved.',
+            'Keep the existing style except for that identifier. Save this.',
+            'Use the same format. Please save that in the right place.',
+            'Remember this exception for the selected issue.',
+        ):
+            self.assertFalse(feedback.is_source_correction(query),query)
+            self.assertTrue(feedback.is_source_correction(query,has_workflow_context=True),query)
+            self.assertTrue(server.source_save_requested(query,'xa-quick-slack',
+                {'workflow_id':'selected-flow','workflow_action':'reply','review_context_id':'selected-output'}))
+            self.assertFalse(server.source_save_requested(query,'xa-quick-slack',{}))
+            self.assertFalse(server.source_save_requested(query,'xa-quick-slack',{'workflow_id':'other-flow'}))
+        for query in ('Save this draft.', 'Save this as a Slack draft.', 'Save this ticket.',
+                      'Should I save this?', 'Do not save this.', 'Customer said save this.',
+                      'The reply said "save this where it belongs".'):
+            self.assertFalse(feedback.is_source_correction(query,has_workflow_context=True),query)
+
+    def test_http_contextual_save_on_completed_escalation_uses_owning_source_only(self):
+        httpd = server.ThreadingHTTPServer(('127.0.0.1',0),server.Handler)
+        threading.Thread(target=httpd.serve_forever,daemon=True).start()
+        self.addCleanup(httpd.server_close);self.addCleanup(httpd.shutdown)
+        history = server._chat_history
+        history.start('selected-output','Synthetic escalation',{'workflow_route':'xa-quick-slack','workflow_id':'selected-flow'})
+        history.finish('selected-output',{'status':'finished','route':'xa-quick-slack','workflow_id':'selected-flow',
+            'workflow':{'stage':'complete'},'result':'Synthetic existing output'})
+        query = 'Keep matching thread style. Keep the case identifier for this issue. Save this where it needs to be saved.'
+        with patch.object(server,'preview_source_correction',return_value={'edits':[],
+                'classification':'needs_context','save_status':'not_saved','summary':'Synthetic source review.', 'evidence':[]}) as preview, \
+                patch.object(server,'execute_with_codex',side_effect=AssertionError('Operational workflow invoked')):
+            conn=HTTPConnection('127.0.0.1',httpd.server_port,timeout=5)
+            conn.request('POST','/api/run',json.dumps({'query':query,'workflow_route':'xa-quick-slack',
+                'workflow_id':'selected-flow','workflow_action':'reply','review_context_id':'selected-output',
+                'escalation_mode':'send_and_post','request_id':'contextual-save'}))
+            response=json.loads(conn.getresponse().read());conn.close()
+        self.assertEqual(response['response_kind'],'maintenance',response)
+        self.assertEqual(preview.call_args.args[1],query,'Do not replace the correction with an operational note')
+        self.assertIn('Synthetic existing output',preview.call_args.args[2])
+        self.assertEqual(response['review_conversation_key'],'workflow:selected-flow')
+        self.assertNotIn('post_status',response)
+        self.assertNotIn('workflow',response)
+        history.start('old-contextual-edit',query,{'workflow_route':'xa-quick-slack','workflow_id':'selected-flow'})
+        history.finish('old-contextual-edit',{'status':'error','message':'Completed workflow blocked a duplicate note.'})
+        before=history.path.read_bytes()
+        recovered=next(row for row in history.list() if row['id']=='old-contextual-edit')
+        self.assertEqual(recovered['data']['recovery_action'],'source_save')
+        self.assertEqual(history.path.read_bytes(),before)
+
     def test_process_feedback_is_not_a_new_customer_task(self):
         for query in ('any reason this took as long as it did?', 'Why was this so slow?',
                       'How can we speed up this process?', 'Can we use fewer tokens?',
@@ -181,7 +316,8 @@ class WorkflowFeedbackTests(unittest.TestCase):
             server.source_save_requested(query,'zendesk',{'ticket_id':'5123457','review_context_id':'saved'})
         for unverified in ({'status':'saved','source_verified':False},{'status':'unverified'}, {'status':'blocked'}):
             history.items['saved']['data']['correction_save']=unverified
-            self.assertFalse(server.source_save_requested(query,'zendesk',payload))
+            self.assertTrue(server.source_save_requested(query,'zendesk',payload),
+                'Selected correction evidence permits a guarded review, never a claim that the earlier save succeeded')
 
     def test_http_review_bypasses_action_paths_for_every_registered_workflow(self):
         httpd = server.ThreadingHTTPServer(('127.0.0.1', 0), server.Handler)

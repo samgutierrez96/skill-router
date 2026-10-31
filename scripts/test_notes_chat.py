@@ -170,6 +170,82 @@ class NotesChatTests(unittest.TestCase):
         self.assertEqual(chat.prepare('revision-one', self.warm, defer=True)['status'], 'error')
         self.assertEqual(len(self.warms), 1)
 
+    def test_preflight_block_preserves_diagnostic_and_does_not_strand_first_call(self):
+        chat = NotesChat(self.path.with_name('blocked-direct.json'))
+        state = chat.prepare('revision-one', self.warm, defer=True)['notes_chat']
+        blocked = {'status':'needs_input', 'needs_input':True, 'message':'Reconcile owning sources first.',
+                   'result':'Reconcile owning sources first.', 'request_started':False,
+                   'turn_submitted':False, 'correction_save':{'status':'blocked'}}
+        result = chat.execute('Seller called. post it', 'revision-one', lambda *args:blocked,
+            chat_id=state['id'], call_id=None, action='new_call', request_id='blocked', post_requested=True)
+        self.assertEqual(result['message'], blocked['message'])
+        self.assertEqual(result['status'], 'error')
+        self.assertFalse(result['needs_input'])
+        self.assertEqual(result['correction_save'], blocked['correction_save'])
+        self.assertEqual(result['recovery_action'], 'new_call')
+        self.assertIsNone(chat.state.get('call_id'))
+        self.assertFalse(chat.public()['attention'])
+        self.assertFalse(chat.public()['needs_input'])
+        self.assertEqual(chat.state['call_count'], 0)
+        self.assertIn('blocked', chat.state['requests'])
+        self.assertEqual(chat.prepare('revision-one', self.warm, defer=True)['status'], 'finished')
+        completed = chat.execute('Seller called. post it', 'revision-one',
+            lambda *args:{'status':'finished','result':NOTE,'thread_id':'first-native'},
+            chat_id=state['id'], call_id=None, action='new_call', request_id='repaired', post_requested=True)
+        self.assertEqual(completed['status'], 'finished')
+        self.assertEqual(chat.state['thread_id'], 'first-native')
+
+    def test_http_preflight_block_can_retry_after_source_repair_without_ready_or_follow_up(self):
+        chat = NotesChat(self.path.with_name('http-blocked.json'))
+        httpd = server.ThreadingHTTPServer(('127.0.0.1', 0), server.Handler)
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        self.addCleanup(httpd.server_close)
+        self.addCleanup(httpd.shutdown)
+        def submit(request_id, context):
+            conn = HTTPConnection('127.0.0.1', httpd.server_port)
+            conn.request('POST', '/api/run', json.dumps({
+                'query':'Seller called about assessment. Draft only.', 'workflow_route':'xa-notes',
+                'request_id':request_id, 'notes_chat_enabled':True, 'notes_chat_context':context
+            }), {'Content-Type':'application/json'})
+            response = json.loads(conn.getresponse().read())
+            conn.close()
+            return response
+        blocked = {'status':'needs_input','needs_input':True,'response_kind':'maintenance',
+            'result':'Reconcile owning sources first.','message':'Reconcile owning sources first.',
+            'request_started':False,'turn_submitted':False,'correction_save':{'status':'blocked'}}
+        with patch.object(server, '_notes_chat', chat), patch.object(server, 'notes_revision', return_value='revision-one'), \
+             patch.object(server, 'run_owned_project', side_effect=[blocked,
+                 {'status':'finished','result':NOTE,'thread_id':'repaired-native'}]) as native:
+            first = submit('first-blocked', {'id':None,'call_id':None,'action':'new_call'})
+            self.assertEqual(first['status'], 'error')
+            self.assertEqual(first['message'], blocked['message'])
+            self.assertFalse(first['request_started'])
+            self.assertFalse(first['notes_chat']['attention'])
+            self.assertIsNone(first['notes_chat']['call_id'])
+            second = submit('retry-repaired', {'id':first['notes_chat']['id'],
+                'call_id':None,'action':'new_call'})
+            self.assertEqual(second['status'], 'finished')
+            self.assertTrue(second['notes_chat']['ready'])
+            self.assertEqual(native.call_count, 2)
+            self.assertIsNone(native.call_args.kwargs['resume_thread'])
+
+    def test_preflight_block_does_not_replace_existing_caller_or_posting_intent(self):
+        self.submit_note(post=True, result={'needs_input':True})
+        before = dict(self.chat.state)
+        result = self.submit_note(action='follow_up', post=False, result={
+            'status':'needs_input','message':'Reconcile owning sources first.',
+            'request_started':False,'turn_submitted':False})
+        for key in ('call_id','call_count','thread_id','post_requested','needs_input','attention'):
+            self.assertEqual(self.chat.state.get(key), before.get(key), key)
+        self.assertEqual(result['recovery_action'], 'follow_up')
+
+    def test_missing_thread_keeps_runtime_failure_diagnostic_but_is_not_retryable(self):
+        result = self.submit_note(result={'status':'error','thread_id':None,
+            'message':'Synthetic runtime unavailable.'})
+        self.assertEqual(result['message'], 'Synthetic runtime unavailable.')
+        self.assertTrue(result['notes_chat']['attention'])
+        self.assertNotIn('request_started', result)
+
     def test_separate_chat_preserves_unresolved_state_and_dedup_across_restart(self):
         self.submit_note(post=True, result={'status':'cancelled'}, request='stopped-request')
         self.chat.state['post_receipts'] = [{'call_id':self.chat.state['call_id'], 'note_id':'synthetic-note'}]

@@ -404,6 +404,9 @@ class SourceSaveTests(unittest.TestCase):
             stopped=server.run_owned_project('Start another customer task.',source.parent,source,owner_route='zendesk')
             native.assert_not_called()
             self.assertEqual(stopped['status'],'needs_input')
+            self.assertFalse(stopped['request_started'])
+            self.assertFalse(stopped['turn_submitted'])
+            self.assertEqual(stopped['message'], stopped['result'])
         (source.parent/'AGENTS.md').unlink()
         with patch.object(server,'owning_source_catalog',side_effect=self.catalog),patch.object(server,'run_project',return_value={'status':'finished','result':'Fresh synthetic result.'}) as native:
             server.run_owned_project('Start a new synthetic task.',source.parent,source,owner_route='zendesk')
