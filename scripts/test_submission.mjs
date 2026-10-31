@@ -717,3 +717,68 @@ assert.equal(payloads.at(-1).workflow_id, 'saved-choice');
 finish('Done', {route:'xa-quick-slack',workflow_id:'saved-choice',workflow:{stage:'complete'}});
 await savedChoiceRun;
 console.log('PASS: Saved multiline email lists recover clickable choices in the original escalation.');
+
+// Ordinary wording must recover old generic warnings, not only "Which email".
+for (const [question, expected] of [
+  ['I found duplicate profiles for Alex Example / Alex E. Should I keep primary@example.invalid as the primary email before merging and completing the send/post?', ['Yes—keep primary@example.invalid']],
+  ['Was the caller Alex Example (primary@example.invalid) or Jordan Example (no email listed)? Both profiles use this phone number.', ['Alex Example (primary@example.invalid)', 'Jordan Example (no email listed)']],
+  ['Can you confirm the property address?', []],
+]) {
+  context.savedPending = {status:'finished',route:'xa-quick-slack',workflow_id:'ordinary-question-flow',
+    result:question + '\n\nNothing sent or posted yet.',workflow:{stage:'uncertain',message:'Project response received.'}};
+  vm.runInContext('displayRunResult(savedPending, 2)',context);
+  assert.equal(context.workflowHeading.textContent,'Your input is needed');
+  assert.deepEqual(context.workflowButtons.children.map(button => button.textContent),expected);
+  assert.equal(context.workflowForm.hidden,false,'Unextractable answers remain available as typed replies');
+  assert.equal(context.savedPending.workflow.stage,'uncertain','Display recovery does not rewrite history or receipts');
+  if (!expected.length) continue;
+  const button = context.workflowButtons.children[0];
+  const before = payloads.length;
+  const pending = button.click();
+  button.click();
+  assert.equal(payloads.length,before + 1,'Double-click must submit only once');
+  assert.equal(payloads.at(-1).workflow_id,'ordinary-question-flow');
+  assert.equal(payloads.at(-1).workflow_action,'reply');
+  assert.equal(payloads.at(-1).query,expected.length === 1 ? 'Yes, keep primary@example.invalid as the primary email.' : expected[0]);
+  finish('Done',{route:'xa-quick-slack',workflow_id:'ordinary-question-flow',workflow:{stage:'complete'}});
+  await pending;
+}
+for (const stage of ['complete','integration_blocked','approval_blocked']) {
+  context.terminalPending = {...context.savedPending,workflow:{stage}};
+  vm.runInContext('renderWorkflow(terminalPending)',context);
+  assert.notEqual(context.workflowHeading.textContent,'Your input is needed','Questions do not override terminal receipts or restrictions');
+}
+context.stalePending = {...context.savedPending,result:'Was the caller Alex Example or Jordan Example?'};
+vm.runInContext('displayRunResult(stalePending, 2)',context);
+const staleAnswer = context.workflowButtons.children[0];
+context.newPending = {...context.stalePending,result:'Was the caller Casey Example or Taylor Example?'};
+vm.runInContext('displayRunResult(newPending, 2)',context);
+const beforeStale = payloads.length;
+staleAnswer.click();
+assert.equal(payloads.length,beforeStale,'A detached answer cannot act on a newer question in the same escalation');
+console.log('PASS: ordinary confirmation/caller questions recover saved warnings; exact answers retain escalation identity; generic questions stay typed; stale/double clicks and terminal states are protected.');
+
+// Instruction recovery must never substitute verification or replay commands.
+vm.runInContext('clearForm(); selectedXaRoute = null; activeTicket = null;',context);
+context.failedSourceEdit = {id:'source-edit-failure',route:'xa-quick-slack',state:'error',
+  query:'Omit redundant headings, save this for future use.',workflowId:'completed-flow',
+  payload:{workflow_id:'completed-flow',workflow_action:'send_and_post',escalation_mode:'send_and_post',
+    review_context_id:'original-output',notes_chat_context:{id:'other-call',action:'new_call'}},
+  data:{status:'error',response_kind:'maintenance',recovery_action:'source_save'}};
+vm.runInContext('requestRuns().set(failedSourceEdit.id, failedSourceEdit); renderRequestRecovery(failedSourceEdit)',context);
+assert.equal(recoveryElements.get('#retry-request').textContent,'Retry instruction edit');
+assert.doesNotMatch(recoveryElements.get('#retry-request').textContent,/Verify/);
+const sourceBefore = payloads.length;
+const sourceRetry = vm.runInContext('retryRequest(failedSourceEdit)',context);
+await vm.runInContext('retryRequest(failedSourceEdit)',context);
+assert.equal(payloads.length,sourceBefore+1);
+assert.equal(payloads.at(-1).query,context.failedSourceEdit.query);
+assert.equal(payloads.at(-1).review_context_id,'original-output');
+assert.equal(payloads.at(-1).workflow_route,'xa-quick-slack');
+for (const field of ['workflow_id','workflow_action','escalation_mode','task_workflow_id','notes_chat_context']) {
+  assert.equal(payloads.at(-1)[field],undefined,`${field} must not cross into isolated source recovery`);
+}
+finish('Source checked',{route:'xa-quick-slack',response_kind:'maintenance',correction_save:{status:'already_covered',evidence_verified:true}});
+await sourceRetry;
+assert.equal(recoveryElements.get('#request-recovery').hidden,true);
+console.log('PASS: instruction edits recover with the original edit/context, not Verify outcome or any retained operational command; duplicate retry clicks submit once.');

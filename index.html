@@ -1618,6 +1618,7 @@
 
 
       function renderWorkflow(data) {
+        data = restoreEscalationQuestion(data);
         if (data.notes_chat) {
           activeWorkflow = data.needs_input ? 'notes' : null;
           workflowPanel.hidden = !data.needs_input;
@@ -1707,6 +1708,31 @@
         workflowReply.value = '';
       }
 
+      function nativeInputQuestion(text) {
+        const outside = text.replace(/```[\s\S]*?(?:```|$)/g, '').replace(/^[ \t]*>[^\n]*/gm, '');
+        const paragraphs = outside.trim().split(/\n[ \t]*\n/);
+        const direct = /(?:^|[.!?,:][ \t]+|\n)[ \t]*(?:which|what|who|where|when|how|should|would|could|can|may|will|do|does|did|is|are|was|were|have|has|had)\b[^\n?]*\?/i;
+        for (let index = 0; index < paragraphs.length; index++) {
+          if (!direct.test(paragraphs[index])) continue;
+          const choices = paragraphs[index + 1]?.match(/^(?:[ \t]*(?:[-*•]|\d+[.)])[ \t]+[^\r\n]+(?:\r?\n|$))+/)?.[0];
+          return paragraphs[index].trim() + (choices ? '\n' + choices.trim() : '');
+        }
+        return '';
+      }
+
+      function restoreEscalationQuestion(data) {
+        // Repair old display snapshots without rerunning a model, rewriting
+        // history, or claiming that any send/post/merge succeeded.
+        const state = data.workflow;
+        if (data.route !== 'xa-quick-slack' || !data.workflow_id || !state
+            || !['uncertain','prepared','blocked'].includes(state.stage)
+            || state.blocker_code || state.posted_note || state.note_id || state.slack_url || state.draft_id
+            || !['finished','partial','needs_input'].includes(data.status)) return data;
+        const question = nativeInputQuestion(data.result || '');
+        return question ? {...data, workflow:{...state, stage:'needs_input', question,
+          message:'Answer below to continue the original request. External actions are not confirmed.'}} : data;
+      }
+
       function replyChoices(question) {
         const clean = value => value.trim().replace(/^[*`"“']+|[*`"”']+$/g, '').trim();
         const unique = values => [...new Map(values.map(clean).filter(Boolean).map(value => [value.toLowerCase(), value])).values()];
@@ -1724,7 +1750,12 @@
           }
         }
         for (const segment of question.split('?')) {
-          if (!/\b(?:which|choose|select|is it|is the caller|is this|between)\b/i.test(segment)) continue;
+          if (!/\b(?:which|choose|select|is it|(?:is|was) (?:the )?caller|is this|between)\b/i.test(segment)) continue;
+          const callerOffer = segment.match(/\b(?:is|was)\s+(?:the\s+)?caller\s+(.+)$/i)?.[1];
+          if (callerOffer && /\s+or\s+/i.test(callerOffer)) {
+            const candidates = unique(callerOffer.split(/\s+or\s+/i));
+            if (candidates.length >= 2 && candidates.length <= 6 && candidates.every(value => value.length <= 120 && !/[\r\n?!]/.test(value))) return candidates;
+          }
           const emails = segment.match(/[A-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Z0-9](?:[A-Z0-9.-]*[A-Z0-9])?\.[A-Z]{2,63}/gi) || [];
           if (unique(emails).length >= 2) return unique(emails);
           const orAt = segment.search(/\s+or\s+/i);
@@ -1741,6 +1772,16 @@
 
       function renderReplyChoices(question, scope, caller = null, response = '') {
         let answers = replyChoices(question);
+        // A single proposed primary email is a yes/no confirmation, not a
+        // multiple-choice list. Confirm only the offered email; this does not
+        // assert that profiles belong to the same person or bypass verification.
+        const emailPattern = /[A-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Z0-9](?:[A-Z0-9.-]*[A-Z0-9])?\.[A-Z]{2,63}/gi;
+        const plainQuestion = question.replace(/\*\*|`/g, '');
+        const proposedEmails = [...new Set((plainQuestion.match(emailPattern) || []).map(email => email.toLowerCase()))];
+        const primaryEmailConfirmation = proposedEmails.length === 1
+          ? (plainQuestion.match(/\bis\s+(\S+@\S+)\s+(?:the\s+)?primary\s+email\s+(?:to\s+)?(?:keep|retain)\s*\?/i)?.[1]
+            || plainQuestion.match(/\bshould\s+(?:I|we)\s+(?:keep|retain|use)\s+(\S+@\S+)\s+as\s+(?:the\s+)?primary\s+email\b[^?\n]*\?/i)?.[1])
+          : null;
         // This is an explicit operator confirmation, not an automatic identity
         // decision. Use the selected email's existing profile name; never infer
         // a full name from an email address or the conflicting profile.
@@ -1751,6 +1792,15 @@
         const primaryNameReply = confirmPrimaryName
           ? `Yes, these profiles belong to the same person. Merge them keeping ${selectedEmail[0].replace(/^primary email selected:\s*/i, '')} as the primary email, and use the existing full name on that primary-email profile as the correct name. Continue the original request after the required verification.`
           : null;
+        // Profile ownership is another explicit yes/no question, including an
+        // unnamed profile after a partial merge. Answer only that question;
+        // the existing workflow retains its verification and remaining steps.
+        const identityQuestion = plainQuestion.match(/\bdoes\s+(?:the|this|that)\s+[^?\n]*\bprofile\b[^?\n]*\bbelong\s+to\s+[^?\n]+\?/i)?.[0]
+          || plainQuestion.match(/\bis\s+(?:the|this|that)\s+[^?\n]*\bprofile\b[^?\n]*\balso\b[^?\n]*\baccount\s*\?/i)?.[0]
+          || plainQuestion.match(/\bdo\s+(?:these|the|both)\s+profiles\s+belong\s+to\s+(?:the\s+)?same\s+person\s*\?/i)?.[0];
+        const confirmProfileIdentity = identityQuestion && !answers.length
+          && (plainQuestion.match(/\?/g) || []).length === 1
+          && !/\b(?:or|not|never|else|another|different)\b|\bno longer\b/i.test(identityQuestion);
         // Older saved escalations retained only the question in workflow state.
         // Recover its email list from the displayed response outside copy boxes.
         if (!answers.length && /\bemail\b/i.test(question)) {
@@ -1760,15 +1810,21 @@
         }
         const choices = primaryNameReply
           ? [{label:'Yes—merge using the primary email’s name', answer:primaryNameReply}]
+          : primaryEmailConfirmation
+            ? [{label:`Yes—keep ${primaryEmailConfirmation}`, answer:`Yes, keep ${primaryEmailConfirmation} as the primary email.`}]
+          : confirmProfileIdentity
+            ? [{label:'Yes—same person', answer:'Yes, these profiles belong to the same person.'},
+              {label:'No—not the same person', answer:'No, these profiles do not belong to the same person.'}]
           : answers.map(answer => ({label:answer, answer}));
         for (const {label, answer} of choices) {
+          const displayedQuestion = workflowQuestion.textContent;
           const choice = document.createElement('button');
           choice.type = 'button'; choice.className = 'secondary'; choice.textContent = label;
           choice.title = primaryNameReply || 'Choose this option and continue';
           choice.addEventListener('click', () => {
             if (runInFlight || choice.disabled) return;
             const savedCaller = caller && notesPayload().notes_chat_context;
-            if (activeWorkflow !== scope || (caller && (notesChat.id !== caller.id || notesChat.call_id !== caller.call_id)
+            if (activeWorkflow !== scope || workflowQuestion.textContent !== displayedQuestion || (caller && (notesChat.id !== caller.id || notesChat.call_id !== caller.call_id)
                 && (savedCaller?.id !== caller.id || savedCaller?.call_id !== caller.call_id))) {
               status.textContent = 'Open the current call before choosing its answer.';
               return;
@@ -1922,14 +1978,16 @@
 
       function renderRequestRecovery(run) {
         const panel = document.querySelector('#request-recovery');
+        const sourceEdit = run?.data?.recovery_action === 'source_save';
         // Escalations already expose a receipt-aware Verify action in their workflow panel.
-        panel.hidden = !run || !['error','cancelled'].includes(run.state) || Boolean(run.data?.workflow_id);
+        panel.hidden = !run || !['error','cancelled'].includes(run.state) || (!sourceEdit && Boolean(run.data?.workflow_id));
         if (panel.hidden) return;
         const button = document.querySelector('#retry-request');
-        button.textContent = unstartedNotesCall(run) ? 'Try note again' : run.ticketId ? 'Check previous request' : 'Verify outcome';
+        button.textContent = sourceEdit ? 'Retry instruction edit' : unstartedNotesCall(run) ? 'Try note again' : run.ticketId ? 'Check previous request' : 'Verify outcome';
         button.disabled = false;
         button.onclick = () => retryRequest(run);
-        document.querySelector('#recovery-message').textContent = unstartedNotesCall(run)
+        document.querySelector('#recovery-message').textContent = sourceEdit
+          ? 'Retry the instruction edit using the owning-source checks. This will not send Slack, post an OpsHub note, or replay the escalation.' : unstartedNotesCall(run)
           ? 'This request did not start. Try it again with the current instructions.' : run.ticketId
           ? 'Check the previous request in this saved ticket conversation. A new action is not automatically replayed.'
           : 'Check existing actions without making changes. Then use Follow-up to complete any remaining steps.';
@@ -1937,6 +1995,19 @@
 
       async function retryRequest(run) {
         if (runInFlight || run.recovering || !['error','cancelled'].includes(run.state)) return;
+        if (run.data?.recovery_action === 'source_save') {
+          run.recovering = true;
+          try {
+            const query = run.originalQuery || run.query;
+            // Only display evidence crosses into source maintenance; never
+            // carry action/session commands from the failed operational path.
+            const payload = {query, workflow_route:run.route,
+              review_context_id:run.data.review_anchor_id || run.payload?.review_context_id || run.id};
+            if (run.ticketId) payload.ticket_id = run.ticketId;
+            await runRequest(query, null, payload);
+          } finally { run.recovering = false; }
+          return;
+        }
         if (run.ticketId && run.data?.status === 'contract_error') {
           run.recovering = true;
           try {
@@ -2002,6 +2073,7 @@
       }
 
       function displayRunResult(data, elapsed) {
+          data = restoreEscalationQuestion(data);
           // Restore actionable questions in responses saved before native
           // questions were recognized by the backend; never infer a post.
           if (data.route === 'xa-notes' && data.notes_chat && !data.needs_input && data.status === 'partial' && data.task_post_requested && !data.post_receipt && !['posted', 'already_posted'].includes(data.post_status)) {
@@ -2614,6 +2686,7 @@
 
           const response = await fetch(`${API_BASE}/api/run`, {method:'POST', headers:{'Content-Type':'application/json', 'Accept':'application/x-ndjson'}, body:JSON.stringify({...run.payload, request_id:run.id})});
           const data = await readRunResponse(response, event => {
+            if (event.request_kind === 'source_save') run.sourceEdit = true;
             run.stage = event.label;
             if (event.detail) run.detail = event.detail;
             if (event.route) run.route = event.route;
@@ -2652,6 +2725,7 @@
         } catch (error) {
           run.error = error.message;
           if (!run.data) run.data = {status:'error', message:error.message, route:run.route};
+          if (run.sourceEdit) Object.assign(run.data, {response_kind:'maintenance', recovery_action:'source_save'});
           if (!isCurrentRun(run)) return;
           if (sourceReceipt) {
             run.data = {...run.data, source_save_draft:true, response_kind:'maintenance', ticket_id:run.ticketId,

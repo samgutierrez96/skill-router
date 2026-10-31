@@ -1,3 +1,86 @@
+# XA Notes preflight recovery — October 31, 2026
+
+Source-integrity blocks now explicitly report that no runtime turn started.
+XA Notes preserves the real diagnostic and restores the prior caller boundary
+and posting intent instead of inventing a changed-thread error for a chat that
+was never created. Request IDs remain deduplicated. Actual interrupted turns
+still require outcome verification; this change does not authorize automatic
+reposting or relax source-ownership checks. Synthetic tests cover first-call
+recovery, existing-call intent and missing-thread diagnostics.
+
+Validation: 272 Python tests passed with the transport fixture's
+`SKILL_ROUTER_CODEX_MODEL=configured-model`; the focused XA/source suites,
+submission checks, 17 routing and 9 fast-path regressions, and `git diff --check`
+passed. The optional Playwright notes-reuse check could not run because
+Playwright is not installed. The live customer note was posted separately under
+the operator's explicit request, not by these tests. Local runtime reconciliation
+retains the checked receipt and source-change evidence outside Git. No instruction
+content was discarded or ownership gate disabled. Publication remains queued for
+the existing 7 p.m. synchronization.
+
+# Context-bound instruction saves — October 31, 2026
+
+A direct “save this” or “save this where it belongs” can review the selected
+conversation without requiring a previous successful save. Selection and route
+checks still bind the evidence; the last caller in a workflow is never guessed.
+No selected context means no contextual-save authority. Draft/ticket storage,
+quoted/customer instructions, prohibitions and speculative questions remain
+excluded. The existing planner still rejects case facts and requires verified
+ownership, scope, conflict checks and canonical reconciliation before saving.
+Saved contextual failures expose instruction-edit recovery without changing
+their recorded outcome or replaying any action.
+
+The Escalations content clarification is saved in its owning active runtime and
+agent-skills distribution, not a Router rule: thread matching stays the default;
+the latest explicit content instruction for a specific thread overrides its
+earlier name/link omission without affecting other threads. No case identities
+were added to reusable guidance. Local changes await the daily GitHub sync.
+
+# Instruction edits are not operational retries — October 31, 2026
+
+Explicit future-use saves such as “save this for the future” and “remember this
+going forward” enter guarded owning-source maintenance without requiring the
+words rule/skill or a previous verified save. That route runs before completed
+escalation/action-session checks. Quoted/fenced text, customer narration,
+prohibited saves and speculative save questions do not authorize source changes.
+The existing source ownership, case-only, conflict and verification checks remain
+required; a source request is never itself evidence that anything was saved.
+
+Failed instruction edits offer **Retry instruction edit**, not **Verify outcome**.
+The explicit retry carries the original edit and selected saved evidence, without
+operational session commands. Older failures get this display-only recovery when
+history opens; opening/reloading does not execute an edit or rewrite history.
+A disconnected source-save stream retains its source-recovery intent. Genuine
+uncertain operational requests keep their existing read-only verification path.
+
+Synthetic Python/HTTP and browser tests cover natural save phrasing, completed
+escalations, quoted/prohibited commands, saved-history recovery, exact retry
+context, duplicate clicks and disconnected streams. No screenshot instruction or
+customer rule is automatically saved by this application fix. Local publication
+remains deferred to the scheduled 7 p.m. GitHub synchronization.
+
+# Escalation question controls — October 31, 2026
+
+Native escalation questions are no longer recognized only by a primary-email
+phrase. Direct operator questions outside copy boxes and block quotes retain
+their paragraph and offered list, including partial/needs-input responses.
+Ordinary “Should I keep…” confirmations and “Was the caller…” alternatives show
+the offered answer controls. Other questions keep a typed reply; missing answers
+are never invented. Replies retain the original escalation session and action.
+
+Opening an older saved generic-warning response repairs its presentation only:
+no model turn, history rewrite or operational replay occurs. Completion receipts,
+connector/approval restrictions and uncertain interrupted runs are not overridden.
+Detached answers from an older question in the same workflow are rejected, in
+addition to the existing caller/session and duplicate-submission guards.
+
+Provider-free regressions cover varied question wording and statuses, protected
+completion/blocker states, retained action/session, exact answer payloads and
+duplicate/stale clicks. The synthetic browser test reloads saved history for both
+confirmation and caller-choice patterns, then checks one explicit continuation.
+No live customer send, post or merge is part of these checks. Local changes stay
+on `codex/work`; publication remains assigned to the daily 7 p.m. sync.
+
 # Draft-only correction recovery — October 30, 2026
 
 Coordinated prohibitions such as “do not send or post” remain draft-only edits,
@@ -1736,12 +1819,30 @@ running; historical buttons cannot submit against a different current caller.
 The free-text reply field remains available. Provider-free page-handler checks
 verify the exact email, caller/session identity and duplicate-click protection.
 
+Single-email confirmation questions (`Is primary@example.invalid the primary
+email to keep?`) also offer a `Yes—keep …` button. It confirms only the proposed
+primary email, not shared profile identity, and retains the original workflow's
+verification requirements. Ambiguous prompts remain typed. Synthetic browser
+checks cover explicit clicks, same-call continuation and stale/double-click
+protection. Saved locally October 30, 2026; awaiting the next scheduled sync.
+
 Reply buttons now also support offered names and other explicit alternatives,
 including inline `Alex Example or Jordan Example` and numbered/bulleted options.
 They use the exact offered answers and continue the current workflow; they do
 not generate names for open-ended questions. The shared choice renderer applies
 to XA notes, retained XA workflows and escalation questions. Synthetic checks
 cover name choices, caller retention and the existing email safeguards.
+
+Profile-identity questions, including whether an unnamed profile belongs to the
+named caller after a partial merge, now offer **Yes—same person** and
+**No—not the same person**. These submit only the operator's identity answer in
+the existing workflow; they do not independently merge profiles, select a primary
+email or claim posting succeeded. Saved pending conversations receive the same
+buttons when reopened, without executing anything. Multi-question, negated and
+ambiguous prompts retain the typed reply. Synthetic browser checks cover both
+answers, saved-history reopening, caller identity and stale/double-click guards.
+This static-page fix needs a browser refresh, not a server restart. Saved locally
+October 31, 2026; awaiting the scheduled GitHub sync.
 
 
 ## Escalation completion receipts — October 28, 2026

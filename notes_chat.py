@@ -204,6 +204,7 @@ class NotesChat:
                 return self.error('The active call changed in another tab. Reconnect before continuing.')
             if action not in {'new_call', 'follow_up'}:
                 return self.error('Choose New call or Follow-up.')
+            previous = dict(s)
             if action == 'new_call':
                 if s.get('needs_input') or s.get('attention'):
                     return self.error('Resolve or verify the current call before starting another call.')
@@ -224,8 +225,31 @@ class NotesChat:
             try:
                 original_thread = s.get('thread_id')
                 result = dict(runner(query, original_thread, action, False if verification_only else s.get('post_requested', False), s['call_id']))
+                if (result.get('request_started') is False and result.get('turn_submitted') is False
+                        and result.get('status') != 'finished'
+                        and not result.get('post_receipt') and not result.get('note_receipts')):
+                    # A local preflight block cannot create an uncertain caller
+                    # or lose the real diagnostic behind a missing-thread error.
+                    # Keep request deduplication, but restore the prior caller.
+                    requests = s['requests']
+                    self.state = {**previous, 'requests':requests}
+                    self._save()
+                    response = {**{k:v for k,v in result.items() if k != 'thread_id'},
+                                'status':'error', 'needs_input':False,
+                                'recovery_action':action, 'task_post_requested':turn_post_requested,
+                                'notes_chat':self.public(revision)}
+                    self.responses[request_id] = (scope, response)
+                    if len(self.responses) > 100:
+                        del self.responses[next(iter(self.responses))]
+                    return response
                 if not result.get('thread_id') or (original_thread and result.get('thread_id') != original_thread):
-                    result = self.error('The XA thread changed unexpectedly. Verify the current call before continuing.')
+                    if not result.get('thread_id') and result.get('status') != 'finished' and result.get('message'):
+                        result = {**result, **self.error(result['message'])}
+                    else:
+                        result = self.error('The XA thread changed unexpectedly. Verify the current call before continuing.')
+                    # Never accept action receipts from a different conversation.
+                    for key in ('post_receipt', 'note_receipts', 'post_status', 'post_link'):
+                        result.pop(key, None)
                 elif result.get('thread_id'):
                     s['thread_id'] = result['thread_id']
                     self.verified = True

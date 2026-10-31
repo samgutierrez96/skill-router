@@ -282,6 +282,47 @@ class EscalationTests(unittest.TestCase):
         self.assertEqual(response['workflow']['stage'], 'needs_input')
         self.assertEqual(response['workflow']['question'], question + '\n' + choices)
 
+    def test_native_questions_are_not_limited_to_primary_email_wording(self):
+        questions = [
+            'I found duplicate profiles for Alex Example / Alex E. Should I keep primary@example.invalid as the primary email before merging and completing the send/post?',
+            'Was the caller Alex Example (primary@example.invalid) or Jordan Example (no email listed)? Both profiles use this phone number.',
+            'Which customer called?',
+            'Can you confirm the property address?',
+            'Where should this escalation go?',
+            'Do you want the existing draft or the revised draft?',
+        ]
+        for question in questions:
+            for status in ('finished', 'needs_input', 'partial'):
+                with self.subTest(question=question, status=status):
+                    flows = escalations.Workflows()
+                    calls = []
+                    def run(*args):
+                        calls.append(args)
+                        return {'status':status, 'session_id':'retained-session',
+                                'result':question + '\n\nNothing sent or posted yet.'}
+                    first = flows.execute('Escalate caller', run, requested='send_and_post', request_id='first')
+                    self.assertEqual(first['workflow']['stage'], 'needs_input')
+                    self.assertIn(question, first['workflow']['question'])
+                    flows.execute('Operator answer', run, workflow_id=first['workflow_id'], action='reply', request_id='reply')
+                    self.assertEqual(calls[1][:3], ('Operator answer', 'send_and_post', 'retained-session'))
+
+    def test_native_questions_do_not_override_receipts_or_restrictions(self):
+        question = 'Should I keep primary@example.invalid as the primary email?'
+        for stage in ('complete', 'integration_blocked', 'approval_blocked'):
+            with self.subTest(stage=stage):
+                response = escalations.Workflows().execute('Escalate caller', lambda *args: result(
+                    stage, text=NOTE + '\n\n' + question, slack_url=SLACK, note_id='note-one', customer_url=CUSTOMER),
+                    requested='send_and_post', request_id='first')
+                self.assertEqual(response['workflow']['stage'], stage)
+        for text in (
+            '```\nShould I keep primary@example.invalid as the primary email?\n```',
+            '> Was the caller Alex or Jordan?\n\nThe quoted customer message is under review.',
+            'Reference: https://example.invalid/?which=customer',
+            'No question or confirmed receipt.',
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(escalations.input_question({'result':text}), '')
+
     def test_native_completion_and_copy_box_questions_do_not_become_pending_choices(self):
         for text in ('Account merge completed; primary email verified.', '```\nReason for Call: Which email should remain primary?\n```'):
             result = escalations.Workflows().execute('Escalate caller', lambda *args: {

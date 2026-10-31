@@ -8,6 +8,7 @@ const root = new URL('../', import.meta.url);
 const question = 'Which email should remain primary for Example Caller?';
 const result = `${question}\n\n- primary@example.invalid\n- alternate@example.invalid\n- third@example.invalid\n\nNothing sent yet.`;
 const calls = [];
+let savedRuns = [];
 let complete;
 const server = createServer(async (req, res) => {
   const path = new URL(req.url, 'http://localhost').pathname;
@@ -21,7 +22,7 @@ const server = createServer(async (req, res) => {
       return;
     }
     const data = path === '/api/notes-chat' ? {notes_chat:{id:'synthetic-notes',ready:true}}
-      : path === '/api/chat-history' ? {runs:[],preferences:{},ticket_history:[]}
+      : path === '/api/chat-history' ? {runs:savedRuns,preferences:{},ticket_history:[]}
       : {tickets:[],zendesk_project_native:true};
     res.end(JSON.stringify({status:'finished',...data})); return;
   }
@@ -120,6 +121,137 @@ try {
     },question);
     assert.equal(await page.getByRole('button',{name:'Yes—merge using the primary email’s name',exact:true}).count(),0,'Ambiguous or unrelated questions must not offer merge confirmation');
   }
+  const primaryQuestion = 'Not posted yet. Two matching Example Caller profiles need consolidation. Is primary@example.invalid the primary email to keep?';
+  await page.evaluate(question => {
+    chooseWorkspace('xa-notes');
+    notesChat = {id:'synthetic-notes',call_id:'synthetic-primary-call',ready:true,needs_input:true};
+    displayRunResult({status:'partial',route:'xa-notes',notes_chat:notesChat,needs_input:true,
+      input_question:question,task_post_requested:true,result:question},1);
+  },primaryQuestion);
+  const primaryChoice = page.getByRole('button',{name:'Yes—keep primary@example.invalid',exact:true});
+  assert.equal(await primaryChoice.count(),1,'Single proposed primary email gets a confirmation button');
+  assert.equal(calls.length,3,'Rendering never confirms automatically');
+  await page.evaluate(() => {notesChat = {...notesChat,call_id:'different-call'};});
+  await primaryChoice.click();
+  assert.equal(calls.length,3,'A stale primary-email confirmation cannot submit');
+  await page.evaluate(() => {notesChat = {...notesChat,call_id:'synthetic-primary-call'};});
+  const primaryHandle = await primaryChoice.elementHandle();
+  await primaryChoice.click();
+  await page.waitForFunction(() => runInFlight);
+  await primaryHandle.evaluate(button => button.click());
+  assert.equal(calls.length,4,'A primary-email confirmation submits once');
+  assert.equal(calls[3].query,'Yes, keep primary@example.invalid as the primary email.');
+  assert.deepEqual(calls[3].notes_chat_context,{id:'synthetic-notes',call_id:'synthetic-primary-call',action:'follow_up'});
+  assert.equal(await composer.isEnabled(),true,'A different email can still be typed');
+  complete();
+  await page.waitForFunction(() => !runInFlight);
+  for (const question of [
+    'Primary email: primary@example.invalid.',
+    'Is primary@example.invalid the primary email to keep',
+    'Is primary@example.invalid the primary email to keep? Or alternate@example.invalid?',
+    'Is primary@example.invalid also the other person’s account?',
+    'What primary email should I keep?',
+  ]) {
+    await page.evaluate(question => {
+      renderWorkflow({notes_chat:notesChat,needs_input:true,input_question:question});
+    },question);
+    assert.equal(await page.getByRole('button',{name:'Yes—keep primary@example.invalid',exact:true}).count(),0,'Unrelated or ambiguous prompts must not offer primary-email confirmation');
+  }
+  const identityQuestion = 'The two named Example Caller profiles are merged, and the primary email and phone are verified. The note is still pending.\n\nDoes the blank-name profile with phone 202-555-0148 also belong to Example Caller?';
+  const identityLabels = ['Yes—same person','No—not the same person'];
+  savedRuns = [{id:'saved-profile-identity',route:'xa-notes',query:'Synthetic caller note',state:'finished',
+    createdAt:Date.now()-2000,updatedAt:Date.now()-1000,
+    data:{status:'partial',route:'xa-notes',notes_chat:{id:'synthetic-notes',call_id:'identity-call',ready:true,needs_input:true},
+      needs_input:true,input_question:identityQuestion,task_post_requested:true,result:identityQuestion}}];
+  const beforeIdentity = calls.length;
+  await page.reload();
+  await page.waitForFunction(() => requestRuns().has('saved-profile-identity'));
+  await page.evaluate(() => showRequest('saved-profile-identity'));
+  assert.equal(calls.length,beforeIdentity,'Reopening the pending identity check must not merge or post');
+  assert.deepEqual(await page.locator('#workflow-buttons button').allTextContents(),identityLabels);
+  assert.match(await page.locator('#workflow-message').textContent(),/Posting pending/);
+  const identityYes = page.getByRole('button',{name:identityLabels[0],exact:true});
+  const staleIdentityHandle = await identityYes.elementHandle();
+  await page.evaluate(() => {
+    notesChat = {id:'synthetic-notes',call_id:'different-call',ready:true,needs_input:true};
+    renderWorkflow({notes_chat:notesChat,needs_input:true,input_question:'Which caller needs help?'});
+  });
+  await staleIdentityHandle.evaluate(button => button.click());
+  assert.equal(calls.length,beforeIdentity,'Identity answers cannot cross callers');
+  await page.evaluate(() => showRequest('saved-profile-identity'));
+  const identityHandle = await identityYes.elementHandle();
+  await identityYes.click();
+  await page.waitForFunction(() => runInFlight);
+  await identityHandle.evaluate(button => button.click());
+  assert.equal(calls.length,beforeIdentity+1,'Repeated identity clicks submit only once');
+  assert.equal(calls.at(-1).query,'Yes, these profiles belong to the same person.');
+  assert.deepEqual(calls.at(-1).notes_chat_context,{id:'synthetic-notes',call_id:'identity-call',action:'follow_up'});
+  assert.notEqual(calls.at(-1).new_chat,true,'Identity answers must not start a new chat');
+  complete();
+  await page.waitForFunction(() => !runInFlight);
+  await page.evaluate(question => {
+    notesChat = {id:'synthetic-notes',call_id:'identity-call',ready:true,needs_input:true};
+    renderWorkflow({notes_chat:notesChat,needs_input:true,input_question:question,task_post_requested:true});
+  },identityQuestion);
+  await page.getByRole('button',{name:identityLabels[1],exact:true}).click();
+  await page.waitForFunction(() => runInFlight);
+  assert.equal(calls.at(-1).query,'No, these profiles do not belong to the same person.');
+  assert.deepEqual(calls.at(-1).notes_chat_context,{id:'synthetic-notes',call_id:'identity-call',action:'follow_up'});
+  complete();
+  await page.waitForFunction(() => !runInFlight);
+  for (const question of [
+    'Does this unnamed profile belong to Alex Example?',
+    'Is the Jordan Example profile also Alex’s account?',
+    'Do these profiles belong to the same person?',
+  ]) {
+    await page.evaluate(question => {
+      renderWorkflow({task_workflow_id:'identity-task',task_route:'xa-admin-account-merge',needs_input:true,input_question:question});
+    },question);
+    assert.deepEqual(await page.locator('#workflow-buttons button').allTextContents(),identityLabels,'Retained account-merge workflows get the same buttons');
+  }
+  for (const question of [
+    'The blank-name profile belongs to Example Caller.',
+    'Does the blank-name profile also belong to Alex Example or Jordan Example?',
+    'Does the blank-name profile also belong to Example Caller? Which email should I keep?',
+    'Does the blank-name profile have a phone number?',
+    'Which profile belongs to Example Caller?',
+    'Does this phone number belong to Example Caller?',
+    'Does this profile not belong to Example Caller?',
+    'Does this profile belong to someone else?',
+  ]) {
+    await page.evaluate(question => renderWorkflow({notes_chat:notesChat,needs_input:true,input_question:question}),question);
+    assert.equal(await page.getByRole('button',{name:identityLabels[0],exact:true}).count(),0,'Open-ended, ambiguous and unrelated questions must not become identity confirmations');
+  }
+  for (const [index, question, labels, answer] of [
+    [1, 'I found duplicate profiles for Alex Example / Alex E. Should I keep primary@example.invalid as the primary email before merging and completing the send/post?',
+      ['Yes—keep primary@example.invalid'], 'Yes, keep primary@example.invalid as the primary email.'],
+    [2, 'Was the caller Alex Example (primary@example.invalid) or Jordan Example (no email listed)? Both profiles use this phone number.',
+      ['Alex Example (primary@example.invalid)','Jordan Example (no email listed)'], 'Jordan Example (no email listed)'],
+  ]) {
+    const id = `saved-question-${index}`;
+    savedRuns = [{id, route:'xa-quick-slack', query:'Synthetic escalation', state:'finished',
+      workflowId:id, createdAt:Date.now()-2000, updatedAt:Date.now()-1000,
+      data:{status:'finished',route:'xa-quick-slack',workflow_id:id,
+        result:question + '\n\nNothing sent or posted yet.',
+        workflow:{stage:'uncertain',message:'Project response received.'}}}];
+    const before = calls.length;
+    await page.reload();
+    await page.waitForFunction(id => requestRuns().has(id),id);
+    await page.evaluate(id => showRequest(id),id);
+    assert.equal(calls.length,before,'Opening saved history must never execute the workflow');
+    assert.equal(await page.locator('#workflow-heading').textContent(),'Your input is needed');
+    assert.deepEqual(await page.locator('#workflow-buttons button').allTextContents(),labels);
+    assert.equal(await page.getByRole('button',{name:'Verify current state',exact:true}).count(),0);
+    assert.equal(await page.locator('#query').isEnabled(),true);
+    await page.getByRole('button',{name:labels.at(-1),exact:true}).click();
+    await page.waitForFunction(() => runInFlight);
+    assert.equal(calls.length,before+1);
+    assert.equal(calls.at(-1).workflow_id,id);
+    assert.equal(calls.at(-1).workflow_action,'reply');
+    assert.equal(calls.at(-1).query,answer);
+    complete();
+    await page.waitForFunction(() => !runInFlight);
+  }
   assert.deepEqual(errors,[]);
-  console.log('PASS: Email/name/primary-name merge choices retain caller identity and require a click; stale and duplicate confirmations are blocked; ambiguous prompts stay typed; composer drafts survive processing.');
+  console.log('PASS: Email/name/primary-name, primary-email and profile-identity choices retain caller identity and require a click; saved questions get buttons without execution; stale and duplicate confirmations are blocked; ambiguous prompts stay typed; composer drafts survive processing.');
 } finally {complete?.();await browser.close();server.closeAllConnections();await new Promise(resolve => server.close(resolve));}

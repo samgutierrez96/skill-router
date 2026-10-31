@@ -6,7 +6,7 @@ import tempfile
 import threading
 import time
 from pathlib import Path
-from workflow_feedback import recover_format_error
+from workflow_feedback import recover_format_error, source_edit_recovery
 
 
 class ChatHistory:
@@ -86,6 +86,12 @@ class ChatHistory:
         with self.lock:
             rows = copy.deepcopy(sorted(self.items.values(), key=lambda item: item['createdAt']))
             for row in rows:
+                if row.get('route') in {'zendesk','xa-notes','xa-quick-slack','xa-admin-account-merge','agent-verification'}:
+                    source_recovery = source_edit_recovery(row['query'], row.get('data') or {},
+                        has_workflow_context=bool(row.get('workflowId') or row.get('ticketId') or row.get('notesCallId')))
+                    if source_recovery:
+                        row['data'] = source_recovery
+                        continue
                 recovered = recover_format_error(row['query'], row.get('data') or {})
                 if recovered:
                     row.update(data=recovered, state='finished')

@@ -2,17 +2,40 @@
 import re
 
 
-def is_source_correction(query, *, has_saved_correction=False):
+def is_source_correction(query, *, has_saved_correction=False, has_workflow_context=False):
     text = str(query).lower().replace('’', "'")
+    # Quoted/fenced output is evidence, never permission to change a source.
+    text = re.sub(r'```.*?(?:```|\Z)', ' ', text, flags=re.S)
+    text = re.sub(r'(?m)^[ \t]*>[^\n]*', ' ', text)
+    text = re.sub(r'"[^"\n]*"|“[^”\n]*”|(?<!\w)\x27[^\x27\n]+\x27(?!\w)', ' quoted wording ', text)
     if re.search(r'\b(?:seller|buyer|customer|agent|caller)\s+(?:called|says|said|asked|wants)\b',text):
         return False
-    if re.search(r"\b(?:do not|don't|never)\s+(?:save|remember|apply|implement|update)\b",text):
+    save_verb = r'(?:save|remember|apply|implement|update)\b'
+    verb = r'(?:save|remember|apply|implement|update|send|post|submit|merge|close|publish)\b'
+    separator = r'(?:\s*,\s*(?:(?:and|or|nor)\s+)?|\s+(?:and|or|nor)\s+)'
+    prohibitions = re.finditer(r"\b(?:do not|don't|never)\s+(?:ever\s+)?" + verb
+                              + r'(?:' + separator + verb + r')*', text)
+    if any(re.search(save_verb, match.group()) for match in prohibitions):
         return False
+    if re.search(r'\b(?:should i|should we|should you|can we|could we)\b[^.!?;\n]*\b(?:save|remember|apply)\b', text):
+        return False
+    # Explicit future-use scope is itself reusable-save intent. It does not
+    # require magic nouns or an earlier save receipt. The owning-source planner
+    # still decides scope/coverage and rejects case data or conflicting sources.
+    if re.search(r'\b(?:save|remember|apply)\s+(?:this|that|it|these changes)\s+'
+                 r'(?:for (?:the )?future\b|going forward\b|moving forward\b|from now on\b)', text):
+        return True
     explicit = bool(re.search(
         r"(?:^|[.!?;]\s*|\b(?:please|and|also|can you|could you)\s+)"
         r"(?:save|remember|apply|implement|update)\b.{0,180}\b"
         r"(?:rule|skill|instructions?|correction|improvement|process|workflow|guidance|source)\b",text,re.S))
     if explicit:
+        return True
+    if has_workflow_context and re.search(
+        r"(?:^|[.!?;:,\n]\s*|\b(?:please|and|also|can you|could you|would you)\s+)"
+        r"(?:save|svae|remember)\s+(?:this|that|it|these changes|(?:this|that|the) (?:change|clarification|refinement))\b"
+        r"(?!\s+(?:ticket|draft|note|message|thread|case|profile|record|customer|file|attachment|photo|screenshot|template)\b)"
+        r"(?!\s+(?:as|in|to|into)\s+(?:an?\s+)?(?:slack\s+)?draft\b)", text):
         return True
     # A deictic save is permission to refine a previously verified correction,
     # not permission to turn any customer case text into durable instructions.
@@ -21,6 +44,18 @@ def is_source_correction(query, *, has_saved_correction=False):
         r"(?:save|svae|remember)\s+"
         r"(?:this|that|it|these changes|(?:this|that|the) (?:change|clarification|refinement))"
         r"(?:\s+(?:too|as well))?(?=\s*$|[.!?;,\n]|\s+(?:and|then)\s+)", text))
+
+
+def source_edit_recovery(query, response, *, has_workflow_context=False):
+    """Project a failed reusable edit as source recovery, not action recovery.
+
+    This never establishes a save receipt or alters the stored action outcome.
+    A retry must still enter the guarded owning-source transaction explicitly.
+    """
+    if (response.get('status') not in {'error', 'timeout', 'cancelled', 'contract_error'}
+            or not is_source_correction(query, has_workflow_context=has_workflow_context)):
+        return None
+    return {**response, 'response_kind':'maintenance', 'recovery_action':'source_save'}
 
 
 def is_draft_revision(query):
@@ -106,6 +141,8 @@ def recover_format_error(query, response, metadata=None):
     """
     metadata = metadata or {}
     if (response.get('status') != 'contract_error' or not response.get('result', '').strip()
+            or response.get('recovery_action') == 'source_save'
+            or is_source_correction(query)
             or response.get('needs_input') or metadata.get('correction_requested')
             or metadata.get('example_hash')
             or not (is_process_review(query) or is_status_check(query))):
