@@ -26,6 +26,12 @@ def record(response, path=None):
              'timing': numeric(response.get('timing', {})),
              'runtime_timing': numeric(response.get('runtime_timing', {}))}
     usage = response.get('usage') or {}
+    snapshot = response.get('conversation_snapshot') or {}
+    if snapshot:
+        entry['conversation_context'] = {'context_only':bool(response.get('context_only')),
+            'message_count':len(snapshot.get('messages', [])),
+            'source_count':len({row.get('source') for row in snapshot.get('messages', [])}),
+            'partial':snapshot.get('coverage') != 'complete'}
     # Preserve provider-reported counters separately from the handoff estimate.
     # 'total' can cover a retained thread; 'last' is its last model call, not
     # necessarily the entire operator request. Never add cached tokens again.

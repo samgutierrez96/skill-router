@@ -27,6 +27,7 @@ import ticket_chats
 import chat_history
 import zendesk_corrections
 import workflow_feedback
+import workflow_switch
 import source_catalog
 import app_server
 from codex_runner import run_project, project_prompt, request_context, project_revision, PROJECT_NATIVE_MODE, read_last_project_turn, read_project_source_load
@@ -238,6 +239,7 @@ def execute_ticket_chat(query, number, request_id, on_progress=None, *, correcti
     # inside TicketChats when their revision differs.
     chat = _ticket_chats.open(number)
     read_only = (query == ticket_chats.reply_check_query(number) or draft_change is not None
+                 or ticket_chats.conversation_snapshot.context_question(query)
                  or workflow_feedback.is_ticket_draft_edit(query)
                  or bool(re.match(r'(?i)^check for new replies\b', query.strip())))
     exclusive = bool(correction_requested or edited_example or (chat.get('has_session') and not read_only)
@@ -267,12 +269,17 @@ def _execute_ticket_chat_locked(query, number, request_id, on_progress=None, *, 
         raise ValueError("Invalid ticket correction request.")
     item = next(x for x in load_registry() if x['id'] == 'zendesk')
     expected_revision = project_revision(workflow_workspace('zendesk'), resolve_source(item['source']))
-    if draft_change is not None and (not isinstance(draft_change,str) or not verified_correction_save(source_receipt or {})
+    draft_only_review = ((source_receipt or {}).get('draft_only') is True
+        and (source_receipt or {}).get('status') in {'blocked', 'case_only'}
+        and (source_receipt or {}).get('classification') in {'needs_context', 'case_only'})
+    if draft_change is not None and (not isinstance(draft_change,str) or not (verified_correction_save(source_receipt or {}) or draft_only_review)
             or query != ticket_chats.correction_draft_query(number,draft_change)):
         raise ValueError('Verify the source correction before requesting its updated drafts.')
     reply_check = (draft_change is not None or query == ticket_chats.reply_check_query(number)) and not correction_requested and not edited_example
     draft_edit = (not reply_check and not correction_requested and not edited_example
                   and workflow_feedback.is_ticket_draft_edit(query))
+    context_only = (not reply_check and not draft_edit and not correction_requested
+                    and ticket_chats.conversation_snapshot.context_question(query))
     def run(text, session):
         request_text = text
         if correction_requested:
@@ -289,7 +296,7 @@ def _execute_ticket_chat_locked(query, number, request_id, on_progress=None, *, 
         snapshot_ms = round((time.perf_counter() - verification_started) * 1000)
         result = dict(run_owned_project(request_text, project,
             resolve_source(item['source']), owner_route='zendesk', instruction_gate_held=True, project_native=True, retain_session=True,
-            runtime_scope=f'zendesk:{number}' + (':reply-check' if reply_check else ':draft-edit' if draft_edit else ''),
+            runtime_scope=f'zendesk:{number}' + (':context' if context_only else ':reply-check' if reply_check else ':draft-edit' if draft_edit else ''),
             ready_mcp='zendesk',
             resume_thread=session, on_progress=on_progress))
         verification_started = time.perf_counter()
@@ -305,8 +312,8 @@ def _execute_ticket_chat_locked(query, number, request_id, on_progress=None, *, 
             result['result'] = sanitize_result('zendesk', text, clean)
         if saved['status'] != 'not_applicable':
             result['correction_save'] = saved
-        draft_required = reply_check or draft_edit or workflow_feedback.requires_ticket_draft(query, has_session=bool(session),
-            correction_requested=correction_requested, edited_example=bool(edited_example))
+        draft_required = not context_only and (reply_check or draft_edit or workflow_feedback.requires_ticket_draft(query, has_session=bool(session),
+            correction_requested=correction_requested, edited_example=bool(edited_example)))
         if not draft_required:
             result['response_kind'] = 'conversation'
         if draft_required and result.get('status') == 'finished' and not result.get('needs_input') and not output_contract_ok('zendesk', result.get('result', '')):
@@ -320,7 +327,7 @@ def _execute_ticket_chat_locked(query, number, request_id, on_progress=None, *, 
         if draft_change is not None:
             if (result.get('correction_save') or {}).get('status') not in {None,'not_applicable'}:
                 result.update(draft_source_change=result['correction_save'],status='error',reply_check_draft=False,
-                    message='The correction was saved, but drafting reported an additional instruction change. Review that change before continuing.')
+                    message='Source review finished, but drafting reported an additional instruction change. Review that change before continuing.')
             result.update(correction_save=source_receipt, source_save_draft=True, response_kind='maintenance')
         result['session_id'] = result.pop('thread_id', None)
         return result
@@ -328,7 +335,8 @@ def _execute_ticket_chat_locked(query, number, request_id, on_progress=None, *, 
         metadata={'correction_requested':correction_requested,
                   'example_hash':hashlib.sha256(edited_example.encode()).hexdigest()} if correction_requested or edited_example else None,
         instruction_mode=PROJECT_NATIVE_MODE,
-        source_revision=expected_revision, reply_check=reply_check, draft_change=draft_change, draft_edit=draft_edit)
+        source_revision=expected_revision, reply_check=reply_check, draft_change=draft_change, draft_edit=draft_edit,
+        **({'context_only':True} if context_only else {}))
 
 
 def verified_correction_save(receipt):
@@ -634,23 +642,31 @@ def execute_source_correction(query, route, payload, on_progress=None):
     if anchor:
         result['review_conversation_key'] = _chat_history.conversation_key(anchor)
         result['review_anchor_id'] = (anchor.get('data') or {}).get('review_anchor_id') or anchor['id']
+    # Missing reusable context need not suppress an explicitly requested draft.
+    # Ownership/conflict/validation failures still stop here; never treat them as
+    # a verified save or reuse the action-bearing ticket session.
+    draft_only_review = ('preview' in locals() and not preview.get('edits')
+        and preview.get('classification') in {'needs_context', 'case_only'}
+        and result['correction_save']['status'] in {'blocked', 'case_only'})
     if (route == 'zendesk' and payload.get('ticket_id') and 'preview' in locals()
             and (preview.get('draft_refresh') == 'requested' or (selected_draft
                  and workflow_feedback.is_ticket_draft_edit(query, allow_source_save=True)))
-            and verified_correction_save(result.get('correction_save') or {})):
+            and (verified_correction_save(result.get('correction_save') or {}) or draft_only_review)):
         event = getattr(request_context,'cancel_event',None)
         if event and event.is_set():
-            result.update(status='cancelled', result='Source correction verified. Stopped before updating the ticket drafts.')
+            result.update(status='cancelled', result='Source review finished. Stopped before updating the ticket drafts.')
             return result
         if on_progress:
-            on_progress({'label':'Source correction verified — updating customer reply and internal note','elapsed_ms':0})
+            on_progress({'label':'Source review finished — updating customer reply and internal note','elapsed_ms':0})
         receipt=result['correction_save']
+        if draft_only_review:
+            receipt = {**receipt, 'draft_only':True, 'classification':preview['classification']}
         try:
             drafts=execute_ticket_chat(ticket_chats.correction_draft_query(payload['ticket_id'],query),
                 payload['ticket_id'],payload.get('request_id'),on_progress,draft_change=query,source_receipt=receipt)
             result.update(drafts)
         except (ValueError,OSError) as exc:
-            result.update(status='error',message=f'Source correction verified, but draft generation could not start: {exc}')
+            result.update(status='error',message=f'Source review finished, but draft generation could not start: {exc}')
         result.update(correction_save=receipt,source_save_draft=True,response_kind='maintenance')
     return result
 
@@ -930,16 +946,15 @@ def compact_skill(skill: dict) -> dict:
 
 
 def routing_text(query: str) -> str:
-    text = re.sub(r"\s+", " ", query.lower()).strip()
-    # Negated escalation instructions are not an affirmative send request.
-    text = re.sub(r"\b(?:do not|don't|dont|never|did not|didn't|not)\s+(?:want to\s+)?escalat(?:e|ed|ing|ion)\b(?:\s+to\s+[^.;]+)?", "", text)
-    return re.sub(r"\bno\s+escalation\b", "", text)
+    # Use the same typo/quote/negation handling as explicit workflow switches.
+    return workflow_switch.operator_text(query)
 
 
 def explicit_workflow_route(query: str) -> str | None:
     """Operator commands outrank incidental keywords in a new request."""
-    text = routing_text(query)
-    if re.search(r"\bescalate\s+to\s+\S", text):
+    text = workflow_switch.operator_text(query)
+    if (workflow_switch.is_escalation_switch(query) or re.search(r"\bescalate\s+to\s+\S", text)
+            or re.search(r"\bescalat(?:e|ed|ing)\s+(?:(?:this|that|it|the call)\s+)?to\s+(?!(?:engineering|product|security|leadership)\b)\S", text)):
         return "xa-quick-slack"
     if re.search(r"\bpost\s+it[.!?\s]*$", text):
         return "xa-notes"
@@ -950,14 +965,14 @@ def has_xa_escalation_intent(query: str) -> bool:
     text = routing_text(query)
     if explicit_workflow_route(query) == "xa-quick-slack":
         return True
-    if not re.search(r"\bescalat(?:e|ed|ing|ion)\b", text):
+    if not re.search(r"\bescalat(?:e|ed|ing|ions?)\b", text):
         return False
     caller = bool(re.search(r"\b(?:seller|buyer|caller|agent|hsa|home sale advisor|sales support|listing partner|final offer|fo|coe|closing|checkout|appraiser|inspector)\b", text))
     phone = bool(re.search(r"(?:\+?1[ .-]?)?\(?\d{3}\)?[ .-]?\d{3}[ .-]?\d{4}", text))
     technical = bool(re.search(r"\b(?:api|bug|engineering|production|security incident)\b", text))
     if technical and not (phone or re.search(r"\b(?:seller|buyer|caller)\b", text)):
         return False
-    named_destination = bool(re.search(r"\bescalat(?:e|ed|ing|ion)(?:\s+\w+){0,3}\s+to\s+(?!(?:engineering|product|security|leadership)\b)\S+", text))
+    named_destination = bool(re.search(r"\bescalat(?:e|ed|ing|ions?)(?:\s+\w+){0,3}\s+to\s+(?!(?:engineering|product|security|leadership)\b)\S+", text))
     return caller or phone or named_destination
 
 
@@ -1679,7 +1694,7 @@ def is_explicit_xa_post(query: str) -> bool:
 
 
 def execute_with_codex(prompt: str, skill_id: str, *, mode: str | None = None, query: str = "", note: str = "", payload: dict | None = None, on_progress=None, escalation_mode="draft",
-                       workflow_id=None, workflow_action=None, request_id=None, task_workflow_id=None) -> dict:
+                       workflow_id=None, workflow_action=None, request_id=None, task_workflow_id=None, handoff_context=None) -> dict:
     global _worker
     if mode is None and skill_id == "xa-notes" and (request_id or task_workflow_id):
         item = next(entry for entry in load_registry() if entry["id"] == skill_id)
@@ -1751,7 +1766,8 @@ never invent tool results. Keep all approval and connector restrictions in force
                     return {'status':'finished', 'session_id':thread_id,
                             'result':'Verified the original Slack send and OpsHub save receipts without changes.',
                             'escalation_evidence':recorded}
-            result = run_owned_project(query, workflow_workspace(skill_id), resolve_source(item["source"]), owner_route=skill_id,
+            request_text = workflow_switch.handoff_prompt(query, handoff_context) if handoff_context and not thread_id else query
+            result = run_owned_project(request_text, workflow_workspace(skill_id), resolve_source(item["source"]), owner_route=skill_id,
                                  project_native=True, timeout=900,
                                  on_progress=on_progress, retain_session=True,
                                  resume_thread=thread_id)
@@ -1876,8 +1892,13 @@ class Handler(SimpleHTTPRequestHandler):
         if parsed.path == "/api/runtime":
             self.send_json({"integration": "codex-project-runtime-v1",
                             "ticket_parallelism": app_server.TICKET_PARALLELISM,
+                            "notes_escalation_switch": True,
+                            "escalation_typo_tolerance": True,
                             "ticket_runtime_isolation": True,
                             "ticket_read_only_reply_checks": True,
+                            "ticket_context_snapshot": True,
+                            "ticket_context_questions": True,
+                            "ticket_visible_operator_history": True,
                             "ticket_reply_check_drafts": True,
                             "ticket_draft_context_handoff": True,
                             "one_step_ticket_corrections": True,
@@ -1888,6 +1909,7 @@ class Handler(SimpleHTTPRequestHandler):
                             "source_save_refinements": True,
                             "source_evidence_repair": True,
                             "source_save_conditional_drafts": True,
+                            "ticket_draft_without_reusable_save": True,
                             "source_verified_support_contacts": True,
                             "instruction_queue_timing": True,
                             "ticket_instruction_queue_refresh": True,
@@ -2189,6 +2211,12 @@ class Handler(SimpleHTTPRequestHandler):
                         selected = {'id': command_route}
                     elif zendesk_request_ticket(query):
                         selected = {'id':'zendesk'}
+                switch_receipt, handoff_context = None, None
+                if payload.get('workflow_switch') is not None:
+                    if selected['id'] != 'xa-quick-slack':
+                        raise ValueError('A Notes workflow switch must target Escalations.')
+                    switch_receipt, handoff_context = workflow_switch.notes_handoff(
+                        _chat_history, payload['workflow_switch'], query, payload)
                 ticket_id = None
                 if selected['id'] == 'zendesk':
                     ticket_id = payload.get('ticket_id') or ticket_chats.ticket_number(query)
@@ -2270,7 +2298,8 @@ class Handler(SimpleHTTPRequestHandler):
                     correction_requested=payload.get('ticket_correction', False), edited_example=payload.get('correction_example', '')) if ticket_id else execute_notes_chat(query, payload, on_progress=progress) if payload.get('notes_chat_id') else execute_with_codex(prompt, skill["id"], query=query, on_progress=progress,
                     escalation_mode=payload.get("escalation_mode", "draft"),
                     workflow_id=payload.get("workflow_id"), workflow_action=payload.get("workflow_action"),
-                    request_id=payload.get("request_id"), task_workflow_id=payload.get("task_workflow_id"))
+                    request_id=payload.get("request_id"), task_workflow_id=payload.get("task_workflow_id"),
+                    **({'handoff_context':handoff_context} if handoff_context else {}))
                 execution_ms = elapsed_ms(execution_started)
                 if execution.get('input_prompt_chars') is not None:
                     prompt_chars = execution['input_prompt_chars']
@@ -2348,6 +2377,8 @@ class Handler(SimpleHTTPRequestHandler):
                 # shell commands or connector payloads to the browser.
                 response = {key: value for key, value in execution.items() if key != "trace"}
                 response.update({"skill": skill["name"], "route": selected["id"], "workflow_label": route_label(selected["id"])})
+                if switch_receipt:
+                    response['workflow_switch'] = switch_receipt
                 response["skill_revision"] = skill.get("hash")
                 response["timing"] = {
                     "routing_ms": routing_ms,
