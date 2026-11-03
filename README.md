@@ -1,3 +1,99 @@
+# Linked context and persistent ticket revisions — November 2, 2026
+
+The visible **Your Skill Router thread** keeps each ticket's operator requests,
+draft revisions, context answers and earlier Zendesk URLs. It is outside the
+conversation-options menu, collapsed below the draft by default, locally searchable, and restored
+from existing persisted history. Expand an earlier result or copy it without
+replacing the current draft, calling the model, or reading external records.
+Legacy requests without request IDs remain readable; new turns bind IDs explicitly.
+
+**Context outside this Zendesk thread** appears below the draft as a collapsed,
+bounded panel only for OpsHub communications or other Zendesk tickets. Comments
+already visible in the selected Zendesk ticket are not repeated, and a
+Zendesk-only snapshot for that ticket produces no panel. Both source excerpts
+and revisions remain available without pushing the draft down the page.
+
+The context panel renders bounded source-linked excerpts captured from
+the owning workflow's existing MCP reads. Direct Zendesk comment reads are
+captured automatically; orchestration tools can emit the owning project's
+`skill_router_context_v1` envelope instead of dumping raw history. The Router
+does not invent source excerpts or run another summarizer. Excerpts are partial,
+not action receipts or proof of live freshness; timestamps, truncation and gaps
+remain visible. A missing snapshot is not synthesized from old assistant prose.
+
+Context questions use a fresh read-only scope under current project instructions,
+not the stale action session. Handoffs cap saved source text at 10,000 characters
+plus at most three short recent turns; missing material can still be retrieved
+under the owning workflow's evidence gates. Context answers preserve visible draft
+edits. Existing reply checks, send/post safeguards and instruction-revision gates
+for actions remain intact. Source refresh currently uses the existing reply-check
+workflow; no unsupported connector delta API or measured speed saving is claimed.
+
+Validation: 293 Python tests pass with the documented fixture-model override;
+the synthetic browser history/snapshot test, submission and history-model tests,
+17 routing cases and 9 fast-path cases pass. No live customer sends or record
+updates were used for testing. The publication guard passes for indexed files;
+new unstaged files remain subject to end-of-day publication review.
+
+Changes are local on `codex/work`. The owning Zendesk project rules, canonical
+agent-skills adapter and provenance hash match locally. Publication remains queued
+for the existing daily 7 p.m. synchronization. The idle local Router service was
+reloaded on port 4178 and the three context/history capability flags verified.
+Refresh the browser to load the display changes. Existing saved messages are
+available immediately; source snapshots populate on subsequent evidence reads,
+not by reconstructing source messages from old assistant summaries.
+
+# Selected-note correction continuity — November 2, 2026
+
+Corrections and commands such as **post it again** now continue the XA caller
+whose note is open, including from Auto mode after a completed post. They retain
+the selected call, saved review evidence and original sidebar conversation/title.
+The same chat's Saved conversation section refreshes while working and on
+completion. Previously the completed-note default selected a new call, and the
+automatic continuation matcher recognized only **post** / **post it**.
+
+New caller shorthand, Next caller, Clear and New chat still establish separate
+caller boundaries. Quoted instructions and caller narration do not select a
+follow-up. A new caller does not inherit the prior call's source-review anchor.
+This is caller transport, not a posting rule: source-only saves do not post,
+consumed posting authorization is not replayed, and existing instruction-revision,
+uncertain-outcome and matching-body receipt checks remain in force. Existing
+split conversations are not rewritten, joined by guessing or reposted.
+
+Synthetic submission and HTTP tests cover correction/repost continuity, one
+sidebar row during work, latest same-chat history, explicit boundaries, retained
+native caller context, source-only saves and rejection of an old-body receipt.
+All 273 Python tests pass with the documented fixture-only model override;
+submission, New Chat, history-model and 17 routing/9 fast-path cases pass.
+Refresh the Router page to load the static UI fix; no service restart is needed.
+Saved locally on `codex/work`; GitHub publication remains assigned to the daily
+7 p.m. America/New_York synchronization.
+
+# Pending-question response controls — October 31, 2026
+
+Every pending question in XA notes, retained XA workflows and escalations now
+has a response button, even when its wording is not recognized. Explicit matched
+names and “Do you mean … or …?” alternatives become exact-answer buttons.
+Open primary-email questions offer **Enter primary email** and **No email
+available**. Other unknown wording gets **Answer question**, which opens a labeled
+inline field and **Submit answer** without making a request. Custom typed answers
+also remain available beside recognized choices. No identity or email is guessed.
+
+Previously, narrow wording matchers could return zero controls, and CSS hid the
+inline reply form unconditionally. The shared fallback removes that empty-control
+path rather than requiring another matcher for every new phrasing. Buttons and
+inline submissions retain the current workflow/caller guard. Viewing or reopening
+a question never submits, merges, sends or posts anything.
+
+The canonical workspace on `codex/work` was reconciled with fetched `origin/main`
+(`54b3f9f`) before editing; existing unrelated changes were preserved. Synthetic
+browser tests cover screenshot-shaped wording with invented names, email entry,
+email unavailable, all three fallback scopes and stale typed/button submissions.
+Submission checks, 272 Python tests (using the documented fixture-only model
+override), 17 routing and 9 fast-path cases pass. Saved locally; this additional
+fix awaits the next scheduled GitHub sync. Refresh the Router page to load the
+updated static UI; no server restart is needed.
+
 # XA Notes preflight recovery — October 31, 2026
 
 Source-integrity blocks now explicitly report that no runtime turn started.
@@ -434,6 +530,26 @@ sections below are historical where they say New chat resets call notes.
 
 # Skill Router
 
+## Department referral draft recovery — November 2, 2026
+
+Natural “give/provide/show me a reply” follow-ups now request revised ticket
+drafts, including when paired with a future-use source correction. A reviewed
+case-only/missing-context save can return the requested draft pair without
+claiming a durable save; source ownership/conflict/validation failures remain
+blocking. The UI distinguishes that result from verified future guidance.
+The department-contact policy and verified AP email live in Zendesk's owning
+project and agent-skills distribution, not Router rules. Saved historical outputs
+are not silently rewritten. The local service exposes
+`ticket_draft_without_reusable_save` after an idle reload.
+
+Validation: 286 Python tests passed with `SKILL_ROUTER_CODEX_MODEL=configured-model`
+(the transport fixture expects that model); the default environment exposes the
+pre-existing configured-model assertion mismatch. Submission, 17 routing and 9
+fast-path checks passed. The synthetic existing-ticket browser test covers a
+blocked reusable save with fresh copyable drafts and no false saved claim.
+Zendesk's 37 inventory-backed active/canonical files and hashes reconcile.
+Local save only; commits, pushes and main integration await the scheduled sync.
+
 ## Refining a completed source save — October 29, 2026
 
 After a verified reusable correction in the same conversation, a follow-up such
@@ -463,7 +579,15 @@ whose draft refresh is requested, the source save (or verified existing coverage
 finishes first, then one isolated current-instruction draft turn returns the new
 customer reply and internal note alongside the source receipt. It cannot resume
 stale action sessions, send, post, repeat completed actions or save the correction
-again. A blocked/unverified save cannot start this turn. A drafting failure keeps
+again. An ownership, source-conflict or validation failure cannot start this turn.
+When the reviewed result is only missing reusable context or case-specific,
+an explicitly requested current draft may still run in isolation without saving
+guidance. Its receipt remains blocked/case-only, never verified, and the UI labels
+the revised drafts as not sent and future guidance as not saved. Natural requests
+such as “give me a reply with that email now” count as draft revisions even when
+combined with a separate future-save request. Historical assistant contact claims
+remain unverified evidence; the owning workflow verifies any department contact.
+A drafting failure keeps
 the verified save receipt and labels any displayed draft as previous. Save-only
 updates never invoke the ticket runtime. This is output intent and transport, not
 a second store of company or workflow instructions.
@@ -1927,3 +2051,54 @@ The active Escalations skill and agent-skills package now match an existing
 thread's order, tone and detail, including links and mentions only when needed.
 New listing-partner/HSA posts and five-field OpsHub notes retain their formats.
 Saved locally for the scheduled 7 p.m. sync; no daytime commit or push.
+
+# Notes → Escalations workflow corrections — November 2, 2026
+
+Operator corrections such as “you were supposed to escalate to Test Advisor”,
+“this was supposed to be an escalation” and “switch this to escalations” now
+select Escalations instead of remaining Notes follow-ups. Initial call shorthand
+using “escalated to” or “escalating to” also overrides a stale Notes selection;
+technical engineering escalations keep their separate route.
+
+When the operator is viewing a Notes caller, the switch carries opaque request,
+chat and call IDs. The backend verifies those IDs against saved history and
+transfers only that caller's saved turns and recorded receipts to a fresh
+Escalations project session. Old Notes instructions and draft/post wording are
+case evidence, not the new workflow's instructions or authorization. The current
+Escalations send/draft selection remains in force. New Chat and new-caller prose
+do not inherit the previous caller. Quoted and prohibited commands do not switch.
+Missing, stale or cross-workflow identities fail closed. A persisted switch claim
+prevents concurrent tabs or interrupted attempts from replaying the escalation;
+existing escalation workflows must be reopened to continue.
+
+Synthetic tests cover frontend submission, backend handoff, caller isolation,
+receipts, current action mode, stale context and replay guards. No customer data
+was added to fixtures and no live send/post is part of validation. Saved locally
+on `codex/work`; GitHub publication remains queued for the daily 7 p.m. sync.
+
+Validation: 282 Python tests passed using the fixture-only
+`SKILL_ROUTER_CODEX_MODEL=configured-model` override; submission and New Chat
+checks, 17 routing cases, 9 fast-path cases and `git diff --check` passed. The
+optional Playwright browser check was unavailable because Playwright is not
+installed. The idle local service was reloaded on port 4178 and
+`/api/runtime` confirms `notes_escalation_switch: true`. Refresh the page, reopen
+the intended Notes caller, then submit the workflow correction. Testing and
+reload did not send Slack messages or post customer notes.
+
+## Escalation spelling tolerance — November 2, 2026
+
+Browser and backend routing now recognize a single missing, extra, substituted,
+or transposed letter in escalation words, including `escalaations`, `escalte`,
+and `escaltaed`. This applies to workflow corrections and new-call shorthand;
+the original submitted request and action authorization remain unchanged.
+Quoted text and negated requests are excluded before routing, including when
+the escalation word is misspelled. Draft-only/no-send restrictions still apply.
+This is an application routing fix, not a new workflow policy or skill overlay.
+Saved locally on `codex/work`, pending the scheduled 7 p.m. GitHub sync.
+
+Validation: 284 Python tests passed with the fixture-only configured-model
+override; submission checks, 17 routing cases, 9 fast-path cases and whitespace
+checks passed. The idle local service was reloaded on port 4178; read-only
+search verified both typo examples and negation, and `/api/runtime` reports
+`escalation_typo_tolerance: true`. Refresh the browser to load the matching
+frontend. No live Slack send or OpsHub post was executed.

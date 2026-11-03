@@ -7,7 +7,7 @@ import HistoryView from '../history-view.js';
 
 const html = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const submitHandler = html.slice(html.indexOf('      function renderWorkflow'), html.lastIndexOf('    </script>'));
-const commandRouting = html.slice(html.indexOf('      function explicitWorkflowRoute('), html.indexOf('      function ticketPayload('));
+const commandRouting = html.slice(html.indexOf('      function operatorRoutingText('), html.indexOf('      function ticketPayload('));
 const clearHandler = html.slice(html.indexOf('      function clearForm()'), html.indexOf('      function resizeInput()'));
 let submitRequest;
 let continueRequest;
@@ -32,7 +32,7 @@ const context = vm.createContext({
   workflowPanel:element(), workflowHeading:element(), workflowMessage:element(),
   workflowLinks:element(), workflowButtons:element(), workflowQuestion:element(),
   workflowContinue:element(), workflowReply:element(), workflowHelp:element(),
-  workflowForm:{addEventListener: (type,handler) => {continueRequest = handler;}},
+  workflowForm:{...element(),addEventListener: (type,handler) => {continueRequest = handler;}},
   document:{createElement:element, createTextNode:text => ({textContent:text}), querySelector:selector => selector === '#request-time' ? requestTime : element()}, crypto:webcrypto,
   submit: {}, status: element(), saveTools: {}, setInterval, clearInterval, TextDecoder,
   output: {...element(), classList: { add() {} }},
@@ -196,7 +196,7 @@ finish('Case: closed | Outcome: allow | Agent: verified | Confidence: High 100',
 });
 await taskStart;
 assert.equal(context.workflowForm.hidden, false);
-assert.equal(context.workflowContinue.textContent, 'Continue workflow');
+assert.equal(context.workflowContinue.textContent, 'Submit answer');
 context.workflowMode.value = 'auto';
 vm.runInContext('selectedXaRoute = null', context);
 context.workflowReply.value = 'answer for the same case';
@@ -268,11 +268,19 @@ console.log('PASS: Auto detect and call notes never inherit a saved Zendesk tick
 
 // Explicit operator commands override stale workspace and saved ticket context.
 const commandCases = [
+  ['Seller final offer escalated to Test Advisor.', 'xa-quick-slack'],
+  ['You were supposed to escalate to Test Advisor lol', 'xa-quick-slack'],
+  ['Switch this to escalations', 'xa-quick-slack'],
+  ['Switch this to escalaations', 'xa-quick-slack'],
+  ['You were supposed to escalte to Test Advisor lol', 'xa-quick-slack'],
+  ['Seller final offer escaltaed to Test Advisor', 'xa-quick-slack'],
+  ['Please escelate this to Test Advisor; draft only', 'xa-quick-slack'],
   ['Property offer address. Post it.', 'xa-notes'],
   ['Mentioned ticket #5123456 during the call. Post it!', 'xa-notes'],
   ['Property access. Escalate to Eric Mangin.', 'xa-quick-slack'],
   ['Find the existing thread. Escalate to #support-hsa-escalations.', 'xa-quick-slack'],
   ['Do not escalate to Eric. Post it.', 'xa-notes'],
+  ['Do not escalte to Test Advisor. Post it.', 'xa-notes'],
 ];
 vm.runInContext(ticketFunction, context);
 for (const [query, route] of commandCases) {
@@ -288,6 +296,37 @@ for (const [query, route] of commandCases) {
 }
 assert.deepEqual(routeTicket('Property access. Escalate to Eric.'), {});
 console.log('PASS: explicit Post it and Escalate to commands select their workflows over stale Zendesk context.');
+assert.equal(vm.runInContext('isEscalationSwitchQuery("you were supposed to escalate to Test Advisor; do not send")', context), true,
+  'No-send limits the action; it must not lose the selected caller during a workflow switch');
+for (const query of ['Do not escalte to Test Advisor', 'do not switch this to escalaations',
+  'no escalaations', '"escalte to Test Advisor"', '`escalte to Test Advisor`',
+  '> escalte to Test Advisor', '```\nescalte to Test Advisor\n```']) {
+  assert.equal(vm.runInContext(`isEscalationSwitchQuery(${JSON.stringify(query)})`, context), false, query);
+  assert.equal(vm.runInContext(`explicitWorkflowRoute(${JSON.stringify(query)})`, context), null, query);
+}
+for (const word of ['estate', 'escalator', 'calculate', 'escalationish', 'deescalate']) {
+  assert.equal(vm.runInContext(`operatorRoutingText(${JSON.stringify(word)})`, context), word);
+}
+
+// A workflow correction carries opaque caller identity, not editable customer facts.
+vm.runInContext('clearForm(); selectedXaRoute = null; activeTicket = null; newChatPending = false;', context);
+context.workflowMode.value = 'xa-notes';
+context.input.value = 'Synthetic caller. Draft only.';
+const selectedNote = submitRequest(event);
+finish('Synthetic original note', {route:'xa-notes', notes_chat:{id:'switch-chat',call_id:'switch-call'}});
+await selectedNote;
+const selectedRun = vm.runInContext('[...requestRuns().values()].find(isCurrentRun)', context);
+context.input.value = 'You were supposed to escalte to Test Advisor lol';
+const switchedNote = submitRequest(event);
+assert.equal(payloads.at(-1).workflow_route, 'xa-quick-slack');
+assert.deepEqual(payloads.at(-1).workflow_switch, {request_id:selectedRun.id, chat_id:'switch-chat',call_id:'switch-call'});
+assert.equal(payloads.at(-1).notes_chat_context, undefined, 'The new workflow must not resume the Notes project');
+assert.equal(payloads.at(-1).review_context_id, undefined, 'Workflow reviews cannot substitute for an operational switch');
+assert.equal(payloads.at(-1).escalation_mode, 'send_and_post');
+finish('Synthetic escalation', {route:'xa-quick-slack',workflow_id:'switched-escalation',workflow:{stage:'needs_input'}});
+await switchedNote;
+assert.equal(context.workflowMode.value, 'xa-quick-slack');
+console.log('PASS: correction switches the selected Notes caller to Escalations with bound identity.');
 
 // Resolve independent requests out of order using the real request/view handlers.
 const overlapping = [];
@@ -722,7 +761,7 @@ console.log('PASS: Saved multiline email lists recover clickable choices in the 
 for (const [question, expected] of [
   ['I found duplicate profiles for Alex Example / Alex E. Should I keep primary@example.invalid as the primary email before merging and completing the send/post?', ['Yes—keep primary@example.invalid']],
   ['Was the caller Alex Example (primary@example.invalid) or Jordan Example (no email listed)? Both profiles use this phone number.', ['Alex Example (primary@example.invalid)', 'Jordan Example (no email listed)']],
-  ['Can you confirm the property address?', []],
+  ['Can you confirm the property address?', ['Answer question']],
 ]) {
   context.savedPending = {status:'finished',route:'xa-quick-slack',workflow_id:'ordinary-question-flow',
     result:question + '\n\nNothing sent or posted yet.',workflow:{stage:'uncertain',message:'Project response received.'}};
@@ -731,7 +770,13 @@ for (const [question, expected] of [
   assert.deepEqual(context.workflowButtons.children.map(button => button.textContent),expected);
   assert.equal(context.workflowForm.hidden,false,'Unextractable answers remain available as typed replies');
   assert.equal(context.savedPending.workflow.stage,'uncertain','Display recovery does not rewrite history or receipts');
-  if (!expected.length) continue;
+  if (expected[0] === 'Answer question') {
+    const before = payloads.length;
+    context.workflowButtons.children[0].click();
+    assert.equal(context.workflowForm.dataset.answerOpen,'true');
+    assert.equal(payloads.length,before,'Entry controls open locally without submitting');
+    continue;
+  }
   const button = context.workflowButtons.children[0];
   const before = payloads.length;
   const pending = button.click();
@@ -782,3 +827,104 @@ finish('Source checked',{route:'xa-quick-slack',response_kind:'maintenance',corr
 await sourceRetry;
 assert.equal(recoveryElements.get('#request-recovery').hidden,true);
 console.log('PASS: instruction edits recover with the original edit/context, not Verify outcome or any retained operational command; duplicate retry clicks submit once.');
+
+// Use the real caller payload builder, not the earlier continuation stub.
+vm.runInContext(html.slice(html.indexOf('      function notesPayload()'),
+  html.indexOf('      function acceptNotesResponse')),context);
+for (const query of [
+  'post it again', 'Please post it again.', 'Can you post the corrected note?',
+  'post corrected note', 'post it again please',
+  'You were supposed to include the appointment details.',
+  'Please correct the note and post it.', 'Include the appointment details. Draft only.',
+  'You forgot to include the appointment details; save this please.',
+  'It should say the appointment was confirmed.', 'Save this for future use.',
+]) {
+  context.continuationQuery = query;
+  assert.equal(vm.runInContext('isNotesFollowupQuery(continuationQuery)',context),true,query);
+}
+for (const query of [
+  '+1 202-555-0123 seller called about an appointment. post it',
+  'Agent called to correct an appointment; post it',
+  'The caller said "post it again".', '> Please correct the note.',
+  '```\nPlease correct the note.\n```', 'Seller needs the note updated.',
+]) {
+  context.continuationQuery = query;
+  assert.equal(vm.runInContext('isNotesFollowupQuery(continuationQuery)',context),false,query);
+}
+context.ticketPayload = () => ({});
+recoveryElements.set('#saved-history',element());
+recoveryElements.set('#saved-turns',element());
+context.workflowMode.value = 'auto';
+context.notesChat = {id:'continuity-session',call_id:'continuity-call',ready:true,call_count:1};
+context.acceptNotesResponse = data => {
+  if (!data.notes_chat) return;
+  context.notesChat = data.notes_chat;
+  context.notesAction = data.notes_chat.needs_input ? 'follow_up' : 'new_call';
+};
+vm.runInContext(`clearForm(); requestRuns().clear(); newChatPending = false;
+  selectedXaRoute = null; activeTicket = null; notesAction = 'new_call';
+  requestRuns().set('continuity-original', {id:'continuity-original',route:'xa-notes',
+    query:'+1 202-555-0123 synthetic caller. post it',state:'finished',createdAt:Date.now()-1000,
+    viewVersion:outputVersion,data:{status:'finished',route:'xa-notes',post_status:'posted',
+      notes_chat:notesChat,result:'Synthetic original note'}});`,context);
+const continuityPayloads = [];
+let finishContinuity;
+context.fetch = (url, options) => {
+  continuityPayloads.push(JSON.parse(options.body));
+  return new Promise(resolve => {finishContinuity = extra => resolve({json:async () => ({
+    status:'finished',route:'xa-notes',notes_chat:context.notesChat,
+    result:'Synthetic corrected note',...extra})});});
+};
+for (const query of ['You were supposed to include the appointment details.', 'post it again']) {
+  context.input.value = query;
+  const turn = submitRequest(event);
+  await submitRequest(event);
+  const payload = continuityPayloads.at(-1);
+  assert.equal(payload.workflow_route,'xa-notes','Auto mode must retain the selected notes workflow');
+  assert.equal(payload.query,query,'Caller transport must not invent an action command');
+  assert.deepEqual(payload.notes_chat_context,
+    {id:'continuity-session',call_id:'continuity-call',action:'follow_up'});
+  assert.ok(payload.review_context_id,'Correction evidence stays bound to the selected request');
+  assert.equal(vm.runInContext('conversationRows().length',context),1,'No temporary sidebar chat while working');
+  assert.equal(recoveryElements.get('#saved-history').hidden,false,'Prior turns stay accessible in the same chat while working');
+  assert.equal(vm.runInContext('conversationRows()[0].title',context),'+1 202-555-0123 synthetic caller. post it');
+  finishContinuity(query === 'post it again' ? {post_status:'posted'} : {});
+  await turn;
+  assert.equal(vm.runInContext('conversationRows().length',context),1,'Completed correction/repost shares one chat');
+  assert.equal(recoveryElements.get('#saved-turns').children.at(-1).children[1].textContent,
+    'Synthetic corrected note','Same-chat history refreshes with the latest result');
+}
+assert.equal(continuityPayloads.length,2,'Double Enter must not replay a correction or repost');
+assert.equal(vm.runInContext('conversationRows()[0].runs.length',context),3);
+
+// A source-only save keeps the caller, but cannot claim a post or become one.
+context.input.value = 'Save this for future use.';
+const sourceOnlyNote = submitRequest(event);
+assert.equal(continuityPayloads.at(-1).notes_chat_context.action,'follow_up');
+finishContinuity({response_kind:'maintenance',review_conversation_key:'notes:continuity-call',
+  correction_save:{status:'saved',source_verified:true},result:'Saved locally.'});
+await sourceOnlyNote;
+assert.equal(vm.runInContext('conversationRows().length',context),1);
+assert.equal(vm.runInContext('conversationRows()[0].run.data.post_status',context),undefined);
+
+// New-caller shorthand still starts a distinct case; no old review anchor leaks.
+context.input.value = '+1 202-555-0188 agent called about another appointment. post it';
+const nextCaller = submitRequest(event);
+assert.equal(continuityPayloads.at(-1).notes_chat_context.action,'new_call');
+assert.equal(continuityPayloads.at(-1).review_context_id,undefined);
+finishContinuity({notes_chat:{...context.notesChat,call_id:'next-continuity-call',call_count:2}});
+await nextCaller;
+assert.equal(vm.runInContext('conversationRows().length',context),2);
+
+// Clear/Next caller and explicit New Chat deliberately detach the selected note.
+for (const freshChat of [false,true]) {
+  vm.runInContext('clearForm(); notesAction = "new_call";',context);
+  vm.runInContext(`newChatPending = ${freshChat};`,context);
+  context.input.value = 'post it again';
+  const detached = submitRequest(event);
+  assert.equal(continuityPayloads.at(-1).notes_chat_context.action,'new_call');
+  assert.equal(continuityPayloads.at(-1).review_context_id,undefined);
+  finishContinuity({notes_chat:{...context.notesChat,call_id:`detached-${freshChat}`}});
+  await detached;
+}
+console.log('PASS: selected XA corrections/reposts retain one caller, workflow, evidence and sidebar chat; source saves never imply posts; new callers and explicit boundaries stay separate.');

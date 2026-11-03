@@ -1,3 +1,80 @@
+# End-of-day validation — November 2, 2026
+
+Reviewed the current canonical app changes against fetched origin/main (54b3f9f)
+in an isolated checkout, preserving the authoring branch and index. This batch
+includes pending-question controls, selected-caller continuation and escalation
+handoffs, guarded draft revisions, and source-linked context with saved history.
+
+Validation: 293 Python tests pass using the documented fixture-only
+SKILL_ROUTER_CODEX_MODEL=configured-model setting. Submission checks, all 17
+additional synthetic JavaScript/browser suites, 17 routing cases and 9 helper
+cases pass. Indexed publication and whitespace checks pass.
+No runtime/customer records, credentials or generated artifacts are included;
+no live sends/posts, deployment or service restart occurred during validation.
+GitHub publication and main integration are verified by the daily task separately.
+The local-save entries below are historical daytime snapshots.
+
+# Draft-first Zendesk layout — local, November 2, 2026
+
+Saved locally in the canonical Router workspace on `codex/work` after fetching
+and reviewing repository history, preserving existing unrelated changes. The
+draft now precedes collapsed Router revisions and source context. Only OpsHub
+communications or other-ticket excerpts produce the collapsed external-context
+panel; selected-ticket comments and gaps alone produce none. Expanded external
+history has its own bounded scroll area. Persisted evidence remains unchanged.
+The existing Opendoor typography and palette are retained.
+
+Synthetic browser checks pass for draft-first desktop/narrow layouts, external
+source filtering, bounded history, expansion persistence and unsaved draft
+preservation without model calls. Existing-ticket draft browser, submission,
+history-model/read, New Chat and seven snapshot Python tests pass, as does
+`git diff --check`. Bundled Playwright was supplied through `NODE_PATH`.
+The localhost service serves the new static assets; refresh loads the change
+without a restart. No live sends/posts or customer record writes were tested.
+Publication validation, commits, pushes and main integration remain queued for
+the existing 7 p.m. America/New_York sync.
+
+# Selected-note correction continuity — local, November 2, 2026
+
+Saved in the canonical Skill Router workspace on `codex/work`, preserving the
+existing unrelated work after reviewing fetched `origin/main` (`54b3f9f`). XA
+corrections and **post it again** now capture the open caller before the view
+advances, pin the notes workflow in Auto mode and retain one sidebar conversation.
+Same-chat saved turns refresh on submission/completion. New caller shorthand and
+explicit boundaries remain separate, without inheriting an old review anchor.
+No workflow skill, posting policy, source-revision gate or customer record changed.
+Source-only saves still do not post; completed actions are not automatically replayed.
+
+All 273 Python tests pass with the fixture-only
+`SKILL_ROUTER_CODEX_MODEL=configured-model` override. Synthetic submission,
+New Chat, history-model and whitespace checks pass. The HTTP regression
+checks original note → correction → explicit repost with a matching corrected-body
+receipt, and rejects a stale-body receipt. Routing and fast-path regressions pass
+(17/17 and 9/9). The running localhost service serves the updated static function;
+refresh loads it without a restart. Playwright is not installed in this project,
+so no full-browser regression is claimed. All tests use synthetic caller data;
+no live send, post or merge, history migration, commit or push was performed.
+Publication checks and GitHub integration remain for the existing 7 p.m. sync.
+
+# Pending-question response controls — local follow-up, October 31, 2026
+
+After reconciling the relevant application files with fetched `origin/main`
+(`54b3f9f`), saved a further UI fix in the canonical workspace on `codex/work`.
+Narrow question matchers and an unconditionally hidden inline form left some
+questions without controls. Explicit phone-match names and “Do you mean” options
+now get buttons; missing email gets entry/unavailable buttons. Every otherwise
+unrecognized pending question gets an Answer question button opening a labeled
+inline field and Submit answer. Custom input remains available with known choices.
+Typed and button answers share the caller/workflow guard; rendering never acts.
+
+Synthetic browser checks cover screenshot-shaped wording using invented names,
+all three continuation scopes, email entry/unavailable and stale/double-click
+guards. Submission checks, 272 Python tests with the documented fixture-only
+model override, 17 routing/9 fast-path cases and whitespace checks pass. No live
+merge, send, post, skill edit, restart, commit or push was performed. This follow-up
+is saved locally and awaits the next scheduled sync; earlier publication entries
+below do not include it.
+
 # End-of-day validation — October 31, 2026
 
 Reviewed the October 31 canonical app changes against fetched origin/main

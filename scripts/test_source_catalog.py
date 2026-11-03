@@ -802,7 +802,40 @@ class SourceSaveTests(unittest.TestCase):
         self.assertEqual(planner.call_count,1)
         self.assertEqual(draft.call_count,1)
 
-    def test_blocked_source_save_never_starts_draft_refresh(self):
+    def test_missing_reusable_context_does_not_suppress_requested_ticket_draft(self):
+        old = '```\nOriginal synthetic reply\n```\n\n```\nOriginal internal note\n```'
+        chats = server._ticket_chats
+        chats.execute('5123456', 'Synthetic draft', lambda *_: {
+            'status':'finished', 'result':old, 'session_id':'old-actions'},
+            request_id='original', instruction_mode='old', source_revision='old')
+        query = 'Give me a reply with that department email now. Save this workflow correction.'
+        for classification in ('needs_context', 'case_only'):
+            plan = {'classification':classification, 'summary':'Reusable context is incomplete.',
+                'edits':[], 'draft_refresh':'not_requested'}
+            before = self.inventory.read_bytes()
+            def native(request, *args, **kwargs):
+                self.assertIsNone(kwargs['resume_thread'])
+                self.assertIn('do not send, post, update records', request)
+                self.assertIn('save the correction again', request)
+                self.assertIn('does not mean it was saved', request)
+                self.assertIn(query, request)
+                return {'status':'finished', 'thread_id':'draft-' + classification,
+                    'result':'```\nRevised synthetic reply\n```\n\n```\nRevised internal note\n```'}
+            with patch.object(server, 'owning_source_catalog', side_effect=self.catalog), \
+                 patch.object(server, 'execute_with_codex', return_value={'status':'finished','result':json.dumps(plan)}), \
+                 patch.object(server, 'project_revision', return_value=classification), \
+                 patch.object(server, 'run_owned_project', side_effect=native) as draft:
+                result = server.execute_source_correction(query, 'zendesk',
+                    {'ticket_id':'5123456','request_id':'draft-' + classification})
+            self.assertEqual(draft.call_count, 1, result)
+            self.assertTrue(result['reply_check_draft'], result)
+            self.assertFalse(server.verified_correction_save(result['correction_save']))
+            self.assertTrue(result['correction_save']['draft_only'])
+            self.assertIn('Revised synthetic reply', result['result'])
+            self.assertEqual(chats.items['5123456']['session_id'], 'old-actions')
+            self.assertEqual(before, self.inventory.read_bytes())
+
+    def test_conflicting_source_save_never_starts_draft_refresh(self):
         plan={'classification':'conflict','summary':'Resolve conflicting source guidance.','edits':[],'draft_refresh':'requested'}
         with patch.object(server,'owning_source_catalog',side_effect=self.catalog), \
              patch.object(server,'execute_with_codex',return_value={'status':'finished','result':json.dumps(plan)}), \

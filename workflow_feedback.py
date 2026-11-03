@@ -86,13 +86,14 @@ def is_ticket_draft_edit(query, *, allow_source_save=False):
     if (not allow_source_save and is_source_correction(text)) or is_status_check(text):
         return False
     return bool(is_draft_revision(text) or re.search(
+        r"\b(?:give|provide|show)\s+me\s+(?:(?:an?|the|updated|revised)\s+)*(?:reply|draft|response)\b|"
         r"\b(?:include|add|remove|omit|don't forget|do not forget)\b|"
         r"\b(?:correct|fix|change|update)\s+(?:(?:the|this|that|my)\s+)?"
         r"(?:(?:customer|internal|email|sms)\s+)?(?:reply|draft|note|message|email)\b|"
         r"\b(?:you (?:didn't|did not)|this is (?:incorrect|wrong))\b|"
         r"\b(?:don't|do not|never)\s+(?:say|write|call it|word it)\b|"
         r"\b(?:say|use|write)\b.{0,160}\binstead\b|"
-        r"\breplace\b.{0,160}\bwith\b", text))
+        r"\breplace\b.{0,160}\bwith\b", intent))
 
 
 def is_process_review(query):

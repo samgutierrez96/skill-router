@@ -252,6 +252,87 @@ try {
     complete();
     await page.waitForFunction(() => !runInFlight);
   }
+  // Screenshot-shaped regressions use synthetic identities only. Missing facts
+  // must get entry controls, never a guessed identity/email or an automatic run.
+  for (const [index, question, labels, selected, answer] of [
+    [1, 'Not posted yet. This phone matches Alex Example, Jordan Example, and Taylor Example. What is the caller’s name and primary email?',
+      ['Alex Example','Jordan Example','Taylor Example'], 'Taylor Example', 'Taylor Example'],
+    [2, 'Do you mean Alex Example only, or Alex plus someone named Jordan? If two people, what’s Jordan’s last name?',
+      ['Alex Example only','Alex plus someone named Jordan'], 'Alex Example only', 'Alex Example only'],
+    [3, 'What is Alex Example’s primary email? The matching profile has no email, and I need it to resolve the duplicate records before posting.',
+      ['Enter primary email','No email available'], 'No email available', 'No primary email is available for this caller.'],
+  ]) {
+    const before = calls.length;
+    await page.evaluate(({index,question}) => {
+      chooseWorkspace('xa-notes');
+      notesChat = {id:'synthetic-notes',call_id:`new-wording-${index}`,ready:true,needs_input:true};
+      displayRunResult({status:'partial',route:'xa-notes',notes_chat:notesChat,needs_input:true,
+        input_question:question,task_post_requested:true,result:question},1);
+    },{index,question});
+    assert.deepEqual(await page.locator('#workflow-buttons button').allTextContents(),labels);
+    assert.equal(calls.length,before,'Rendering never answers the question');
+    await page.getByRole('button',{name:selected,exact:true}).click();
+    await page.waitForFunction(() => runInFlight);
+    assert.equal(calls.at(-1).query,answer);
+    assert.deepEqual(calls.at(-1).notes_chat_context,{id:'synthetic-notes',call_id:`new-wording-${index}`,action:'follow_up'});
+    complete();
+    await page.waitForFunction(() => !runInFlight);
+  }
+  // All three continuation types have a button even for an unknown phrasing.
+  for (const mode of ['notes','task','escalation']) {
+    const before = calls.length;
+    await page.evaluate(mode => {
+      const question = 'Please clarify the missing detail for this request.';
+      if (mode === 'notes') {
+        chooseWorkspace('xa-notes');
+        notesChat = {id:'synthetic-notes',call_id:'fallback-call',ready:true,needs_input:true};
+        renderWorkflow({notes_chat:notesChat,needs_input:true,input_question:question});
+      } else if (mode === 'task') {
+        renderWorkflow({task_workflow_id:'fallback-task',task_route:'agent-verification',needs_input:true,input_question:question});
+      } else {
+        chooseWorkspace('xa-quick-slack');
+        renderWorkflow({workflow_id:'fallback-flow',workflow:{stage:'needs_input',question}});
+      }
+    },mode);
+    assert.deepEqual(await page.locator('#workflow-buttons button').allTextContents(),['Answer question']);
+    assert.equal(await page.locator('#workflow-reply').isVisible(),false);
+    const entryHandle = await page.getByRole('button',{name:'Answer question',exact:true}).elementHandle();
+    await page.getByRole('button',{name:'Answer question',exact:true}).click();
+    assert.equal(await page.locator('#workflow-reply').isVisible(),true);
+    assert.equal(await page.locator('#workflow-reply').evaluate(el => el === document.activeElement),true);
+    assert.equal(calls.length,before,'Opening answer entry never submits');
+    await page.locator('#workflow-reply').fill('Synthetic clarification');
+    await page.getByRole('button',{name:'Submit answer',exact:true}).click();
+    await page.waitForFunction(() => runInFlight);
+    assert.equal(calls.length,before+1);
+    assert.equal(calls.at(-1).query,'Synthetic clarification');
+    if (mode === 'notes') assert.deepEqual(calls.at(-1).notes_chat_context,{id:'synthetic-notes',call_id:'fallback-call',action:'follow_up'});
+    if (mode === 'task') assert.equal(calls.at(-1).task_workflow_id,'fallback-task');
+    if (mode === 'escalation') assert.equal(calls.at(-1).workflow_id,'fallback-flow');
+    complete();
+    await page.waitForFunction(() => !runInFlight);
+    await entryHandle.evaluate(button => button.click());
+    assert.equal(calls.length,before+1,'Detached entry buttons cannot resume completed questions');
+  }
+  await page.evaluate(() => {
+    chooseWorkspace('xa-notes');
+    notesChat = {id:'synthetic-notes',call_id:'email-entry',ready:true,needs_input:true};
+    renderWorkflow({notes_chat:notesChat,needs_input:true,input_question:'What is the caller’s primary email?'});
+  });
+  const beforeEmail = calls.length;
+  await page.getByRole('button',{name:'Enter primary email',exact:true}).click();
+  assert.equal(calls.length,beforeEmail);
+  await page.locator('#workflow-reply').fill('new@example.invalid');
+  await page.evaluate(() => {notesChat = {...notesChat,call_id:'other-caller'};});
+  await page.getByRole('button',{name:'Submit answer',exact:true}).click();
+  assert.equal(calls.length,beforeEmail,'Typed answers cannot cross callers either');
+  await page.evaluate(() => {notesChat = {...notesChat,call_id:'email-entry'};});
+  await page.locator('#workflow-reply').press('Enter');
+  await page.waitForFunction(() => runInFlight);
+  assert.equal(calls.at(-1).query,'new@example.invalid');
+  assert.deepEqual(calls.at(-1).notes_chat_context,{id:'synthetic-notes',call_id:'email-entry',action:'follow_up'});
+  complete();
+  await page.waitForFunction(() => !runInFlight);
   assert.deepEqual(errors,[]);
-  console.log('PASS: Email/name/primary-name, primary-email and profile-identity choices retain caller identity and require a click; saved questions get buttons without execution; stale and duplicate confirmations are blocked; ambiguous prompts stay typed; composer drafts survive processing.');
+  console.log('PASS: Every pending question has a button; offered names, meaning alternatives, email entry/unavailable and identity choices retain context; saved questions reopen safely; unknown wording opens inline entry; stale typed/button replies and duplicate clicks are blocked.');
 } finally {complete?.();await browser.close();server.closeAllConnections();await new Promise(resolve => server.close(resolve));}

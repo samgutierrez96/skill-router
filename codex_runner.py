@@ -9,6 +9,7 @@ import threading
 import app_server
 import note_receipts
 import escalation_receipts
+import conversation_snapshot
 import corrections
 from types import SimpleNamespace
 from pathlib import Path
@@ -110,6 +111,7 @@ def parse_events(stdout):
     usage = None
     finished = False
     thread_id = None
+    conversation_evidence = []
     for line in stdout.splitlines():
         try:
             event = json.loads(line)
@@ -125,6 +127,7 @@ def parse_events(stdout):
             errors.append(error.get("message", "Codex could not complete the run.") if isinstance(error, dict) else str(error))
         item = event.get("item", {})
         if event.get("type") == "item.completed":
+            conversation_evidence.extend(conversation_snapshot.from_item(item))
             if item.get("type") == "agent_message":
                 if item.get("phase") != "commentary":
                     messages.append(item.get("text", ""))
@@ -154,7 +157,8 @@ def parse_events(stdout):
                 # tool output, which can contain credentials or customer data.
                 calls.append({"command": item.get("command", ""), "exit_code": item.get("exit_code")})
     return {"result": messages[-1] if messages else "", "trace": calls,
-            "usage": usage, "thread_id": thread_id, "errors": errors, "finished": finished, "blockers": list(dict.fromkeys(blockers)), "note_receipts": list(receipts.values()), "escalation_evidence": escalation_evidence}
+            "usage": usage, "thread_id": thread_id, "errors": errors, "finished": finished, "blockers": list(dict.fromkeys(blockers)), "note_receipts": list(receipts.values()), "escalation_evidence": escalation_evidence,
+            "conversation_evidence":conversation_evidence}
 
 
 def source_loaded_in_items(source_text, items):
@@ -423,7 +427,8 @@ def run_project(query, workspace, source, *, post=False, timeout=240, on_progres
                   "input_prompt_chars": outcome.get('submitted_prompt_chars', len(prompt)),
                   "thread_id": session_id, "runtime_details": outcome.get("runtime_details", {}),
                   "recovery_required": outcome.get("recovery_required", False), "runtime_timing": outcome.get("runtime_timing", {}), "turn_submitted": outcome.get("turn_submitted", True),
-                  "durationMs": round((time.perf_counter() - started) * 1000), "blockers": parsed["blockers"], "escalation_evidence": parsed["escalation_evidence"], "note_receipts": parsed["note_receipts"]}
+                  "durationMs": round((time.perf_counter() - started) * 1000), "blockers": parsed["blockers"], "escalation_evidence": parsed["escalation_evidence"], "note_receipts": parsed["note_receipts"],
+                  "conversation_evidence":parsed["conversation_evidence"]}
         if outcome.get("status"):
             return {**common, "status": outcome["status"], "message": outcome["message"]}
         if parsed["errors"] or not parsed["finished"] or not parsed["result"]:
@@ -480,4 +485,5 @@ def run_project(query, workspace, source, *, post=False, timeout=240, on_progres
         return {"status": "error", "message": parsed["errors"][-1] if parsed["errors"] else "Codex did not return a completed response. No fallback model was used.", "runtime": "codex", "activity": activity, "thread_id": parsed["thread_id"] or resume_thread, "blockers": parsed["blockers"]}
     return {"status": "finished", "result": parsed["result"], "usage": parsed["usage"],
             "runtime": "codex", "execution_mode": "codex-project", "trace": parsed["trace"], "blockers": parsed["blockers"],
-            "thread_id": parsed["thread_id"] or resume_thread, "activity": activity, "escalation_evidence": parsed["escalation_evidence"], "note_receipts": parsed["note_receipts"], "durationMs": round((time.perf_counter() - started) * 1000)}
+            "thread_id": parsed["thread_id"] or resume_thread, "activity": activity, "escalation_evidence": parsed["escalation_evidence"], "note_receipts": parsed["note_receipts"],
+            "conversation_evidence":parsed["conversation_evidence"], "durationMs": round((time.perf_counter() - started) * 1000)}

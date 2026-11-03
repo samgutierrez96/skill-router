@@ -241,6 +241,19 @@
       .ticket-context .notes-badge { margin:0; background:transparent; font-size:12px; padding:0; font-weight:500; }
       .ticket-context button { min-height:32px; padding:6px 11px; border:1px solid var(--line); border-radius:7px; font-size:11px; background:white; color:#403E3C; }
       #ticket-history { margin:18px 0; }
+      .conversation-body>#ticket-history { padding:16px 20px; border:1px solid #DEDAD7; border-radius:8px; background:#FAF8F7; font:14px/1.5 'Graphik','DM Sans','Inter',system-ui,sans-serif; }
+      #ticket-turns { max-height:48vh; overflow:auto; margin-top:12px; }
+      .ticket-turn { padding:14px 0; border-top:1px solid #ECE9E7; }
+      .ticket-turn-heading { display:flex; flex-wrap:wrap; justify-content:space-between; gap:8px; margin-bottom:8px; font-size:12px; color:#736D68; }
+      .ticket-turn pre,.snapshot-message pre { white-space:pre-wrap; overflow-wrap:anywhere; font:14px/1.6 'Graphik','DM Sans','Inter',system-ui,sans-serif; }
+      .ticket-turn summary { cursor:pointer; overflow-wrap:anywhere; }
+      .ticket-turn button { min-height:28px; padding:3px 9px; margin-top:8px; font-size:11px; }
+      .ticket-turn-links { display:flex; flex-wrap:wrap; gap:12px; margin-top:8px; }
+      .ticket-turn a,#conversation-snapshot a { color:#0040E6; }
+      #conversation-snapshot { padding:20px; margin:16px 0; border:1px solid #DEDAD7; border-radius:8px; background:#FFFFFF; color:#403E3C; }
+      #conversation-snapshot summary { cursor:pointer; font-size:14px; }
+      .snapshot-messages { max-height:40vh; overflow:auto; }
+      .snapshot-message { padding:12px 0; border-top:1px solid #ECE9E7; }
       .more-tools { margin:24px 5px; border-top:1px solid var(--line); padding-top:20px; font-size:12px; color:#736D68; }
       .more-tools summary { cursor:pointer; }
       .xa-tools { display:block; margin:14px 0 0; }
@@ -325,7 +338,7 @@
       #notes-chat .notes-reset { font-size:10px; margin-left:auto; }
       #notes-session-options { display:grid; gap:8px; margin:14px 4px; }
       #notes-session-options button { min-height:32px; font-size:11px; padding:6px 10px; background:#FAF8F7; color:#403E3C; }
-      #workflow-form { display:none; }
+      #workflow-form:not([data-answer-open="true"]) { display:none; }
       .workflow-panel { font-size:13px; padding:16px; }
       .workflow-panel #workflow-help { display:none; }
       .composer-area { padding-top:15px; }
@@ -340,7 +353,12 @@
       .card-menu { position:relative; }
       .card-menu>summary { display:grid; place-items:center; width:32px; height:32px; border-radius:7px; cursor:pointer; list-style:none; color:#736D68; font-size:21px; }
       .card-menu>summary::-webkit-details-marker { display:none; }
-      .card-menu>button { position:absolute; right:0; top:37px; z-index:4; box-shadow:0 4px 20px #21201F12; border:1px solid #ECE9E7; }
+      .card-menu>summary:hover,.card-menu[open]>summary { background:#FAF8F7; color:#403E3C; }
+      .card-menu>summary:focus-visible { outline:2px solid #0040E6; outline-offset:2px; }
+      .card-menu>.card-menu-action { position:absolute; right:0; top:37px; z-index:4; display:flex; align-items:center; gap:9px; width:140px; min-height:42px; padding:10px 13px; border:1px solid #ECE9E7; border-radius:10px; background:#FFFFFF; color:#403E3C; font-size:13px; font-weight:400; line-height:20px; text-align:left; white-space:nowrap; box-shadow:0 6px 20px #21201F0F,0 2px 5px #21201F06; transform:none; transition:background .12s; }
+      .card-menu-action::before { content:''; flex:none; width:16px; height:16px; background:center/16px no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23736D68' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m16 3 5 5M4 15 16 3a2.1 2.1 0 0 1 5 5L9 20l-6 1z'/%3E%3C/svg%3E"); }
+      .card-menu>.card-menu-action:hover { background:#FAF8F7; }
+      .card-menu>.card-menu-action:focus-visible { outline:2px solid #0040E6; outline-offset:2px; background:#FAF8F7; }
       .card-buttons { align-items:center; gap:6px; }
       .copy-card { padding:20px 22px; margin-bottom:14px; }
       .correction-receipt { background:transparent; border:0; padding:0 2px; margin:12px 0; }
@@ -533,6 +551,7 @@
         <button type="button" id="retry-request">Retry request</button>
       </section>
       <section class="output" id="output" aria-live="polite"></section>
+      <section id="conversation-snapshot" hidden aria-label="Retrieved customer conversation"></section>
       <section id="save-tools" class="save-tools" hidden aria-label="Save correction for future use">
         <details class="correction-panel" id="correction-panel">
           <summary>For future use</summary>
@@ -557,10 +576,11 @@
         <h2 id="workflow-heading">Escalation</h2>
         <p id="workflow-message" role="status"></p>
         <div class="workflow-links" id="workflow-links"></div>
-        <div class="workflow-buttons" id="workflow-buttons"></div>
         <p id="workflow-question">Continue this conversation</p>
+        <div class="workflow-buttons" id="workflow-buttons"></div>
         <form id="workflow-form">
 
+          <label for="workflow-reply">Your answer</label>
           <textarea id="workflow-reply" rows="2" placeholder="Type “post it” after sending Slack, or answer the question above."></textarea>
           <button type="submit" id="workflow-continue">Continue this escalation</button>
           <p class="save-help" id="workflow-help">This reply stays with the current escalation. Use the main input for a new call. Required public channels can be joined automatically; connector restrictions still apply.</p>
@@ -601,6 +621,7 @@
       <footer class="guide-footer"><p>Insert adds an example to your message—it never runs it. Edit the brackets before running. Viewing examples does not switch your chat.</p><p id="guide-status" role="status" aria-live="polite"></p></footer>
     </dialog>
     <script src="/history-view.js"></script>
+    <script src="/conversation-view.js"></script>
     <script>
       const form = document.querySelector('#search-form');
       window.addEventListener('load', () => restoreHistory());
@@ -610,8 +631,9 @@
       const clearButton = document.querySelector('#clear');
       const status = document.querySelector('#status');
       const output = document.querySelector('#output');
-      // Reset the ticket/messages disclosure before any asynchronous history load.
+      // Draft first; source context and collapsed revisions are secondary.
       document.querySelector('#ticket-history').open = false;
+      document.querySelector('#conversation-snapshot').after(document.querySelector('#ticket-history'));
       const submittedRequest = document.querySelector('#submitted-request');
       const submittedText = document.querySelector('#submitted-text');
       const workState = document.querySelector('#work-state');
@@ -800,10 +822,37 @@
         const box = guideDialog.getBoundingClientRect();
         if (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom) guideDialog.close();
       });
+      function operatorRoutingText(query) {
+        const escalationWords = ['escalate', 'escalated', 'escalating', 'escalation', 'escalations'];
+        // Routing-only, one-edit matcher; keep in sync with workflow_switch.py.
+        function closeWord(word, target) {
+          if (Math.abs(word.length - target.length) > 1) return false;
+          if (word.length === target.length) {
+            const different = [...word].map((letter, i) => letter !== target[i] ? i : -1).filter(i => i >= 0);
+            return different.length <= 1 || (different.length === 2 && different[1] === different[0] + 1
+              && word[different[0]] === target[different[1]] && word[different[1]] === target[different[0]]);
+          }
+          const [shorter, longer] = word.length < target.length ? [word, target] : [target, word];
+          return [...longer].some((_, i) => longer.slice(0, i) + longer.slice(i + 1) === shorter);
+        }
+        return String(query).toLowerCase().replace(/’/g, "'")
+          .replace(/```[\s\S]*?(?:```|$)/g, ' ').replace(/^\s*>[^\n]*/gm, ' ')
+          .replace(/"[^"\n]*"|“[^”\n]*”|(?<!\w)'[^'\n]+'(?!\w)|`[^`\n]+`/g, ' ')
+          .replace(/\b[a-z]+\b/g, word => escalationWords.includes(word) || word.length < 6 || word.length > 12
+            ? word : escalationWords.find(target => closeWord(word, target)) || word)
+          .replace(/\b(?:do not|don't|dont|never|did not|didn't|not)\s+(?:want to\s+)?escalat(?:e|ed|ing|ions?)\b(?:\s+to\s+[^.;]+)?/g, '')
+          .replace(/\bno\s+escalations?\b/g, '');
+      }
+      function isEscalationSwitchQuery(query) {
+        let text = operatorRoutingText(query).replace(/\s+/g, ' ').trim();
+        if (/\b(?:don't|do not|never)\s+(?:switch|change|move|escalate)\b|\b(?:save|remember)\b/.test(text)) return false;
+        text = text.replace(/^(?:please\s+|(?:can|could|would) you\s+(?:please\s+)?)/, '');
+        return /^(?:you\s+(?:were supposed to|should have|need to|forgot to)\s+escalate\b|(?:this|that|it)\s+(?:was supposed to be|should (?:have been|be)|is)\s+(?:an?\s+)?escalations?\b|(?:switch|change|move)\s+(?:(?:this|that|it|the call|the workflow|workflow|mode)\s+)?to\s+(?:the\s+)?escalations?\b|escalate\s+(?:to\s+|(?:this|that|it|the call)\b))/.test(text);
+      }
       function explicitWorkflowRoute(query) {
-        const text = query.toLowerCase().replace(/\s+/g, ' ').trim()
-          .replace(/\b(?:do not|don't|dont|never|did not|didn't|not)\s+(?:want to\s+)?escalat(?:e|ed|ing|ion)\b(?:\s+to\s+[^.;]+)?/g, '');
-        if (/\bescalate\s+to\s+\S/.test(text)) return 'xa-quick-slack';
+        const text = operatorRoutingText(query).replace(/\s+/g, ' ').trim();
+        if (isEscalationSwitchQuery(query) || /\bescalate\s+to\s+\S/.test(text)
+          || /\bescalat(?:e|ed|ing)\s+(?:(?:this|that|it|the call)\s+)?to\s+(?!(?:engineering|product|security|leadership)\b)\S/.test(text)) return 'xa-quick-slack';
         if (/\bpost\s+it[.!?\s]*$/.test(text)) return 'xa-notes';
         return null;
       }
@@ -818,6 +867,7 @@
       }
       function savedTicketDraft(chat) {
         return [...(chat?.turns || [])].reverse().find(turn => turn.role === 'assistant' && turn.status === 'finished'
+          && !turn.context_only
           && (!turn.reply_check || turn.reply_check_draft) && (!turn.draft_edit || turn.draft_edit_draft)
           && (String(turn.text || '').match(/```[^\n]*\n[\s\S]*?```/g) || []).length >= 2);
       }
@@ -826,6 +876,7 @@
         return cached && (!data.ticket_chat || (cached.updated || 0) > (data.ticket_chat.updated || 0)) ? cached : data.ticket_chat || cached;
       }
       function renderTicketChat(chat) {
+        const sameTicket = String(activeTicket) === String(chat.ticket_id);
         activeTicket = chat.ticket_id;
         renderCleanSessionNotice(chat);
         try { localStorage.setItem('skill-router-ticket', activeTicket); } catch {}
@@ -836,7 +887,7 @@
           : `Your next message continues ticket #${activeTicket}. Enter another ticket number to switch.`;
         const turns = document.querySelector('#ticket-turns');
         turns.replaceChildren();
-        for (const turn of chat.turns || []) {
+        if (typeof ConversationView === 'undefined') for (const turn of chat.turns || []) {
           const block = document.createElement('div'); block.id = 'ticket-turn-' + (chat.turns || []).indexOf(turn);
           const label = document.createElement('strong');
           label.textContent = turn.role === 'user' ? 'You' : 'Zendesk assistant';
@@ -845,9 +896,13 @@
           appendHistoryText(text, turn.text, typeof historyQuery === 'undefined' ? '' : historyQuery);
           block.append(label, text); turns.append(block);
         }
-        document.querySelector('#ticket-history').open = false;
-        document.querySelector('#ticket-history').hidden = !(chat.turns || []).length;
-        document.querySelector('#ticket-history-label').textContent = `Ticket #${activeTicket} · ${chat.turn_count || 0} messages`;
+        if (typeof ConversationView !== 'undefined') {
+          ConversationView.renderHistory(turns, chat, [...requestRuns().values()], copyText);
+          ConversationView.renderSnapshot(document.querySelector('#conversation-snapshot'), chat.conversation_snapshot, chat.ticket_id);
+        }
+        if (!sameTicket) document.querySelector('#ticket-history').open = false;
+        document.querySelector('#ticket-history').hidden = !turns.childElementCount;
+        document.querySelector('#ticket-history-label').textContent = `Your Skill Router thread · Ticket #${activeTicket} · requests & revisions`;
       }
       async function refreshTickets(number = null, restore = false) {
         const loadVersion = ++ticketsLoadVersion;
@@ -1008,7 +1063,7 @@
         notesBadge.textContent = busy ? 'Working…' : notesChat.attention ? 'Verify current call' : notesChat.needs_input ? 'Waiting for your reply' : notesChat.instructions_changed ? 'Instructions updated' : notesChat.ready ? 'Ready' : notesChat.id ? 'Reconnect' : 'Not started';
         notesDescription.textContent = notesChat.needs_input ? 'Answer the current call’s question using Follow-up. Its caller and posting request stay together.'
           : notesChat.attention ? 'Check the last call’s outcome before continuing. Use Follow-up to resolve it; do not repeat a completed post.'
-          : notesChat.ready ? `Same chat · ${notesChat.call_count || 0} ${notesChat.call_count === 1 ? 'call' : 'calls'}. ${notesAction === 'new_call' ? 'Your next message starts a new call.' : 'Your next message continues the current call.'} Clear keeps this chat ready.`
+          : notesChat.ready ? `Same chat · ${notesChat.call_count || 0} ${notesChat.call_count === 1 ? 'call' : 'calls'}. ${notesAction === 'new_call' ? 'New caller shorthand starts a new call. Corrections and reposts continue the open note.' : 'Your next message continues the current call.'} Clear keeps this chat ready.`
           : 'Prepare once, then keep taking calls here.';
         notesReady.disabled = busy;
         notesReady.hidden = notesChat.ready && !notesChat.instructions_changed;
@@ -1411,6 +1466,7 @@
         document.querySelector('#saved-history').hidden = true;
         document.querySelector('#chat-options').open = false;
         document.querySelector('#ticket-history').open = false;
+        document.querySelector('#conversation-snapshot').hidden = true;
         outputVersion += 1; // Detach this view; background requests continue.
         correctionModeTicket = null; renderedTicket = null;
         document.querySelector('#clean-session-notice').hidden = true;
@@ -1537,7 +1593,7 @@
           editor.hidden = true;
           const editButton = document.createElement('button');
           editButton.type = 'button';
-          editButton.className = 'copy secondary';
+          editButton.className = 'card-menu-action';
           editButton.textContent = 'Edit';
           editButton.addEventListener('click', () => {
             const editing = editor.hidden;
@@ -1618,6 +1674,8 @@
 
 
       function renderWorkflow(data) {
+        workflowForm.dataset.answerOpen = 'false';
+        workflowForm.replyGuard = null;
         data = restoreEscalationQuestion(data);
         if (data.notes_chat) {
           activeWorkflow = data.needs_input ? 'notes' : null;
@@ -1631,7 +1689,7 @@
             workflowQuestion.textContent = data.input_question || 'Reply below to continue this caller’s note.';
             renderReplyChoices(data.input_question || '', 'notes', data.notes_chat);
             workflowReply.placeholder = 'Answer the question for this caller…';
-            workflowContinue.textContent = 'Continue current call';
+            workflowContinue.textContent = 'Submit answer';
             workflowHelp.textContent = 'The current call’s posting request is retained. New calls start separately within the same notes chat.';
             workflowForm.hidden = false; workflowReply.value = '';
           }
@@ -1652,14 +1710,14 @@
           workflowQuestion.textContent = data.input_question || 'Reply below to continue this workflow.';
           if (data.needs_input) renderReplyChoices(data.input_question || '', activeWorkflow);
           workflowReply.placeholder = 'Answer the question or request the remaining step.';
-          workflowContinue.textContent = 'Continue workflow';
+          workflowContinue.textContent = 'Submit answer';
           workflowHelp.textContent = 'This reply stays with this XA workflow. Use the main input for a new caller. Do not repeat a completed action.';
           workflowForm.hidden = false;
           workflowReply.value = '';
           return;
         }
         workflowReply.placeholder = 'Type “post it” after sending Slack, or answer the question above.';
-        workflowContinue.textContent = 'Continue this escalation';
+        workflowContinue.textContent = 'Submit answer';
         workflowHelp.textContent = 'This reply stays with the current escalation. Use the main input for a new call. Required public channels can be joined automatically; connector restrictions still apply.';
         const state = data.workflow;
         workflowPanel.hidden = !state;
@@ -1741,8 +1799,8 @@
         // Native merge prompts may list matches in a statement before asking
         // who called. Only extract named candidates from that explicit context;
         // the accompanying primary-email question still accepts free text.
-        if (/\bwhich\s+(?:person|caller|customer|profile)\b[^?]*\?/i.test(question)) {
-          const matches = question.match(/\b(?:this|the)\s+(?:phone\s+)?number\s+matches\s+([^?\n]+?)(?=,\s*(?:with|including)\b|[.](?:\s|$)|[?\n]|$)/i);
+        if (/\b(?:which\s+(?:person|caller|customer|profile)|what\s+is\s+(?:the\s+)?caller[’']s\s+name)\b[^?]*\?/i.test(question)) {
+          const matches = question.match(/\b(?:this|the)\s+(?:phone(?:\s+number)?|number)\s+matches\s+([^?\n]+?)(?=,\s*(?:with|including)\b|[.](?:\s|$)|[?\n]|$)/i);
           if (matches) {
             const names = unique(matches[1].split(/\s+(?:and|or)\s+|,\s*(?:(?:and|or)\s+)?/i));
             const name = /^[\p{Lu}\p{Lt}\p{Lo}][\p{L}\p{M}'’.-]*(?:\s+[\p{L}][\p{L}\p{M}'’.-]*){0,5}$/u;
@@ -1750,7 +1808,12 @@
           }
         }
         for (const segment of question.split('?')) {
-          if (!/\b(?:which|choose|select|is it|(?:is|was) (?:the )?caller|is this|between)\b/i.test(segment)) continue;
+          if (!/\b(?:which|choose|select|do you mean|is it|(?:is|was) (?:the )?caller|is this|between)\b/i.test(segment)) continue;
+          const meaningOffer = segment.match(/\bdo you mean\s+(.+)$/i)?.[1];
+          if (meaningOffer && /\s+or\s+/i.test(meaningOffer)) {
+            const candidates = unique(meaningOffer.split(/,?\s+or\s+/i));
+            if (candidates.length >= 2 && candidates.length <= 6 && candidates.every(value => value.length <= 120 && !/[\r\n?!]/.test(value))) return candidates;
+          }
           const callerOffer = segment.match(/\b(?:is|was)\s+(?:the\s+)?caller\s+(.+)$/i)?.[1];
           if (callerOffer && /\s+or\s+/i.test(callerOffer)) {
             const candidates = unique(callerOffer.split(/\s+or\s+/i));
@@ -1771,6 +1834,14 @@
       }
 
       function renderReplyChoices(question, scope, caller = null, response = '') {
+        const displayedQuestion = workflowQuestion.textContent;
+        const currentQuestion = () => {
+          const savedCaller = caller && notesPayload().notes_chat_context;
+          return activeWorkflow === scope && workflowQuestion.textContent === displayedQuestion
+            && (!caller || (notesChat.id === caller.id && notesChat.call_id === caller.call_id)
+              || (savedCaller?.id === caller.id && savedCaller?.call_id === caller.call_id));
+        };
+        workflowForm.replyGuard = currentQuestion;
         let answers = replyChoices(question);
         // A single proposed primary email is a yes/no confirmation, not a
         // multiple-choice list. Confirm only the offered email; this does not
@@ -1816,20 +1887,32 @@
             ? [{label:'Yes—same person', answer:'Yes, these profiles belong to the same person.'},
               {label:'No—not the same person', answer:'No, these profiles do not belong to the same person.'}]
           : answers.map(answer => ({label:answer, answer}));
-        for (const {label, answer} of choices) {
-          const displayedQuestion = workflowQuestion.textContent;
+        // Unrecognized wording must never leave a pending question without a
+        // response control. Unknown facts need entry, not invented answers.
+        const openEmail = !choices.length && /\b(?:what|which|provide|enter|confirm)\b[^?\n]*\bemail\b[^?\n]*\?/i.test(plainQuestion);
+        // Keep custom answers available alongside recognized choices, too.
+        workflowForm.dataset.answerOpen = choices.length ? 'true' : 'false';
+        if (!choices.length) {
+          choices.push({label:openEmail ? 'Enter primary email' : 'Answer question', entry:true});
+          if (openEmail) choices.push({label:'No email available', answer:'No primary email is available for this caller.'});
+        }
+        for (const {label, answer, entry} of choices) {
           const choice = document.createElement('button');
           choice.type = 'button'; choice.className = 'secondary'; choice.textContent = label;
           choice.title = primaryNameReply || 'Choose this option and continue';
           choice.addEventListener('click', () => {
             if (runInFlight || choice.disabled) return;
-            const savedCaller = caller && notesPayload().notes_chat_context;
-            if (activeWorkflow !== scope || workflowQuestion.textContent !== displayedQuestion || (caller && (notesChat.id !== caller.id || notesChat.call_id !== caller.call_id)
-                && (savedCaller?.id !== caller.id || savedCaller?.call_id !== caller.call_id))) {
+            if (!currentQuestion()) {
               status.textContent = 'Open the current call before choosing its answer.';
               return;
             }
             if (caller) notesAction = 'follow_up';
+            if (entry) {
+              workflowForm.dataset.answerOpen = 'true';
+              workflowReply.placeholder = openEmail ? 'Enter the caller’s primary email, or clarify what is known…' : 'Enter your answer to the question above…';
+              workflowReply.focus();
+              return;
+            }
             workflowReply.value = answer;
             return runRequest(answer, 'reply');
           });
@@ -2090,6 +2173,32 @@
             routeStatus.hidden = false;
           }
           renderWorkflow(data);
+          if (typeof ConversationView !== 'undefined') {
+            ConversationView.renderSnapshot(document.querySelector('#conversation-snapshot'),
+              data.conversation_snapshot || ticketChatFor(data)?.conversation_snapshot, data.ticket_id);
+          }
+          if (data.context_only) {
+            // Explanations are a separate surface; never replace the active draft.
+            const chat = ticketChatFor(data);
+            if (!output.querySelector('.copy-card')) {
+              const draft = savedTicketDraft(chat);
+              if (draft) { output.className = 'output visible'; renderOutput(draft.text, 'zendesk'); }
+            }
+            output.querySelector('[data-context-answer]')?.remove();
+            const answer = document.createElement('section'); answer.className = 'history-notice'; answer.dataset.contextAnswer = 'true';
+            const heading = document.createElement('strong'); heading.textContent = 'Context answer · Draft preserved';
+            const body = document.createElement('pre');
+            if (typeof ConversationView !== 'undefined') {
+              const text = String(data.result || data.message || 'Context could not be retrieved.');
+              body.textContent = text;
+              for (const url of ConversationView.links(text)) {
+                const link = document.createElement('a'); link.href = url; link.textContent = `Open Zendesk #${url.split('/').pop()}`;
+                link.target = '_blank'; link.rel = 'noopener noreferrer'; answer.append(link);
+              }
+            } else body.textContent = data.result || data.message;
+            answer.prepend(heading, body); output.className = 'output visible'; output.prepend(answer);
+            return;
+          }
           if (['maintenance','review'].includes(data.response_kind)) {
             document.querySelector('#clean-session-notice').hidden = true;
           }
@@ -2109,7 +2218,8 @@
             const heading = document.createElement('strong');
             heading.textContent = data.source_save_draft
               ? fresh ? data.correction_save?.status === 'already_covered'
-                ? 'Existing instructions applied · Updated drafts, not sent' : 'Saved for future replies · Updated drafts, not sent'
+                ? 'Existing instructions applied · Updated drafts, not sent' : hasVerifiedSourceSave(data.correction_save)
+                  ? 'Saved for future replies · Updated drafts, not sent' : 'Updated drafts, not sent · Future guidance not saved'
                 : data.correction_save?.status === 'blocked' ? 'Draft update blocked — previous draft below'
                   : 'Correction verified — draft update did not finish; previous draft below'
               : ticketMaintenance ? hasVerifiedSourceSave(data.correction_save) ? 'Saved locally · Your existing drafts are below' : 'Source review · Your existing drafts are below'
@@ -2583,6 +2693,19 @@
         if (run.ticketId) refreshTickets(run.ticketId);
       }
 
+      function isNotesFollowupQuery(query) {
+        // Operator continuations, not caller narration or quoted note content.
+        // This selects a caller only; it never grants posting/source-save intent.
+        const text = String(query || '').trim().replace(/’/g, "'")
+          .replace(/^(?:please\s+|(?:can|could|would) you\s+(?:please\s+)?)/i, '');
+        return /^(?:re-?post|post)(?:\s+(?:it|this|that|(?:(?:the|this|that|my)\s+)?(?:(?:corrected|updated|revised|same|previous|last)\s+)?note))?(?:\s+again)?(?:\s+please)?[.!?\s]*$/i.test(text)
+          || /^(?:correct|fix|revise|rewrite|redraft|reword|update|change)\s+(?:(?:the|this|that|my)\s+)?(?:note|draft|wording|it|this|that)\b/i.test(text)
+          || /^(?:include|add|remove|omit|replace|don't forget|do not forget)\b/i.test(text)
+          || /^you\s+(?:were supposed to|should (?:have|include)|(?:didn't|did not|forgot to|need to))\b/i.test(text)
+          || /^(?:(?:this|that|the)\s+note\s+(?:is|should|needs|was)|it\s+should\s+(?:say|include|be))\b/i.test(text)
+          || /^(?:save|remember|apply)\s+(?:this|that|it|these changes)\b/i.test(text);
+      }
+
       async function runRequest(query, action = null, retryPayload = null, originalQuery = null, {preserveComposer = false, sourceReceipt = null} = {}) {
         if (runInFlight) return;
         if (notesPreparationPromise && !ticketPayload(query).ticket_id && !selectedXaRoute && ['auto', 'xa-notes'].includes(workflowMode.value) && explicitWorkflowRoute(query) !== 'xa-quick-slack') {
@@ -2593,8 +2716,24 @@
         if (!retryPayload && !action && /^(?:ready)[.!\s]*$/i.test(query) && !selectedXaRoute && ['auto','xa-notes'].includes(workflowMode.value)) {
           input.value = ''; return prepareNotes(false);
         }
-        if (!newChatPending && !retryPayload && !action && /^(?:post(?:\s+it)?)[.!\s]*$/i.test(query) && notesChat.call_id && !selectedXaRoute && ['auto','xa-notes'].includes(workflowMode.value)) notesAction = 'follow_up';
         const ticketContext = retryPayload ? (retryPayload.ticket_id ? {ticket_id:retryPayload.ticket_id} : {}) : action === null ? ticketPayload(query) : {};
+        const visibleDraftBefore = ticketContext.ticket_id && ticketContext.ticket_id === renderedTicket && outputHasEdits
+          ? [...output.querySelectorAll('.copy-card')].map(card => {
+              const editor = card.querySelector('.output-editor');
+              return '```\n' + (editor && !editor.hidden ? editor.value : card.querySelector('pre').textContent) + '\n```';
+            }).join('\n\n') : '';
+        const viewedRun = [...requestRuns().values()].find(isCurrentRun);
+        const explicitRoute = explicitWorkflowRoute(query);
+        const switchingNotes = !newChatPending && !retryPayload && !action
+          && !ticketContext.ticket_id && viewedRun?.route === 'xa-notes'
+          && viewedRun.data?.notes_chat?.call_id && viewedRun.data?.notes_chat?.id
+          && isEscalationSwitchQuery(query);
+        const notesFollowup = !newChatPending && !retryPayload && !action && !ticketContext.ticket_id
+          && !selectedXaRoute && ['auto','xa-notes'].includes(workflowMode.value)
+          && (!explicitRoute || explicitRoute === 'xa-notes')
+          && viewedRun?.route === 'xa-notes' && viewedRun.data?.notes_chat?.call_id
+          && isNotesFollowupQuery(query);
+        if (notesFollowup) notesAction = 'follow_up';
         if (!nativeProjectAvailable && (ticketContext.ticket_id || workflowMode.value === 'zendesk')) {
           status.textContent = 'The server needs the project-native update. Refresh after the server restarts.';
           return;
@@ -2605,12 +2744,12 @@
         if (continuation && !workflowId) return;
         if (!query && !action) { input.focus(); return; }
         const submittedQuery = query || (action === 'verify' ? 'Verify current escalation' : action === 'draft' ? 'Create Slack draft only' : action === 'post_note' ? 'Slack sent — post OpsHub note' : 'Send Slack and post OpsHub note');
-        const route = retryPayload?.workflow_route || (workflowId ? (workflowId === 'notes' ? 'xa-notes' : selectedXaRoute || workflowMode.value) : explicitWorkflowRoute(query) || (ticketContext.ticket_id ? 'zendesk' : selectedXaRoute || workflowMode.value));
+        const route = retryPayload?.workflow_route || (switchingNotes ? 'xa-quick-slack' : workflowId ? (workflowId === 'notes' ? 'xa-notes' : selectedXaRoute || workflowMode.value) : notesFollowup ? 'xa-notes' : explicitRoute || (ticketContext.ticket_id ? 'zendesk' : selectedXaRoute || workflowMode.value));
         const scope = ticketContext.ticket_id ? `ticket:${ticketContext.ticket_id}` : workflowId ? `workflow:${workflowId}` : route === 'xa-notes' ? 'notes-chat' : null;
         const pending = scope && [...requestRuns().values()].find(item => item.state === 'running' && (item.scope === scope || scope === 'notes-chat' && item.route === 'xa-notes'));
         if (pending) return showRequest(pending.id);
         // Bind the viewed caller before advancing outputVersion to the new run.
-        const notesContext = !retryPayload && !ticketContext.ticket_id && (!continuation || workflowId === 'notes') ? notesPayload() : {};
+        const notesContext = !switchingNotes && !retryPayload && !ticketContext.ticket_id && (!continuation || workflowId === 'notes') ? notesPayload() : {};
         runInFlight = true;
         document.querySelector('#request-recovery').hidden = true;
         correctionModeTicket = null;
@@ -2624,13 +2763,17 @@
         input.disabled = false;
         // Capture continuation identity before rendering the working conversation.
         const payload = retryPayload || {query:query || submittedQuery, workflow_route:route, ...ticketContext, ...correctionContext, escalation_mode:escalationMode.value,
-          ...(reviewContext && reviewContext.route === route ? {review_context_id:reviewContext.id} : {}),
+          ...(reviewContext && reviewContext.route === route
+            && (route !== 'xa-notes' || notesContext.notes_chat_context?.action === 'follow_up') ? {review_context_id:reviewContext.id} : {}),
           ...notesContext,
+          ...(switchingNotes ? {workflow_switch:{request_id:viewedRun.id,
+            chat_id:viewedRun.data.notes_chat.id, call_id:viewedRun.data.notes_chat.call_id}} : {}),
           ...(continuation && workflowId !== 'notes' ? (workflowId.startsWith('task:') ? {task_workflow_id:workflowId.slice(5)} : {workflow_id:workflowId, workflow_action:action}) : {})};
         const run = {id:crypto.randomUUID(), createdAt:Date.now(), workflowId, payload, viewVersion:version, ticketId:ticketContext.ticket_id || null,
           correctionBefore:reviewContext?.route === route && (!ticketContext.ticket_id || reviewContext.ticketId === ticketContext.ticket_id) ? reviewContext.data?.result : undefined,
           route, scope, query:submittedQuery, state:'running', stage:'Starting…', started:performance.now()};
         requestRuns().set(run.id, run);
+        if (route === 'xa-notes') renderSavedTurns(run);
         if (run.ticketId) {
           selectedXaRoute = null; workflowMode.value = 'zendesk';
           if (activeTicket !== run.ticketId) document.querySelector('#ticket-turns').replaceChildren();
@@ -2659,11 +2802,12 @@
         routeStatus.hidden = true;
         output.className = 'output';
         output.replaceChildren();
-        const previousDraft = run.ticketId && (run.payload.saved_correction_example
+        const previousDraft = visibleDraftBefore ? {text:visibleDraftBefore} : run.ticketId && (run.payload.saved_correction_example
           ? {text:run.payload.saved_correction_example} : savedTicketDraft(ticketChatFor({ticket_id:run.ticketId})));
         if (previousDraft) {
           output.className = 'output visible';
           renderOutput(previousDraft.text, 'zendesk');
+          if (visibleDraftBefore) outputHasEdits = true;
           const label = document.createElement('p'); label.textContent = 'Previous draft · Your change is being processed above.';
           output.prepend(label);
         }
@@ -2721,6 +2865,9 @@
           if (isCurrentRun(run) && data.notes_chat && data.request_started !== false) newChatPending = false;
           acceptNotesResponse(data, isCurrentRun(run) ? submittedQuery : null);
           if (!isCurrentRun(run)) return;
+          if (switchingNotes && data.route === 'xa-quick-slack') {
+            selectedXaRoute = null; workflowMode.value = data.route; renderNotesChat();
+          }
           displayRunResult(data, run.elapsed);
         } catch (error) {
           run.error = error.message;
@@ -2755,7 +2902,7 @@
           showElapsedTime(run.elapsed);
           runInFlight = false;
           renderRequestRecovery(run);
-          if (run.state === 'cancelled') renderSavedTurns(run);
+          if (run.route === 'xa-notes' || run.state === 'cancelled') renderSavedTurns(run);
           input.disabled = false;
           document.querySelector('#ticket-check').disabled = !activeTicket;
           if (activeTicket && isCurrentRun(run)) document.querySelector('#ticket-badge').textContent = `Ticket #${activeTicket}`;
@@ -2802,6 +2949,10 @@
       });
       workflowForm.addEventListener('submit', event => {
         event.preventDefault();
+        if (workflowForm.replyGuard && !workflowForm.replyGuard()) {
+          status.textContent = 'Open the current call before answering its question.';
+          return;
+        }
         const reply = workflowReply.value.trim();
         if (!reply) { workflowReply.focus(); return; }
         return runRequest(reply, 'reply');

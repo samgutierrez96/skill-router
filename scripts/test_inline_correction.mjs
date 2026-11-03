@@ -73,6 +73,16 @@ try {
   },{ticket,original});
   assert.equal(await action.innerText(),'Suggest a correction','An untouched draft must not imply an operator correction');
   await page.locator('#output .card-menu > summary').first().click();
+  const editAction = page.getByRole('button',{name:'Edit',exact:true}).first();
+  const menuStyle = await editAction.evaluate(node => {
+    const style = getComputedStyle(node);
+    return {background:style.backgroundColor,weight:style.fontWeight,width:node.getBoundingClientRect().width,transform:style.transform};
+  });
+  assert.deepEqual(menuStyle,{background:'rgb(255, 255, 255)',weight:'400',width:140,transform:'none'},'Edit uses a quiet menu row, not the Copy button styling');
+  await editAction.hover();
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('.card-menu-action')).backgroundColor === 'rgb(250, 248, 247)');
+  await mkdir(new URL('.runtime/test-artifacts/',root),{recursive:true});
+  await page.screenshot({path:fileURLToPath(new URL('.runtime/test-artifacts/edit-menu.png',root)),fullPage:true});
   await page.getByRole('button',{name:'Edit',exact:true}).first().click();
   await page.getByRole('button',{name:'Done',exact:true}).click();
   assert.equal(await action.innerText(),'Suggest a correction','Opening Edit and clicking Done without changes is not a correction');

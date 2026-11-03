@@ -380,6 +380,69 @@ class NotesChatTests(unittest.TestCase):
         self.submit_note('draft only', action='follow_up', post=False)
         self.assertFalse(self.calls[-1][2])
 
+    def test_http_corrected_repost_retains_caller_and_requires_matching_body_receipt(self):
+        httpd = server.ThreadingHTTPServer(('127.0.0.1', 0), server.Handler)
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        self.addCleanup(httpd.server_close)
+        self.addCleanup(httpd.shutdown)
+        corrected = NOTE.replace('Confirmed the refresh.', 'Confirmed the appointment time.')
+        initial_query = '+1 202-555-0123 synthetic caller about an appointment. post it'
+        correction = 'You were supposed to include the appointment time.'
+        calls = []
+
+        def receipt(note, note_id):
+            return {'note_id': note_id, 'customer_url':
+                    'https://opshub.apps.opendoor.com/customers/synthetic-caller',
+                    'body_sha256': server.note_receipts.body_hash(note.split('```\n')[1].split('\n```')[0])}
+
+        def model(query, workspace, source, **kwargs):
+            calls.append((query, kwargs.get('resume_thread')))
+            note = NOTE if query == initial_query else corrected
+            result = {'status': 'finished', 'thread_id': 'native-one', 'result': note}
+            if query in {initial_query, 'post it again'}:
+                result['note_receipts'] = [receipt(note, 'synthetic-' + str(len(calls)))]
+            elif query == 'post the corrected note':
+                # An old receipt for a different body cannot prove this post.
+                result['note_receipts'] = [receipt(NOTE, 'synthetic-old')]
+            return result
+
+        state = self.chat.public()
+        with patch.object(server, '_notes_chat', self.chat), \
+                patch.object(server, 'notes_revision', return_value='revision-one'), \
+                patch.object(server, 'run_project', side_effect=model):
+            original_call = None
+            for index, text in enumerate((initial_query, correction, 'post it again', 'post the corrected note')):
+                conn = HTTPConnection('127.0.0.1', httpd.server_port, timeout=5)
+                conn.request('POST', '/api/run', json.dumps({
+                    'query': text, 'workflow_route': 'xa-notes',
+                    'request_id': f'continuity-{index}', 'notes_chat_enabled': True,
+                    'notes_chat_context': {'id': state['id'], 'call_id': state['call_id'],
+                                           'action': 'new_call' if index == 0 else 'follow_up'},
+                    **({'review_context_id': f'continuity-{index - 1}'} if index else {})}))
+                result = json.loads(conn.getresponse().read())
+                conn.close()
+                state = result['notes_chat']
+                original_call = original_call or state['call_id']
+                self.assertEqual(state['call_id'], original_call)
+                self.assertEqual(state['call_count'], 1)
+                if index in {0, 2}:
+                    self.assertEqual(result['post_status'], 'posted')
+                    self.assertEqual(result['post_receipt']['body_sha256'],
+                                     receipt(NOTE if index == 0 else corrected, 'unused')['body_sha256'])
+                elif index == 1:
+                    self.assertEqual(result['result'], corrected)
+                    self.assertFalse(result['task_post_requested'], 'Completed posting intent is not replayed')
+                    self.assertNotIn('post_receipt', result)
+                else:
+                    self.assertEqual(result['status'], 'partial')
+                    self.assertNotIn('post_receipt', result)
+                    self.assertNotEqual(result.get('post_status'), 'posted')
+        self.assertEqual([thread for _, thread in calls], ['native-one'] * 4)
+        rows = server._chat_history.list()
+        self.assertEqual(len(rows), 4)
+        self.assertEqual({server._chat_history.conversation_key(row) for row in rows},
+                         {'notes:' + original_call})
+
     def test_unposted_note_keeps_original_call_and_post_intent(self):
         state = self.chat.public()
         with patch.object(server, '_notes_chat', self.chat), patch.object(server, 'notes_revision', return_value='revision-one'), patch.object(server, 'run_project', return_value={'status':'finished', 'thread_id':'native-one', 'result':NOTE + '\nNOT POSTED: Merge is not yet verified.'}):

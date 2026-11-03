@@ -19,6 +19,18 @@ class WorkflowFeedbackTests(unittest.TestCase):
     def setUp(self):
         isolate_app_state(self)
 
+    def test_give_me_reply_is_a_draft_edit_even_with_a_separate_future_save(self):
+        for request in ('Give me a reply with that email now.',
+                        'Please provide me an updated draft with the department email.',
+                        'Show me the revised response.'):
+            self.assertTrue(feedback.is_ticket_draft_edit(request), request)
+            self.assertTrue(feedback.requires_ticket_draft(request, has_session=True), request)
+        request = 'Give me a reply with that email next time and now please. Save also the workflow skill.'
+        self.assertTrue(feedback.is_ticket_draft_edit(request, allow_source_save=True))
+        self.assertFalse(feedback.is_ticket_draft_edit(request))
+        self.assertFalse(feedback.is_ticket_draft_edit('Give me a reply and send it.'))
+        self.assertFalse(feedback.is_ticket_draft_edit('The customer wrote "give me a reply".'))
+
     def test_future_use_save_does_not_require_special_rule_nouns_or_a_prior_save(self):
         for query in (
             'You included an unnecessary heading in the draft, omit that heading there save this for the future',

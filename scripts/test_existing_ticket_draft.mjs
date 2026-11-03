@@ -138,6 +138,15 @@ try {
   assert.deepEqual(errors, []);
   assert.equal(requests.filter(request => request.payload.action === 'clean_session').length, 0, 'Existing sessions must not be reset');
   assert.equal(requests.filter(request => request.payload.action && !['status','mark_read'].includes(request.payload.action)).length, 0);
+  await page.evaluate(({chat, freshDraft}) => displayRunResult({route:'zendesk',ticket_id:chat.ticket_id,
+    status:'finished',response_kind:'maintenance',source_save_draft:true,reply_check:true,reply_check_draft:true,
+    result:freshDraft,ticket_chat:chat,correction_save:{status:'blocked',draft_only:true,
+      message:'Reusable source context still needed.',paths:[]}}, '0.1'), {chat:chats[1],freshDraft});
+  assert.equal(await page.locator('#output .copy-card').count(), 2);
+  assert.match(await page.locator('#output').textContent(), /Updated drafts, not sent · Future guidance not saved/);
+  assert.doesNotMatch(await page.locator('#output').textContent(), /Saved for future replies/);
+  assert.match(await page.locator('#output').textContent(), /Fresh customer reply/);
+  assert.match(await page.locator('#correction-receipt').textContent(), /Reusable source context still needed/);
   console.log('PASS: one submitted wording correction saves and returns both drafts in-place; source-only saves and edit/check failures keep drafts; receipts collapse; no reset, send, post or automatic retries.');
 } finally {
   await browser?.close();
