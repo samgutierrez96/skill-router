@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import History from '../history-view.js';
 
 const now = new Date(2026, 9, 28, 12).getTime();
+assert.equal(History.status({state:'finished',run:{data:{response_kind:'maintenance',
+  correction_save:{status:'blocked'}}}}),'Correction save blocked');
 const run = (id, route, query, result, extra={}) => ({id, route, query, data:{result}, state:'finished', createdAt:now-1000, updatedAt:now, seenAt:1, ...extra});
 const records = [
   run('n1','xa-notes','Taylor called about 10 Example Lane','Reason for Call: Assessment access.',{data:{result:'Assessment access for Taylor at 10 Example Lane',notes_chat:{call_id:'call-one'}}}),

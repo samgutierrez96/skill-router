@@ -2,6 +2,38 @@
 import re
 
 
+def operator_text(query):
+    """Quoted customer/output text is evidence, not an operator command."""
+    text = str(query).lower().replace('’', "'")
+    text = re.sub(r'```.*?(?:```|\Z)', ' ', text, flags=re.S)
+    text = re.sub(r'(?m)^[ \t]*>[^\n]*', ' ', text)
+    return re.sub(r'"[^"\n]*"|“[^”\n]*”|(?<!\w)\x27[^\x27\n]+\x27(?!\w)', ' quoted wording ', text)
+
+
+def is_operator_feedback(query):
+    """Discussion of an existing output, never authority to save or replay it.
+
+    Callers must bind this to saved workflow context. Explicit actions and
+    current-draft rewrite requests retain their separate authorization paths.
+    """
+    text = operator_text(query)
+    if re.search(r'\b(?:seller|buyer|customer|agent|caller)\s+(?:called|says|said|asked|wants)\b', text):
+        return False
+    verbs = r'(?:send|post|repost|resend|restore|recreate|submit|merge|close|schedule|draft|save|remember|publish)\b'
+    actions = re.sub(r"\b(?:do not|don't|never)\s+" + verbs
+                     + r'(?:\s+(?:and|or)\s+' + verbs + r')*', '', text)
+    if re.search(r'\b' + verbs, actions) or is_draft_revision(text) or is_ticket_draft_edit(query):
+        return False
+    return bool(re.search(
+        r"\byou (?:did (?:a )?(?:good|great) job|didn'?t (?:have|need) to|did not (?:have|need) to|"
+        r"should(?:n't| not) have|could have)\b|"
+        r"\b(?:how|why|what|should|could|can)\b[^.!;\n]{0,180}"
+        r"\b(?:escalat\w*|format\w*|wording|mention|include)\b[^.!;\n]{0,100}"
+        r"\b(?:future|next time|going forward|necessary|redundant)\b|"
+        r"\b(?:next time|going forward|in (?:the )?future)\b[^.!;\n]{0,160}"
+        r"\b(?:omit|include|mention|use|escalat\w*|format\w*)\b", text))
+
+
 def is_source_correction(query, *, has_saved_correction=False, has_workflow_context=False):
     text = str(query).lower().replace('’', "'")
     # Quoted/fenced output is evidence, never permission to change a source.
@@ -19,11 +51,29 @@ def is_source_correction(query, *, has_saved_correction=False, has_workflow_cont
         return False
     if re.search(r'\b(?:should i|should we|should you|can we|could we)\b[^.!?;\n]*\b(?:save|remember|apply)\b', text):
         return False
+    # A future-scoped wording correction is save intent in a selected thread,
+    # even without the literal word "save". Quoted text remains evidence and
+    # the source planner still owns the meaning/scope of the requested change.
+    if has_workflow_context and re.search(
+            r'\b(?:for future (?:notice|reference)|in (?:the )?future|next time|going forward|from now on)\b', text):
+        tentative = re.search(r'\b(?:should (?:i|we)|can we|could we|maybe|might)\b', text)
+        external = re.search(r'\b(?:send|post|repost|resend|restore|recreate|submit|merge|close|schedule|publish)\b',
+                             re.sub(r"\b(?:do not|don't|never)\s+(?:send|post|repost|resend|submit|merge|close|schedule|publish)\b", '', text))
+        external_target = re.search(r'\b(?:remove|delete|take)\b.{0,100}\b(?:from|in)\s+(?:opshub|slack|zendesk|admin)\b', text)
+        wording = re.search(
+            r"\b(?:omit|remove|leave out|take\b.{0,100}\bout|don't (?:add|include|say|write)|"
+            r"do not (?:add|include|say|write)|stop (?:adding|including)|"
+            r"i (?:took\b.{0,120}\b(?:off|out)|removed|deleted))\b", text)
+        if wording and not tentative and not external and not external_target:
+            return True
     # Explicit future-use scope is itself reusable-save intent. It does not
     # require magic nouns or an earlier save receipt. The owning-source planner
     # still decides scope/coverage and rejects case data or conflicting sources.
     if re.search(r'\b(?:save|remember|apply)\s+(?:this|that|it|these changes)\s+'
                  r'(?:for (?:the )?future\b|going forward\b|moving forward\b|from now on\b)', text):
+        return True
+    if re.search(r'\b(?:save|remember)\s+how\b[^.!?;\n]{0,120}\b(?:escalat\w*|format|word)\b'
+                 r'[^.!?;\n]{0,80}\b(?:future|next time|going forward)\b', text):
         return True
     explicit = bool(re.search(
         r"(?:^|[.!?;]\s*|\b(?:please|and|also|can you|could you)\s+)"
@@ -62,15 +112,17 @@ def is_draft_revision(query):
     text = str(query).lower().replace('’', "'")
     return bool(re.search(
         r"(?:^|[.!;]\s*|\b(?:please|and|also|can you|could you|would you)\s+)"
-        r"(?:(?:rewrite|redraft|revise|reword|regenerate|shorten)\s+(?:(?:the|this|that|my)\s+)?(?:(?:customer|internal|sms|email)\s+)?(?:reply|draft|note|message|it)\b|"
+        r"(?:(?:edit|re-?edit|rewrite|redraft|revise|reword|regenerate|shorten)\s+(?:(?:the|this|that|my)\s+)?(?:(?:customer|internal|sms|email)\s+)?(?:reply|draft|note|message|it)\b|"
         r"make\s+(?:it|this|that|the (?:reply|draft|note|message))\s+(?:shorter|longer|clearer|more concise)\b)", text))
 
 
 def is_ticket_draft_edit(query, *, allow_source_save=False):
     """Recognize draft edits, never use them to unlock stale action sessions."""
+    if is_tool_process_question(query):
+        return False
     text = str(query).lower().replace('’', "'")
     # Quoted replacement wording is content, not an operational command.
-    intent = re.sub(r'"[^"\n]*"|“[^”\n]*”|(?<!\w)\x27[^\x27\n]+\x27(?!\w)', ' quoted wording ', text)
+    intent = operator_text(query)
     # Negation covers coordinated bare verbs ("do not send or post"), but
     # stops at objects/clauses so a later positive action still fails closed.
     verb = r"(?:send|post|submit|merge|close|schedule|unlock|save|remember|publish)\b"
@@ -85,10 +137,18 @@ def is_ticket_draft_edit(query, *, allow_source_save=False):
         return False
     if (not allow_source_save and is_source_correction(text)) or is_status_check(text):
         return False
-    return bool(is_draft_revision(text) or re.search(
-        r"\b(?:give|provide|show)\s+me\s+(?:(?:an?|the|updated|revised)\s+)*(?:reply|draft|response)\b|"
+    natural_edit = re.search(
+        r"(?:^|[.!?;\n]\s*)(?:(?:no need(?:\s+to)?|you (?:don't|do not|didn't|did not) (?:have|need) to)\s+"
+        r"(?:say|ask|include|mention|write)\b|just\s+(?:let (?:her|him|them|the customer) know|confirm|say|tell (?:her|him|them))\b)",
+        operator_text(query))
+    return bool(natural_edit or is_draft_revision(text) or re.search(
+        r"\b(?:give|provide|show)\s+me\s+(?:(?:an?|the|updated|revised)\s+)*"
+        r"(?:(?:customer|internal|zendesk|sms|email)\s+)?(?:reply|draft|response|note|message)\b|"
+        r"(?:^|[.!?;\n]\s*|\b(?:please|can you|could you|would you)\s+)"
+        r"(?:write|draft|prepare)\s+(?:me\s+)?(?:(?:an?|the|updated|revised)\s+)*"
+        r"(?:(?:customer|internal|zendesk|sms|email)\s+)?(?:reply|draft|response|note|message)\b|"
         r"\b(?:include|add|remove|omit|don't forget|do not forget)\b|"
-        r"\b(?:correct|fix|change|update)\s+(?:(?:the|this|that|my)\s+)?"
+        r"\b(?:edit|re-?edit|correct|fix|change|update)\s+(?:(?:the|this|that|my)\s+)?"
         r"(?:(?:customer|internal|email|sms)\s+)?(?:reply|draft|note|message|email)\b|"
         r"\b(?:you (?:didn't|did not)|this is (?:incorrect|wrong))\b|"
         r"\b(?:don't|do not|never)\s+(?:say|write|call it|word it)\b|"
@@ -96,7 +156,35 @@ def is_ticket_draft_edit(query, *, allow_source_save=False):
         r"\breplace\b.{0,160}\bwith\b", intent))
 
 
+def is_internal_note_only_edit(query):
+    """A partial draft change, not permission to post the note."""
+    text = operator_text(query)
+    return bool(is_ticket_draft_edit(query)
+        and re.search(r'\b(?:internal|zendesk)\s+note\b', text)
+        and not re.search(r'\b(?:reply|response|both|all drafts)\b', text))
+
+
+def is_tool_process_question(query):
+    """A question about observed retrieval is not a correction to draft text."""
+    text = operator_text(query)
+    if re.search(r'\b(?:seller|buyer|customer|agent|caller)\s+(?:called|says|said|asked|wants)\b', text):
+        return False
+    if is_draft_revision(text) or re.search(
+            r'\b(?:edit|correct|fix|change|update|include|add|remove|omit|rewrite|redraft|revise)\b'
+            r'[^.!?;\n]{0,80}\b(?:reply|draft|note|message)\b', text):
+        return False
+    return bool(re.search(r"\b(?:why|how come|any reason)\b[^.!?;\n]{0,180}"
+                         r"\b(?:use|used|using|search|searched|open|opened|read|called|didn't|did not)\b", text)
+                and re.search(r'\b(?:browser|mcp|connectors?|tools?|opshub)\b', text))
+
+
+def is_saved_outcome_review(query):
+    return bool(re.match(r'(?i)^\s*check (?:the )?outcome of my previous request\b', str(query)))
+
+
 def is_process_review(query):
+    if is_tool_process_question(query):
+        return True
     text = str(query).lower().replace('’', "'")
     if is_draft_revision(text) or is_ticket_draft_edit(text):
         return False  # "Rewrite the reply to use fewer tokens" is still a draft.
@@ -110,7 +198,13 @@ def is_process_review(query):
         r"processing time|speed (?:up|this|the)|faster|slower|slow|"
         r"took.{0,45}long|tak(?:e|ing).{0,45}long|\d+\s*seconds?)\b", text)
     customer = re.search(r"\b(?:seller|buyer|customer|agent|caller)\s+(?:called|says|said|asked|wants)\b", text)
-    return bool(framing and process and not customer)
+    # Questions about already-observed tools use the same isolated review path.
+    # Fresh lookup/rerun requests remain operational, never silently downgraded.
+    tool_question = (re.match(r'^\s*(?:which|what|did|were|was|are|is|have|has)\b', text)
+        and re.search(r'\b(?:tools?|mcp|connectors?|opshub|zendesk)\b', text)
+        and re.search(r'\b(?:ran|run|running|used|work\w*|fail\w*|errors?|receipts?|called|succeed\w*)\b', text)
+        and not re.search(r'\b(?:rerun|retry|recheck|refresh|fetch|retrieve|look up)\b', text))
+    return bool((framing and process or tool_question) and not customer)
 
 
 def is_status_check(query):
@@ -168,6 +262,10 @@ def review_prompt(query, context):
         'Handoff character estimates do not measure total model tokens, and overlapping timings must not be summed. '
         'Provider total usage can cover a retained thread, while last usage can describe only its last model call; '
         'neither is automatically the cost of this entire request. '
+        'Use tool_receipts when available to identify runtime-observed tools, outcomes and durations. '
+        'A completed orchestration wrapper does not prove its nested connector calls succeeded. '
+        'Receipts are not proof of data correctness or external action completion. Missing older receipts '
+        'mean unknown tool history, not failed tools or zero calls. Never invent or backfill receipts. '
         'Do not promise a latency target was achieved without a measured end-to-end run. '
         'Propose focused retrieval, schema reuse, bounded payloads and independent parallel reads only '
         'when they preserve required evidence, privacy, identity and output-quality gates. '

@@ -282,6 +282,8 @@ class AppServer:
             lines, tools, approvals = [], {}, {}
             meta = {}
             def emit(event):
+                if event is not None:
+                    event = {**event, 'elapsed_ms': milliseconds()}
                 lines.append(json.dumps(event))
                 if on_event:
                     on_event(event)

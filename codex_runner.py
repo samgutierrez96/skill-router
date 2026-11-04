@@ -11,6 +11,7 @@ import note_receipts
 import escalation_receipts
 import conversation_snapshot
 import corrections
+import tool_receipts
 from types import SimpleNamespace
 from pathlib import Path
 
@@ -106,6 +107,7 @@ matching recipe/sections before using them. Preserve completed-action receipts.
 
 def parse_events(stdout):
     messages, calls, errors, blockers = [], [], [], []
+    observed_tools = tool_receipts.Collector()
     receipts = {}
     escalation_evidence = {"posted_notes": [], "slack_urls": []}
     usage = None
@@ -117,6 +119,9 @@ def parse_events(stdout):
             event = json.loads(line)
         except json.JSONDecodeError:
             continue
+        if not isinstance(event, dict):
+            continue
+        observed_tools.observe(event)
         if event.get("type") == "thread.started":
             thread_id = event.get("thread_id")
         if event.get("type") == "turn.completed":
@@ -135,6 +140,8 @@ def parse_events(stdout):
                 evidence = escalation_receipts.from_item(item)
                 if evidence.get("posted_note"):
                     escalation_evidence["posted_notes"].append(evidence["posted_note"])
+                if evidence.get('observed_notes'):
+                    escalation_evidence.setdefault('observed_notes', []).extend(evidence['observed_notes'])
                 escalation_evidence["slack_urls"].extend(evidence.get("slack_urls", []))
                 if evidence.get('slack_message_keys'):
                     escalation_evidence.setdefault('slack_message_keys', []).extend(evidence['slack_message_keys'])
@@ -158,7 +165,7 @@ def parse_events(stdout):
                 calls.append({"command": item.get("command", ""), "exit_code": item.get("exit_code")})
     return {"result": messages[-1] if messages else "", "trace": calls,
             "usage": usage, "thread_id": thread_id, "errors": errors, "finished": finished, "blockers": list(dict.fromkeys(blockers)), "note_receipts": list(receipts.values()), "escalation_evidence": escalation_evidence,
-            "conversation_evidence":conversation_evidence}
+            "conversation_evidence":conversation_evidence, "tool_receipts":observed_tools.receipt()}
 
 
 def source_loaded_in_items(source_text, items):
@@ -428,7 +435,7 @@ def run_project(query, workspace, source, *, post=False, timeout=240, on_progres
                   "thread_id": session_id, "runtime_details": outcome.get("runtime_details", {}),
                   "recovery_required": outcome.get("recovery_required", False), "runtime_timing": outcome.get("runtime_timing", {}), "turn_submitted": outcome.get("turn_submitted", True),
                   "durationMs": round((time.perf_counter() - started) * 1000), "blockers": parsed["blockers"], "escalation_evidence": parsed["escalation_evidence"], "note_receipts": parsed["note_receipts"],
-                  "conversation_evidence":parsed["conversation_evidence"]}
+                  "conversation_evidence":parsed["conversation_evidence"], "tool_receipts":parsed["tool_receipts"]}
         if outcome.get("status"):
             return {**common, "status": outcome["status"], "message": outcome["message"]}
         if parsed["errors"] or not parsed["finished"] or not parsed["result"]:
@@ -471,7 +478,7 @@ def run_project(query, workspace, source, *, post=False, timeout=240, on_progres
     except subprocess.TimeoutExpired as exc:
         partial = parse_events(exc.stdout or "")
         return {"status": "timeout", "message": "Codex did not finish within the run limit. Check any requested Slack or OpsHub actions before retrying; their outcome is unconfirmed.",
-                "thread_id": partial["thread_id"] or resume_thread, "activity": activity}
+                "thread_id": partial["thread_id"] or resume_thread, "activity": activity, "tool_receipts":partial["tool_receipts"]}
     except OSError:
         return {"status": "configuration_error", "message": "Could not start Codex. Check the installed CLI and login."}
     parsed = parse_events(completed.stdout)
@@ -482,8 +489,8 @@ def run_project(query, workspace, source, *, post=False, timeout=240, on_progres
             if len(_instruction_versions) > 2048:
                 del _instruction_versions[next(iter(_instruction_versions))]
     if completed.returncode or parsed["errors"] or not parsed["result"] or not parsed["finished"]:
-        return {"status": "error", "message": parsed["errors"][-1] if parsed["errors"] else "Codex did not return a completed response. No fallback model was used.", "runtime": "codex", "activity": activity, "thread_id": parsed["thread_id"] or resume_thread, "blockers": parsed["blockers"]}
+        return {"status": "error", "message": parsed["errors"][-1] if parsed["errors"] else "Codex did not return a completed response. No fallback model was used.", "runtime": "codex", "activity": activity, "thread_id": parsed["thread_id"] or resume_thread, "blockers": parsed["blockers"], "tool_receipts":parsed["tool_receipts"]}
     return {"status": "finished", "result": parsed["result"], "usage": parsed["usage"],
             "runtime": "codex", "execution_mode": "codex-project", "trace": parsed["trace"], "blockers": parsed["blockers"],
             "thread_id": parsed["thread_id"] or resume_thread, "activity": activity, "escalation_evidence": parsed["escalation_evidence"], "note_receipts": parsed["note_receipts"],
-            "conversation_evidence":parsed["conversation_evidence"], "durationMs": round((time.perf_counter() - started) * 1000)}
+            "conversation_evidence":parsed["conversation_evidence"], "tool_receipts":parsed["tool_receipts"], "durationMs": round((time.perf_counter() - started) * 1000)}

@@ -1,0 +1,106 @@
+"""Synthetic status reads only; no Zendesk connection or ticket writes."""
+from http.client import HTTPConnection
+import io
+import json
+from pathlib import Path
+import sys
+import threading
+import unittest
+from unittest.mock import MagicMock, Mock, patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import server
+import zendesk_status as status
+from zendesk_notes import NoteAPI
+from zendesk_review import ReviewUnavailable, ReviewSignInRequired
+
+
+class StatusTests(unittest.TestCase):
+    def api(self, tickets, custom=None):
+        api = Mock()
+        api._request.side_effect = [{'tickets':tickets}, {'custom_statuses':custom or []}]
+        return api
+
+    def test_reads_exact_ids_and_reports_solved_without_thread_or_model(self):
+        api = self.api([{'id':5123456, 'status':'solved', 'subject':'Do not expose'}])
+        result = status.read_statuses(['5123456', '5123456'], lambda:api)
+        api._request.assert_called_once_with('GET', '/api/v2/tickets/show_many.json?ids=5123456')
+        self.assertTrue(result['read_only'])
+        self.assertEqual(result['tickets'][0]['label'], 'Solved')
+        self.assertNotIn('subject', result['tickets'][0])
+
+    def test_custom_requested_action_label_and_closed_category(self):
+        api = self.api([{'id':5123456, 'status':'pending', 'custom_status_id':7},
+                        {'id':5123457, 'status':'closed'}],
+                       [{'id':7, 'status_category':'pending', 'agent_label':'Requested Action'}])
+        rows = status.read_statuses(['5123456', '5123457'], lambda:api)['tickets']
+        self.assertEqual([row['label'] for row in rows], ['Requested Action', 'Closed'])
+        self.assertTrue(all(call.args[0] == 'GET' for call in api._request.call_args_list))
+
+    def test_missing_or_unknown_status_is_unavailable_not_solved(self):
+        api = self.api([{'id':5123456, 'status':'unexpected'}])
+        rows = status.read_statuses(['5123456', '5123457'], lambda:api)['tickets']
+        self.assertEqual([row['available'] for row in rows], [False, False])
+        self.assertTrue(all('label' not in row for row in rows))
+
+    def test_wrong_or_duplicate_ticket_fails_closed(self):
+        for tickets in [[{'id':5123457, 'status':'solved'}],
+                        [{'id':5123456, 'status':'solved'}] * 2]:
+            with self.assertRaises(ReviewUnavailable):
+                status.read_statuses(['5123456'], lambda:self.api(tickets))
+
+    def test_inputs_are_bounded_before_auth(self):
+        factory = Mock()
+        for value in [[], ['5123456'] * 101, '5123456', [True], ['1&include=users']]:
+            with self.assertRaises(ReviewUnavailable):
+                status.read_statuses(value, factory)
+        factory.assert_not_called()
+
+    def test_custom_label_failure_falls_back_to_verified_category(self):
+        api = self.api([{'id':5123456, 'status':'solved', 'custom_status_id':7}])
+        api._request.side_effect = [{'tickets':[{'id':5123456, 'status':'solved', 'custom_status_id':7}]},
+                                   ReviewUnavailable('Metadata unavailable')]
+        self.assertEqual(status.read_statuses(['5123456'], lambda:api)['tickets'][0]['label'], 'Solved')
+
+    def test_read_transport_allows_only_bounded_fixed_get_paths(self):
+        api = object.__new__(NoteAPI)
+        api.headers = {}
+        api.opener = MagicMock()
+        api.opener.open.return_value.__enter__.return_value = io.BytesIO(b'{"tickets":[]}')
+        self.assertEqual(api._request('GET', '/api/v2/tickets/show_many.json?ids=5123456'), {'tickets':[]})
+        self.assertEqual(api.opener.open.call_args.args[0].method, 'GET')
+        for path in ['/api/v2/tickets/show_many.json?ids=5123456&include=users',
+                     '/api/v2/tickets/show_many.json?ids=' + ','.join(['5123456'] * 101)]:
+            with self.assertRaises(ReviewUnavailable): api._request('GET', path)
+        with self.assertRaises(ReviewUnavailable):
+            api._request('PUT', '/api/v2/tickets/show_many.json?ids=5123456', {})
+
+    def test_endpoint_has_no_write_payloads_and_requires_same_origin(self):
+        httpd = server.ThreadingHTTPServer(('127.0.0.1', 0), server.Handler)
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        self.addCleanup(httpd.server_close)
+        self.addCleanup(httpd.shutdown)
+        def request(payload, headers=None):
+            conn = HTTPConnection('127.0.0.1', httpd.server_port, timeout=5)
+            conn.request('POST', '/api/zendesk-status', json.dumps(payload), headers={
+                'Content-Type':'application/json', 'Origin':f'http://127.0.0.1:{httpd.server_port}', **(headers or {})})
+            response = conn.getresponse()
+            code, data = response.status, json.loads(response.read())
+            conn.close()
+            return code, data
+        with patch.object(status, 'read_statuses', return_value={'status':'finished', 'tickets':[]}) as read:
+            self.assertEqual(request({'ticket_ids':['5123456']})[0], 200)
+            read.assert_called_once_with(['5123456'])
+            read.reset_mock()
+            for payload in [[], {'ticket_ids':['5123456'], 'status':'solved'}, {'action':'solve'}]:
+                self.assertEqual(request(payload)[0], 400)
+            self.assertEqual(request({'ticket_ids':['5123456']}, {'Origin':'https://attacker.invalid'})[0], 403)
+            self.assertEqual(request({'ticket_ids':['5123456']}, {'Sec-Fetch-Site':'cross-site'})[0], 403)
+            read.assert_not_called()
+        with patch.object(status, 'read_statuses', side_effect=ReviewSignInRequired('Reconnect Zendesk.')):
+            code, data = request({'ticket_ids':['5123456']})
+            self.assertEqual((code, data['error_kind']), (400, 'sign_in_required'))
+
+
+if __name__ == '__main__':
+    unittest.main()

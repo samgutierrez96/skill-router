@@ -60,6 +60,21 @@ class ZendeskContractTests(unittest.TestCase):
         broken = "Summary.\n```\nReply only\n```"
         self.assertEqual(server.sanitize_result("zendesk", "ticket 5102608", broken), broken)
 
+    def test_internal_note_only_merge_keeps_reply_and_validates_note(self):
+        note = 'Filed the synthetic Pricing request.'
+        for result in ('```\n'+note+'\n```', 'Internal note\n```\n'+note+'\n```',
+                       self.valid.replace('Hi Alex,\n\nPlease share your question.', 'Unrequested reply change.').replace('Customer requested assistance.', note)):
+            merged = server.merge_internal_note_edit(self.valid, result)
+            self.assertTrue(server.output_contract_ok('zendesk', merged))
+            self.assertIn('Hi Alex,\n\nPlease share your question.', merged)
+            self.assertIn(note, merged)
+            self.assertNotIn('Unrequested reply change.', merged)
+        for result in ('Unfenced note.', '```\n \n```', '```\nUnclosed note',
+                       'Error retrieving note.\n```\nSomething else.\n```',
+                       '```text\nWrong fence\n```', '```\nTicket #5123456 was updated.\n```'):
+            self.assertIsNone(server.merge_internal_note_edit(self.valid, result), result)
+        self.assertIsNone(server.merge_internal_note_edit('No previous validated reply.', '```\n'+note+'\n```'))
+
 
 if __name__ == "__main__":
     unittest.main()

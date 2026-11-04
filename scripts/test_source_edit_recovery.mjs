@@ -5,7 +5,7 @@ import {readFile} from 'node:fs/promises';
 import {createRequire} from 'node:module';
 const {chromium} = createRequire(import.meta.url)('playwright');
 const root = new URL('../',import.meta.url);
-const query = 'Keep matching the existing thread style, but keep the case identifier for this issue. Save this where it needs to be saved.';
+const query = 'For future notice I took "Can we confirm the next step?" part off, let the people in the thread decide that.';
 const calls = [];
 const now = Date.now();
 const runs = [
@@ -46,7 +46,8 @@ const server = createServer(async (req,res) => {
   res.end(await readFile(new URL(files[path],root)));
 });
 await new Promise(resolve => server.listen(0,'127.0.0.1',resolve));
-const browser = await chromium.launch({headless:true});
+const browser = await chromium.launch({headless:true,
+  ...(process.env.SKILL_ROUTER_TEST_CHROME ? {executablePath:process.env.SKILL_ROUTER_TEST_CHROME} : {})});
 try {
   const page = await browser.newPage();
   const errors = [];

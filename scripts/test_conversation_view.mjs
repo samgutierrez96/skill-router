@@ -20,6 +20,7 @@ const chat = {ticket_id:ticket,has_session:true,instruction_mode:'project-native
     {id:'2',source:'zendesk',url:'https://opendoor.zendesk.com/agent/tickets/'+ticket,at:'2026-11-02T17:01:00Z',channel:'sms',direction:'inbound',actor:'Fixture customer',body:'No not today'},
   ]}};
 let modelCalls = 0;
+let savedRuns = [];
 const server = createServer(async (req,res) => {
   const path = new URL(req.url,'http://localhost').pathname;
   if (path.startsWith('/api/')) {
@@ -27,11 +28,11 @@ const server = createServer(async (req,res) => {
     const payload = raw ? JSON.parse(raw) : {};
     if (path === '/api/run') modelCalls++;
     const data = path === '/api/ticket-chats' ? {tickets:[chat],ticket_chat:payload.ticket_id === ticket ? chat : undefined}
-      : path === '/api/chat-history' ? {runs:[],preferences:{},ticket_history:[chat]}
+      : path === '/api/chat-history' ? {runs:savedRuns,preferences:{},ticket_history:[chat]}
       : path === '/api/notes-chat' ? {notes_chat:{ready:true,id:'fixture'}} : {zendesk_project_native:true};
     res.setHeader('Content-Type','application/json'); res.end(JSON.stringify({status:'finished',...data})); return;
   }
-  const files = {'/':'index.html','/history-view.js':'history-view.js','/conversation-view.js':'conversation-view.js','/sidebar.js':'sidebar.js','/sidebar.css':'sidebar.css'};
+  const files = {'/':'index.html','/history-view.js':'history-view.js','/conversation-view.js':'conversation-view.js','/sidebar.js':'sidebar.js','/sidebar.css':'sidebar.css','/ticket-review.css':'ticket-review.css'};
   if (!files[path]) {res.writeHead(404);res.end();return;}
   res.setHeader('Content-Type',path.endsWith('.js')?'text/javascript':path.endsWith('.css')?'text/css':'text/html');
   res.end(await readFile(new URL('../'+files[path],import.meta.url)));
@@ -95,6 +96,9 @@ try {
     result:'Historical explanation '+ 'https://opendoor.zendesk.com/agent/tickets/5123457'},0),ticket);
   assert.equal(await page.locator('#output .copy-card textarea').first().inputValue(),'Unsaved fixture wording');
   assert.match(await page.locator('[data-context-answer]').textContent(),/Draft preserved/);
+  assert.equal(await page.locator('[data-context-answer]').evaluate(node=>node.tagName),'DETAILS');
+  assert.equal(await page.locator('[data-context-answer]').evaluate(node=>node.open),false,'Explanation starts collapsed when the draft is available');
+  assert.equal(await page.locator('[data-draft-pending]').count(),0,'A completed response cannot retain a processing label');
   assert.equal(modelCalls,0,'History, expansion and snapshot rendering never call the model');
   await page.reload(); await page.evaluate(async number => {await openTicket(number);},ticket);
   assert.equal(await page.locator('#ticket-history').evaluate(node=>node.open),false);
@@ -107,6 +111,60 @@ try {
   assert.equal(await page.locator('#conversation-snapshot > details').evaluate(node=>node.open),false);
   assert.equal(await page.locator('#output .copy-card').first().isVisible(),true);
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth),'No horizontal overflow on narrow screens');
+  // Notes and escalations expose the same requests/revisions UI, scoped to the
+  // selected caller/case, including blocked corrections, and survive reload.
+  for (const route of ['xa-notes','xa-quick-slack']) {
+    const prefix = route === 'xa-notes' ? 'notes' : 'workflow';
+    savedRuns = [0,1].map(i => ({id:`${route}-${i}`,route,state:'finished',
+      query:i ? 'Broaden the synthetic process wording.' : 'Synthetic original caller request.',
+      createdAt:1793639000000 + i*1000,updatedAt:1793639000500+i*1000,
+      data:{status:'finished',route,notes_chat:route === 'xa-notes' ? {id:'fixture',call_id:'caller-a'} : undefined,
+        workflow_id:route === 'xa-quick-slack' ? 'case-a' : undefined,
+        response_kind:i ? 'maintenance' : undefined,review_conversation_key:i ? `${prefix}:${route === 'xa-notes' ? 'caller-a' : 'case-a'}` : undefined,
+        result:i ? 'Correction blocked. Nothing saved.' : 'Synthetic original result.'}}));
+    savedRuns.push({id:'unrelated',route,state:'finished',query:'Unrelated caller must stay separate.',
+      createdAt:1793638000000,data:{status:'finished',route,result:'Unrelated result.',
+        notes_chat:{id:'fixture',call_id:'caller-b'},workflow_id:'case-b'}});
+    await page.reload();
+    await page.waitForFunction(id => requestRuns().has(id),`${route}-1`);
+    await page.evaluate(id=>showRequest(id),`${route}-1`);
+    assert.equal(await page.locator('#saved-history').isVisible(),true);
+    assert.equal(await page.locator('#saved-history').evaluate(node=>node.open),false);
+    assert.equal(await page.locator('#submitted-request').evaluate(node=>node.parentElement.className),'composer-area');
+    assert.equal(await page.locator('#submitted-label').textContent(),'Latest request');
+    await page.locator('#view-current-thread').click();
+    assert.equal(await page.locator('#saved-history').evaluate(node=>node.open),true);
+    assert.equal(await page.locator('#saved-turns .ticket-turn').count(),4);
+    assert.match(await page.locator('#saved-turns').textContent(),/Synthetic original caller request/);
+    assert.match(await page.locator('#saved-turns').textContent(),/Broaden the synthetic process wording/);
+    assert.doesNotMatch(await page.locator('#saved-turns').textContent(),/Unrelated caller/);
+    // Many long requests stay inside the thread instead of stretching the page.
+    await page.evaluate(() => {
+      const runs = Array.from({length:30}, (_,i) => ({id:'long-'+i,query:'Synthetic request '.repeat(35),
+        createdAt:Date.now()+i*1000,data:{result:'Synthetic answer '.repeat(30)}}));
+      ConversationView.renderHistory(document.querySelector('#saved-turns'), {turns:ConversationView.runTurns(runs)}, [], copyText);
+    });
+    const threadSize = await page.locator('#saved-turns').evaluate(node=>({height:node.clientHeight, scroll:node.scrollHeight, limit:innerHeight*.48}));
+    assert.ok(threadSize.scroll > threadSize.height, 'Long threads scroll internally');
+    assert.ok(threadSize.height <= threadSize.limit+1, 'Thread height is bounded at normal zoom');
+    await page.locator('#view-current-thread').click();
+    assert.ok(await page.locator('#saved-turns').evaluate(node=>node.scrollHeight-node.clientHeight-node.scrollTop < 2),'View thread shows the latest turns');
+    await page.evaluate(id=>renderSavedTurns(requestRuns().get(id)),`${route}-1`);
+    await page.locator('#saved-turns .ticket-turn details summary').last().click();
+    assert.match(await page.locator('#saved-turns details[open]').textContent(),/Correction blocked/);
+    await page.evaluate(id=>renderSavedTurns(requestRuns().get(id)),`${route}-1`);
+    assert.equal(await page.locator('#saved-turns details[open]').count(),1,'Refresh preserves expanded revision');
+    await page.evaluate(()=>showRequest('unrelated'));
+    assert.equal(await page.locator('#saved-history').evaluate(node=>node.open),false);
+    assert.doesNotMatch(await page.locator('#saved-turns').textContent(),/Broaden the synthetic/);
+  }
+  assert.equal(modelCalls,0,'Reading Notes/Escalations revisions must never submit a run');
+  if (process.env.SKILL_ROUTER_TEST_XA_SCREENSHOT) {
+    await page.setViewportSize({width:1280,height:1000});
+    await page.evaluate(()=>showRequest('xa-quick-slack-1'));
+    await page.locator('#saved-history > summary').click();
+    await page.screenshot({path:process.env.SKILL_ROUTER_TEST_XA_SCREENSHOT,fullPage:true});
+  }
   assert.deepEqual(errors,[]);
   console.log('PASS: draft-first layout, collapsed revisions, external-only bounded context, no model calls, and draft preservation.');
 } finally {await browser.close();await new Promise(resolve=>server.close(resolve));}

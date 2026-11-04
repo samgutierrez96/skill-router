@@ -63,6 +63,7 @@
       .composer-heading .composer-label { margin:0; }
       #composer-guide-open { display:flex; align-items:center; gap:6px; min-height:26px; padding:2px 5px; background:transparent; color:#736D68; font-size:11px; font-weight:400; box-shadow:none; transform:none; }
       #composer-guide-open:hover { color:#0040E6; background:#FAF8F7; }
+      #view-current-thread { min-height:26px; padding:2px 5px; background:transparent; color:#0040E6; font-size:11px; box-shadow:none; }
       .guide-help-icon { display:inline-grid; place-items:center; width:15px; height:15px; border:1px solid #DEDAD7; border-radius:50%; font-size:10px; }
       #composer-guide { width:min(740px,calc(100% - 32px)); max-height:84dvh; padding:0; border:1px solid #DEDAD7; border-radius:16px; background:#FFFFFF; color:#403E3C; box-shadow:0 24px 80px #21201F26; font:14px/1.5 'Graphik','DM Sans','Inter',system-ui,sans-serif; }
       #composer-guide[open] { display:flex; flex-direction:column; }
@@ -241,8 +242,8 @@
       .ticket-context .notes-badge { margin:0; background:transparent; font-size:12px; padding:0; font-weight:500; }
       .ticket-context button { min-height:32px; padding:6px 11px; border:1px solid var(--line); border-radius:7px; font-size:11px; background:white; color:#403E3C; }
       #ticket-history { margin:18px 0; }
-      .conversation-body>#ticket-history { padding:16px 20px; border:1px solid #DEDAD7; border-radius:8px; background:#FAF8F7; font:14px/1.5 'Graphik','DM Sans','Inter',system-ui,sans-serif; }
-      #ticket-turns { max-height:48vh; overflow:auto; margin-top:12px; }
+      .conversation-body>#ticket-history, .conversation-body>#saved-history { padding:16px 20px; border:1px solid #DEDAD7; border-radius:8px; background:#FAF8F7; font:14px/1.5 'Graphik','DM Sans','Inter',system-ui,sans-serif; }
+      #ticket-turns, #saved-turns { max-height:48vh; overflow:auto; overscroll-behavior:contain; margin-top:12px; }
       .ticket-turn { padding:14px 0; border-top:1px solid #ECE9E7; }
       .ticket-turn-heading { display:flex; flex-wrap:wrap; justify-content:space-between; gap:8px; margin-bottom:8px; font-size:12px; color:#736D68; }
       .ticket-turn pre,.snapshot-message pre { white-space:pre-wrap; overflow-wrap:anywhere; font:14px/1.6 'Graphik','DM Sans','Inter',system-ui,sans-serif; }
@@ -267,6 +268,8 @@
       .status:empty { display:none; }
       .submitted-request { margin:20px 0 12px; background:#FAF8F7; border:0; padding:14px 18px; }
       .submitted-request summary { font-size:11px; }
+      .composer-area .submitted-request { margin:0 0 10px; padding:0 4px; }
+      .composer-area .submitted-request p { max-height:100px; }
       .submitted-request .copy { margin-top:12px; }
       .submitted-request p { font-size:13px; }
       .output { border:0; padding:0; }
@@ -427,6 +430,42 @@
       @media (max-width:700px) { main.app-shell { display:block; } .sidebar { position:relative; height:auto; max-height:none; overflow:visible; padding:16px; } .brand { margin-bottom:14px; } .history-filters { display:flex; overflow:auto; gap:4px; margin-bottom:12px; } .history-filters button { flex:none; gap:9px; } #request-list { display:grid; max-height:220px; overflow:auto; } #request-list .conversation-open { min-width:0; width:0; } .history-search { margin:12px 0; } .sidebar-footer { display:none; } .conversation-row { min-width:0; } .composer-area { position:static; } }
     </style>
     <link rel="stylesheet" href="/sidebar.css">
+    <link rel="stylesheet" href="/ticket-review.css">
+    <link rel="stylesheet" href="/ticket-submit.css">
+    <style>
+      /* Reading surfaces: separate navigation, drafts and controls without glare. */
+      :root { --ink:#21201F; --muted:#57524E; --line:#DEDAD7; --panel:#FAF8F7; --wash:#F2F4F7; }
+      body,.workspace { background:var(--wash); }
+      .sidebar,.sidebar-rail { background:#ECE9E7; }
+      .workspace-header { background:#FAF8F7; }
+      .sidebar-label,.nav-caption,.sidebar-footer,.eyebrow,.hint,.composer-label,
+      .history-group,.conversation-preview,.conversation-meta,
+      #request-list .conversation-open small,#history-conversation-caption,
+      .history-settings,.empty-conversations,.menu-label,.guide-eyebrow,
+      #composer-guide-open { color:var(--muted); }
+      .history-filter-select { background:#DEDAD7; }
+      .conversation-row.selected { background:#DFEAF8; box-shadow:inset 3px 0 #0040E6; }
+      .conversation-row.selected .conversation-preview,
+      .conversation-row.selected .conversation-meta,
+      #request-list .conversation-row.selected small { color:#403E3C; }
+      .copy-card { background:var(--panel); border-color:var(--line); box-shadow:0 3px 12px #21201F0A; }
+      .copy-card-header { margin:-20px -22px 18px; padding:14px 22px; background:#ECE9E7; border-bottom:1px solid var(--line); border-radius:11px 11px 0 0; }
+      .copy-card-header h2 { color:var(--ink); font-size:14px; font-weight:500; }
+      .output pre { color:var(--ink); font-size:15px; line-height:1.8; }
+      .ticket-review-identity,.draft-context-details,#conversation-snapshot { background:#FAF8F7; border-color:var(--line); }
+      .ticket-review-label,.ticket-review-identity dt,.ticket-review-help,
+      .draft-context-details,.draft-update-status p,.draft-pending,
+      .private-note-panel dt,.private-note-panel [data-note-status],
+      .ticket-turn-heading,.operator-context { color:var(--muted); }
+      .draft-update-status { padding:4px 2px; margin-bottom:10px; background:transparent; border:0; font-size:11px; }
+      .draft-update-status strong { color:#002F93; }
+      .private-note-panel { padding:14px; border:1px solid var(--line); border-radius:8px; background:#ECE9E7; }
+      .private-note-panel button.secondary { background:#FAF8F7; border:1px solid #DEDAD7; }
+      .composer-area { background:linear-gradient(0deg,#F2F4F7 90%,#F2F4F700); }
+      .search { background:#FAF8F7; border-color:#9D9893; box-shadow:0 4px 16px #21201F0D; }
+      textarea::placeholder,.history-search input::placeholder { color:var(--muted); opacity:1; }
+      .search textarea:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; border-radius:6px; }
+    </style>
   </head>
   <body>
     <main class="app-shell">
@@ -440,6 +479,7 @@
       <aside class="sidebar" id="workspace-sidebar" aria-label="Conversation history">
         <div class="sidebar-heading"><a class="brand" href="./" aria-label="Skill Router home"><span class="brand-mark" aria-hidden="true">s<span>r</span></span><span>Skill Router</span></a><button type="button" class="icon-button" id="sidebar-toggle" aria-label="Collapse sidebar" title="Collapse sidebar" aria-controls="workspace-sidebar" aria-expanded="true"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16m6-11-3 3 3 3"/></svg></button></div>
         <button type="button" class="new-request" id="new-request" aria-keyshortcuts="Meta+O Control+O" title="New chat (⌘O / Ctrl+O)"><span id="new-request-label">+ New chat</span><span class="new-request-shortcut" aria-hidden="true">⌘O</span></button>
+        <button type="button" id="ticket-inbox-open">Zendesk inbox</button>
         <div class="history-search"><label class="visually-hidden" for="history-search">Search conversations (⌘K)</label><input type="search" id="history-search" placeholder="Search conversations…" autocomplete="off" aria-controls="request-list"><button id="history-search-clear" type="button" aria-label="Clear history search" hidden>×</button></div>
         <label class="visually-hidden" for="history-filters">Filter saved conversations</label><select class="history-filter-select" id="history-filters" aria-label="Filter saved conversations"><option value="all">All conversations</option></select>
         <section class="request-activity" id="request-activity" aria-label="Conversations"><h2 id="request-activity-title">Conversations</h2><p id="history-search-status" role="status" aria-live="polite"></p><div id="request-list"></div></section>
@@ -499,7 +539,7 @@
         </details>
             <div id="notes-session-options" hidden>          <button type="button" id="notes-ready">Ready</button>          <button type="button" class="notes-reset" id="notes-reset">Reset notes session</button>        <details class="notes-history" id="notes-history" hidden><summary id="notes-history-label">This chat</summary><div id="notes-turns"></div></details></div><div id="conversation-extras"><details class="notes-history" id="saved-history" hidden><summary>Saved conversation</summary><div id="saved-turns"></div></details>        <details class="notes-history" id="ticket-history" hidden><summary id="ticket-history-label">Ticket history</summary><div id="ticket-turns"></div></details>
       <details class="run-details" id="run-details" hidden>
-        <summary>Run details</summary><p id="run-breakdown"></p><ol id="run-activity"></ol>
+        <summary>Run details</summary><ol id="run-activity"></ol><p id="run-breakdown"></p>
       </details>
 </div>
           </div></details>
@@ -527,6 +567,7 @@
       </label>
         </div>
         <div class="conversation-body">
+          <section id="ticket-review-identity" class="ticket-review-identity" aria-label="Selected Zendesk ticket identity" hidden></section>
           <p id="notes-preparation-status" class="save-help" role="status" aria-live="polite" hidden></p>
           <section class="workspace-empty" id="workspace-empty">
             <div class="welcome-symbol" aria-hidden="true">✦</div>
@@ -534,11 +575,6 @@
             <p id="welcome-description">A ticket, a call, a question.<br>Start here. We’ll find the right workflow.</p>
             <div class="starter-actions"><button type="button" data-start="zendesk">Open a ticket <span aria-hidden="true">↗</span></button><button type="button" data-start="xa-notes">Take call notes <span aria-hidden="true">↗</span></button></div>
           </section>
-      <details class="submitted-request" id="submitted-request" hidden>
-        <summary id="submitted-label">Submitted request</summary>
-        <p id="submitted-text"></p>
-        <button type="button" id="copy-submitted-request" class="copy secondary">Copy request</button>
-      </details>
       <section class="work-state" id="work-state" hidden aria-label="Request progress" aria-busy="true">
         <div class="work-heading"><span class="spinner" aria-hidden="true"></span><strong id="work-stage">Working on your request</strong><time id="work-time" aria-label="Elapsed time">0s</time><button type="button" id="stop-request" class="secondary">Stop</button></div>
         <p id="work-detail" role="status">Your request has been sent to Codex.</p>
@@ -587,7 +623,13 @@
         </form>
       </section>
         </div>
-        <footer class="composer-area"><div class="composer-heading"><label class="composer-label" for="query" id="composer-label">New request</label><button id="composer-guide-open" type="button" aria-haspopup="dialog" aria-controls="composer-guide"><span class="guide-help-icon" aria-hidden="true">?</span>What can I say?</button></div>
+        <footer class="composer-area">
+      <details class="submitted-request" id="submitted-request" hidden>
+        <summary id="submitted-label">Latest request</summary>
+        <p id="submitted-text"></p>
+        <button type="button" id="copy-submitted-request" class="copy secondary">Copy request</button>
+      </details>
+      <div class="composer-heading"><label class="composer-label" for="query" id="composer-label">New request</label><button id="view-current-thread" type="button" hidden>View thread</button><button id="composer-guide-open" type="button" aria-haspopup="dialog" aria-controls="composer-guide"><span class="guide-help-icon" aria-hidden="true">?</span>What can I say?</button></div>
       <div class="correction-mode" id="ticket-correction-mode" hidden><span>Correct this ticket’s draft and internal note. Save the reusable lesson where it belongs.</span><button type="button" id="cancel-ticket-correction">Cancel</button></div>
       <form class="search" id="search-form">
         <textarea id="query" autofocus autocomplete="off" rows="1" placeholder="Enter a ticket number, call notes, or a question…" aria-label="Request"></textarea>
@@ -620,6 +662,16 @@
       <div class="guide-body" id="guide-panel" role="tabpanel" tabindex="0"></div>
       <footer class="guide-footer"><p>Insert adds an example to your message—it never runs it. Edit the brackets before running. Viewing examples does not switch your chat.</p><p id="guide-status" role="status" aria-live="polite"></p></footer>
     </dialog>
+    <dialog id="ticket-inbox" aria-labelledby="ticket-inbox-title" aria-describedby="ticket-inbox-description">
+      <header class="ticket-inbox-header"><div><h2 id="ticket-inbox-title">Zendesk inbox</h2><p id="ticket-inbox-description">Choose one active ticket to read and draft. No copying ticket numbers.</p></div><button type="button" id="ticket-inbox-close" aria-label="Close Zendesk inbox">Close</button></header>
+      <div class="ticket-inbox-tools"><button type="button" class="secondary" id="ticket-inbox-refresh">Refresh list</button><button type="button" class="secondary" id="ticket-inbox-previous" disabled>Previous</button><span id="ticket-inbox-page">Page 1</span><button type="button" class="secondary" id="ticket-inbox-next" disabled>Next</button></div>
+      <p id="ticket-inbox-status" role="status" aria-live="polite">The list loads only when you open this inbox.</p>
+      <div id="ticket-inbox-list" aria-label="Active ticket choices"></div>
+      <footer class="ticket-inbox-footer">The inbox only reads and drafts. Use Disposition & submit below the drafts to review the message, recipients and status together. Nothing is sent or changed until final approval.</footer>
+    </dialog>
+    <script src="/ticket-review.js"></script>
+    <script src="/ticket-note-submit.js"></script>
+    <script src="/ticket-submit.js"></script>
     <script src="/history-view.js"></script>
     <script src="/conversation-view.js"></script>
     <script>
@@ -634,6 +686,7 @@
       // Draft first; source context and collapsed revisions are secondary.
       document.querySelector('#ticket-history').open = false;
       document.querySelector('#conversation-snapshot').after(document.querySelector('#ticket-history'));
+      document.querySelector('#ticket-history').after(document.querySelector('#saved-history'));
       const submittedRequest = document.querySelector('#submitted-request');
       const submittedText = document.querySelector('#submitted-text');
       const workState = document.querySelector('#work-state');
@@ -952,11 +1005,28 @@
       async function openTicket(number) {
         const pending = [...requestRuns().values()].find(run => run.ticketId === number && run.state === 'running');
         if (pending) return showRequest(pending.id);
-        clearForm();
+        const navigation = typeof window !== 'undefined' && typeof window.ConversationNavigation?.begin === 'function' ? window.ConversationNavigation : null;
+        const transition = navigation?.begin(`ticket:${number}`, `Ticket #${number}`);
+        clearForm(false);
         activeTicket = number;
         selectedXaRoute = null; workflowMode.value = 'zendesk'; syncXaTools();
-        await refreshTickets(number, true);
+        const cached = (requestRuns.ticketHistory || []).find(chat => chat.ticket_id === number);
+        if (cached) {
+          renderTicketChat(cached);
+          const last = savedTicketDraft(cached);
+          if (last) {
+            output.className = 'output visible';
+            renderOutput(last.text, 'zendesk');
+            renderCorrectionSave(last.correction_save);
+            offerSourceCorrection({route:'zendesk', ticket_id:number, result:last.text,
+              correction_save:last.correction_save, draft_edit:last.draft_edit, draft_edit_draft:last.draft_edit_draft});
+          }
+          renderNotesChat(); renderRequestActivity();
+          // Refresh transcript state without blocking navigation or replacing edits.
+          void refreshTickets(number);
+        } else await refreshTickets(number, true);
         if (activeTicket === number) markConversationRead(`ticket:${number}`);
+        navigation?.finish(transition);
       }
       function ticketEntryNumber(value) {
         const text = String(value || '').trim();
@@ -966,6 +1036,10 @@
       }
       function ticketReplyCheckQuery(number) {
         return `Check for new replies on ticket #${number}. Draft the customer reply and internal note for the latest activity. Draft only: do not send, post, update records, or repeat previous actions.`;
+      }
+      function ticketDraftRevisionQuery(number, pendingRequest = '') {
+        const context = pendingRequest ? '\n\nApply this pending operator request to the draft wording only (quoted JSON; actions and instruction changes are prohibited):\n' + JSON.stringify(pendingRequest) : '';
+        return `Revise the customer reply and internal note for ticket #${number} using my saved corrections and the existing draft. This is a draft edit, not a request to check for new replies. Draft only: do not send, post, update records, or repeat previous actions.` + context;
       }
       function startTicketFromEntry() {
         const number = ticketEntryNumber(document.querySelector('#ticket-number').value);
@@ -1019,6 +1093,7 @@
       function syncWorkspace() {
         const route = selectedXaRoute || workflowMode.value;
         const zendesk = route === 'zendesk';
+        if ((!zendesk || !activeTicket) && typeof TicketReview !== 'undefined') TicketReview.instance?.clear();
         document.querySelector('#ticket-chats').hidden = !zendesk;
         document.querySelector('#ticket-context').hidden = !zendesk || !activeTicket;
         document.querySelector('#ticket-history').hidden = !zendesk || !activeTicket || !document.querySelector('#ticket-turns').childElementCount;
@@ -1209,7 +1284,8 @@
         return [...output.querySelectorAll('.copy-card')].map(card => {
           const editor = card.querySelector('textarea');
           const text = editor && !editor.hidden ? editor.value : card.querySelector('pre').textContent;
-          return '```\n' + text + '\n```';
+          const label = card.dataset.deliverable === 'pricing-field' ? card.querySelector('h2').textContent + '\n' : '';
+          return label + '```\n' + text + '\n```';
         }).join('\n\n') || output.textContent;
       }
 
@@ -1258,7 +1334,7 @@
           ? 'Use the reusable wording or formatting correction demonstrated by my direct draft edits going forward. Do not generalize case-specific facts. If the intended reusable change is unclear, ask one focused question instead of guessing.'
           : data.draft_edit === true && data.draft_edit_draft === true ? context.request.slice(0, 8000) : '';
         correctionEvidence = [{
-          ...(directEdit ? {direct_draft_edit:true, before_draft:cards.map(card => '```\n' + card.dataset.originalText + '\n```').join('\n\n')}
+          ...(directEdit ? {direct_draft_edit:true, before_draft:cards.map(card => (card.dataset.deliverable === 'pricing-field' ? card.querySelector('h2').textContent + '\n' : '') + '```\n' + card.dataset.originalText + '\n```').join('\n\n')}
             : {operator_request:context.request, before_draft:context.before}),
           ...(context.receipt ? {correction_save:context.receipt} : {}),
         }];
@@ -1462,8 +1538,10 @@
         }
       });
 
-      function clearForm() {
+      function clearForm(renderActivity = true) {
+        if (typeof TicketReview !== 'undefined') TicketReview.instance?.clear();
         document.querySelector('#saved-history').hidden = true;
+        document.querySelector('#view-current-thread').hidden = true;
         document.querySelector('#chat-options').open = false;
         document.querySelector('#ticket-history').open = false;
         document.querySelector('#conversation-snapshot').hidden = true;
@@ -1477,7 +1555,7 @@
         input.disabled = false;
         submit.disabled = false;
         submit.textContent = 'Run ↑';
-        if (typeof renderRequestActivity === 'function') renderRequestActivity();
+        if (renderActivity && typeof renderRequestActivity === 'function') renderRequestActivity();
         input.value = '';
         submittedRequest.hidden = true;
         workState.hidden = true;
@@ -1492,7 +1570,7 @@
         output.replaceChildren();
         status.textContent = ''; status.className = 'status';
         saveTools.hidden = true;
-        input.focus();
+        input.focus({preventScroll:true});
       }
 
       function resizeInput() {
@@ -1563,22 +1641,37 @@
         output.classList.add('multi');
         let cursor = 0;
         const extra = [];
+        const pricingLabels = ['Flip Token', 'Full Address', 'Admin Link', 'Question Type', 'Question'];
+        const entries = [];
         fences.forEach((match, index) => {
           const between = text.slice(cursor, match.index).trim();
-          if (between) extra.push(between);
           cursor = match.index + match[0].length;
-          const content = match[1];
+          const heading = between.split(/\r?\n/).at(-1)?.replace(/^#{1,6}\s+/, '').replace(/\*\*/g, '').replace(/:$/, '').trim();
+          const label = route === 'zendesk' && pricingLabels.find(item => item === heading);
+          if (between && !label) extra.push(between);
+          else if (label && between.includes('\n')) extra.push(between.slice(0, between.lastIndexOf('\n')).trim());
+          // Older saved responses may put the entire form in one fence.
+          // Split only a complete, ordered field set; preserve every value.
+          const fields = route === 'zendesk' ? [...match[1].matchAll(/^(Flip Token|Full Address|Admin Link|Question Type|Question):[ \t]*(?:\r?\n)?/gm)] : [];
+          if (fields.length === 5 && fields.every((field, i) => field[1] === pricingLabels[i])
+              && !match[1].slice(0, fields[0].index).trim()) {
+            fields.forEach((field, i) => entries.push({title:field[1], kind:'pricing-field',
+              content:match[1].slice(field.index + field[0].length, fields[i + 1]?.index ?? match[1].length).trim()}));
+          } else entries.push({content:match[1], title:label || null, kind:label ? 'pricing-field' : null, index});
+        });
+        entries.forEach(({content, title:fieldTitle, kind, index}) => {
           const card = document.createElement('section');
           card.className = 'copy-card';
           card.dataset.originalText = content;
+          card.dataset.deliverable = kind || (route === 'zendesk' ? ['customer-reply', 'internal-note'][index] || 'additional' : 'workflow');
           const header = document.createElement('div');
           header.className = 'copy-card-header';
           const title = document.createElement('h2');
-          title.textContent = route === 'zendesk'
+          title.textContent = fieldTitle || (route === 'zendesk'
             ? (['Customer reply', 'Internal note'][index] || 'Additional report')
             : route === 'xa-quick-slack'
               ? (index === 0 && hasNote ? 'OpsHub note' : index === 1 && hasNote ? 'Slack message' : 'Workflow response')
-              : (index === 0 ? 'OpsHub note' : 'Additional output');
+              : (index === 0 ? 'OpsHub note' : 'Additional output'));
           const button = document.createElement('button');
           button.type = 'button';
           button.className = 'copy';
@@ -1850,8 +1943,14 @@
         const plainQuestion = question.replace(/\*\*|`/g, '');
         const proposedEmails = [...new Set((plainQuestion.match(emailPattern) || []).map(email => email.toLowerCase()))];
         const primaryEmailConfirmation = proposedEmails.length === 1
+          && (plainQuestion.match(/\?/g) || []).length === 1
+          && !/\?\s*or\b/i.test(plainQuestion)
           ? (plainQuestion.match(/\bis\s+(\S+@\S+)\s+(?:the\s+)?primary\s+email\s+(?:to\s+)?(?:keep|retain)\s*\?/i)?.[1]
-            || plainQuestion.match(/\bshould\s+(?:I|we)\s+(?:keep|retain|use)\s+(\S+@\S+)\s+as\s+(?:the\s+)?primary\s+email\b[^?\n]*\?/i)?.[1])
+            || plainQuestion.match(/\bshould\s+(?:I|we)\s+(?:keep|retain|use)\s+(\S+@\S+)\s+as\s+(?:the\s+)?primary\s+email\b[^?\n]*\?/i)?.[1]
+            // Native follow-ups often omit "as the primary email". An exact
+            // keep/retain-email question still offers the explicit answer;
+            // additional qualifiers or questions must not imply consent.
+            || plainQuestion.match(/\bshould\s+(?:I|we)\s+(?:keep|retain)\s+(\S+@\S+)\s*\?/i)?.[1])
           : null;
         // This is an explicit operator confirmation, not an automatic identity
         // decision. Use the selected email's existing profile name; never infer
@@ -1866,9 +1965,14 @@
         // Profile ownership is another explicit yes/no question, including an
         // unnamed profile after a partial merge. Answer only that question;
         // the existing workflow retains its verification and remaining steps.
+        // Native wording can name the remaining match instead of saying
+        // "profile". Require a named subject and an explicit person reference;
+        // unrelated attribute questions still use the free-text fallback.
+        const namedIdentityQuestion = plainQuestion.match(/(?:^|[.!]\s+|\n)\s*[Ii]s\s+(?:[“"'][^“”"'\n?]{1,120}[”"']|[\p{Lu}\p{Lt}\p{Lo}][\p{L}\p{M}'’.-]*(?:\s+[\p{Lu}\p{Lt}\p{Lo}][\p{L}\p{M}'’.-]*){0,5})\s+also\s+(?:this|that|the same)\s+(?:buyer|seller|caller|customer|person)\s*\?/u)?.[0];
         const identityQuestion = plainQuestion.match(/\bdoes\s+(?:the|this|that)\s+[^?\n]*\bprofile\b[^?\n]*\bbelong\s+to\s+[^?\n]+\?/i)?.[0]
           || plainQuestion.match(/\bis\s+(?:the|this|that)\s+[^?\n]*\bprofile\b[^?\n]*\balso\b[^?\n]*\baccount\s*\?/i)?.[0]
-          || plainQuestion.match(/\bdo\s+(?:these|the|both)\s+profiles\s+belong\s+to\s+(?:the\s+)?same\s+person\s*\?/i)?.[0];
+          || plainQuestion.match(/\bdo\s+(?:these|the|both)\s+profiles\s+belong\s+to\s+(?:the\s+)?same\s+person\s*\?/i)?.[0]
+          || namedIdentityQuestion;
         const confirmProfileIdentity = identityQuestion && !answers.length
           && (plainQuestion.match(/\?/g) || []).length === 1
           && !/\b(?:or|not|never|else|another|different)\b|\bno longer\b/i.test(identityQuestion);
@@ -1984,6 +2088,17 @@
           if (phases.connector_ready_ms != null) runBreakdown.textContent += ` Connector readiness: ${seconds(phases.connector_ready_ms)}s.`;
         }
         runActivity.replaceChildren();
+        const receipt = data.tool_receipts;
+        if (receipt?.version === 1 && Array.isArray(receipt.calls)) {
+          runBreakdown.textContent += ` Tool receipts: ${receipt.calls.length} observed calls${receipt.truncated ? ' (partial)' : ''}${receipt.request_ref ? ` · Run ${receipt.request_ref}` : ''}. Runtime observations only; nested connector results and external actions are not verified by a completed call.`;
+          for (const call of receipt.calls) {
+            const item = document.createElement('li');
+            item.textContent = `Tool: ${call.server ? call.server + '/' : ''}${call.tool} · ${call.outcome} · ${call.result_check}${call.failure_kind ? ` · ${call.failure_kind}` : ''}${Number.isFinite(call.duration_ms) ? ` · ${seconds(call.duration_ms)}s` : ' · duration unavailable'}`;
+            runActivity.append(item);
+          }
+        } else {
+          runBreakdown.textContent += ' Tool receipts unavailable for this saved run; tool history is unknown.';
+        }
         for (const entry of data.activity || []) {
           const item = document.createElement('li');
           item.textContent = `${seconds(entry.elapsed_ms)}s — ${entry.label}`;
@@ -2157,6 +2272,8 @@
 
       function displayRunResult(data, elapsed) {
           data = restoreEscalationQuestion(data);
+          output.querySelector?.('[data-draft-pending]')?.remove();
+          if (data.route === 'zendesk' && data.ticket_review && typeof TicketReview !== 'undefined') TicketReview.instance?.showIdentity(data.ticket_review);
           // Restore actionable questions in responses saved before native
           // questions were recognized by the backend; never infer a post.
           if (data.route === 'xa-notes' && data.notes_chat && !data.needs_input && data.status === 'partial' && data.task_post_requested && !data.post_receipt && !['posted', 'already_posted'].includes(data.post_status)) {
@@ -2185,8 +2302,10 @@
               if (draft) { output.className = 'output visible'; renderOutput(draft.text, 'zendesk'); }
             }
             output.querySelector('[data-context-answer]')?.remove();
-            const answer = document.createElement('section'); answer.className = 'history-notice'; answer.dataset.contextAnswer = 'true';
-            const heading = document.createElement('strong'); heading.textContent = 'Context answer · Draft preserved';
+            output.querySelector('[data-draft-pending]')?.remove();
+            const answer = document.createElement('details'); answer.className = 'draft-context-details'; answer.dataset.contextAnswer = 'true';
+            answer.open = !output.querySelector('.copy-card');
+            const heading = document.createElement('summary'); heading.textContent = 'Context answer · Draft preserved';
             const body = document.createElement('pre');
             if (typeof ConversationView !== 'undefined') {
               const text = String(data.result || data.message || 'Context could not be retrieved.');
@@ -2214,7 +2333,7 @@
               renderOutput(draft.text, 'zendesk');
               renderCorrectionSave(draft.correction_save);
             } else output.replaceChildren();
-            const summary = document.createElement('section'); summary.className = 'history-notice';
+            const summary = document.createElement('section'); summary.className = fresh ? 'draft-update-status' : 'history-notice';
             const heading = document.createElement('strong');
             heading.textContent = data.source_save_draft
               ? fresh ? data.correction_save?.status === 'already_covered'
@@ -2223,14 +2342,16 @@
                 : data.correction_save?.status === 'blocked' ? 'Draft update blocked — previous draft below'
                   : 'Correction verified — draft update did not finish; previous draft below'
               : ticketMaintenance ? hasVerifiedSourceSave(data.correction_save) ? 'Saved locally · Your existing drafts are below' : 'Source review · Your existing drafts are below'
-              : data.draft_edit ? fresh ? 'Revised drafts, not sent' : 'Draft edit could not finish — previous saved draft below'
-              : fresh ? 'Latest reply — updated drafts, not sent'
+              : data.draft_edit ? fresh ? data.internal_note_only ? 'Internal note updated · Customer reply unchanged · Not posted' : 'Revised drafts, not sent' : 'Draft edit could not finish — previous saved draft below'
+              : fresh ? 'Drafts ready · Not sent or posted'
               : data.status === 'finished' ? 'Previous reply check — no new drafts generated; saved draft below'
               : 'Reply check could not finish — previous saved draft below';
             const text = document.createElement('p'); text.textContent = fresh
-              ? 'Customer reply and internal note are ready below. Nothing was sent or posted.'
+              ? ''
               : ticketMaintenance ? 'No need to reopen this ticket. Source details are available below.'
               : data.message || data.result || 'No reply-check result was returned.';
+            const failedTool = data.tool_receipts?.calls?.find(call => call.outcome === 'failed');
+            if (!fresh && failedTool) text.textContent = `Tool check failed: ${failedTool.server ? failedTool.server + '/' : ''}${failedTool.tool}${failedTool.failure_kind ? ` (${failedTool.failure_kind})` : ''}. ` + text.textContent;
             summary.append(heading, text); output.prepend(summary);
             if (data.source_save_draft || ticketMaintenance) renderCorrectionSave(data.correction_save);
             if (fresh) document.querySelector('#clean-session-notice').hidden = true;
@@ -2281,7 +2402,7 @@
             refreshDrafts.textContent = 'Update reply & internal note';
             refreshDrafts.addEventListener('click', () => {
               if (runInFlight) return;
-              const query = `Revise the customer reply and internal note for ticket #${data.ticket_id} using my saved corrections and the existing draft.`;
+              const query = ticketDraftRevisionQuery(data.ticket_id);
               return runRequest(query, null, {query, workflow_route:'zendesk', ticket_id:data.ticket_id});
             });
             output.append(refreshDrafts);
@@ -2415,10 +2536,22 @@
       function renderSavedTurns(run) {
         const panel = document.querySelector('#saved-history');
         const turns = document.querySelector('#saved-turns');
-        turns.replaceChildren();
         const matching = [...requestRuns().values()].filter(item => conversationKey(item) === conversationKey(run));
-        panel.hidden = run.ticketId || matching.length < 2;
+        const key = conversationKey(run);
+        if (panel.dataset.conversationKey !== key) {
+          panel.open = false;
+          turns.replaceChildren();
+        }
+        panel.dataset.conversationKey = key;
+        panel.hidden = Boolean(run.ticketId) || !matching.length;
+        document.querySelector('#view-current-thread').hidden = panel.hidden;
         if (run.state === 'cancelled') panel.open = true;
+        if (typeof ConversationView !== 'undefined') {
+          panel.querySelector('summary').textContent = 'Your Skill Router thread · requests & revisions';
+          ConversationView.renderHistory(turns, {turns:ConversationView.runTurns(matching)}, [], copyText);
+          return;
+        }
+        turns.replaceChildren();
         for (const item of matching) {
           const article = document.createElement('article');
           const question = document.createElement('p'); appendHistoryText(question, item.query);
@@ -2429,11 +2562,19 @@
           article.append(question, response, duration); turns.append(article);
         }
       }
-      function markRunRead(run) {
+      document.querySelector('#view-current-thread').addEventListener('click', () => {
+        const panel = document.querySelector('#saved-history');
+        if (panel.hidden) return;
+        panel.open = true;
+        panel.scrollIntoView({block:'center'});
+        const turns = document.querySelector('#saved-turns');
+        turns.scrollTop = turns.scrollHeight;
+      });
+      function markRunRead(run, renderActivity = true) {
         if (!run || run.state === 'running' || run.seenAt != null || run.readPending) return;
         run.seenAt = Date.now();
         run.readPending = true;
-        renderRequestActivity();
+        if (renderActivity) renderRequestActivity();
         saveRequest('chat-history', {action:'mark_read', request_id:run.id}).catch(() => {
           run.seenAt = null;
           renderRequestActivity();
@@ -2445,12 +2586,16 @@
         if (run) markConversationRead(conversationKey(run));
         else if (activeTicket) markConversationRead(`ticket:${activeTicket}`);
       }
-      function markConversationRead(key) {
+      function markConversationRead(key, renderActivity = true) {
         // The sidebar badge belongs to the conversation, not just its latest run.
         // markRunRead skips working results so their future completion stays new.
+        let changed = false;
         for (const run of requestRuns().values()) {
-          if (conversationKey(run) === key) markRunRead(run);
+          if (conversationKey(run) !== key) continue;
+          changed ||= run.state !== 'running' && run.seenAt == null && !run.readPending;
+          markRunRead(run, false);
         }
+        if (changed && renderActivity) renderRequestActivity();
       }
       if (typeof window !== 'undefined') {
         window.addEventListener('focus', markVisibleResultRead);
@@ -2470,7 +2615,7 @@
         if (!message && latest?.data?.status === 'contract_error' && !savedTicketDraft(chat)) message = latest.data.message;
         notice.hidden = !chat || (!legacy && !message);
         if (!notice.hidden) {
-          cleanTicketChat = chat;
+          cleanTicketChat = {...chat, recovery_draft_request:latest?.data?.needs_clean_session ? latest.query || '' : ''};
           const draft = savedTicketDraft(chat);
           document.querySelector('#clean-session-message').textContent = draft
             ? 'Your draft is preserved. Ask for wording changes below, or explicitly generate a draft using current instructions. Sending or posting from this older session still requires review.'
@@ -2483,8 +2628,24 @@
       let historyScope = 'all';
       let historyQuery = '';
       let historyPreferences = {};
+      let historySelectionVersion = 0;
+      let historyListSignature = null;
+      const ticketStatusTracker = HistoryView.createStatusTracker({
+        request:payload => saveRequest('zendesk-status', payload),
+        changed:() => renderRequestActivity(),
+      });
       function conversationRows() {
-        return HistoryView.build([...requestRuns().values()], requestRuns.tickets || [], historyPreferences, requestRuns.ticketHistory || []);
+        return HistoryView.build([...requestRuns().values()], requestRuns.tickets || [], historyPreferences,
+          requestRuns.ticketHistory || [], ticketStatusTracker.snapshot());
+      }
+      function refreshTicketStatuses(force = false) {
+        if (document.hidden) return;
+        return ticketStatusTracker.refresh(conversationRows().map(row => row.ticketId).filter(Boolean), force);
+      }
+      if (typeof window !== 'undefined') {
+        window.addEventListener('focus', () => { void refreshTicketStatuses(true); });
+        document.addEventListener('visibilitychange', () => { void refreshTicketStatuses(true); });
+        setInterval(() => { void refreshTicketStatuses(); }, 30000);
       }
       function appendHistoryText(parent, value, query = historyQuery) {
         const clean = String(value || '');
@@ -2530,6 +2691,7 @@
         }
       }
       async function openHistoryRow(row) {
+        const selection = ++historySelectionVersion;
         if (row.match?.runId && requestRuns().has(row.match.runId)) showRequest(row.match.runId);
         else if (row.run && row.match?.ticketTurn == null) showRequest(row.run.id);
         else if (row.ticketId) {
@@ -2540,6 +2702,7 @@
             if (target) { target.dataset.historyMatch = 'true'; target.scrollIntoView?.({block:'center', behavior:'smooth'}); }
           }
         }
+        if (selection !== historySelectionVersion) return;
         document.querySelector('#workspace-title').textContent = row.title;
         document.querySelector('#history-conversation-caption').textContent = HistoryView.labels[row.category] + ' · Saved conversation';
         if (row.match?.runId) {
@@ -2558,6 +2721,7 @@
         else newChatButton.removeAttribute('aria-current');
         const scrollTop = list.scrollTop;
         const all = conversationRows();
+        void refreshTicketStatuses();
         const filters = document.querySelector('#history-filters'); filters.replaceChildren();
         for (const [scope, label] of Object.entries(HistoryView.labels)) {
           const matching = scope === 'all' ? all : all.filter(row => row.category === scope);
@@ -2573,6 +2737,22 @@
         document.querySelector('#history-search-status').textContent = `${rows.length} ${rows.length === 1 ? 'conversation' : 'conversations'}${historyQuery ? ' found' : ''}`;
         document.querySelector('#history-search-clear').hidden = !historyQuery;
         list.dataset.searching = String(Boolean(historyQuery));
+        const signature = JSON.stringify([historyScope, historyQuery, all.length,
+          rows.map(row => [row.key, row.title, row.preview, row.category, row.updated,
+            row.status, row.state, row.unread, row.pinned, HistoryView.dateGroup(row.updated), row.run?.id, row.match,
+            row.runs.some(run => run.state === 'running'),
+            (requestRuns.tickets || []).some(ticket => ticket.ticket_id === row.ticketId && ticket.running)])]);
+        if (!force && signature === historyListSignature) {
+          // Selection changes do not require rebuilding every conversation row.
+          for (const [index, wrapper] of [...list.querySelectorAll('.conversation-row')].entries()) {
+            const row = rows[index];
+            const selected = row.run ? isCurrentRun(row.run) : row.ticketId === activeTicket && workflowMode.value === 'zendesk';
+            wrapper.classList.toggle('selected', selected);
+            wrapper.querySelector('.conversation-open').setAttribute('aria-current', String(selected));
+          }
+          return;
+        }
+        historyListSignature = signature;
         list.replaceChildren();
         if (!rows.length) {
           const hint = document.createElement('p'); hint.className = 'empty-conversations';
@@ -2638,7 +2818,7 @@
           const chat = cleanTicketChat;
           if (!chat?.ticket_id || runInFlight || chat.running) return;
           selectedXaRoute = null; workflowMode.value = 'zendesk'; syncXaTools();
-          const query = ticketReplyCheckQuery(chat.ticket_id);
+          const query = ticketDraftRevisionQuery(chat.ticket_id, chat.recovery_draft_request);
           return runRequest(query, null, {query, workflow_route:'zendesk', ticket_id:chat.ticket_id});
         });
         document.querySelector('#history-filters').addEventListener('change', event => {historyScope=event.target.value;renderRequestActivity(true);});
@@ -2657,14 +2837,16 @@
       function showRequest(id) {
         const run = requestRuns().get(id);
         if (!run) return;
-        clearForm();
+        const navigation = typeof window !== 'undefined' && typeof window.ConversationNavigation?.begin === 'function' ? window.ConversationNavigation : null;
+        const transition = navigation?.begin(conversationKey(run), run.ticketId ? `Ticket #${run.ticketId}` : 'saved conversation');
+        clearForm(false);
         newChatPending = false;
         run.viewVersion = outputVersion;
         selectedXaRoute = ['agent-verification','xa-admin-account-merge'].includes(run.route) ? run.route : null;
         workflowMode.value = selectedXaRoute ? 'auto' : ['auto','xa-notes','zendesk','xa-quick-slack'].includes(run.route) ? run.route : 'auto';
         if (run.ticketId) { activeTicket = run.ticketId; renderCleanSessionNotice((requestRuns.ticketHistory || []).find(ticket => ticket.ticket_id === run.ticketId)); }
         submittedText.textContent = run.query;
-        document.querySelector('#submitted-label').textContent = 'Submitted request';
+        document.querySelector('#submitted-label').textContent = 'Latest request';
         submittedRequest.hidden = false; submittedRequest.open = false;
         runInFlight = run.state === 'running';
         input.disabled = false;
@@ -2686,11 +2868,12 @@
           }
           catch (error) { output.className = 'output visible error'; output.textContent = error.message; }
         }
-        markConversationRead(conversationKey(run));
+        markConversationRead(conversationKey(run), false);
         renderRequestRecovery(run);
         renderSavedTurns(run);
         renderNotesChat(); renderRequestActivity();
         if (run.ticketId) refreshTickets(run.ticketId);
+        navigation?.finish(transition);
       }
 
       function isNotesFollowupQuery(query) {
@@ -2720,7 +2903,8 @@
         const visibleDraftBefore = ticketContext.ticket_id && ticketContext.ticket_id === renderedTicket && outputHasEdits
           ? [...output.querySelectorAll('.copy-card')].map(card => {
               const editor = card.querySelector('.output-editor');
-              return '```\n' + (editor && !editor.hidden ? editor.value : card.querySelector('pre').textContent) + '\n```';
+              const label = card.dataset.deliverable === 'pricing-field' ? card.querySelector('h2').textContent + '\n' : '';
+              return label + '```\n' + (editor && !editor.hidden ? editor.value : card.querySelector('pre').textContent) + '\n```';
             }).join('\n\n') : '';
         const viewedRun = [...requestRuns().values()].find(isCurrentRun);
         const explicitRoute = explicitWorkflowRoute(query);
@@ -2773,7 +2957,7 @@
           correctionBefore:reviewContext?.route === route && (!ticketContext.ticket_id || reviewContext.ticketId === ticketContext.ticket_id) ? reviewContext.data?.result : undefined,
           route, scope, query:submittedQuery, state:'running', stage:'Starting…', started:performance.now()};
         requestRuns().set(run.id, run);
-        if (route === 'xa-notes') renderSavedTurns(run);
+        renderSavedTurns(run);
         if (run.ticketId) {
           selectedXaRoute = null; workflowMode.value = 'zendesk';
           if (activeTicket !== run.ticketId) document.querySelector('#ticket-turns').replaceChildren();
@@ -2788,7 +2972,7 @@
         input.placeholder = 'Type your next request…';
         resizeInput();
         submittedText.textContent = submittedQuery;
-        document.querySelector('#submitted-label').textContent = 'Submitted request';
+        document.querySelector('#submitted-label').textContent = 'Latest request';
         submittedRequest.hidden = false;
         submittedRequest.open = false;
         workState.hidden = false;
@@ -2808,7 +2992,7 @@
           output.className = 'output visible';
           renderOutput(previousDraft.text, 'zendesk');
           if (visibleDraftBefore) outputHasEdits = true;
-          const label = document.createElement('p'); label.textContent = 'Previous draft · Your change is being processed above.';
+          const label = document.createElement('p'); label.className = 'draft-pending'; label.dataset.draftPending = 'true'; label.textContent = 'Updating draft… Your current text stays here until the revision is ready.';
           output.prepend(label);
         }
         saveTools.hidden = true;
@@ -2902,7 +3086,7 @@
           showElapsedTime(run.elapsed);
           runInFlight = false;
           renderRequestRecovery(run);
-          if (run.route === 'xa-notes' || run.state === 'cancelled') renderSavedTurns(run);
+          renderSavedTurns(run);
           input.disabled = false;
           document.querySelector('#ticket-check').disabled = !activeTicket;
           if (activeTicket && isCurrentRun(run)) document.querySelector('#ticket-badge').textContent = `Ticket #${activeTicket}`;
@@ -2962,6 +3146,39 @@
           event.preventDefault();
           workflowForm.requestSubmit();
         }
+      });
+      if (typeof TicketReview !== 'undefined') TicketReview.instance = TicketReview.create({
+        document,
+        request:payload => saveRequest('zendesk-review', payload),
+        current:() => ({ticket:activeTicket, version:outputVersion, route:selectedXaRoute || workflowMode.value, busy:runInFlight}),
+        ticketBusy:number => [...requestRuns().values()].some(run => run.ticketId === number && run.state === 'running')
+          || (requestRuns.tickets || []).some(chat => chat.ticket_id === number && chat.running),
+        openRunning:number => openTicket(number),
+        hasEdits:() => outputHasEdits && output.querySelectorAll('.copy-card').length > 0,
+        confirmDiscard:() => window.confirm('Leave the edited draft and open this ticket? Your edits have not been submitted.'),
+        select:number => {
+          clearForm(); activeTicket = number; selectedXaRoute = null; workflowMode.value = 'zendesk'; syncXaTools();
+          return {ticket:number, version:outputVersion};
+        },
+        draft:(number, reviewId) => {
+          const query = ticketReplyCheckQuery(number);
+          return runRequest(query, null, {query, workflow_route:'zendesk', ticket_id:number, zendesk_review_id:reviewId});
+        },
+      });
+      if (typeof TicketSubmit !== 'undefined') TicketSubmit.instance = TicketSubmit.create({
+        document,
+        request:async payload => {
+          try { return await saveRequest('zendesk-submit',payload); }
+          finally {
+            if (['submit','verify'].includes(payload.action)) void refreshTicketStatuses(true);
+          }
+        },
+        current:() => ({ticket:activeTicket, renderedTicket, version:outputVersion, route:selectedXaRoute || workflowMode.value, busy:runInFlight}),
+      });
+      else if (typeof TicketNoteSubmit !== 'undefined') TicketNoteSubmit.instance = TicketNoteSubmit.create({
+        document,
+        request:payload => saveRequest('zendesk-notes',payload),
+        current:() => ({ticket:activeTicket, renderedTicket, version:outputVersion, route:selectedXaRoute || workflowMode.value, busy:runInFlight}),
       });
     </script>
     <script src="/sidebar.js"></script>

@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import threading
+import tool_receipts
 from datetime import datetime, timezone
 
 _lock = threading.Lock()
@@ -26,6 +27,9 @@ def record(response, path=None):
              'timing': numeric(response.get('timing', {})),
              'runtime_timing': numeric(response.get('runtime_timing', {}))}
     usage = response.get('usage') or {}
+    receipt = tool_receipts.sanitize(response.get('tool_receipts'))
+    if receipt is not None:
+        entry['tool_receipts'] = receipt
     snapshot = response.get('conversation_snapshot') or {}
     if snapshot:
         entry['conversation_context'] = {'context_only':bool(response.get('context_only')),

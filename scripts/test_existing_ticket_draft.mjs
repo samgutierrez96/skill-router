@@ -29,13 +29,15 @@ const server = createServer(async (req, res) => {
     }
     const chat = chats.find(chat => chat.ticket_id === payload.ticket_id);
     const saveEdit = /^Don't say/.test(payload.query || '') && /Save this/.test(payload.query || '');
-    const edit = /^Revise the customer reply/.test(payload.query || '') || saveEdit;
+    const partialNote = /^Give me an internal note/.test(payload.query || '');
+    const edit = /^Revise the customer reply/.test(payload.query || '') || saveEdit || partialNote;
     if (path === '/api/run' && !failCheck) {
       chat.turns.push({role:'user', text:payload.query}, {role:'assistant', status:'finished',
         ...(edit ? {draft_edit:true,draft_edit_draft:true} : {reply_check:true,reply_check_draft:true}), text:freshDraft});
       chat.turn_count = chat.turns.length;
     }
     const data = path === '/api/run' ? {route:'zendesk', ...(edit ? {draft_edit:true} : {reply_check:true}),
+      ...(partialNote ? {internal_note_only:true,customer_reply_preserved:true} : {}),
       ...(saveEdit ? {source_save_draft:true,response_kind:'maintenance',correction_save:{status:'saved',source_verified:true,paths:['/synthetic/owner/AGENTS.md']}} : {}),
       ...(failCheck ? {status:'error', message:'Synthetic ticket lookup failed.'} : {result:freshDraft,
         ...(edit ? {draft_edit_draft:true} : {reply_check_draft:true})}),
@@ -77,6 +79,9 @@ try {
     assert.equal(await page.locator('#workflow-mode').inputValue(), 'zendesk');
     assert.equal(await page.locator('#workspace-title').textContent(), `Ticket #${chat.ticket_id}`);
     assert.ok(requests.some(request => request.path === '/api/ticket-chats' && request.payload.ticket_id === chat.ticket_id));
+    // Cached navigation refreshes asynchronously; finish that refresh before
+    // injecting the next ticket's synthetic recovery notice.
+    await page.waitForFunction(() => !ticketsLoading);
   }
   assert.deepEqual(errors, []);
   assert.equal(await page.evaluate(() => savedTicketDraft({turns:[
@@ -138,6 +143,29 @@ try {
   assert.deepEqual(errors, []);
   assert.equal(requests.filter(request => request.payload.action === 'clean_session').length, 0, 'Existing sessions must not be reset');
   assert.equal(requests.filter(request => request.payload.action && !['status','mark_read'].includes(request.payload.action)).length, 0);
+  failCheck = false;
+  const beforeRevision = requests.filter(request => request.path === '/api/run').length;
+  const pendingNote = 'Give me an internal note saying I filed the ticket with pricing.';
+  await page.evaluate(({ticket,query}) => requestRuns().set('blocked-note', {
+    id:'blocked-note',ticketId:ticket,route:'zendesk',query,state:'needs_input',
+    createdAt:Date.now()+1000,data:{status:'needs_input',needs_clean_session:true,message:'Saved instructions changed.'},
+  }), {ticket:chats[1].ticket_id,query:pendingNote});
+  await page.evaluate(chat => renderCleanSessionNotice(chat, 'Saved instructions changed.'), chats[1]);
+  await page.getByRole('button', {name:'Draft using current instructions',exact:true}).click();
+  await page.waitForFunction(() => document.querySelector('#output').textContent.includes('Revised drafts, not sent'));
+  const revisionRuns = requests.filter(request => request.path === '/api/run').slice(beforeRevision);
+  assert.equal(revisionRuns.length, 1, 'One revision control click starts exactly one draft edit');
+  assert.match(revisionRuns[0].payload.query, /^Revise the customer reply and internal note/);
+  assert.match(revisionRuns[0].payload.query, /using my saved corrections and the existing draft/);
+  assert.match(revisionRuns[0].payload.query, /not a request to check for new replies/);
+  assert.ok(revisionRuns[0].payload.query.includes(JSON.stringify(pendingNote)), 'Recover the pending note wording, not just the previous draft');
+  assert.doesNotMatch(revisionRuns[0].payload.query, /^Check for new replies|for the latest activity/i);
+  assert.equal(revisionRuns[0].payload.ticket_id, chats[1].ticket_id);
+  assert.equal(revisionRuns[0].payload.zendesk_review_id, undefined, 'Draft revisions do not request a fresh inbox review');
+  assert.equal(await page.locator('#output .copy-card').count(), 2);
+  await page.evaluate(() => openTicket('5123457'));
+  assert.equal(requests.filter(request => request.path === '/api/run').length, beforeRevision + 1,
+    'Opening a revised draft must not automatically check or revise it again');
   await page.evaluate(({chat, freshDraft}) => displayRunResult({route:'zendesk',ticket_id:chat.ticket_id,
     status:'finished',response_kind:'maintenance',source_save_draft:true,reply_check:true,reply_check_draft:true,
     result:freshDraft,ticket_chat:chat,correction_save:{status:'blocked',draft_only:true,
@@ -147,6 +175,13 @@ try {
   assert.doesNotMatch(await page.locator('#output').textContent(), /Saved for future replies/);
   assert.match(await page.locator('#output').textContent(), /Fresh customer reply/);
   assert.match(await page.locator('#correction-receipt').textContent(), /Reusable source context still needed/);
+  const beforeNote = requests.filter(request => request.path === '/api/run').length;
+  await page.locator('#query').fill('Give me an internal note saying I filed the ticket with pricing.');
+  await page.locator('#submit').click();
+  await page.waitForFunction(() => document.querySelector('#output').textContent.includes('Internal note updated · Customer reply unchanged · Not posted'));
+  assert.equal(requests.filter(request => request.path === '/api/run').length, beforeNote + 1);
+  assert.match(await page.locator('#output').textContent(), /Fresh internal note/);
+  assert.doesNotMatch(await page.locator('#output').textContent(), /could not finish|Check previous request/);
   console.log('PASS: one submitted wording correction saves and returns both drafts in-place; source-only saves and edit/check failures keep drafts; receipts collapse; no reset, send, post or automatic retries.');
 } finally {
   await browser?.close();

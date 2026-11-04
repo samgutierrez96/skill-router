@@ -106,8 +106,9 @@ class EscalationReceiptTests(unittest.TestCase):
         self.assertEqual(duplicate['status'], 'error')
         verified = flows.execute('', lambda *args: {'status':'finished', 'result':'Verified without changes.'},
             workflow_id=response['workflow_id'], action='verify', request_id='verify')
-        self.assertEqual(verified['workflow']['stage'], 'complete')
-        self.assertIn('Property Address:', verified['result'])
+        self.assertEqual(verified['workflow']['stage'], 'uncertain')
+        self.assertNotIn('posted_note', verified['workflow'])
+        self.assertIn('Historical', verified['workflow']['message'])
 
     def test_note_alone_does_not_confirm_slack_and_send_alone_is_partial(self):
         for key, expected in [('slack_urls', 'uncertain'), ('posted_notes', 'slack_sent')]:

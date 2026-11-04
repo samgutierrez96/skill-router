@@ -107,6 +107,11 @@ class PersistentTransportTests(unittest.TestCase):
         details=[entry['detail'] for entry in progress if entry.get('detail')]
         self.assertEqual(details,['Working…'])
         self.assertNotIn('Fixture request',' '.join(details))
+        call = result['tool_receipts']['calls'][0]
+        self.assertEqual(call['tool'], 'global_search')
+        self.assertEqual(call['outcome'], 'completed')
+        self.assertGreaterEqual(call['duration_ms'], 0)
+        self.assertNotIn('payload', json.dumps(result['tool_receipts']))
 
     def test_sequential_tickets_reuse_process_without_reusing_case_context(self):
         with app_server.client_lease('/fixture/codex', self.workspace, 'a') as client:

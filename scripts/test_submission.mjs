@@ -8,14 +8,17 @@ import HistoryView from '../history-view.js';
 const html = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const submitHandler = html.slice(html.indexOf('      function renderWorkflow'), html.lastIndexOf('    </script>'));
 const commandRouting = html.slice(html.indexOf('      function operatorRoutingText('), html.indexOf('      function ticketPayload('));
-const clearHandler = html.slice(html.indexOf('      function clearForm()'), html.indexOf('      function resizeInput()'));
+const clearHandler = html.slice(html.indexOf('      function clearForm('), html.indexOf('      function resizeInput()'));
 let submitRequest;
 let continueRequest;
 const payloads = [];
 function element() {
   return {hidden:false, value:'', children:[], dataset:{}, focus() {}, setAttribute() {}, removeAttribute() {},
+    classList:{toggle() {}}, querySelector(selector) {return selector === '.conversation-open' ? element() : null;},
     replaceChildren() {this.children = [];}, append(...children) {this.children.push(...children);},
-    querySelectorAll() {return this.children;}, addEventListener(type, handler) {this[type] = handler;}};
+    querySelectorAll(selector) {return selector === '.conversation-row'
+      ? this.children.filter(child => child.className?.split(' ').includes('conversation-row')) : this.children;},
+    addEventListener(type, handler) {this[type] = handler;}};
 }
 let finish;
 let fail;
@@ -573,7 +576,10 @@ vm.runInContext('clearForm()', context);
 context.document.hasFocus = () => false;
 const unreadRequests = [];
 const readReceipts = [];
-context.saveRequest = async (endpoint, payload) => { readReceipts.push(payload); return {status:'finished'}; };
+context.saveRequest = async (endpoint, payload) => {
+  if (endpoint === 'chat-history' && payload.action === 'mark_read') readReceipts.push(payload);
+  return {status:'finished'};
+};
 context.fetch = (url, options) => new Promise(resolve => {
   const payload = JSON.parse(options.body);
   unreadRequests.push({payload, finish:() => resolve({json:async () => ({status:'finished',route:'zendesk',ticket_id:payload.ticket_id,result:'Completed draft'})})});
@@ -760,6 +766,8 @@ console.log('PASS: Saved multiline email lists recover clickable choices in the 
 // Ordinary wording must recover old generic warnings, not only "Which email".
 for (const [question, expected] of [
   ['I found duplicate profiles for Alex Example / Alex E. Should I keep primary@example.invalid as the primary email before merging and completing the send/post?', ['Yes—keep primary@example.invalid']],
+  ['I found two Example Caller profiles, so the account-merge workflow requires confirming the primary email before proceeding.\n\nShould I keep primary@example.invalid? Nothing has been sent or posted yet.', ['Yes—keep primary@example.invalid']],
+  ['Should we retain **primary@example.invalid**? Nothing has been sent or posted yet.', ['Yes—keep primary@example.invalid']],
   ['Was the caller Alex Example (primary@example.invalid) or Jordan Example (no email listed)? Both profiles use this phone number.', ['Alex Example (primary@example.invalid)', 'Jordan Example (no email listed)']],
   ['Can you confirm the property address?', ['Answer question']],
 ]) {
