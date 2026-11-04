@@ -71,6 +71,9 @@ try {
   await page.goto(`http://127.0.0.1:${server.address().port}/`);
   await page.waitForFunction(()=>notesChat.ready&&nativeProjectAvailable);
   async function selectDraft() {
+    await page.waitForFunction(()=>!ticketsLoading);
+    // Each scenario resets the synthetic server transcript; discard its prior UI cache.
+    await page.evaluate(ticket=>{requestRuns.ticketHistory=(requestRuns.ticketHistory||[]).filter(chat=>chat.ticket_id!==ticket);},ticket);
     await page.evaluate(ticket=>openTicket(ticket),ticket);
   }
   async function preview() {
@@ -109,7 +112,9 @@ try {
   assert.equal(count('/api/apply-correction'),1);
   assert.equal(count('/api/preview-correction'),1,'Saving does not replan the source correction');
   assert.match(await page.locator('#correction-receipt').innerText(),/Saved locally and verified/,'The verified source save stays visible while drafting');
-  assert.match(await page.locator('#output').innerText(),/Previous draft/);
+  assert.match(await page.locator('#output').innerText(),/Updating draft/);
+  assert.match(await page.locator('#output').innerText(),/Original synthetic reply/);
+  assert.match(await page.locator('#output').innerText(),/Original synthetic internal note/);
   assert.equal(await page.locator('#query').inputValue(),'Unsent next request stays here.');
   release();await settle();
   assert.equal(count('/api/run'),1);

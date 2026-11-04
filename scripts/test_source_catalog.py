@@ -275,6 +275,21 @@ class SourceSaveTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'unsupported'):
                 self.preview(plan=plan)
 
+    def test_multiple_passages_in_one_owner_save_one_mirror_and_hash(self):
+        source = self.sources['xa-notes']
+        plan = self.plan('xa-notes')
+        plan['edits'] = [
+            {'path':str(source),'old_text':'description: Synthetic workflow',
+             'new_text':'description: Synthetic note workflow'},
+            {'path':str(source),'old_text':'Keep current evidence focused.',
+             'new_text':'Keep the verified workflow evidence focused.'}]
+        preview = self.preview(route='xa-notes', plan=plan)
+        self.assertEqual(len(preview['edits']), 1)
+        corrections.apply_proposal(preview['proposal_id'], self.backups)
+        snapshot = self.catalog().snapshot('xa-notes')
+        self.assertIn('Synthetic note workflow',snapshot[str(source)]['text'])
+        self.assertIn('verified workflow evidence',snapshot[str(source)]['canonical_text'])
+
     def test_semantic_review_and_existing_rule_evidence_are_required(self):
         for overrides in ({'reusable':False}, {'conflicts':['Competing requirement']}, {'checks_explanation':''}):
             with self.assertRaisesRegex(ValueError,'scope and conflict'):
@@ -411,6 +426,25 @@ class SourceSaveTests(unittest.TestCase):
         with patch.object(server,'owning_source_catalog',side_effect=self.catalog),patch.object(server,'run_project',return_value={'status':'finished','result':'Fresh synthetic result.'}) as native:
             server.run_owned_project('Start a new synthetic task.',source.parent,source,owner_route='zendesk')
             self.assertEqual(native.call_count,1)
+
+    def test_registered_reconciled_reference_clears_integrity_without_running_workflow(self):
+        route = 'xa-notes'
+        source = self.sources[route].parent / 'context' / 'decisions-and-conventions.md'
+        source.parent.mkdir()
+        source.write_text('Human reference only; the authoritative skill wins.\n')
+        server.source_integrity(route, changed=[str(source)], before={}, reason='Unregistered reference changed.')
+        self.assertEqual(server.source_integrity(route, owned=self.catalog().snapshot(route))['status'], 'blocked')
+        destination = 'adapters/codex/xa-notes/context/decisions-and-conventions.md'
+        canonical = self.repository / destination
+        canonical.parent.mkdir(parents=True)
+        canonical.write_text(source.read_text())
+        inventory = json.loads(self.inventory.read_text())
+        inventory['files'].append({'source':str(source.relative_to(self.home)), 'destination':destination,
+            'sha256':hashlib.sha256(canonical.read_bytes()).hexdigest()})
+        self.inventory.write_text(json.dumps(inventory))
+        with patch.object(server, 'run_project', side_effect=AssertionError('Workflow must not run')):
+            self.assertIsNone(server.source_integrity(route, owned=self.catalog().snapshot(route)))
+        self.assertNotIn(route, json.loads((server.STATE_ROOT / 'source-integrity.json').read_text()))
 
     def test_http_save_flow_supports_all_five_without_operational_execution(self):
         httpd=server.ThreadingHTTPServer(('127.0.0.1',0),server.Handler)

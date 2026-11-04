@@ -13,6 +13,42 @@
   const railToggle = document.querySelector('#rail-toggle');
   const search = document.querySelector('#history-search');
   const preferenceKey = 'skill-router-sidebar-collapsed';
+  const conversationBody = document.querySelector('.conversation-body');
+  const switchStatus = document.createElement('span');
+  switchStatus.className = 'conversation-switch-status';
+  switchStatus.setAttribute('role', 'status');
+  switchStatus.setAttribute('aria-live', 'polite');
+  document.querySelector('#workspace-title').parentElement.append(switchStatus);
+  const scrollPositions = new Map();
+  let conversationKey = null;
+  let switchVersion = 0;
+  let activeSwitch = null;
+  window.ConversationNavigation = {
+    begin(key, label) {
+      if (conversationKey && !activeSwitch) scrollPositions.set(conversationKey, conversationBody.scrollTop);
+      const change = {version:++switchVersion, key, label, changed:key !== conversationKey};
+      activeSwitch = change;
+      conversationKey = key;
+      switchStatus.textContent = `Opening ${label}…`;
+      conversationBody.setAttribute('aria-busy', 'true');
+      return change;
+    },
+    finish(change) {
+      if (!change || change.version !== switchVersion) return;
+      conversationBody.scrollTop = scrollPositions.get(change.key) || 0;
+      conversationBody.removeAttribute('aria-busy');
+      switchStatus.textContent = `Viewing ${change.label}`;
+      activeSwitch = null;
+    },
+  };
+  document.querySelector('#new-request').addEventListener('click', () => {
+    ++switchVersion;
+    conversationKey = null;
+    activeSwitch = null;
+    conversationBody.scrollTop = 0;
+    conversationBody.removeAttribute('aria-busy');
+    switchStatus.textContent = '';
+  });
   let collapsed = false;
   try { collapsed = localStorage.getItem(preferenceKey) === 'true'; } catch {}
   let drawer = false;
@@ -88,7 +124,7 @@
     if (event.target.closest('#new-request,.conversation-open')) {
       const wasDrawer = drawer;
       close(false);
-      if (wasDrawer) document.querySelector('#query').focus();
+      if (wasDrawer) document.querySelector('#query').focus({preventScroll:true});
     }
   }, true);
   document.addEventListener('keydown', event => {

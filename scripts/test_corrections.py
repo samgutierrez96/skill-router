@@ -56,6 +56,32 @@ class CorrectionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             corrections.apply_proposal(result["proposal_id"], self.root / "backups")
 
+    def test_disjoint_edits_share_one_guarded_file_transaction(self):
+        self.file.write_text('Keep notes clear.\nKeep the current owner.\n')
+        snapshots = corrections.instruction_files(self.projects)
+        raw = json.dumps({'classification':'update', 'reusable':True, 'conflicts':[],
+            'checks_explanation':'Two independent existing passages in the same owning file.',
+            'edits':[
+                {'path':str(self.file),'old_text':'Keep the current owner.','new_text':'Preserve the verified owner.'},
+                {'path':str(self.file),'old_text':'Keep notes clear.','new_text':'Keep notes concise and clear.'}]})
+        proposal = corrections.validate_proposal(raw, snapshots, guarded=True)
+        self.assertEqual(len(proposal['edits']), 1)
+        self.assertEqual(self.file.read_text(), snapshots[str(self.file)]['text'])
+        corrections.apply_proposal(proposal['proposal_id'], self.root / 'backups')
+        self.assertEqual(self.file.read_text(), 'Keep notes concise and clear.\nPreserve the verified owner.\n')
+
+    def test_overlapping_and_unsupported_edits_remain_repairable_without_writes(self):
+        snapshots = corrections.instruction_files(self.projects)
+        before = set(corrections.PROPOSALS)
+        for edits in ([
+                {'path':str(self.file),'old_text':'Keep notes clear.','new_text':'Keep notes concise.'},
+                {'path':str(self.file),'old_text':'notes clear.','new_text':'notes complete.'}],
+                [{'path':'/unsupported/SKILL.md','old_text':'Keep notes clear.','new_text':'Keep notes concise.'}]):
+            with self.subTest(edits=edits), self.assertRaises(corrections.ProposalMatchError):
+                corrections.validate_proposal(json.dumps({'classification':'update','edits':edits}),snapshots)
+        self.assertEqual(set(corrections.PROPOSALS), before)
+        self.assertEqual(self.file.read_text(), self.original)
+
     def test_invalid_review_output_is_a_safe_format_error_without_a_proposal(self):
         before = set(corrections.PROPOSALS)
         for raw in ('', 'Not JSON', '```json\ninvalid\n```', 'null', '[]', '42', '{}',

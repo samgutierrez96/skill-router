@@ -84,6 +84,15 @@
     container.scrollTop = nearBottom ? container.scrollHeight : scrollTop;
     return turns.length;
   }
+  function runTurns(runs) {
+    return [...runs].sort((a,b) => (a.createdAt || 0) - (b.createdAt || 0)).flatMap(run => {
+      const turns = [{role:'user', text:run.query, at:run.createdAt / 1000, request_id:run.id}];
+      const result = run.data?.result || run.data?.message || run.error;
+      turns.push({role:'assistant', text:result || 'Working…',
+        at:(run.updatedAt || run.createdAt) / 1000, request_id:run.id, status:run.data?.status});
+      return turns;
+    });
+  }
   function renderSnapshot(container, snapshot, ticket) {
     const previous = container.querySelector('details');
     const expanded = container.dataset.ticket === String(ticket) && previous?.open;
@@ -123,7 +132,7 @@
     details.append(node('p', 'Historical excerpts, not a complete live conversation. Order alone does not establish what a reply answered.', 'save-help'));
     container.append(details);
   }
-  const api = {stamp, sourceURL, links, historyTurns, renderHistory, renderSnapshot};
+  const api = {stamp, sourceURL, links, historyTurns, runTurns, renderHistory, renderSnapshot};
   if (typeof module !== 'undefined') module.exports = api;
   root.ConversationView = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

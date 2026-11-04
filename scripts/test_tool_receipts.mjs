@@ -1,0 +1,33 @@
+// Exercise the real Run details renderer, without a provider or connector.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import vm from 'node:vm';
+const html = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+const source = html.slice(html.indexOf('      function showRunDetails(data)'), html.indexOf('      function hasDirectDraftCorrection()'));
+const runBreakdown = {textContent:''};
+const runActivity = {children:[],replaceChildren(){this.children=[];},append(item){this.children.push(item);}};
+const runDetails = {hidden:true};
+const context = vm.createContext({runBreakdown,runActivity,runDetails,document:{createElement:()=>({textContent:''})}});
+vm.runInContext(source,context);
+const data = {timing:{routing_ms:1,preparation_ms:1,total_ms:50,execution_ms:48},tool_receipts:{version:1,
+  request_ref:'0123456789abcdef',calls:[{tool:'get_ticket',server:'zendesk',outcome:'completed',result_check:'no-reported-error',duration_ms:20}]}};
+context.data=data;
+vm.runInContext('showRunDetails(data)',context);
+assert.match(runBreakdown.textContent,/1 observed calls/);
+assert.match(runBreakdown.textContent,/nested connector results/);
+assert.match(runBreakdown.textContent,/0123456789abcdef/);
+assert.match(runActivity.children[0].textContent,/zendesk\/get_ticket · completed · no-reported-error · 0.02s/);
+data.tool_receipts.calls=[{tool:'<script>not executable</script>',outcome:'failed',result_check:'reported-error',failure_kind:'authentication'}];
+vm.runInContext('showRunDetails(data)',context);
+assert.match(runActivity.children[0].textContent,/<script>not executable<\/script>/,'Text is never inserted as HTML');
+assert.match(runActivity.children[0].textContent,/duration unavailable/);
+assert.match(runActivity.children[0].textContent,/failed · reported-error · authentication/);
+delete data.tool_receipts;
+vm.runInContext('showRunDetails(data)',context);
+assert.match(runBreakdown.textContent,/unavailable.*unknown/);
+assert.equal(runActivity.children.length,0,'Switching runs clears stale receipts');
+data.tool_receipts={version:1,calls:[]};
+vm.runInContext('showRunDetails(data)',context);
+assert.match(runBreakdown.textContent,/0 observed calls/);
+assert.doesNotMatch(runBreakdown.textContent,/unavailable/);
+console.log('PASS: payload-free tool receipt rendering, unknown history, empty observed runs, text-only output and stale-run clearing.');

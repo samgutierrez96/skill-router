@@ -151,6 +151,11 @@ try {
     'Is primary@example.invalid the primary email to keep? Or alternate@example.invalid?',
     'Is primary@example.invalid also the other person’s account?',
     'What primary email should I keep?',
+    'Should I keep primary@example.invalid or use a different email?',
+    'Should I not keep primary@example.invalid?',
+    'Should I keep primary@example.invalid? Should I merge the profiles?',
+    'Should I keep primary@example.invalid? Or use a different email.',
+    'Should I keep primary@example.invalid on the marketing list?',
   ]) {
     await page.evaluate(question => {
       renderWorkflow({notes_chat:notesChat,needs_input:true,input_question:question});
@@ -211,6 +216,10 @@ try {
   }
   for (const question of [
     'The blank-name profile belongs to Example Caller.',
+    'Is “Jordan Example” also this buyer or a different person?',
+    'Is “Jordan Example” also this buyer? Which email should I keep?',
+    'Is “Jordan Example” not also this buyer?',
+    'Is this also the buyer’s email?',
     'Does the blank-name profile also belong to Alex Example or Jordan Example?',
     'Does the blank-name profile also belong to Example Caller? Which email should I keep?',
     'Does the blank-name profile have a phone number?',
@@ -222,11 +231,49 @@ try {
     await page.evaluate(question => renderWorkflow({notes_chat:notesChat,needs_input:true,input_question:question}),question);
     assert.equal(await page.getByRole('button',{name:identityLabels[0],exact:true}).count(),0,'Open-ended, ambiguous and unrelated questions must not become identity confirmations');
   }
+  // A named-person identity confirmation must not fall back to text entry.
+  // Reopening is read-only; each explicit answer resumes the saved escalation.
+  const namedIdentityQuestion = 'Is “Jordan Example” also this buyer? That matching-phone profile remains unresolved. Slack sending and the OpsHub note are still pending.';
+  savedRuns = [{id:'saved-named-identity',route:'xa-quick-slack',query:'Synthetic escalation',state:'finished',
+    workflowId:'named-identity-flow',createdAt:Date.now()-2000,updatedAt:Date.now()-1000,
+    data:{status:'partial',route:'xa-quick-slack',workflow_id:'named-identity-flow',result:namedIdentityQuestion,
+      workflow:{stage:'needs_input',question:namedIdentityQuestion}}}];
+  const beforeNamedIdentity = calls.length;
+  await page.reload();
+  await page.waitForFunction(() => requestRuns().has('saved-named-identity'));
+  for (const [index, answer] of ['Yes, these profiles belong to the same person.','No, these profiles do not belong to the same person.'].entries()) {
+    await page.evaluate(() => showRequest('saved-named-identity'));
+    assert.equal(calls.length,beforeNamedIdentity+index,'Reopening the saved identity question makes no request');
+    assert.deepEqual(await page.locator('#workflow-buttons button').allTextContents(),identityLabels);
+    const button = page.getByRole('button',{name:identityLabels[index],exact:true});
+    const handle = await button.elementHandle();
+    await button.click();
+    await page.waitForFunction(() => runInFlight);
+    await handle.evaluate(button => button.click());
+    assert.equal(calls.length,beforeNamedIdentity+index+1,'Repeated identity clicks submit only once');
+    assert.equal(calls.at(-1).query,answer);
+    assert.equal(calls.at(-1).workflow_id,'named-identity-flow');
+    assert.equal(calls.at(-1).workflow_action,'reply');
+    complete();
+    await page.waitForFunction(() => !runInFlight);
+  }
+  for (const question of [
+    'Is "Jordan Example" also this buyer?',
+    'Is Jordan Example also this buyer?',
+    'Is “Jordan Example” also the same caller?',
+  ]) {
+    await page.evaluate(question => renderWorkflow({task_workflow_id:'named-identity-task',task_route:'xa-admin-account-merge',needs_input:true,input_question:question}),question);
+    assert.deepEqual(await page.locator('#workflow-buttons button').allTextContents(),identityLabels);
+  }
   for (const [index, question, labels, answer] of [
     [1, 'I found duplicate profiles for Alex Example / Alex E. Should I keep primary@example.invalid as the primary email before merging and completing the send/post?',
       ['Yes—keep primary@example.invalid'], 'Yes, keep primary@example.invalid as the primary email.'],
     [2, 'Was the caller Alex Example (primary@example.invalid) or Jordan Example (no email listed)? Both profiles use this phone number.',
       ['Alex Example (primary@example.invalid)','Jordan Example (no email listed)'], 'Jordan Example (no email listed)'],
+    [3, 'I found two Example Caller profiles, so the account-merge workflow requires confirming the primary email before proceeding.\n\nShould I keep primary@example.invalid? Nothing has been sent or posted yet.',
+      ['Yes—keep primary@example.invalid'], 'Yes, keep primary@example.invalid as the primary email.'],
+    [4, 'Should we retain **primary@example.invalid**? Nothing has been sent or posted yet.',
+      ['Yes—keep primary@example.invalid'], 'Yes, keep primary@example.invalid as the primary email.'],
   ]) {
     const id = `saved-question-${index}`;
     savedRuns = [{id, route:'xa-quick-slack', query:'Synthetic escalation', state:'finished',

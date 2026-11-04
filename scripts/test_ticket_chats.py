@@ -507,6 +507,40 @@ class TicketChatTests(unittest.TestCase):
             self.assertEqual(restored.items['5123456'].get(key), original.get(key))
         self.assertEqual(restored.items['5123456']['requests']['edit-one']['query'], query)
 
+    def test_natural_note_requests_bypass_stale_action_gate_without_reset_or_replay(self):
+        self.submit(text='Ticket #5123456. Synthetic existing context.')
+        item = self.chats.items['5123456']
+        item.update(instruction_mode='legacy', source_revision='old')
+        item['turns'][-1]['text'] = '```\nKeep this customer reply exactly.\n```\n\n```\nOld internal note.\n```'
+        original_session = item['session_id']
+        query = 'Give me an internal note saying I filed the ticket with pricing.'
+        answer = 'Internal note\n```\nFiled the Pricing ticket for review.\n```'
+        with patch.object(server, '_ticket_chats', self.chats), \
+             patch.object(server, 'project_revision', return_value='current'), \
+             patch.object(server, 'run_project', return_value={
+                 'status':'finished', 'result':answer, 'thread_id':'note-edit-thread'}) as native:
+            for i, request in enumerate((query, 'Write an internal note saying I submitted the request.', query)):
+                result = server.execute_ticket_chat(request, '5123456', f'natural-note-{i}')
+                self.assertEqual(result['status'], 'finished', result)
+                self.assertTrue(result['draft_edit_draft'])
+                self.assertTrue(result['internal_note_only'])
+                self.assertTrue(result['customer_reply_preserved'])
+                self.assertEqual(result['result'], '```\nKeep this customer reply exactly.\n```\n\n```\nFiled the Pricing ticket for review.\n```')
+                self.assertNotIn('needs_clean_session', result)
+                prompt = native.call_args.args[0]
+                self.assertIn(json.dumps(request), prompt)
+                self.assertIn('do not send, post, update records, save instructions, or replay actions', prompt)
+                self.assertEqual(native.call_args.kwargs['resume_thread'], None if i == 0 else 'note-edit-thread')
+            server.execute_ticket_chat(query, '5123456', 'natural-note-2')
+            self.assertEqual(native.call_count, 3, 'The same request ID never runs twice')
+            for action in ('Post the internal note.', 'Give me an internal note and post it.'):
+                blocked = server.execute_ticket_chat(action, '5123456', action)
+                self.assertTrue(blocked['needs_clean_session'])
+            self.assertEqual(native.call_count, 3, 'Actual posts still cannot resume stale sessions')
+        self.assertEqual(item['session_id'], original_session)
+        self.assertEqual(item['instruction_mode'], 'legacy')
+        self.assertEqual(item['source_revision'], 'old')
+
     def test_reply_check_carries_prior_corrections_not_only_original_ticket(self):
         self.submit(text='Ticket #5123456')
         self.submit(text='The requester needs verification. Include their missing primary email.', request='correction')

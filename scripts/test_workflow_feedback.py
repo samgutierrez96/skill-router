@@ -19,6 +19,76 @@ class WorkflowFeedbackTests(unittest.TestCase):
     def setUp(self):
         isolate_app_state(self)
 
+    def test_draft_reediting_is_not_a_status_check_or_source_save(self):
+        for query in (
+            'Edit the draft.',
+            'Please re-edit the customer reply.',
+            "I'm trying to re-edit the draft I got.",
+            'Reedit my email message.',
+            'No need to say this. Just let them know we have the correct information.',
+        ):
+            with self.subTest(query=query):
+                self.assertTrue(feedback.is_ticket_draft_edit(query))
+                self.assertFalse(feedback.is_source_correction(query, has_workflow_context=True))
+                self.assertFalse(feedback.is_status_check(query))
+        for query in ('Re-edit the draft and send it.', 'Edit the draft and post the note.',
+                      'The customer wrote "re-edit the draft".', 'Check for new replies.'):
+            self.assertFalse(feedback.is_ticket_draft_edit(query), query)
+
+    def test_natural_future_wording_corrections_require_selected_context(self):
+        for query in (
+            'For future notice I took "Can we confirm the next step?" part off, let the people in the thread decide that.',
+            'For future reference, can you take that extra question out?',
+            "Going forward, don't add an unsolicited next-step question.",
+            'Next time please leave out that closing question.',
+        ):
+            self.assertTrue(feedback.is_source_correction(query, has_workflow_context=True), query)
+            self.assertFalse(feedback.is_source_correction(query), query)
+        for query in (
+            'Should we remove that wording next time?',
+            'Maybe omit that question in future.',
+            'For future notice remove that line and send it.',
+            'For future notice remove the note from OpsHub.',
+            'For future notice remove that line. Do not save this.',
+            'The customer said "for future notice take this out".',
+            'Customer asked to remove that line next time.',
+            '> For future notice take this out.',
+            '```\nFor future notice remove that question.\n```',
+            'I took the question out of this draft.',
+            'For future notice I will let the people in the thread decide.',
+        ):
+            self.assertFalse(feedback.is_source_correction(query, has_workflow_context=True), query)
+
+    def test_http_natural_future_correction_bypasses_completed_actions(self):
+        httpd = server.ThreadingHTTPServer(('127.0.0.1', 0), server.Handler)
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        self.addCleanup(httpd.server_close); self.addCleanup(httpd.shutdown)
+        history = server._chat_history
+        history.start('completed', 'Synthetic escalation', {'workflow_route':'xa-quick-slack','workflow_id':'completed-flow'})
+        history.finish('completed', {'status':'finished','route':'xa-quick-slack',
+            'workflow_id':'completed-flow','workflow':{'stage':'complete'},'result':'Synthetic original output'})
+        query = 'For future notice I took "Can we confirm the next step?" part off, let the people in the thread decide that.'
+        with patch.object(server, 'preview_source_correction', return_value={
+                'edits':[], 'classification':'needs_context', 'save_status':'not_saved',
+                'summary':'Synthetic source review.', 'evidence':[]}) as preview, \
+                patch.object(server, 'execute_with_codex', side_effect=AssertionError('Operational session invoked')):
+            conn = HTTPConnection('127.0.0.1', httpd.server_port, timeout=5)
+            conn.request('POST', '/api/run', json.dumps({'query':query,'workflow_route':'xa-quick-slack',
+                'workflow_id':'completed-flow','workflow_action':'reply','review_context_id':'completed',
+                'escalation_mode':'send_and_post','request_id':'future-wording'}))
+            response = json.loads(conn.getresponse().read()); conn.close()
+        self.assertEqual(response['response_kind'], 'maintenance', response)
+        self.assertEqual(preview.call_args.args[1], query)
+        self.assertIn('Synthetic original output', preview.call_args.args[2])
+        self.assertNotIn('workflow', response)
+        self.assertNotIn('post_status', response)
+        # Historical misroutes get an instruction-edit retry, never action verification.
+        history.start('old-future', query, {'workflow_route':'xa-quick-slack','workflow_id':'completed-flow'})
+        history.finish('old-future', {'status':'error','message':'Completed workflow blocked a duplicate note.'})
+        old = next(row for row in history.list() if row['id'] == 'old-future')
+        self.assertEqual(old['data']['recovery_action'], 'source_save')
+        self.assertNotIn('correction_save', old['data'])
+
     def test_give_me_reply_is_a_draft_edit_even_with_a_separate_future_save(self):
         for request in ('Give me a reply with that email now.',
                         'Please provide me an updated draft with the department email.',
@@ -30,6 +100,35 @@ class WorkflowFeedbackTests(unittest.TestCase):
         self.assertFalse(feedback.is_ticket_draft_edit(request))
         self.assertFalse(feedback.is_ticket_draft_edit('Give me a reply and send it.'))
         self.assertFalse(feedback.is_ticket_draft_edit('The customer wrote "give me a reply".'))
+
+    def test_note_requests_are_drafting_not_external_actions(self):
+        for query in (
+            'Give me an internal note saying I filed the ticket with pricing.',
+            'Please provide me an updated internal note.',
+            'Show me the revised Zendesk note.',
+            'Write an internal note saying I submitted the request.',
+            'Can you prepare a note saying I posted the update?',
+            'Draft an email reply. Do not send or post.',
+            'Give me an internal note saying "I filed the ticket with Pricing".',
+        ):
+            with self.subTest(query=query):
+                self.assertTrue(feedback.is_ticket_draft_edit(query))
+                self.assertTrue(feedback.requires_ticket_draft(query, has_session=True))
+                self.assertFalse(feedback.is_source_correction(query, has_workflow_context=True))
+        for query in (
+            'Give me an internal note and post it.',
+            'Write a reply and send it.',
+            'Draft a note then submit the ticket.',
+            'Give me a note and save the rule.',
+            'The customer wrote "give me an internal note".',
+            '> Write an internal note.',
+            '```\nDraft an internal note.\n```',
+        ):
+            self.assertFalse(feedback.is_ticket_draft_edit(query), query)
+        self.assertTrue(feedback.is_internal_note_only_edit('I filed a ticket with pricing, update the internal note.'))
+        self.assertTrue(feedback.is_internal_note_only_edit('Give me an internal note saying I filed it.'))
+        self.assertFalse(feedback.is_internal_note_only_edit('Update both the customer reply and internal note.'))
+        self.assertFalse(feedback.is_internal_note_only_edit('Update the internal note and post it.'))
 
     def test_future_use_save_does_not_require_special_rule_nouns_or_a_prior_save(self):
         for query in (
@@ -179,6 +278,48 @@ class WorkflowFeedbackTests(unittest.TestCase):
                       'Ticket #5123456 customer says the app is slow; how do I fix it?', 'post it', 'keep primary@example.invalid'):
             self.assertFalse(feedback.is_process_review(query), query)
 
+    def test_tool_choice_complaint_is_review_not_draft_edit_or_implicit_save(self):
+        queries = (
+            "Why did you use the browser search, and how come you didn't use OpsHub MCP to search this? It would have been much faster. You took 90 seconds.",
+            "Why didn't you use OpsHub MCP?",
+            'Why are you using browser search instead of MCP?',
+        )
+        for query in queries:
+            self.assertTrue(feedback.is_process_review(query), query)
+            self.assertFalse(feedback.is_ticket_draft_edit(query), query)
+            self.assertFalse(feedback.requires_ticket_draft(query, has_session=True), query)
+            self.assertFalse(feedback.is_source_correction(query, has_workflow_context=True), query)
+        self.assertFalse(feedback.is_process_review('Why use browser? Rewrite the customer reply.'))
+        self.assertFalse(feedback.is_process_review('Customer asked why we used the browser.'))
+        self.assertFalse(feedback.is_process_review('The customer wrote "Why did you use browser search?"'))
+
+    def test_outcome_review_and_tool_complaint_use_saved_receipts_without_redrafting(self):
+        history = server._chat_history
+        receipt = {'version':1, 'calls':[{'kind':'mcp', 'server':'opshub', 'tool':'list_properties',
+            'outcome':'completed', 'result_check':'no-reported-error', 'duration_ms':150}]}
+        history.start('observed', 'Synthetic initial draft', {'workflow_route':'zendesk','ticket_id':'5123456'})
+        history.finish('observed', {'status':'finished','route':'zendesk','result':'Synthetic existing draft',
+            'tool_receipts':receipt,'timing':{'total_ms':94000}})
+        for i in range(5):
+            history.start(f'followup-{i}', 'Synthetic discussion', {'workflow_route':'zendesk','ticket_id':'5123456'})
+            history.finish(f'followup-{i}', {'status':'finished','route':'zendesk','result':'Discussion only'})
+        httpd = server.ThreadingHTTPServer(('127.0.0.1', 0), server.Handler)
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        self.addCleanup(httpd.server_close); self.addCleanup(httpd.shutdown)
+        for i, query in enumerate(("Why didn't you use OpsHub MCP instead of browser search?",
+                                  'Check the outcome of my previous request. Read-only verification only.')):
+            with patch.object(server, 'run_project', return_value={'status':'finished','result':'Observed saved tools.'}) as run, \
+                    patch.object(server, 'execute_ticket_chat', side_effect=AssertionError('Draft replayed')):
+                conn = HTTPConnection('127.0.0.1', httpd.server_port, timeout=5)
+                conn.request('POST','/api/run',json.dumps({'query':query,'ticket_id':'5123456',
+                    'workflow_route':'zendesk','review_context_id':'followup-4','request_id':f'review-tools-{i}'}))
+                response=json.loads(conn.getresponse().read()); conn.close()
+            self.assertEqual(response['response_kind'],'review',response)
+            self.assertEqual(response['status'],'finished',response)
+            self.assertIn('list_properties',run.call_args.args[0])
+            self.assertIn('94000',run.call_args.args[0])
+        self.assertFalse(feedback.is_saved_outcome_review('Check for new replies on ticket #5123456.'))
+
     def test_real_drafts_still_require_their_contract(self):
         for query in ('Revise it.', 'Include the missing topic.', "Don't forget the other topic.",
                       'Correct the internal note.', 'Update that reply.', 'Make it shorter.',
@@ -197,6 +338,33 @@ class WorkflowFeedbackTests(unittest.TestCase):
                       'Save this rule and revise the reply', 'Check for new replies', 'Post the note',
                       'Merge the accounts', 'Please remember this correction'):
             self.assertFalse(feedback.is_ticket_draft_edit(query), query)
+
+    def test_natural_omission_and_confirmation_corrections_request_drafts_not_discussion(self):
+        for query in (
+            'Where are you seeing the incorrect email?\n\nno need to say this. just let her know we have the correct info attached at this moment',
+            'No need to ask that. Just confirm the current information.',
+            "You don't have to ask where they see it.",
+            "You didn't need to ask that. Just let them know the current details.",
+            'Just let them know the current details are correct.',
+        ):
+            self.assertTrue(feedback.is_ticket_draft_edit(query),query)
+            self.assertTrue(feedback.requires_ticket_draft(query,has_session=True),query)
+            self.assertFalse(feedback.is_process_review(query),query)
+            self.assertFalse(feedback.is_operator_feedback(query),query)
+        for query in (
+            'No need to ask that. Send it now.',
+            'Just confirm the details. Update the profile in OpsHub.',
+            'The customer wrote "No need to ask that".',
+            '```\nNo need to ask that.\n```',
+        ):
+            self.assertFalse(feedback.is_ticket_draft_edit(query),query)
+
+    def test_natural_edit_takes_draft_path_before_context_question_path(self):
+        query='Where do you see the incorrect email?\n\nNo need to say this. Just let her know the current details are correct.'
+        with patch.object(server._ticket_chats,'execute',return_value={'status':'finished'}) as execute:
+            server.execute_ticket_chat(query,'5123456','synthetic-natural-correction')
+        self.assertTrue(execute.call_args.kwargs['draft_edit'])
+        self.assertFalse(execute.call_args.kwargs.get('context_only',False))
 
     def test_wording_corrections_are_drafts_even_when_replacement_mentions_actions(self):
         for query in ('Don\'t say "if you need help." Say "you can also contact us."',

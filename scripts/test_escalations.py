@@ -66,8 +66,9 @@ class EscalationTests(unittest.TestCase):
                 calls.append((query,mode,session,context))
                 return {'status':'timeout','message':'Verification paused', 'session_id':session}
             flows.execute('',verify,workflow_id=handle,action='verify',request_id='verify')
-            self.assertEqual(calls[0][1:3],('verify','native-session-one'))
-            self.assertEqual(calls[0][0], 'Verify the previous outcome without making changes.')
+            self.assertEqual(calls[0][1:3],('verify',None))
+            self.assertIn('still exist now, without making changes.', calls[0][0])
+            self.assertIn(SLACK, calls[0][0])
             self.assertEqual(calls[0][3], '')
             self.assertEqual(flows.items[handle]['mode'],'send_and_post')
             self.assertEqual(flows.items[handle]['state']['slack_url'],SLACK)
@@ -195,18 +196,20 @@ class EscalationTests(unittest.TestCase):
         self.assertEqual(second['result'], 'Sent and posted.')
         self.assertEqual(second['workflow']['stage'], 'uncertain')
 
-    def test_verify_saved_native_receipts_does_not_resume_model(self):
+    def test_verify_uses_fresh_live_context_not_recorded_receipts(self):
         from test_escalation_receipts import native
         first = server._escalation_workflows.execute('send and post it',
             lambda *args: {'status':'finished', 'session_id':'synthetic', 'result':'Sent and posted.'},
             request_id='legacy-warning', provider_id='codex-' + server.PROJECT_NATIVE_MODE)
-        with patch.object(server, 'read_last_project_turn', return_value=native()) as reader, patch.object(server, 'run_project') as model:
+        with patch.object(server, 'read_last_project_turn', side_effect=AssertionError('Historical receipt reuse')), \
+                patch.object(server, 'run_project', return_value={'status':'finished', 'thread_id':'fresh-read',
+                    'result':'Live connection unavailable.'}) as model:
             repaired = server.execute_with_codex('verify', 'xa-quick-slack', query='',
                 workflow_id=first['workflow_id'], workflow_action='verify', request_id='verify-recorded')
-        model.assert_not_called()
-        self.assertTrue(reader.call_args.kwargs['all_turns'])
-        self.assertEqual(repaired['workflow']['stage'], 'complete')
-        self.assertIn('Property Address:', repaired['result'])
+        self.assertIsNone(model.call_args.kwargs['resume_thread'])
+        self.assertTrue(model.call_args.kwargs['project_native'])
+        self.assertIn('still exist now, without making changes.', model.call_args.args[0])
+        self.assertEqual(repaired['workflow']['stage'], 'uncertain')
 
     def test_legacy_session_cannot_receive_a_native_followup(self):
         flows = escalations.Workflows()

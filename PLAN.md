@@ -1,3 +1,34 @@
+# Zendesk ticket-bound review and submission — November 3, 2026
+
+Phase one is implemented locally: active-ticket picker, exact-ticket read and
+identity display, bounded server-held evidence, one existing draft-only run and
+local reply/internal-note editing. Authentication and live lookup/drafting were
+subsequently confirmed by the operator. Creation channels do not select delivery.
+
+The internal-note phase is now implemented: exact-body review/approval, verified
+agent/requester state, collision-protected private comments, a durable private
+action journal, audit readback and read-only recovery. Router owns this narrow
+transport; no connector cache, canonical Superdojo file or workflow skill was
+edited. Live verification checked the operator identity, not a customer write.
+Synthetic tests cover the update/receipt path; first live posting requires the
+operator's explicit approval of a real note in the interface.
+
+The next step is now implemented locally: verified in-thread email or private
+note, conditional form dispositions and explicit Open/Pending/Solved/custom
+status in one approved update. A status/disposition-only path avoids reposting
+an already-handled message. Email is disabled without verified delivery evidence;
+metadata, required fields, exact selections and fresh recipients are rechecked.
+Notification evidence is separate from confirmed comment/field/status results.
+The existing action journal prevents retries of uncertain attempts, and recovery
+is under More options. Live checks are read-only; first real combined submission
+requires operator approval. SMS, attachments, requester/recipient/form edits,
+bulk work and reply-plus-private-note bundles remain outside this release.
+
+Keep business wording/retrieval in Zendesk's owning project; Router owns only
+selection, evidence transport, review state and verified execution controls.
+Measure draft latency/model calls/tokens, edit rate and receipt-verification time
+before claiming an efficiency improvement. Local saves await the scheduled sync.
+
 # Call-notes session reuse — October 28, 2026
 
 Implemented in the canonical Skill Router source on `codex/work` after fetching

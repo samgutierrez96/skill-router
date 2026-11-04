@@ -1,3 +1,377 @@
+# November 3, 2026 end-of-day publication batch
+
+The application changes recorded below form the reviewed nightly batch, including
+live ticket-status display, explicit ticket submission review, draft continuity,
+recovery controls and payload-free tool receipts. Earlier local-save/publication-
+pending statements below describe the individual daytime edits before this batch.
+
+Validation in an isolated checkout: 385 Python tests, all 28 JavaScript/browser
+checks, 17 routing cases and 9 helper cases passed. The configured-model override
+was fixture-only; authoritative local skill dependencies were present. Indexed
+publication checks and whitespace checks passed. Synthetic transports and mocked
+writes were used; validation did not replay live sends, posts or ticket updates.
+Two browser fixtures were updated for cached navigation and current retained-draft
+copy. The active source remained unchanged during the final validation pass.
+Publication uses the existing nightly authorization and a reviewed branch/PR;
+remote main and intended content are verified after integration. No deployment,
+service restart or visibility change is part of this synchronization.
+
+# Zendesk conversation ticket status — local, November 3, 2026
+
+Saved in canonical `codex/work` after fetching origin and comparing the relevant
+remote source/history with the active working changes. Unrelated work preserved.
+Zendesk sidebar rows now display verified ticket categories or custom agent labels
+instead of Draft ready. Batched, read-only status checks run on load, every 30
+seconds while visible, on focus/visibility return and after submit/verification.
+Checking, unavailable and last-checked states distinguish unknown/stale status;
+missing tickets clear prior labels. Status snapshots are memory-only display
+data, never approval evidence or action receipts. Existing note/Slack labels,
+Opendoor typography/palette, drafts and execution behavior remain unchanged.
+
+Validation: all 385 Python tests passed with the fixture-only configured-model
+override; synthetic status model/browser, ticket submission, sidebar, history
+read/model, submission checks, 17 routing/9 helper regressions and whitespace
+checks passed. The read-receipt test now counts only actual mark_read requests,
+not unrelated read-only status polling. No live sends/posts/status changes or
+model calls were used. The idle local service was reloaded after checking for
+active requests and in-flight submission journal entries; read-only endpoint
+verification passed. Refresh the browser for the UI. No real ticket details,
+customer fixtures or screenshots were saved to source. No commit, push or main
+integration was performed; publication remains for the scheduled synchronization.
+
+# Fixed-action submission review dialog — local, November 3, 2026
+
+Saved in canonical `codex/work` after fetching origin and reviewing source,
+preserving unrelated work. Review submission opens a compact Opendoor-styled
+native dialog with a scrollable exact-content area and non-scrolling header/
+action footer. The final Send/Post/Save action remains in view for long replies
+and narrow screens. To/CC, selected disposition/status and the entire message
+remain reviewable; less-used metadata is under More details. No lengthy second
+reply is appended beneath the form. Latest request stays at the composer.
+
+Initial focus is on Close, never Send. Back/Close/Escape do not submit; closing,
+editing or switching drafts invalidates the ready review. In-flight approval
+buttons are disabled and Escape is held while a request is active. Existing
+ticket/payload/expiry checks, source ownership, recipients, statuses, backend
+updates, durable receipts and read-only recovery are unchanged. Pending/confirmed
+inline receipts now begin with collapsed full details so recovery stays nearby.
+
+The expanded real-page regression checks a long exact reply, pinned button
+geometry before/after scrolling and at 390px width, safe focus, Back/Escape,
+draft-change invalidation, duplicate-click prevention and all prior submission
+modes/defaults/recovery behavior. Desktop synthetic screenshot inspection passed.
+All 374 Python tests, submission checks, 17 routing / 9 helper cases, indexed
+publication and whitespace checks pass with the documented local dependencies.
+Live JS/CSS readback confirms the new dialog assets are served without restart.
+No live sends, posts, dispositions or statuses were changed or replayed.
+This is a static JS/CSS update and requires only a browser refresh, not a service
+restart. Changes remain local for the existing daily synchronization; no commits
+or pushes were made by this task.
+
+# Reply-first submission defaults and panel refinement — local, November 3, 2026
+
+Saved in canonical `codex/work` after fetching origin and reviewing current
+guidance/source, preserving unrelated work. The panel defaults to a usable
+customer reply only with verified email delivery. Explicit no-reply placeholders,
+empty drafts and unverified delivery start safely on internal note; no-reply
+email sending remains blocked server-side. Normal reply text mentioning that
+the customer need not reply is not a directive. Manual mode changes remain
+explicit, and status always starts at Keep current. No automatic Solved choice,
+disposition inference or tag/value replacement was added.
+
+Existing disposition prefills are preserved. Hierarchy separators are formatted
+for display only. The Opendoor-styled panel has a clearer header and secondary
+refresh/menu, grouped fields, larger controls and compact, plain-language helper
+copy. Latest request remains with the composer. No workflow source, credential,
+Zendesk field/form/status option or live ticket was changed by this refinement.
+
+Validation: all 374 Python tests pass with the documented fixture-model override,
+including no-reply send-guard coverage. The expanded real-page browser test
+verifies reply-first/no-reply/empty/unverified defaults, unchanged status,
+preserved disposition tags, manual selections and all existing approval/recovery
+checks. Desktop screenshot inspection and narrow layout checks passed using
+synthetic data in isolated headless system Chrome. Submission, 17 routing / 9
+helper cases, indexed publication and whitespace checks pass. No new AI calls,
+live sends/posts/solves, credential changes, commits or pushes were performed.
+Local save only; GitHub publication awaits the scheduled daily synchronization.
+
+The idle local service was reloaded after workflow/journal/connection checks.
+Runtime and JS/CSS readback verify the refined panel is served. Refresh Router
+to load it; no live ticket action was executed during verification.
+
+# Approved dispositions, statuses and email replies — local, November 3, 2026
+
+Saved the combined submission step in canonical `codex/work` after fetching
+origin and preserving all unrelated pending work. `zendesk_submit.py` owns the
+narrow transport, metadata-derived form validation and exact-action approval;
+workflow skills, canonical Superdojo, view configuration and credentials are
+unchanged. The new compact Opendoor-styled panel supports verified email reply,
+private note, or disposition/status only. Actual form dropdowns, conditional
+required fields and custom status IDs come from Zendesk, not hard-coded rules.
+Inactive listed fields are ignored; unknown required metadata fails closed.
+
+Explicit final approval performs one collision-protected update. Recipients,
+message, selected disposition, status, source form and session are rechecked;
+all selected values are bound to that approval. No requester/CC/follower edits,
+assignment/group/form changes, SMS, attachments or bulk updates are exposed.
+Email requires a verified inbound email thread and complete active recipient
+metadata; profile email and ticket creation channel alone do not enable it.
+No-reply drafts are blocked from email submission. A no-message status-only
+path avoids posting an already-confirmed note/reply again.
+
+The shared private note-action journal retains pre-write intent and existing
+receipts. Duplicate/uncertain attempts are not resent; recovery is read-only.
+Audit/comment and final field/status evidence establish confirmation. Email
+notification evidence is separately labeled, never a delivery guarantee.
+Legacy note receipts stay compatible and cannot mislabel public submissions.
+Recovery is under More options; Latest request stays beside the composer.
+
+Validation: 373 Python tests pass with the fixture-model override, including 19
+new submission/conditions/metadata/delivery/journal/HTTP tests. The full-page
+synthetic browser flow passes for note+Solved, email+Pending, no-message solve,
+recipient review, required branches, exact approval invalidation, one-click
+deduplication, uncertain-outcome verification, recovery placement and narrow
+layout. Parallel inbox and saved-draft browser checks pass. Submission, 17 route
+and 9 helper cases, indexed publication and whitespace checks pass. Tests use
+local authoritative packages and external temporary Playwright/system Chrome.
+No hosted-clean-environment or measured speed/usage savings claim is made;
+review/options/submission/verification add no AI calls.
+
+Live read-only checks verified the actual active form (36 active fields, 14
+conditional rules), recipient metadata and stable forced-fresh preflight hashes.
+There were zero live combined-submission attempts. After idle workflow, write-
+journal and connection checks, the local 4178 service was reloaded. Runtime,
+assets and the read-only HTTP options endpoint passed readback. Refresh Router
+for Disposition & submit. First real send/solve still requires the operator's
+explicit approval. Saved locally only; no commit, push or main integration was
+performed. Publication awaits the daily 7 p.m. synchronization.
+
+# Parallel inbox drafts, wording edits and compact review — local, November 3, 2026
+
+Saved Router changes on existing `codex/work`, preserving unrelated work after
+fetching origin and reviewing current source. Inbox selection no longer uses
+the current view's busy flag or retains its read lock through the entire draft.
+Different tickets can draft concurrently; selecting a busy ticket reopens the
+existing run. Backend capacity and same-ticket duplicate protection are intact.
+
+Natural omission/confirmation corrections now take the draft-edit path instead
+of an explanatory context/feedback path. External-action, quoted-customer and
+source-save boundaries remain. Context explanations collapse beside the retained
+draft; completion removes old processing labels and revised-draft status is
+compact. Latest request remains at the composer, as requested. Opendoor typography,
+warm-grey styling and copy-card controls are preserved.
+
+The durable wording correction updates the existing Zendesk clarification passage,
+its agent-skills canonical adapter and source inventory on the existing
+`codex/zendesk-current-refresh` branch. All 37 Zendesk owning-file content/hash
+checks pass. The rule confirms already-correct verified information without an
+unnecessary follow-up and preserves necessary evidence/identity clarification.
+It includes no case-specific customer details and does not claim an account edit.
+
+Validation: 351 Python tests pass with the documented fixture-model override.
+The real-page inbox test holds two synthetic drafts open concurrently, verifies
+same-ticket reopening and background-result isolation, and retains freshness/
+focus/narrow-layout checks. Conversation UI and existing-ticket draft browser
+tests pass, including collapsed explanations, preserved unsaved edits and the
+composer-anchored Latest request. Submission, 17 routing / 9 helper cases, indexed
+publication and both repositories' whitespace checks pass. Tests use local
+authoritative packages, synthetic data and external temporary Playwright/system
+Chrome. No live customer send, post, merge or record update was executed. Source
+and app saves remain local, awaiting scheduled GitHub publication; no commit or
+push was made for this change.
+
+After idle workflow, private-note journal and active-connection checks, the local
+4178 service was reloaded. Runtime readback confirms parallel selection, natural
+draft edits and compact-review flags. No customer case was replayed. Refresh the
+browser to load the interface changes; Latest request stays beside the composer.
+
+# Privacy-safe tool receipts — local, November 3, 2026
+
+Saved in the canonical Skill Router workspace on `codex/work`, preserving
+unrelated pending changes. `tool_receipts.py` derives bounded, payload-free tool
+names, outcomes, protocol-error categories and timings from runtime events.
+Receipts survive saved results and enter selected-conversation reviews/metrics;
+raw command traces remain excluded. Run details puts the observed calls first,
+and an observed failure is visible above a preserved draft. Tool questions use
+the existing isolated read-only review path. Older history is not invented.
+
+Validation: 350 Python tests passed with the fixture-model override, as did
+submission and receipt-rendering JavaScript tests, 17 routing / 9 helper
+regressions and `git diff --check`. The idle local service was reloaded. Live
+draft-only checks confirmed Zendesk ticket/comment reads. OpsHub returned a JSON
+authentication error inside a completed MCP response; the final live receipt
+correctly records `list_customers` as failed/authentication, not a successful read.
+A subsequent live Router review correctly explained that saved failure with zero
+new tool calls. Saved-history reload, the visible error warning and receipt
+layout were checked in the browser with the existing Opendoor styling.
+
+Remaining blocker: OpsHub's expired/invalid authentication cookie must be
+refreshed before notes/SMS can be freshly verified. No credentials, customer
+records, business skills, sends or posts were changed by this work. Live failure
+diagnostics preserve existing drafts; their presence is not fresh resolution
+verification. Publication validation, commits, pushes and integration remain
+queued for the existing daily synchronization. No GitHub-synchronized claim.
+
+# Fresh Zendesk inbox and clearer ticket IDs — local, November 3, 2026
+
+Fixed the stale inbox cause: opening the dialog had reused existing DOM rows
+without a new connector read. It now refreshes on every open, focus/visibility
+return and a 15-second timer only while visible. The page shows its last check;
+closed/hidden dialogs do not poll, unchanged responses preserve rows/focus, and
+late/disconnected responses cannot leave stale actionable choices. Browser-side
+active-status filtering and a fresh pre-draft check exclude solved/closed tickets without
+discarding API-created active tickets. Ticket numbers use larger dark medium
+text in line with the Opendoor brand guidance. No saved draft/receipt was removed.
+
+Saved in canonical `codex/work` after fetching origin and reviewing the current
+source/history, preserving unrelated edits. No skill, connector source, credential
+or view setting changed. The Python suite passed (349 tests in this validation
+run). The source/read-bridge tests, expanded synthetic real-page refresh regression,
+submission, 17 routing / 9 helper cases, indexed publication and whitespace checks
+pass. The browser test covers solved-on-reopen, visible polling/focus, stopped
+hidden polling, post-list solve, stale close responses, errors and ID typography.
+A live read-only check returned only active-status choices. No real ticket was
+solved/reopened, sent, posted or otherwise mutated by validation. This is bounded
+near-real-time polling, not instantaneous push. Publication remains pending the
+scheduled daily sync; no commit or push was made. This fix changes static browser
+assets only. Active workflows prevented an idle service reload, so no service
+process was stopped; no reload is needed for the delivered browser-side fix.
+Refresh the page after current work finishes to load the new assets.
+
+# Approved private Zendesk notes — local, November 3, 2026
+
+Saved locally on the existing `codex/work` branch in the canonical Skill Router
+repository after fetching origin and reviewing source guidance. Unrelated
+pending edits are preserved. Router owns the new note-only HTTP transport,
+approval state and durable journal; canonical Superdojo, connector caches and
+all business/workflow skill sources remain unchanged by this feature.
+
+The internal-note card now offers read-only exact-text review followed by an
+explicit posting approval. Agent/requester/ticket state and the session are
+verified, changed/expired approvals fail closed, and only a private comment with
+collision protection and an audit marker can be written. Same-origin JSON action
+shapes are closed to public replies, recipient changes and status updates. The
+private SQLite journal records intent before I/O and survives restart. Duplicate
+clicks/approvals do not replay attempted writes. Confirmation requires independent
+audit evidence; uncertain outcomes offer read-only verification and saved receipt
+recovery, not an automatic resend. The controls use existing Opendoor styling.
+
+Validation: all 338 Python tests pass with the documented fixture-model override,
+including 16 new synthetic approval/journal/API/HTTP tests. Synthetic real-page
+note controls, the inbox and the existing-ticket draft browser tests pass in
+isolated headless system Chrome using external temporary Playwright. Submission,
+17 routing and 9 helper cases, indexed publication and whitespace checks pass.
+Tests depend on the documented local authoritative packages. No clean hosted
+environment, measured efficiency gain or live-write success is claimed.
+
+A read-only authenticated-agent check matches the local operator. No live note,
+public reply or status update was executed. The idle local 4178 service was
+reloaded after active-state and connection checks; runtime and asset readback
+confirm private-note controls are exposed and customer-email submission remains
+disabled. First live note delivery still needs the operator to approve an exact
+real note in the interface. Refresh Router for the new controls. Publication is
+pending the scheduled daily sync; no commits or pushes were made.
+
+# Deleted escalation recovery and completed-case feedback — local, November 3, 2026
+
+Saved the Router state/routing fix on existing `codex/work`, preserving unrelated
+work after fetching origin and comparing the affected current files with main.
+Explicit repost requests now start fresh native recovery with historical context
+as untrusted data, preserve prior receipts for audit, and require fresh evidence
+for completion. Ordinary duplicate and request-ID guards remain. Verification
+no longer substitutes recorded writes for live reads. Context-bound output
+feedback and future-use source saves bypass completed posting state without
+implicitly authorizing customer actions or instruction changes.
+
+Recovery's operational guidance is in the inventory-owned Escalations runtime,
+not a Router overlay. Its local agent-skills canonical package and inventory hash
+match. Both repositories retain their existing branches and unrelated changes;
+no commits, pushes or main integration were performed. Publication awaits the
+existing 7 p.m. America/New_York synchronization.
+
+Validation: 320 Python tests passed with `SKILL_ROUTER_CODEX_MODEL=''` for the
+documented fixture-selected model behavior, including 12 new synthetic recovery
+and feedback tests. Submission, 17 routing and 9 helper cases, browser instruction
+recovery and composer-choice checks passed. Browser checks used existing external
+Playwright through NODE_PATH and isolated system Chrome. Both skill validators,
+active/canonical/hash checks and both repositories' whitespace checks passed.
+Checks used the locally configured authoritative sources and mocked operations;
+no live Slack sends or OpsHub posts were performed. The idle local service was
+reloaded on port 4178 after active-state/connection checks. Refresh the page.
+
+# Read-only Zendesk inbox — local, November 3, 2026
+
+Follow-up local repair: canonical Zendesk MCP changes live in
+`opendoor-labs/superdojo`, branch `codex/zendesk-view-selection`, under
+`services/zendesk-mcp`. The local stdio connection now uses that source and a
+per-operator My Tickets view override; no shared view defaults or credentials
+were replaced. Router disables CEP-form filtering and understands FastMCP's
+structured text envelope. A read-only live check returned two open tickets.
+Connector tests (29), Router review tests (11), synthetic browser inbox and
+submission checks passed. No ticket writes or publication occurred. Superdojo
+is outside the two repositories authorized for automatic main integration;
+its upstream publication remains separately pending. Router was subsequently
+reloaded at the operator's request after confirming zero active requests;
+all 390 saved history entries were retained. The running HTTP inbox endpoint
+initially exposed only the email-created ticket: the second open ticket has an
+API creation channel. The read-only picker now retains both creation channels,
+without inferring or authorizing a delivery destination. No ticket writes or
+status changes were made.
+After the channel correction, the reloaded live HTTP endpoint returned both
+open tickets. All 11 review tests and the synthetic browser regression passed,
+including visibility of an API-created ticket. Refresh the browser to load the
+updated picker script and wording. Changes remain local and unpublished.
+
+Saved the first ticket-review phase in the canonical workspace on `codex/work`,
+after fetching `origin` and reviewing current repository guidance. Existing
+unrelated edits are preserved. New picker/identity controls follow Opendoor's
+existing palette and type treatment. No owning Zendesk business source changed.
+
+The explicit inbox reads the connected account's active ticket choices;
+one selected ticket starts the existing isolated draft-only flow with bounded,
+ticket-bound, short-lived server-held evidence. It does not auto-draft the queue,
+choose recipients from customer text, expose writes or silently refresh login.
+Manual edits stay local and do not call the model. Recipient/CC completeness and
+collision-protected writes remain phase-two prerequisites, not shipped claims.
+
+Validation: 305 Python tests pass with the documented fixture-only
+`SKILL_ROUTER_CODEX_MODEL=configured-model` override, including 11 new read-bridge,
+evidence-binding and HTTP tests. The synthetic full-page picker test passes for
+exact-ticket drafting, double-clicks, stale/mismatched reads, local editing,
+expired sign-in and narrow layout. Existing-ticket draft browser tests also pass.
+Browser tests used Playwright installed outside the repository with isolated
+headless system Chrome; the default downloaded Chromium is not installed.
+Submission, 17 routing / 9 helper cases, indexed publication and whitespace
+checks pass. No clean-hosted-environment or measured speed/token savings claimed.
+
+The idle local service was reloaded on port 4178 after checking persisted workflow
+state and active connections. Read-only runtime/asset checks confirm the feature
+is exposed with submission disabled. A live list read returns `sign_in_required`:
+the local Zendesk session is expired (HTTP 401). Authenticated live queue contents
+and end-to-end real-ticket drafting remain unverified until the operator signs
+in again. No customer reply, note, assignment or status update was executed.
+Refresh Router for the new inbox. Local save only; publication awaits the daily
+sync. No commits or pushes were made for this change.
+
+# XA Notes ownership unblock — local, November 2, 2026
+
+Reconciled the existing XA Notes human-reference file through agent-skills'
+project adapter and source inventory. The active skill and canonical package
+already matched; the missing reference registration caused the persistent
+instruction-integrity block across new chats. All seven owning files now pass
+active/canonical content and inventory-hash checks. The existing integrity guard
+cleared the blocker after verification; it was not disabled or bypassed.
+No workflow, customer lookup or post was replayed. The added synthetic regression
+checks that reviewed reference registration clears the block without executing a
+workflow. Publication of this repair remains pending; no commit or push was made.
+
+Validation: 59 source-catalog tests pass, and all 294 Python tests pass with the
+documented fixture-only `SKILL_ROUTER_CODEX_MODEL=configured-model` setting.
+The unconfigured suite's sole failure was its expected fixture-model assertion,
+not the ownership repair. Submission, 17 routing and 9 helper checks, indexed
+publication checks and both repositories' whitespace checks pass. These checks
+use local authoritative packages and synthetic/mocked operations, not live posts.
+
 # End-of-day validation — November 2, 2026
 
 Reviewed the current canonical app changes against fetched origin/main (54b3f9f)

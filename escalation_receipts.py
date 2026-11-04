@@ -16,6 +16,42 @@ def from_item(item):
     note = note_receipts.from_item(item)
     if note:
         return {'posted_note': {**note, 'body': item['arguments']['variables']['body']}}
+    # Current CONTACT reads verify surviving notes; empty/partial lists never
+    # prove deletion. Prior create receipts and assistant prose are not reads.
+    args = item.get('arguments') or {}
+    args = args if isinstance(args, dict) else {}
+    variables = args.get('variables') or {}
+    if (item.get('type') == 'mcp_tool_call' and item.get('server') == 'opshub'
+            and item.get('tool') == 'call_operation' and item.get('status') == 'completed'
+            and not item.get('error') and args.get('operation_name') in {
+                'SearchAcqNotes', 'SearchFlipNotes', 'AcqSearchFlipNotes', 'SearchRespondToSmsNotes', 'SearchHqiFlipNotes'}
+            and isinstance(variables, dict) and variables.get('contextType') == 'CONTACT'
+            and isinstance(variables.get('contextIdentifiers'), list)):
+        result = item.get('result') or {}
+        observed = []
+        if not isinstance(result, dict) or result.get('isError'):
+            return {}
+        for block in result.get('content') or []:
+            if not isinstance(block, dict) or block.get('type') != 'text':
+                continue
+            try:
+                data = json.loads(block.get('text', ''))
+                if not isinstance(data, dict) or data.get('errors') or data.get('error'):
+                    continue
+                rows = data['notes']['searchNotes']['notes']
+                for row in rows if isinstance(rows, list) else []:
+                    if not isinstance(row, dict):
+                        continue
+                    customer, body, identity = row.get('contextIdentifier'), row.get('body'), row.get('id')
+                    if (isinstance(customer, str) and customer in variables['contextIdentifiers']
+                            and re.fullmatch(r'[A-Za-z0-9-]{1,200}', customer)
+                            and isinstance(identity, str) and re.fullmatch(r'[A-Za-z0-9_-]{1,200}', identity)
+                            and isinstance(body, str) and row.get('contextType', 'CONTACT') == 'CONTACT'):
+                        observed.append({'note_id':identity, 'customer_url':'https://opshub.apps.opendoor.com/customers/' + customer,
+                                         'body':body, 'body_sha256':note_receipts.body_hash(body)})
+            except (ValueError, KeyError, TypeError):
+                continue
+        return {'observed_notes':observed} if observed else {}
     if (item.get('type') != 'mcp_tool_call'
             or item.get('server') not in {'slack', 'codex_apps'}
             or item.get('status') != 'completed'

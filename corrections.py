@@ -241,8 +241,9 @@ is needed; the user can refine their correction. Do not guess.
 Return ONLY JSON: {{"classification":"update|execution_issue|app_issue|needs_context",
 "summary":"plain-language explanation", "edits":[{{"path":"absolute existing path",
 "reason":"why this file owns it", "old_text":"exact unique existing passage",
-"new_text":"replacement passage"}}]}}. At most 5 files. Each old_text must occur
-exactly once. Keep the edit minimal and preserve unrelated instructions/frontmatter.
+"new_text":"replacement passage"}}]}}. At most 5 changes. Each old_text must occur
+exactly once in the original source. Multiple changes to one file are allowed only
+for non-overlapping original passages. Keep the edit minimal and preserve unrelated instructions/frontmatter.
 If a YAML agent setting needs a parser you cannot validate, return needs_context.
 
 AVAILABLE EXISTING FILES:\n{json.dumps(list(files))}
@@ -291,7 +292,7 @@ to guess. Full metadata/config files must remain parseable; preserve unrelated k
 
 
 def evidence_repair_prompt(prompt, proposal, *, match_error=False):
-    issue = ('The previous edit did not quote a unique existing old_text passage. Copy the actual old_text '
+    issue = ('The previous edit used an unsupported path, overlapping edits, or did not quote a unique existing old_text passage. Use only an exact path from AVAILABLE EXISTING FILES and combine overlapping edits. Copy the actual old_text '
         'from the supplied owning source. Do not invent, summarize, or combine non-adjacent text. '
         if match_error else 'The previous execution_issue claim lacked an exact verifiable owning-source excerpt. ')
     return (prompt + '\n\nONE PLANNING-ONLY REPAIR — NOTHING HAS BEEN SAVED:\n'
@@ -344,10 +345,11 @@ def validate_proposal(result, snapshots, *, guarded=False):
                     and len(item['text'].strip()) >= 12 and item['text'] in snapshots[item['path']]['text'] for item in evidence):
                 raise ProposalEvidenceError('The planner could not verify that the existing owning passage covers the entire correction. Nothing was saved.')
     reviewed = []
+    replacements = {}
     for edit in edits:
         path = edit.get("path")
-        if path not in snapshots or path in {e["path"] for e in reviewed}:
-            raise ValueError("The proposal targets an unsupported or repeated file.")
+        if path not in snapshots:
+            raise ProposalMatchError("The proposal targets an unsupported file outside the supplied owning sources. Nothing was saved.")
         old, new = edit.get("old_text"), edit.get("new_text")
         original = snapshots[path]["text"]
         if not isinstance(old, str) or not old or not isinstance(new, str) or old == new:
@@ -357,6 +359,12 @@ def validate_proposal(result, snapshots, *, guarded=False):
             raise ProposalMatchError("A proposed replacement does not match one exact passage. Nothing was saved.")
         if old == new:
             raise ProposalMatchError('The proposed change does not differ from the existing passage. Nothing was saved.')
+        start = original.index(old)
+        end = start + len(old)
+        spans = replacements.setdefault(path, [])
+        if any(start < prior_end and end > prior_start for prior_start, prior_end, _ in spans):
+            raise ProposalMatchError("The proposal contains overlapping changes to one source. Nothing was saved.")
+        spans.append((start, end, new))
         updated = original.replace(old, new, 1)
         if guarded:
             validate_source_update(path, original, updated, snapshots, replaced=old)
@@ -366,6 +374,17 @@ def validate_proposal(result, snapshots, *, guarded=False):
             for field in ("name", "description"):
                 if not re.search(rf"(?m)^{field}:\s*\S", updated):
                     raise ValueError("The edit would remove required skill metadata.")
+        prior = next((item for item in reviewed if item['path'] == path), None)
+        if prior:
+            updated = original
+            for first, last, replacement in sorted(spans, reverse=True):
+                updated = updated[:first] + replacement + updated[last:]
+            if guarded:
+                validate_source_update(path, original, updated, snapshots)
+            prior['updated'] = updated
+            prior['reason'] += '; ' + str(edit.get('reason', ''))
+            prior['diff'] = ''.join(difflib.unified_diff(original.splitlines(True), updated.splitlines(True), fromfile=path, tofile=path))
+            continue
         reviewed.append({"path": path, "reason": str(edit.get("reason", "")), "old_text": old,
                          "new_text": new, "original": original, "updated": updated,
                          "hash": hashlib.sha256(original.encode()).hexdigest(),

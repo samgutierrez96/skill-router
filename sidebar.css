@@ -40,6 +40,16 @@ main.app-shell { display:grid; grid-template-columns:260px minmax(0,1fr); max-wi
 .workspace-heading > div { min-width:0; }
 #workspace-title { overflow-wrap:anywhere; }
 .workspace { min-height:100dvh; }
+/* Keep the page frame stationary while ticket contents change height. */
+html { scrollbar-gutter:stable; }
+.workspace { height:100dvh; min-height:0; overflow:hidden; }
+.workspace-header,.conversation-context,.composer-area { flex-shrink:0; }
+.conversation-body { min-height:0; overflow-y:auto; overscroll-behavior:contain; overflow-anchor:none; scrollbar-gutter:stable; }
+.workspace-heading > div { min-height:52px; }
+.conversation-switch-status { display:block; min-height:17px; margin-top:4px; color:#002F93; font-size:11px; line-height:1.5; }
+#history-conversation-caption { display:none; }
+.conversation-switch-status:not(:empty)::before { content:''; display:inline-block; width:6px; height:6px; margin-right:6px; border-radius:50%; background:currentColor; vertical-align:1px; }
+.conversation-row { transition:none; }
 .workspace-header { padding:18px 28px; }
 .mobile-navigation { display:none; }
 html[data-navigation="rail"] main.app-shell,html[data-navigation="drawer"] main.app-shell { grid-template-columns:60px minmax(0,1fr); }

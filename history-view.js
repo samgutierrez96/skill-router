@@ -37,6 +37,12 @@
   }
   function status(row) {
     const data = row.run?.data || {};
+    if (row.category === 'zendesk' || row.ticketId) {
+      const ticket = row.ticketStatus;
+      const label = ticket?.label ? ticket.stale ? `${ticket.label} · Last checked` : ticket.label
+        : ticket?.unavailable ? 'Status unavailable' : 'Checking status…';
+      return row.state === 'running' ? `${label} · Working` : label;
+    }
     if (row.state === 'running') return 'Working';
     if (row.state === 'cancelled') return 'Stopped';
     if (row.state === 'error') return 'Needs attention';
@@ -44,6 +50,7 @@
     if (row.run?.data?.status === 'needs_input' || row.run?.data?.needs_input) return 'Needs input';
     if (data.workflow?.draft_id && ['drafted','integration_blocked','approval_blocked'].includes(data.workflow.stage)) return 'Slack draft saved · Note pending';
     if (data.status === 'partial') return 'Needs attention';
+    if (data.correction_save?.status === 'blocked') return 'Correction save blocked';
     if (['posted','already_posted'].includes(data.post_status)) return 'Posted';
     if (data.workflow?.stage === 'complete') return 'Slack sent · Note posted';
     if (data.workflow?.stage === 'completed' || row.category === 'other') return 'Completed';
@@ -59,7 +66,7 @@
     if (date.toDateString() === yesterday.toDateString()) return 'Yesterday';
     return 'Earlier';
   }
-  function build(runs, tickets = [], preferences = {}, ticketHistory = []) {
+  function build(runs, tickets = [], preferences = {}, ticketHistory = [], ticketStatuses = {}) {
     const groups = new Map();
     for (const ticket of tickets) groups.set(`ticket:${ticket.ticket_id}`, {
       key:`ticket:${ticket.ticket_id}`, ticketId:ticket.ticket_id, category:'zendesk',
@@ -90,6 +97,7 @@
         .filter(part => part.value);
       row.preview = excerpt(row.run?.data?.result || row.run?.data?.message || input || row.parts[0]?.value, '', 100);
       row.searchText = [row.title, row.ticketId, labels[row.category], ...row.parts.map(part => part.value)].join(' ');
+      row.ticketStatus = ticketStatuses[row.ticketId];
       row.status = status(row);
     }
     return [...groups.values()].sort((a,b) => Number(b.pinned) - Number(a.pinned) || b.updated - a.updated || a.key.localeCompare(b.key));
@@ -100,7 +108,44 @@
       return {...row, match:part || null, preview:part ? excerpt(part.value, query) : row.preview};
     });
   }
-  const api = {labels, category, key, matches, excerpt, status, dateGroup, build, filter};
+  function createStatusTracker({request, changed, now = Date.now}) {
+    const items = new Map();
+    let inflight = null;
+    function snapshot() {
+      return Object.fromEntries([...items].map(([id, item]) => [id, {...item,
+        stale:item.stale || now() - item.checkedAt >= 60000}]));
+    }
+    function refresh(ids, force = false) {
+      const numbers = [...new Set(ids.map(String))].filter(id => /^[1-9][0-9]{4,14}$/.test(id));
+      if (inflight) return force ? inflight.then(() => refresh(numbers, true)) : inflight;
+      const due = numbers.filter(id => force || !items.has(id) || now() - items.get(id).checkedAt >= 30000);
+      if (!due.length) return Promise.resolve();
+      inflight = (async () => {
+        for (let start = 0; start < due.length; start += 100) {
+          const batch = due.slice(start, start + 100);
+          try {
+            const data = await request({ticket_ids:batch});
+            if (data.status !== 'finished' || !Array.isArray(data.tickets)) throw Error('Status unavailable');
+            const received = new Map();
+            for (const item of data.tickets) {
+              if (!batch.includes(item.ticket_id) || received.has(item.ticket_id)) throw Error('Ticket mismatch');
+              received.set(item.ticket_id, item);
+            }
+            for (const id of batch) {
+              const item = received.get(id);
+              const available = item?.available === true && typeof item.label === 'string' && item.label.trim();
+              items.set(id, {label:available ? item.label : null, unavailable:!available, stale:false, checkedAt:now()});
+            }
+          } catch (_) {
+            for (const id of batch) items.set(id, {...items.get(id), unavailable:true, stale:true, checkedAt:now()});
+          }
+        }
+      })().finally(() => { inflight = null; changed(); });
+      return inflight;
+    }
+    return {snapshot, refresh};
+  }
+  const api = {labels, category, key, matches, excerpt, status, dateGroup, build, filter, createStatusTracker};
   if (typeof module !== 'undefined') module.exports = api;
   root.HistoryView = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

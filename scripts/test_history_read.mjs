@@ -75,6 +75,6 @@ context.saveRequest = async () => ({runs:[{...old, updatedAt:2, seenAt:null}], p
 await context.restoreHistory();
 assert.equal(runs.get('old').seenAt, null, 'A genuinely newer saved result remains unread');
 
-assert.match(html, /markConversationRead\(conversationKey\(run\)\);\s*renderRequestRecovery/, 'Opening a sidebar run uses conversation read receipts');
+assert.match(html, /markConversationRead\(conversationKey\(run\), false\);\s*renderRequestRecovery/, 'Opening a sidebar run batches conversation read rendering');
 assert.match(html, /await refreshTickets\(number, true\);\s*if \(activeTicket === number\) markConversationRead/, 'Opening saved ticket transcripts uses the same read receipts');
 console.log('PASS: conversation-wide read receipts, persistence failures, focus/visibility, future completions and stale polls.');
