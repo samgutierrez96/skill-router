@@ -107,6 +107,7 @@ matching recipe/sections before using them. Preserve completed-action receipts.
 
 def parse_events(stdout):
     messages, calls, errors, blockers = [], [], [], []
+    source_edit_paths = set()
     observed_tools = tool_receipts.Collector()
     receipts = {}
     escalation_evidence = {"posted_notes": [], "slack_urls": []}
@@ -133,6 +134,12 @@ def parse_events(stdout):
         item = event.get("item", {})
         if event.get("type") == "item.completed":
             conversation_evidence.extend(conversation_snapshot.from_item(item))
+            if item.get('type') in {'file_change', 'fileChange'} and item.get('status') == 'completed':
+                changes = item.get('changes')
+                for change in changes[:200] if isinstance(changes, list) else []:
+                    if isinstance(change, dict) and isinstance(change.get('path'), str) and len(change['path']) <= 4096:
+                        if len(source_edit_paths) < 200:
+                            source_edit_paths.add(change['path'])
             if item.get("type") == "agent_message":
                 if item.get("phase") != "commentary":
                     messages.append(item.get("text", ""))
@@ -165,7 +172,8 @@ def parse_events(stdout):
                 calls.append({"command": item.get("command", ""), "exit_code": item.get("exit_code")})
     return {"result": messages[-1] if messages else "", "trace": calls,
             "usage": usage, "thread_id": thread_id, "errors": errors, "finished": finished, "blockers": list(dict.fromkeys(blockers)), "note_receipts": list(receipts.values()), "escalation_evidence": escalation_evidence,
-            "conversation_evidence":conversation_evidence, "tool_receipts":observed_tools.receipt()}
+            "conversation_evidence":conversation_evidence, "tool_receipts":observed_tools.receipt(),
+            "source_edit_paths":sorted(source_edit_paths)[:200]}
 
 
 def source_loaded_in_items(source_text, items):
@@ -435,7 +443,8 @@ def run_project(query, workspace, source, *, post=False, timeout=240, on_progres
                   "thread_id": session_id, "runtime_details": outcome.get("runtime_details", {}),
                   "recovery_required": outcome.get("recovery_required", False), "runtime_timing": outcome.get("runtime_timing", {}), "turn_submitted": outcome.get("turn_submitted", True),
                   "durationMs": round((time.perf_counter() - started) * 1000), "blockers": parsed["blockers"], "escalation_evidence": parsed["escalation_evidence"], "note_receipts": parsed["note_receipts"],
-                  "conversation_evidence":parsed["conversation_evidence"], "tool_receipts":parsed["tool_receipts"]}
+                  "conversation_evidence":parsed["conversation_evidence"], "tool_receipts":parsed["tool_receipts"],
+                  "source_edit_paths":parsed["source_edit_paths"]}
         if outcome.get("status"):
             return {**common, "status": outcome["status"], "message": outcome["message"]}
         if parsed["errors"] or not parsed["finished"] or not parsed["result"]:
@@ -492,5 +501,5 @@ def run_project(query, workspace, source, *, post=False, timeout=240, on_progres
         return {"status": "error", "message": parsed["errors"][-1] if parsed["errors"] else "Codex did not return a completed response. No fallback model was used.", "runtime": "codex", "activity": activity, "thread_id": parsed["thread_id"] or resume_thread, "blockers": parsed["blockers"], "tool_receipts":parsed["tool_receipts"]}
     return {"status": "finished", "result": parsed["result"], "usage": parsed["usage"],
             "runtime": "codex", "execution_mode": "codex-project", "trace": parsed["trace"], "blockers": parsed["blockers"],
-            "thread_id": parsed["thread_id"] or resume_thread, "activity": activity, "escalation_evidence": parsed["escalation_evidence"], "note_receipts": parsed["note_receipts"],
+            "thread_id": parsed["thread_id"] or resume_thread, "activity": activity, "escalation_evidence": parsed["escalation_evidence"], "note_receipts": parsed["note_receipts"], "source_edit_paths":parsed['source_edit_paths'],
             "conversation_evidence":parsed["conversation_evidence"], "tool_receipts":parsed["tool_receipts"], "durationMs": round((time.perf_counter() - started) * 1000)}

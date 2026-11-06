@@ -483,7 +483,8 @@ async function runOpshubPost(query, note) {
 const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
 async function planCorrection(prompt) {
   // The planner can propose text only. All file changes are made by the
-  // server after explicit review, exact-match validation and a backup.
+  // server after guarded review, exact-match validation and a backup. The same
+  // tool-free worker can revise already retrieved draft text without actions.
   const options = {
     model: { id: process.env.SKILL_ROUTER_MODEL || "composer-2.5" },
     local: { cwd: process.cwd(), settingSources: [] },

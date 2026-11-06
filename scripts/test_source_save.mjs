@@ -119,6 +119,13 @@ try {
   await page.evaluate(()=>displayRunResult({status:'finished',route:'zendesk',response_kind:'maintenance',result:'Efficiency correction saved.',
     correction_save:{status:'saved',source_verified:true,paths:['/synthetic/owner/SKILL.md']}},'1.0'));
   assert.equal(await page.locator('#output .copy-card').count(),0,'Source-only updates must not display old or unnecessary draft boxes');
+  await page.evaluate(()=>renderCorrectionSave({status:'saved',source_verified:true,company_scope:true,
+    message:'Shared knowledge and affected workflows verified locally.',paths:['/synthetic/local/company/SKILL.md'],
+    knowledge_review:{workflows:[{route:'zendesk',status:'changed',reason:'Replaced superseded guidance.'},
+      {route:'xa-notes',status:'aligned',reason:'Existing scoped guidance retained.'}]}}));
+  await page.locator('#correction-receipt summary').click();
+  assert.match(await page.locator('#correction-receipt').innerText(),/zendesk: changed/);
+  assert.match(await page.locator('#correction-receipt').innerText(),/xa-notes: aligned/);
   assert.deepEqual(errors,[]);
   console.log('PASS: Five direct-source save flows hide redundant save actions only after verification; receipts remain visible; already-covered/conflict plans cannot save; no operational action or composer loss.');
 } finally {

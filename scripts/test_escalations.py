@@ -58,7 +58,7 @@ class EscalationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / 'workflows.json'
             flows = escalations.Workflows(path)
-            first = flows.execute('original call', lambda *args: result('slack_sent', slack_url=SLACK, customer_url=CUSTOMER), requested='send_and_post', request_id='first')
+            first = flows.execute('original call; send and post it', lambda *args: result('slack_sent', slack_url=SLACK, customer_url=CUSTOMER), requested='send_and_post', request_id='first')
             handle = first['workflow_id']
             flows = escalations.Workflows(path)
             calls=[]
@@ -109,7 +109,7 @@ class EscalationTests(unittest.TestCase):
                 self.assertTrue(native.call_args.kwargs['project_native'])
                 self.assertNotIn('shared_sources', native.call_args.kwargs)
                 self.assertNotIn('adapter_context', native.call_args.kwargs)
-                self.assertEqual(native.call_args.args[0], 'send and post it\n\nseller called to discuss their final offer it expires in one day. escalate to Andrea.')
+            self.assertEqual(native.call_args.args[0], 'seller called to discuss their final offer it expires in one day. escalate to Andrea.')
             with patch.object(server, 'run_project', return_value=result('drafted')) as native:
                 conn = HTTPConnection('127.0.0.1', httpd.server_port)
                 conn.request('POST', '/api/run', json.dumps({'query':'a freeform call', 'workflow_route':'xa-quick-slack', 'escalation_mode':'draft', 'request_id':'manual-route-test'}))
@@ -134,15 +134,31 @@ class EscalationTests(unittest.TestCase):
             ("do not send this", "draft"),
             ("do not escalate to Andrea", "draft"),
             ("post it", "post_note"),
-            ("yes send the slack message then post the ops hub note", "send_and_post"),
+            ("yes send the slack message then post the ops hub note", "draft"),
             ("send it then post it after", "send_and_post"),
-            ("send and post", "send_and_post"),
-            ("post it after", "send_and_post"),
-            ("I already sent Slack; post the note", "post_note"),
+            ("send and post", "draft"),
+            ("send and post it", "send_and_post"),
+            ("post it after", "draft"),
+            ("I already sent Slack; post the note", "draft"),
+            ("I already sent Slack", "draft"),
             ("post-close concern escalated to verified owner", "send_and_post"),
-            ("keep primary@example.test", "send_and_post"),
+            ("escalate to Kerry", "send_and_post"),
+            ("fo escalate hsa", "send_and_post"),
+            ("escalating to owner", "send_and_post"),
+            ('Caller said "escalate to Kerry"', "draft"),
+            ("Caller said escalate to Kerry", "draft"),
+            ("I already escalated to Kerry", "draft"),
+            ("Why did escalate to Kerry not send?", "draft"),
+            ("you were supposed to escalate to Kerry", "draft"),
+            ("Save this: escalate to Kerry should send and post", "draft"),
+            ("escalate to Kerry, don't send", "draft"),
+            ("escalate to Kerry, do not post", "draft"),
+            ("escalate to Kerry, paste-only", "draft"),
+            ("escalate to Kerry, preview only", "draft"),
+            ("keep primary@example.test", "draft"),
         ):
             self.assertEqual(escalations.choose_mode(query, "send_and_post"), expected, query)
+        self.assertEqual(escalations.choose_mode('primary@example.test', 'send_and_post', answering_pending=True), 'send_and_post')
 
     def test_multi_link_note_and_no_extra_fields(self):
         self.assertTrue(server.output_contract_ok("xa-quick-slack", NOTE))
@@ -167,10 +183,10 @@ class EscalationTests(unittest.TestCase):
             response = result('needs_input', text=NOTE, question='Send again?')
             response['blockers'] = ['slack_channel_restricted']
             return response
-        first = workflows.execute('escalation', run, requested='send_and_post', request_id='first')
+        first = workflows.execute('escalation; send and post it', run, requested='send_and_post', request_id='first')
         self.assertEqual(first['workflow']['stage'], 'integration_blocked')
         self.assertEqual(first['workflow']['question'], '')
-        again = workflows.execute('yes send the Slack message then post the note', run, workflow_id=first['workflow_id'], action='reply', request_id='again')
+        again = workflows.execute('yes send the Slack message then post it', run, workflow_id=first['workflow_id'], action='reply', request_id='again')
         self.assertEqual(again['workflow']['stage'], 'integration_blocked')
         self.assertEqual(len(calls), 1, 'Another yes must not retry a connector restriction')
         with patch('builtins.print'):
@@ -178,13 +194,29 @@ class EscalationTests(unittest.TestCase):
         self.assertEqual(calls[-1][1], 'draft')
         self.assertEqual(calls[-1][0], 'draft it')
 
-    def test_selected_action_is_a_literal_operator_command(self):
+    def test_selected_mode_does_not_inject_post_authorization(self):
         calls = []
         flows = escalations.Workflows()
-        flows.execute('seller final offer escalate to owner', lambda *args: calls.append(args) or result(),
+        flows.execute('seller final offer question', lambda *args: calls.append(args) or result(),
                       requested='send_and_post', request_id='selected-action')
-        self.assertEqual(calls[0][0], 'send and post it\n\nseller final offer escalate to owner')
+        self.assertEqual(calls[0][0], 'seller final offer question')
+        self.assertEqual(calls[0][1], 'draft')
         self.assertEqual(calls[0][3], '')
+
+    def test_escalation_shorthand_survives_required_merge_answer(self):
+        calls = []
+        def run(*args):
+            calls.append(args)
+            if len(calls) == 1:
+                return result('needs_input', question='Which email should remain primary?')
+            return result('prepared')
+        flows = escalations.Workflows()
+        query = 'Agent called about property damage; escalate to Kerry'
+        first = flows.execute(query, run, request_id='escalate-before-merge')
+        flows.execute('primary@example.test', run, workflow_id=first['workflow_id'],
+                      action='reply', request_id='merge-answer')
+        self.assertEqual(calls[0][:2], (query, 'send_and_post'))
+        self.assertEqual(calls[1][:3], ('primary@example.test', 'send_and_post', 'native-session-one'))
 
     def test_native_plain_response_preserved_without_completion_claim(self):
         flows = escalations.Workflows()
@@ -268,7 +300,7 @@ class EscalationTests(unittest.TestCase):
                 def run(query, mode, session, context):
                     calls.append((query, mode, session))
                     return {'status': 'finished', 'session_id': 'retained-session', **response}
-                first = flows.execute('Escalate caller', run, requested='send_and_post', request_id='first')
+                first = flows.execute('Escalate caller; send and post it', run, requested='send_and_post', request_id='first')
                 self.assertEqual(first['workflow']['stage'], 'needs_input')
                 self.assertEqual(first['workflow']['question'], question)
                 self.assertNotIn('ROUTER_INPUT:', first['result'])
@@ -278,7 +310,7 @@ class EscalationTests(unittest.TestCase):
     def test_native_email_question_preserves_following_choices(self):
         question = 'Which email should remain primary for Example Caller?'
         choices = '- primary@example.invalid\n- alternate@example.invalid\n- third@example.invalid'
-        response = escalations.Workflows().execute('Escalate caller', lambda *args: {
+        response = escalations.Workflows().execute('Escalate caller; send and post it', lambda *args: {
             'status': 'finished', 'session_id': 'retained-session',
             'result': question + '\n\n' + choices + '\n\nNothing sent yet.'},
             requested='send_and_post', request_id='listed-emails')
@@ -303,7 +335,7 @@ class EscalationTests(unittest.TestCase):
                         calls.append(args)
                         return {'status':status, 'session_id':'retained-session',
                                 'result':question + '\n\nNothing sent or posted yet.'}
-                    first = flows.execute('Escalate caller', run, requested='send_and_post', request_id='first')
+                    first = flows.execute('Escalate caller; send and post it', run, requested='send_and_post', request_id='first')
                     self.assertEqual(first['workflow']['stage'], 'needs_input')
                     self.assertIn(question, first['workflow']['question'])
                     flows.execute('Operator answer', run, workflow_id=first['workflow_id'], action='reply', request_id='reply')
@@ -313,7 +345,7 @@ class EscalationTests(unittest.TestCase):
         question = 'Should I keep primary@example.invalid as the primary email?'
         for stage in ('complete', 'integration_blocked', 'approval_blocked'):
             with self.subTest(stage=stage):
-                response = escalations.Workflows().execute('Escalate caller', lambda *args: result(
+                response = escalations.Workflows().execute('Escalate caller; send and post it', lambda *args: result(
                     stage, text=NOTE + '\n\n' + question, slack_url=SLACK, note_id='note-one', customer_url=CUSTOMER),
                     requested='send_and_post', request_id='first')
                 self.assertEqual(response['workflow']['stage'], stage)
@@ -328,7 +360,7 @@ class EscalationTests(unittest.TestCase):
 
     def test_native_completion_and_copy_box_questions_do_not_become_pending_choices(self):
         for text in ('Account merge completed; primary email verified.', '```\nReason for Call: Which email should remain primary?\n```'):
-            result = escalations.Workflows().execute('Escalate caller', lambda *args: {
+            result = escalations.Workflows().execute('Escalate caller; send and post it', lambda *args: {
                 'status':'finished', 'session_id':'retained-session', 'result':text},
                 requested='send_and_post', request_id='first')
             self.assertEqual(result['workflow']['stage'], 'uncertain')
@@ -339,7 +371,7 @@ class EscalationTests(unittest.TestCase):
         def run(query, mode, thread_id, context):
             calls.append((query, mode, thread_id, context))
             return result("needs_input", text="Which email should remain primary?", question="Which email should remain primary?")
-        first = workflows.execute("escalation", run, requested="send_and_post", request_id="first")
+        first = workflows.execute("escalation; send and post it", run, requested="send_and_post", request_id="first")
         workflows.execute("keep primary@example.test", run, workflow_id=first["workflow_id"], action="reply", request_id="reply")
         self.assertEqual(calls[1][0:3], ("keep primary@example.test", "send_and_post", "native-session-one"))
         self.assertEqual(calls[1][3], "")
@@ -398,7 +430,7 @@ class EscalationTests(unittest.TestCase):
         def run(*args):
             calls.append(args)
             return result("slack_sent", slack_url=SLACK)
-        first = workflows.execute("escalation", run, requested="send_and_post", request_id="first")
+        first = workflows.execute("escalation; send and post it", run, requested="send_and_post", request_id="first")
         self.assertEqual(first["workflow"]["slack_url"], SLACK)
         blocked = workflows.execute("", run, workflow_id=first["workflow_id"], action="send_and_post", request_id="send-again")
         self.assertEqual(blocked["status"], "error")

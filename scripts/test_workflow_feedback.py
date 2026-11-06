@@ -19,6 +19,47 @@ class WorkflowFeedbackTests(unittest.TestCase):
     def setUp(self):
         isolate_app_state(self)
 
+    def test_natural_selected_correction_saves_are_not_note_posts(self):
+        for query in ('Save this, please.', 'Save this.', 'Please save what I just wrote.',
+                      'I want you to save that.', 'Can you save the correction?',
+                      "The timing line is redundant. Don't mention it unless I specifically say it. Let's save where this needs to be saved.",
+                      "Let's save this, please.", 'Save where this belongs.',
+                      'Make sure this is saved and updated.'):
+            self.assertTrue(feedback.is_source_correction(query, has_workflow_context=True), query)
+            self.assertFalse(feedback.is_note_post_command(query), query)
+        for query in ('Save this draft.', 'Save my note.', 'Save the attachment.',
+                      'Do not save this.', 'Customer said save this.',
+                      '> Save this.', 'The customer wrote "save this".'):
+            self.assertFalse(feedback.is_source_correction(query, has_workflow_context=True), query)
+
+    def test_only_direct_post_it_authorizes_note_posting(self):
+        for query in ('Post it.', 'POST IT', 'Please post it.', 'Seller called. Post it.', 'send and post it'):
+            self.assertTrue(feedback.is_note_post_command(query), query)
+        for query in ('Post', 'posted', 'I sent the Slack message', 'Save this.',
+                      'Post the note', 'Do not post it', 'Should we post it?',
+                      'They said they would post it', 'The command is "Post it".',
+                      'Only when I say post it.', '> Post it', '```\nPost it\n```'):
+            self.assertFalse(feedback.is_note_post_command(query), query)
+
+    def test_save_in_the_right_place_for_recurrence_is_source_intent(self):
+        for query in (
+            "I shouldn't have had to tell you to try again. Save where it needs to be saved so this doesn't happen again.",
+            'Please save this wherever it belongs so I do not have to remind you next time.',
+            'Save it where it needs to be saved for future lookups.',
+        ):
+            self.assertTrue(feedback.is_source_correction(query, has_workflow_context=True), query)
+            self.assertFalse(feedback.is_source_correction(query), query)
+        for query in (
+            'Save this note where it belongs so this does not happen again.',
+            'Save the attachment wherever it belongs for future use.',
+            'Should we save this wherever it belongs so this does not happen again?',
+            'Do not save this wherever it belongs so this does not happen again.',
+            'Customer said save this wherever it belongs so this does not happen again.',
+            '> Save this wherever it belongs so this does not happen again.',
+            'The output says "save this wherever it belongs so this does not happen again".',
+        ):
+            self.assertFalse(feedback.is_source_correction(query, has_workflow_context=True), query)
+
     def test_draft_reediting_is_not_a_status_check_or_source_save(self):
         for query in (
             'Edit the draft.',
@@ -60,6 +101,41 @@ class WorkflowFeedbackTests(unittest.TestCase):
             self.assertFalse(feedback.is_source_correction(query, has_workflow_context=True), query)
 
     def test_http_natural_future_correction_bypasses_completed_actions(self):
+        self.assert_source_request_bypasses_completed_actions(
+            'For future notice I took "Can we confirm the next step?" part off, let the people in the thread decide that.')
+
+    def test_http_save_in_the_right_place_bypasses_completed_actions(self):
+        self.assert_source_request_bypasses_completed_actions(
+            "I shouldn't have had to tell you to try again. Save where it needs to be saved so this doesn't happen again.")
+
+    def test_http_natural_save_bypasses_completed_actions(self):
+        self.assert_source_request_bypasses_completed_actions('Please save what I just wrote.')
+
+    def test_http_embedded_save_bypasses_stale_notes_session_and_keeps_caller(self):
+        query = "The timing line is redundant. Don't mention it unless I specifically say it. Let's save where this needs to be saved."
+        history = server._chat_history
+        history.start('original-note', 'Synthetic caller note', {'workflow_route':'xa-notes'})
+        history.finish('original-note', {'status':'finished','route':'xa-notes',
+            'result':'Synthetic original note','notes_chat':{'id':'session-one','call_id':'call-one'}})
+        httpd = server.ThreadingHTTPServer(('127.0.0.1', 0), server.Handler)
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        self.addCleanup(httpd.server_close); self.addCleanup(httpd.shutdown)
+        with patch.object(server, 'preview_source_correction', return_value={
+                'edits':[], 'classification':'needs_context', 'save_status':'not_saved',
+                'summary':'Synthetic source review.', 'evidence':[]}) as preview, \
+                patch.object(server, 'prepare_notes_chat', side_effect=AssertionError('Stale operational session refreshed')), \
+                patch.object(server, 'execute_notes_chat', side_effect=AssertionError('Operational session invoked')):
+            conn = HTTPConnection('127.0.0.1', httpd.server_port, timeout=5)
+            conn.request('POST', '/api/run', json.dumps({'query':query,'workflow_route':'xa-notes',
+                'notes_chat_enabled':True, 'notes_chat_context':{'id':'session-one','call_id':'call-one','action':'follow_up'},
+                'review_context_id':'original-note','request_id':'save-followup'}))
+            response = json.loads(conn.getresponse().read()); conn.close()
+        self.assertEqual(response['response_kind'],'maintenance',response)
+        self.assertEqual(response['review_conversation_key'],'notes:call-one')
+        self.assertIn('Synthetic original note',preview.call_args.args[2])
+        self.assertNotIn('post_receipt',response)
+
+    def assert_source_request_bypasses_completed_actions(self, query):
         httpd = server.ThreadingHTTPServer(('127.0.0.1', 0), server.Handler)
         threading.Thread(target=httpd.serve_forever, daemon=True).start()
         self.addCleanup(httpd.server_close); self.addCleanup(httpd.shutdown)
@@ -67,7 +143,6 @@ class WorkflowFeedbackTests(unittest.TestCase):
         history.start('completed', 'Synthetic escalation', {'workflow_route':'xa-quick-slack','workflow_id':'completed-flow'})
         history.finish('completed', {'status':'finished','route':'xa-quick-slack',
             'workflow_id':'completed-flow','workflow':{'stage':'complete'},'result':'Synthetic original output'})
-        query = 'For future notice I took "Can we confirm the next step?" part off, let the people in the thread decide that.'
         with patch.object(server, 'preview_source_correction', return_value={
                 'edits':[], 'classification':'needs_context', 'save_status':'not_saved',
                 'summary':'Synthetic source review.', 'evidence':[]}) as preview, \

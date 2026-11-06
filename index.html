@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="description" content="Fast workflow output." />
     <title>Skill Router</title>
+    <script src="/theme.js"></script>
     <script>
       // Old pages can finish their existing runs; refreshing opens the current app.
       if (['127.0.0.1','localhost'].includes(window.location.hostname) && ['4174','4176','4177'].includes(window.location.port)) {
@@ -12,25 +13,27 @@
       }
     </script>
     <style>
-      :root { color-scheme: light; --ink:#19212b; --muted:#697586; --line:#dfe4ea; --panel:#fff; --wash:#f6f8fa; --accent:#1268c4; }
+      :root { color-scheme: light; --ink:var(--text-strong,#19212b); --muted:var(--text-muted,#697586); --line:var(--border-strong,#dfe4ea); --panel:var(--surface,#fff); --wash:var(--surface-wash,#f6f8fa); --accent:#1268c4; }
       * { box-sizing:border-box; }
       body { margin:0; min-height:100vh; background:var(--wash); color:var(--ink); font:16px/1.5 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; }
       main { width:min(980px,calc(100% - 48px)); margin:0 auto; padding:clamp(42px,12vh,140px) 0 72px; }
       h1 { margin:0 0 8px; font-size:40px; letter-spacing:-.05em; }
       .lede { margin:0 0 24px; color:var(--muted); }
-      .search { display:flex; align-items:stretch; gap:10px; padding:12px; background:var(--panel); border:1px solid #d7dee7; border-radius:20px; box-shadow:0 16px 36px #19212b12, 0 2px 4px #19212b08; transition:border-color .2s,box-shadow .2s; }
-      .search:focus-within { border-color:#8bb9e8; box-shadow:0 18px 42px #1268c41c, 0 0 0 4px #1268c412; }
+      .search { display:flex; align-items:stretch; gap:10px; padding:12px; background:var(--panel); border:1px solid var(--border-strong,#d7dee7); border-radius:20px; box-shadow:0 16px 36px #19212b12, 0 2px 4px #19212b08; transition:border-color .2s,box-shadow .2s; }
+      .search:focus-within { border-color:var(--border-focus,#8bb9e8); box-shadow:0 18px 42px #1268c41c, 0 0 0 4px #1268c412; }
       textarea { flex:1; min-width:0; min-height:52px; max-height:240px; resize:vertical; overflow-y:auto; border:0; outline:0; padding:10px 14px; background:transparent; color:var(--ink); font:inherit; font-size:18px; line-height:1.45; }
       button { min-height:52px; padding:0 22px; border:0; border-radius:13px; color:#fff; background:var(--accent); font:inherit; font-weight:750; cursor:pointer; transition:transform .15s,box-shadow .15s,background .15s; }
       button:hover { transform:translateY(-1px); box-shadow:0 6px 14px #1268c42e; }
-      button.secondary { color:var(--ink); background:#eef2f6; }
-      button.secondary:hover { background:#e4eaf0; box-shadow:0 6px 14px #19212b14; }
+      button.secondary { color:var(--ink); background:var(--surface-raised,#eef2f6); }
+      button.secondary:hover { background:var(--surface-hover,#e4eaf0); box-shadow:0 6px 14px #19212b14; }
       button:disabled { opacity:.6; cursor:wait; }
       .hint { margin:12px 6px 30px; color:var(--muted); font-size:13px; }
       .output { display:none; padding:24px; background:var(--panel); border:1px solid var(--line); border-radius:15px; white-space:pre-wrap; overflow-wrap:anywhere; }
       .output.visible { display:block; }
-      .output.error { color:#9f332b; background:#fff8f7; border-color:#f2d2ce; }
+      .output.error { color:var(--error-text,#9f332b); background:var(--error-surface,#fff8f7); border-color:var(--error-border,#f2d2ce); }
       .output pre { margin:0; white-space:pre-wrap; font:15px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace; }
+      .output pre,#workflow-question { -webkit-user-select:text; user-select:text; }
+      .plain-output-tools { display:flex; justify-content:flex-end; margin-bottom:12px; white-space:normal; }
       .output.multi { padding:0; border:0; background:transparent; white-space:normal; }
       .copy-card { margin-bottom:16px; padding:22px 24px; background:var(--panel); border:1px solid var(--line); border-radius:15px; }
       .copy-card-header { display:flex; justify-content:space-between; align-items:center; gap:12px; margin-bottom:16px; }
@@ -47,55 +50,55 @@
       .correction-panel { margin-top:12px; padding:16px; border:1px solid var(--line); border-radius:12px; background:var(--panel); }
       .correction-panel summary { cursor:pointer; font-weight:500; }
       .correction-panel label { display:block; margin:12px 0 6px; }
-      .correction-panel select { padding:8px; border:1px solid var(--line); border-radius:8px; background:white; font:inherit; }
+      .correction-panel select { padding:8px; border:1px solid var(--line); border-radius:8px; background:var(--surface,white); font:inherit; }
       .correction-panel textarea { width:100%; min-height:110px; border:1px solid var(--line); border-radius:8px; background:var(--wash); font-size:14px; }
       .save-help { color:var(--muted); font-size:13px; }
       .change-preview pre { max-height:340px; overflow:auto; padding:12px; background:var(--wash); white-space:pre-wrap; overflow-wrap:anywhere; font:12px/1.6 ui-monospace,monospace; }
       .save-status { white-space:pre-wrap; overflow-wrap:anywhere; }
-      #save-tools .correction-panel { border-color:#DEDAD7; border-radius:8px; background:#FFFFFF; color:#403E3C; }
-      #correction-options { margin:12px 0; color:#736D68; }
+      #save-tools .correction-panel { border-color:var(--border-strong,#DEDAD7); border-radius:8px; background:var(--surface,#FFFFFF); color:var(--text-body,#403E3C); }
+      #correction-options { margin:12px 0; color:var(--text-muted,#736D68); }
       #correction-options summary { font-size:13px; }
       #apply-correction { background:#0040E6; border-radius:6px; }
-      #correction-refresh-option { display:flex; align-items:flex-start; gap:8px; color:#403E3C; font-size:13px; }
+      #correction-refresh-option { display:flex; align-items:flex-start; gap:8px; color:var(--text-body,#403E3C); font-size:13px; }
       #correction-refresh-option input { margin-top:4px; accent-color:#0040E6; }
       .source-correction-action { margin-top:8px; }
       .composer-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; margin:0 4px 8px; }
       .composer-heading .composer-label { margin:0; }
-      #composer-guide-open { display:flex; align-items:center; gap:6px; min-height:26px; padding:2px 5px; background:transparent; color:#736D68; font-size:11px; font-weight:400; box-shadow:none; transform:none; }
-      #composer-guide-open:hover { color:#0040E6; background:#FAF8F7; }
-      #view-current-thread { min-height:26px; padding:2px 5px; background:transparent; color:#0040E6; font-size:11px; box-shadow:none; }
-      .guide-help-icon { display:inline-grid; place-items:center; width:15px; height:15px; border:1px solid #DEDAD7; border-radius:50%; font-size:10px; }
-      #composer-guide { width:min(740px,calc(100% - 32px)); max-height:84dvh; padding:0; border:1px solid #DEDAD7; border-radius:16px; background:#FFFFFF; color:#403E3C; box-shadow:0 24px 80px #21201F26; font:14px/1.5 'Graphik','DM Sans','Inter',system-ui,sans-serif; }
+      #composer-guide-open { display:flex; align-items:center; gap:6px; min-height:26px; padding:2px 5px; background:transparent; color:var(--text-muted,#736D68); font-size:11px; font-weight:400; box-shadow:none; transform:none; }
+      #composer-guide-open:hover { color:var(--link-color,#0040E6); background:var(--surface-warm,#FAF8F7); }
+      #view-current-thread { min-height:26px; padding:2px 5px; background:transparent; color:var(--link-color,#0040E6); font-size:11px; box-shadow:none; }
+      .guide-help-icon { display:inline-grid; place-items:center; width:15px; height:15px; border:1px solid var(--border-strong,#DEDAD7); border-radius:50%; font-size:10px; }
+      #composer-guide { width:min(740px,calc(100% - 32px)); max-height:84dvh; padding:0; border:1px solid var(--border-strong,#DEDAD7); border-radius:16px; background:var(--surface,#FFFFFF); color:var(--text-body,#403E3C); box-shadow:0 24px 80px #21201F26; font:14px/1.5 'Graphik','DM Sans','Inter',system-ui,sans-serif; }
       #composer-guide[open] { display:flex; flex-direction:column; }
       #composer-guide::backdrop { background:#21201F45; backdrop-filter:blur(3px); }
       .guide-header { display:flex; align-items:flex-start; justify-content:space-between; gap:18px; padding:22px 24px 14px; }
-      .guide-eyebrow { margin:0 0 5px; color:#9D9893; font-size:10px; letter-spacing:.1em; }
-      .guide-header h2 { margin:0; color:#21201F; font-size:23px; font-weight:500; letter-spacing:-.03em; }
-      .guide-header p:last-child { margin:6px 0 0; color:#736D68; font-size:12px; }
+      .guide-eyebrow { margin:0 0 5px; color:var(--text-subtle,#9D9893); font-size:10px; letter-spacing:.1em; }
+      .guide-header h2 { margin:0; color:var(--text-strong,#21201F); font-size:23px; font-weight:500; letter-spacing:-.03em; }
+      .guide-header p:last-child { margin:6px 0 0; color:var(--text-muted,#736D68); font-size:12px; }
       #composer-guide button { min-height:30px; padding:4px 11px; border-radius:6px; font-size:12px; font-weight:500; box-shadow:none; transform:none; transition:none; }
-      #composer-guide-close { flex:none; width:30px; padding:0; background:#FAF8F7; color:#736D68; font-size:20px !important; }
-      .guide-tabs { display:flex; gap:5px; overflow-x:auto; flex-shrink:0; padding:0 24px 14px; border-bottom:1px solid #ECE9E7; }
-      .guide-tabs button { flex:none; background:transparent; color:#736D68; white-space:nowrap; }
-      .guide-tabs button[aria-selected="true"] { background:#F2F4F7; color:#0040E6; }
+      #composer-guide-close { flex:none; width:30px; padding:0; background:var(--surface-warm,#FAF8F7); color:var(--text-muted,#736D68); font-size:20px !important; }
+      .guide-tabs { display:flex; gap:5px; overflow-x:auto; flex-shrink:0; padding:0 24px 14px; border-bottom:1px solid var(--border-soft,#ECE9E7); }
+      .guide-tabs button { flex:none; background:transparent; color:var(--text-muted,#736D68); white-space:nowrap; }
+      .guide-tabs button[aria-selected="true"] { background:var(--surface-wash,#F2F4F7); color:var(--link-color,#0040E6); }
       .guide-body { min-height:0; overflow-y:auto; padding:18px 24px 20px; }
-      .guide-panel-heading { margin:0 0 4px; color:#21201F; font-size:15px; font-weight:500; }
-      .guide-panel-description { margin:0 0 14px; color:#736D68; font-size:12px; }
+      .guide-panel-heading { margin:0 0 4px; color:var(--text-strong,#21201F); font-size:15px; font-weight:500; }
+      .guide-panel-description { margin:0 0 14px; color:var(--text-muted,#736D68); font-size:12px; }
       .guide-examples { display:grid; gap:10px; }
-      .guide-example { padding:13px 14px; border:1px solid #ECE9E7; border-radius:10px; }
+      .guide-example { padding:13px 14px; border:1px solid var(--border-soft,#ECE9E7); border-radius:10px; }
       .guide-example-heading { display:flex; align-items:center; justify-content:space-between; gap:10px; }
-      .guide-example h3 { margin:0; color:#403E3C; font-size:13px; font-weight:500; }
+      .guide-example h3 { margin:0; color:var(--text-body,#403E3C); font-size:13px; font-weight:500; }
       .guide-actions { display:flex; gap:5px; flex:none; }
-      .guide-actions .guide-copy { background:#FAF8F7; color:#736D68; }
+      .guide-actions .guide-copy { background:var(--surface-warm,#FAF8F7); color:var(--text-muted,#736D68); }
       .guide-actions .guide-insert { background:#0040E6; color:#FFFFFF; }
-      .guide-description { margin:6px 0 9px; color:#736D68; font-size:11px; }
-      .guide-phrase { margin:0; padding:10px 12px; border-radius:7px; background:#FAF8F7; color:#403E3C; font-size:12px; line-height:1.65; overflow-wrap:anywhere; }
-      .guide-live-action { margin:8px 0 0; color:#736D68; font-size:10px; }
-      .guide-corrections { margin-top:14px; border-top:1px solid #ECE9E7; padding-top:12px; }
-      .guide-corrections>summary { color:#403E3C; font-size:12px; cursor:pointer; }
+      .guide-description { margin:6px 0 9px; color:var(--text-muted,#736D68); font-size:11px; }
+      .guide-phrase { margin:0; padding:10px 12px; border-radius:7px; background:var(--surface-warm,#FAF8F7); color:var(--text-body,#403E3C); font-size:12px; line-height:1.65; overflow-wrap:anywhere; }
+      .guide-live-action { margin:8px 0 0; color:var(--text-muted,#736D68); font-size:10px; }
+      .guide-corrections { margin-top:14px; border-top:1px solid var(--border-soft,#ECE9E7); padding-top:12px; }
+      .guide-corrections>summary { color:var(--text-body,#403E3C); font-size:12px; cursor:pointer; }
       .guide-corrections .guide-examples { margin-top:10px; }
-      .guide-footer { flex:none; padding:12px 24px 16px; border-top:1px solid #ECE9E7; color:#736D68; font-size:11px; }
+      .guide-footer { flex:none; padding:12px 24px 16px; border-top:1px solid var(--border-soft,#ECE9E7); color:var(--text-muted,#736D68); font-size:11px; }
       .guide-footer p { margin:0; }
-      #guide-status { margin-top:6px; color:#0040E6; }
+      #guide-status { margin-top:6px; color:var(--link-color,#0040E6); }
       @media (max-width:540px) { #composer-guide { width:calc(100% - 20px); max-height:88dvh; border-radius:12px; } .guide-header { padding:18px 16px 12px; } .guide-tabs { padding:0 16px 12px; } .guide-body { padding:14px 16px; } .guide-footer { padding:12px 16px 14px; } .guide-header h2 { font-size:21px; } .guide-example { padding:12px; } }
       .output-tools { display:flex; justify-content:flex-end; margin-top:16px; }
       .copy { min-height:38px; padding:0 14px; font-size:13px; }
@@ -111,53 +114,58 @@
       .xa-tools { display:flex; align-items:center; flex-wrap:wrap; gap:8px 14px; margin:16px 4px 20px; }
       .xa-tools h2 { margin:0; color:var(--muted); font-size:13px; font-weight:400; }
       .xa-tool-actions { display:flex; flex-wrap:wrap; gap:8px; }
-      .xa-tool-actions button { display:inline-flex; align-items:center; gap:7px; min-height:36px; padding:6px 12px; border:1px solid var(--line); border-radius:18px; background:#fff; color:#403E3C; font-size:13px; font-weight:500; box-shadow:none; transform:none; }
-      .xa-tool-actions button:hover { border-color:#709AF1; background:#F2F4F7; box-shadow:none; transform:none; }
-      .xa-tool-actions button[aria-pressed="true"] { border-color:#709AF1; background:#DFEAF8; color:#002F93; }
-      .xa-tool-actions button:focus-visible { outline:2px solid #0040E6; outline-offset:3px; }
+      .xa-tool-actions button { display:inline-flex; align-items:center; gap:7px; min-height:36px; padding:6px 12px; border:1px solid var(--line); border-radius:18px; background:var(--surface,#fff); color:var(--text-body,#403E3C); font-size:13px; font-weight:500; box-shadow:none; transform:none; }
+      .xa-tool-actions button:hover { border-color:var(--border-focus,#709AF1); background:var(--surface-wash,#F2F4F7); box-shadow:none; transform:none; }
+      .xa-tool-actions button[aria-pressed="true"] { border-color:var(--border-focus,#709AF1); background:var(--surface-selected,#DFEAF8); color:var(--text-accent,#002F93); }
+      .xa-tool-actions button:focus-visible { outline:2px solid var(--focus-accent,#0040E6); outline-offset:3px; }
       .xa-tool-actions svg { width:15px; height:15px; flex-shrink:0; fill:none; stroke:currentColor; stroke-width:1.6; stroke-linecap:round; stroke-linejoin:round; }
-      .xa-tools p { flex-basis:100%; margin:0; color:#736D68; font-size:12px; line-height:1.5; }
+      .xa-tools p { flex-basis:100%; margin:0; color:var(--text-muted,#736D68); font-size:12px; line-height:1.5; }
       @media (max-width:560px) { .xa-tools { gap:8px; } .xa-tools h2 { flex-basis:100%; } }
       .workflow-panel { margin:16px 0; padding:20px; border:1px solid var(--line); border-radius:12px; background:var(--panel); }
       .workflow-panel h2 { margin:0 0 8px; font-size:17px; font-weight:500; }
       .workflow-panel p { margin:8px 0; white-space:pre-wrap; overflow-wrap:anywhere; }
-      .workflow-panel #workflow-question { font-weight:500; color:#21201F; }
+      .workflow-panel #workflow-question { font-weight:500; color:var(--text-strong,#21201F); }
       .workflow-links,.workflow-buttons { display:flex; flex-wrap:wrap; gap:10px; margin:12px 0; }
       .workflow-panel button { min-height:40px; padding:8px 14px; font-size:14px; }
       .workflow-buttons button { max-width:100%; overflow-wrap:anywhere; text-align:left; }
+      .reply-decision { flex:1 1 280px; min-width:0; margin:0; padding:12px; border:1px solid var(--border-strong,#DEDAD7); border-radius:8px; }
+      .reply-decision legend { padding:0 5px; color:var(--text-body,#403E3C); font-size:14px; overflow-wrap:anywhere; }
+      .reply-decision button { margin:4px 8px 4px 0; }
+      .reply-decision button[aria-pressed="true"] { background:#0040E6; color:#FFFFFF; }
+      .reply-decision-help { flex-basis:100%; margin:0; font-size:14px; color:var(--text-muted,#736D68); }
       .workflow-panel label { display:block; font-size:14px; margin-top:16px; }
       .workflow-panel textarea { display:block; width:100%; min-height:74px; padding:10px; margin:8px 0; font-size:15px; border:1px solid var(--line); border-radius:8px; }
       .run-details { margin:12px 4px; color:var(--muted); font-size:13px; }
       .run-details summary { cursor:pointer; }
       .run-details ol { padding-left:24px; }
       .work-state p { margin:8px 0 0 30px; color:var(--muted); font-size:13px; }
-      .spinner { width:18px; height:18px; flex-shrink:0; border:2px solid #DFEAF8; border-top-color:#0040E6; border-radius:50%; animation:spin .8s linear infinite; }
+      .spinner { width:18px; height:18px; flex-shrink:0; border:2px solid var(--surface-selected,#DFEAF8); border-top-color:var(--focus-accent,#0040E6); border-radius:50%; animation:spin .8s linear infinite; }
       @keyframes spin { to { transform:rotate(360deg); } }
       @media (prefers-reduced-motion:reduce) { .spinner { animation:none; border-style:dotted; } }
-      .request-time { margin:10px 2px; color:#736D68; font:500 13px/1.5 Graphik,'DM Sans',Inter,system-ui,sans-serif; font-variant-numeric:tabular-nums; }
+      .request-time { margin:10px 2px; color:var(--text-muted,#736D68); font:500 13px/1.5 Graphik,'DM Sans',Inter,system-ui,sans-serif; font-variant-numeric:tabular-nums; }
       .status { min-height:22px; margin:12px 4px 0; color:var(--muted); font-size:13px; }
-      .notes-chat { margin:18px 0; padding:20px; border:1px solid #DEDAD7; border-radius:12px; background:#fff; font-family:Graphik,'DM Sans',Inter,system-ui,sans-serif; color:#403E3C; }
+      .notes-chat { margin:18px 0; padding:20px; border:1px solid var(--border-strong,#DEDAD7); border-radius:12px; background:var(--surface,#fff); font-family:Graphik,'DM Sans',Inter,system-ui,sans-serif; color:var(--text-body,#403E3C); }
       .notes-chat header { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
-      .notes-chat h2 { margin:0; font-size:16px; font-weight:500; color:#21201F; }
-      .notes-badge { margin-left:auto; padding:4px 10px; border-radius:20px; background:#F2F4F7; color:#002F93; font-size:12px; }
-      .notes-chat p { margin:10px 0 16px; font-size:13px; color:#736D68; }
+      .notes-chat h2 { margin:0; font-size:16px; font-weight:500; color:var(--text-strong,#21201F); }
+      .notes-badge { margin-left:auto; padding:4px 10px; border-radius:20px; background:var(--surface-wash,#F2F4F7); color:var(--text-accent,#002F93); font-size:12px; }
+      .notes-chat p { margin:10px 0 16px; font-size:13px; color:var(--text-muted,#736D68); }
       .notes-controls { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
       .notes-controls button { min-height:36px; padding:6px 12px; font-size:13px; font-weight:500; border-radius:6px; background:#0040E6; }
-      .notes-controls .secondary { background:#FAF8F7; color:#403E3C; border:1px solid #DEDAD7; }
-      .notes-controls button[aria-pressed="true"] { background:#DFEAF8; color:#002F93; border:1px solid #709AF1; }
-      .notes-controls .notes-reset { margin-left:auto; background:transparent; color:#736D68; }
-      .notes-history { margin-top:16px; border-top:1px solid #ECE9E7; padding-top:12px; font-size:13px; }
-      .notes-history summary { cursor:pointer; color:#736D68; }
-      .notes-history article { padding:12px 0; border-bottom:1px solid #ECE9E7; }
+      .notes-controls .secondary { background:var(--surface-warm,#FAF8F7); color:var(--text-body,#403E3C); border:1px solid var(--border-strong,#DEDAD7); }
+      .notes-controls button[aria-pressed="true"] { background:var(--surface-selected,#DFEAF8); color:var(--text-accent,#002F93); border:1px solid var(--border-focus,#709AF1); }
+      .notes-controls .notes-reset { margin-left:auto; background:transparent; color:var(--text-muted,#736D68); }
+      .notes-history { margin-top:16px; border-top:1px solid var(--border-soft,#ECE9E7); padding-top:12px; font-size:13px; }
+      .notes-history summary { cursor:pointer; color:var(--text-muted,#736D68); }
+      .notes-history article { padding:12px 0; border-bottom:1px solid var(--border-soft,#ECE9E7); }
       .notes-history article p { margin:4px 0; white-space:pre-wrap; overflow-wrap:anywhere; }
       .notes-history pre { font-family:inherit; font-size:13px; line-height:1.6; white-space:pre-wrap; overflow-wrap:anywhere; max-height:220px; overflow:auto; }
       .photo-panel { margin-top:12px; interpolate-size:allow-keywords; overflow-anchor:none; }
       .photo-panel::details-content { block-size:0; overflow:clip; opacity:0; transition:block-size .22s ease,opacity .18s ease,content-visibility .22s; transition-behavior:allow-discrete; }
       .photo-panel[open]::details-content { block-size:auto; opacity:1; }
-      .photo-toggle { display:grid; place-items:center; width:36px; height:36px; border:1px solid var(--line); border-radius:50%; background:var(--panel); color:#0040e6; cursor:pointer; list-style:none; }
+      .photo-toggle { display:grid; place-items:center; width:36px; height:36px; border:1px solid var(--line); border-radius:50%; background:var(--panel); color:var(--link-color,#0040e6); cursor:pointer; list-style:none; }
       .photo-toggle::-webkit-details-marker { display:none; }
-      .photo-toggle:hover { background:#f2f4f7; border-color:#0040e6; }
-      .photo-toggle:focus-visible { outline:2px solid #0040e6; outline-offset:3px; }
+      .photo-toggle:hover { background:var(--surface-wash,#f2f4f7); border-color:var(--focus-accent,#0040e6); }
+      .photo-toggle:focus-visible { outline:2px solid var(--focus-accent,#0040e6); outline-offset:3px; }
       .photo-toggle span { font-size:25px; line-height:1; transition:transform .15s; }
       .photo-panel[open] .photo-toggle span { transform:rotate(45deg); }
       .photo-content { display:grid; gap:10px; margin-top:10px; padding:16px; background:var(--panel); border:1px solid var(--line); border-radius:15px; }
@@ -174,53 +182,53 @@
       @media (max-width:560px) { main { width:min(100% - 24px,980px); padding-top:24px; } h1 { font-size:34px; } .search { flex-direction:column; } button { min-height:46px; } }
 
       /* One workspace: navigation, current conversation, and one main composer. */
-      :root { --ink:#21201F; --muted:#736D68; --line:#ECE9E7; --wash:#FAF8F7; --accent:#0040E6; }
-      body { font-family:Graphik,Inter,'DM Sans',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif; background:#FAF8F7; }
+      :root { --ink:#21201F; --muted:var(--text-muted,#736D68); --line:var(--surface-raised,#ECE9E7); --wash:var(--surface-warm,#FAF8F7); --accent:#0040E6; }
+      body { font-family:Graphik,Inter,'DM Sans',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif; background:var(--surface-warm,#FAF8F7); }
       button { font-weight:500; }
       button:hover { transform:none; box-shadow:none; }
-      button:focus-visible,a:focus-visible,summary:focus-visible { outline:2px solid #0040E6; outline-offset:3px; }
+      button:focus-visible,a:focus-visible,summary:focus-visible { outline:2px solid var(--focus-accent,#0040E6); outline-offset:3px; }
       button:disabled { cursor:not-allowed; }
       main.app-shell { display:grid; grid-template-columns:264px minmax(0,1fr); width:100%; max-width:1600px; min-height:100vh; padding:0; margin:0 auto; }
-      .sidebar { display:flex; flex-direction:column; min-width:0; padding:32px 20px 20px; border-right:1px solid var(--line); background:#FAF8F7; }
+      .sidebar { display:flex; flex-direction:column; min-width:0; padding:32px 20px 20px; border-right:1px solid var(--line); background:var(--surface-warm,#FAF8F7); }
       .brand { display:flex; align-items:center; gap:11px; color:var(--ink); text-decoration:none; font-size:17px; font-weight:600; letter-spacing:-.6px; margin:0 4px 40px; }
       .brand small { display:block; margin-top:2px; color:var(--muted); font-size:11px; font-weight:400; letter-spacing:0; }
       .brand-mark { display:grid; place-items:center; position:relative; width:36px; height:38px; border-radius:12px; background:#0040E6; color:white; font-size:25px; font-weight:500; letter-spacing:-4px; padding-right:4px; }
       .brand-mark span { display:inline; position:absolute; left:19px; top:6px; font-size:23px; }
-      .sidebar-label { color:#9D9893; font-size:10px; font-weight:500; letter-spacing:1.6px; padding:0 14px; margin-bottom:10px; }
+      .sidebar-label { color:var(--text-subtle,#9D9893); font-size:10px; font-weight:500; letter-spacing:1.6px; padding:0 14px; margin-bottom:10px; }
       .workspace-nav { display:grid; gap:5px; }
-      .workspace-nav button { display:flex; align-items:center; flex-wrap:wrap; gap:10px; width:100%; min-height:44px; padding:10px 13px; border-radius:9px; background:transparent; color:#403E3C; font-size:13px; text-align:left; }
-      .workspace-nav button:hover { background:#ECE9E7; }
-      .workspace-nav button[aria-current="page"] { background:#DFEAF8; color:#002F93; }
+      .workspace-nav button { display:flex; align-items:center; flex-wrap:wrap; gap:10px; width:100%; min-height:44px; padding:10px 13px; border-radius:9px; background:transparent; color:var(--text-body,#403E3C); font-size:13px; text-align:left; }
+      .workspace-nav button:hover { background:var(--surface-raised,#ECE9E7); }
+      .workspace-nav button[aria-current="page"] { background:var(--surface-selected,#DFEAF8); color:var(--text-accent,#002F93); }
       .nav-icon { font-size:18px; line-height:20px; width:20px; text-align:center; }
-      .nav-caption { margin-left:auto; color:#9D9893; font-size:10px; }
-      .workspace-nav button[aria-current="page"] .nav-caption { color:#002F93; }
-      .sidebar-footer { margin-top:auto; padding:40px 9px 4px; color:#9D9893; font-size:10px; line-height:1.6; display:flex; align-items:center; gap:7px; }
-      .local-dot { width:5px; height:5px; flex-shrink:0; border-radius:50%; background:#709AF1; }
-      .workspace { display:flex; flex-direction:column; min-width:0; min-height:100vh; background:#fff; }
+      .nav-caption { margin-left:auto; color:var(--text-subtle,#9D9893); font-size:10px; }
+      .workspace-nav button[aria-current="page"] .nav-caption { color:var(--text-accent,#002F93); }
+      .sidebar-footer { margin-top:auto; padding:40px 9px 4px; color:var(--text-subtle,#9D9893); font-size:10px; line-height:1.6; display:flex; align-items:center; gap:7px; }
+      .local-dot { width:5px; height:5px; flex-shrink:0; border-radius:50%; background:var(--border-focus,#709AF1); }
+      .workspace { display:flex; flex-direction:column; min-width:0; min-height:100vh; background:var(--surface,#fff); }
       .workspace-header { display:flex; justify-content:space-between; align-items:center; gap:16px; padding:26px 40px 23px; border-bottom:1px solid var(--line); }
-      .eyebrow { color:#9D9893; font-size:9px; letter-spacing:1.8px; }
+      .eyebrow { color:var(--text-subtle,#9D9893); font-size:9px; letter-spacing:1.8px; }
       h1 { margin:3px 0 0; font-size:19px; letter-spacing:-.6px; font-weight:500; }
       .workflow-picker { display:none; margin:0; font-size:11px; }
-      .workflow-picker select { font-size:12px; border-color:#ECE9E7; border-radius:7px; }
+      .workflow-picker select { font-size:12px; border-color:var(--border-soft,#ECE9E7); border-radius:7px; }
       .conversation-context { padding:0 40px; }
       .conversation-body { width:100%; max-width:1000px; padding:0 40px 24px; margin:0 auto; flex:1; }
       .workspace-empty { display:flex; min-height:clamp(260px,45vh,480px); flex-direction:column; justify-content:center; align-items:center; text-align:center; padding:36px 0; }
-      .welcome-symbol { width:52px; height:52px; border-radius:18px; display:grid; place-items:center; color:#0040E6; background:#F2F4F7; margin-bottom:22px; font-size:31px; }
+      .welcome-symbol { width:52px; height:52px; border-radius:18px; display:grid; place-items:center; color:var(--link-color,#0040E6); background:var(--surface-wash,#F2F4F7); margin-bottom:22px; font-size:31px; }
       .workspace-empty h2 { font-size:30px; letter-spacing:-1px; font-weight:500; margin:0 0 12px; }
-      .workspace-empty p { margin:0; font-size:14px; line-height:1.8; color:#736D68; }
+      .workspace-empty p { margin:0; font-size:14px; line-height:1.8; color:var(--text-muted,#736D68); }
       .starter-actions { display:flex; gap:10px; margin-top:27px; }
-      .starter-actions button { background:#fff; color:#403E3C; border:1px solid #DEDAD7; border-radius:9px; min-height:40px; padding:9px 13px; font-size:12px; }
-      .starter-actions button:hover { background:#FAF8F7; border-color:#709AF1; }
-      .starter-actions span { color:#0040E6; margin-left:14px; }
-      .composer-area { position:sticky; bottom:0; z-index:2; padding:12px 40px 18px; background:linear-gradient(0deg,#fff 90%,#ffffff00); width:100%; max-width:1000px; align-self:center; }
-      .composer-label { display:block; margin:0 4px 8px; color:#736D68; font-size:11px; }
-      .search { border:1px solid #DEDAD7; border-radius:14px; padding:8px; gap:6px; box-shadow:0 4px 20px #21201F06; align-items:flex-end; }
-      .search:focus-within { border-color:#709AF1; box-shadow:0 0 0 3px #DFEAF860; }
+      .starter-actions button { background:var(--surface,#fff); color:var(--text-body,#403E3C); border:1px solid var(--border-strong,#DEDAD7); border-radius:9px; min-height:40px; padding:9px 13px; font-size:12px; }
+      .starter-actions button:hover { background:var(--surface-warm,#FAF8F7); border-color:var(--border-focus,#709AF1); }
+      .starter-actions span { color:var(--link-color,#0040E6); margin-left:14px; }
+      .composer-area { position:sticky; bottom:0; z-index:2; padding:12px 40px 18px; background:linear-gradient(0deg,var(--surface,#fff) 90%,var(--surface-clear,#ffffff00)); width:100%; max-width:1000px; align-self:center; }
+      .composer-label { display:block; margin:0 4px 8px; color:var(--text-muted,#736D68); font-size:11px; }
+      .search { border:1px solid var(--border-strong,#DEDAD7); border-radius:14px; padding:8px; gap:6px; box-shadow:0 4px 20px #21201F06; align-items:flex-end; }
+      .search:focus-within { border-color:var(--border-focus,#709AF1); box-shadow:0 0 0 3px #DFEAF860; }
       .search textarea { font-size:14px; padding:10px 8px; min-height:42px; }
       .search button { min-height:40px; padding:9px 16px; border-radius:8px; font-size:13px; }
-      .search .secondary { color:#736D68; background:transparent; padding:9px 10px; }
+      .search .secondary { color:var(--text-muted,#736D68); background:transparent; padding:9px 10px; }
       .search #submit span { margin-left:10px; }
-      .hint { margin:9px 4px 0; color:#9D9893; font-size:10px; }
+      .hint { margin:9px 4px 0; color:var(--text-subtle,#9D9893); font-size:10px; }
       .notes-chat { margin:0; padding:0; border:0; border-radius:0; background:transparent; }
       #notes-chat { padding:18px 0; border-bottom:1px solid var(--line); }
       #notes-chat h2 { font-size:13px; }
@@ -228,34 +236,34 @@
       .notes-controls button { min-height:31px; font-size:11px; padding:5px 10px; border-radius:7px; }
       .notes-badge { font-size:10px; padding:4px 9px; }
       #ticket-chats { margin-top:26px; padding:22px 5px 18px; border-top:1px solid var(--line); }
-      #ticket-chats h2 { font-size:12px; color:#403E3C; }
+      #ticket-chats h2 { font-size:12px; color:var(--text-body,#403E3C); }
       #ticket-chats p { font-size:11px; margin:7px 0 12px; line-height:1.6; }
       #ticket-chats .notes-controls { gap:7px; }
-      #ticket-number { width:100%; min-width:0; font:inherit; font-size:12px; padding:9px 10px; border:1px solid #DEDAD7; border-radius:7px; background:#fff; color:var(--ink); }
+      #ticket-number { width:100%; min-width:0; font:inherit; font-size:12px; padding:9px 10px; border:1px solid var(--border-strong,#DEDAD7); border-radius:7px; background:var(--surface,#fff); color:var(--ink); }
       #ticket-open { flex:1; }
       #ticket-help { overflow-wrap:anywhere; }
       #ticket-list { display:grid; margin-top:16px; max-height:40vh; overflow:auto; gap:3px; }
-      #ticket-list button { width:100%; min-height:36px; border:0; background:transparent; color:#736D68; text-align:left; font-size:12px; }
-      #ticket-list button::before { content:'◦'; margin-right:8px; color:#9D9893; }
-      #ticket-list button[aria-pressed="true"] { background:#DFEAF8; color:#002F93; }
+      #ticket-list button { width:100%; min-height:36px; border:0; background:transparent; color:var(--text-muted,#736D68); text-align:left; font-size:12px; }
+      #ticket-list button::before { content:'◦'; margin-right:8px; color:var(--text-subtle,#9D9893); }
+      #ticket-list button[aria-pressed="true"] { background:var(--surface-selected,#DFEAF8); color:var(--text-accent,#002F93); }
       .ticket-context { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:15px 0; border-bottom:1px solid var(--line); }
       .ticket-context .notes-badge { margin:0; background:transparent; font-size:12px; padding:0; font-weight:500; }
-      .ticket-context button { min-height:32px; padding:6px 11px; border:1px solid var(--line); border-radius:7px; font-size:11px; background:white; color:#403E3C; }
+      .ticket-context button { min-height:32px; padding:6px 11px; border:1px solid var(--line); border-radius:7px; font-size:11px; background:var(--surface,white); color:var(--text-body,#403E3C); }
       #ticket-history { margin:18px 0; }
-      .conversation-body>#ticket-history, .conversation-body>#saved-history { padding:16px 20px; border:1px solid #DEDAD7; border-radius:8px; background:#FAF8F7; font:14px/1.5 'Graphik','DM Sans','Inter',system-ui,sans-serif; }
+      .conversation-body>#ticket-history, .conversation-body>#saved-history { padding:16px 20px; border:1px solid var(--border-strong,#DEDAD7); border-radius:8px; background:var(--surface-warm,#FAF8F7); font:14px/1.5 'Graphik','DM Sans','Inter',system-ui,sans-serif; }
       #ticket-turns, #saved-turns { max-height:48vh; overflow:auto; overscroll-behavior:contain; margin-top:12px; }
-      .ticket-turn { padding:14px 0; border-top:1px solid #ECE9E7; }
-      .ticket-turn-heading { display:flex; flex-wrap:wrap; justify-content:space-between; gap:8px; margin-bottom:8px; font-size:12px; color:#736D68; }
+      .ticket-turn { padding:14px 0; border-top:1px solid var(--border-soft,#ECE9E7); }
+      .ticket-turn-heading { display:flex; flex-wrap:wrap; justify-content:space-between; gap:8px; margin-bottom:8px; font-size:12px; color:var(--text-muted,#736D68); }
       .ticket-turn pre,.snapshot-message pre { white-space:pre-wrap; overflow-wrap:anywhere; font:14px/1.6 'Graphik','DM Sans','Inter',system-ui,sans-serif; }
       .ticket-turn summary { cursor:pointer; overflow-wrap:anywhere; }
       .ticket-turn button { min-height:28px; padding:3px 9px; margin-top:8px; font-size:11px; }
       .ticket-turn-links { display:flex; flex-wrap:wrap; gap:12px; margin-top:8px; }
-      .ticket-turn a,#conversation-snapshot a { color:#0040E6; }
-      #conversation-snapshot { padding:20px; margin:16px 0; border:1px solid #DEDAD7; border-radius:8px; background:#FFFFFF; color:#403E3C; }
+      .ticket-turn a,#conversation-snapshot a { color:var(--link-color,#0040E6); }
+      #conversation-snapshot { padding:20px; margin:16px 0; border:1px solid var(--border-strong,#DEDAD7); border-radius:8px; background:var(--surface,#FFFFFF); color:var(--text-body,#403E3C); }
       #conversation-snapshot summary { cursor:pointer; font-size:14px; }
       .snapshot-messages { max-height:40vh; overflow:auto; }
-      .snapshot-message { padding:12px 0; border-top:1px solid #ECE9E7; }
-      .more-tools { margin:24px 5px; border-top:1px solid var(--line); padding-top:20px; font-size:12px; color:#736D68; }
+      .snapshot-message { padding:12px 0; border-top:1px solid var(--border-soft,#ECE9E7); }
+      .more-tools { margin:24px 5px; border-top:1px solid var(--line); padding-top:20px; font-size:12px; color:var(--text-muted,#736D68); }
       .more-tools summary { cursor:pointer; }
       .xa-tools { display:block; margin:14px 0 0; }
       .xa-tools h2 { display:none; }
@@ -266,7 +274,7 @@
       #escalation-controls span { font-size:10px; }
       .status { margin:10px 2px; min-height:0; font-size:11px; }
       .status:empty { display:none; }
-      .submitted-request { margin:20px 0 12px; background:#FAF8F7; border:0; padding:14px 18px; }
+      .submitted-request { margin:20px 0 12px; background:var(--surface-warm,#FAF8F7); border:0; padding:14px 18px; }
       .submitted-request summary { font-size:11px; }
       .composer-area .submitted-request { margin:0 0 10px; padding:0 4px; }
       .composer-area .submitted-request p { max-height:100px; }
@@ -281,52 +289,52 @@
       .save-tools,.save-help,.run-details { font-size:11px; }
       @media (max-width:900px) { main.app-shell { grid-template-columns:220px minmax(0,1fr); } .sidebar { padding:24px 14px 16px; } .workspace-header { padding:22px 24px; } .conversation-context { padding:0 24px; } .conversation-body { padding:0 24px 20px; } .composer-area { padding:12px 24px 18px; } .nav-caption { display:none; } .workflow-picker { font-size:0; } }
       @media (max-width:640px) { main.app-shell { display:block; padding:0; width:100%; } .sidebar { padding:18px 16px 12px; border-right:0; border-bottom:1px solid var(--line); } .brand { margin:0 0 18px; font-size:15px; } .brand small,.sidebar-label,.sidebar-footer { display:none; } .workspace-nav { display:flex; gap:4px; overflow-x:auto; } .workspace-nav button { width:auto; flex-shrink:0; padding:7px 10px; min-height:36px; font-size:11px; gap:5px; } .nav-icon { font-size:15px; width:16px; } .workspace { min-height:75vh; } .workspace-header { padding:18px 20px; } .conversation-context { padding:0 20px; } .conversation-body { padding:0 20px 16px; } .composer-area { padding:10px 16px 16px; } .search { flex-direction:row; } .workspace-empty { min-height:280px; } .workspace-empty h2 { font-size:26px; } .more-tools { margin:12px 0 0; padding-top:12px; } #ticket-chats { margin-top:14px; padding:14px 0 0; } #ticket-chats .notes-controls { flex-wrap:nowrap; } #ticket-number { flex:1; } #ticket-open { flex:none; } #ticket-list { display:flex; max-height:120px; flex-wrap:wrap; } #ticket-list button { width:auto; } #ticket-chats>p:first-of-type { display:none; } #ticket-help { margin-bottom:0; } .sidebar .xa-tool-actions { display:flex; } .starter-actions { gap:6px; } .starter-actions button { padding:8px 10px; font-size:11px; } }
-      .new-request { min-height:34px; padding:7px 12px; border-radius:8px; border:1px solid #DEDAD7; background:white; color:#403E3C; font-size:12px; }
-      .new-request:hover { background:#FAF8F7; }
+      .new-request { min-height:34px; padding:7px 12px; border-radius:8px; border:1px solid var(--border-strong,#DEDAD7); background:var(--surface,white); color:var(--text-body,#403E3C); font-size:12px; }
+      .new-request:hover { background:var(--surface-warm,#FAF8F7); }
       .request-activity { margin:12px 4px 20px; border-top:1px solid var(--line); padding-top:16px; }
-      .request-activity h2 { margin:0 0 9px; color:#9D9893; font-size:10px; font-weight:500; letter-spacing:.8px; }
+      .request-activity h2 { margin:0 0 9px; color:var(--text-subtle,#9D9893); font-size:10px; font-weight:500; letter-spacing:.8px; }
       #request-list { display:grid; gap:4px; max-height:280px; overflow:auto; }
-      #request-list button { display:block; text-align:left; width:100%; min-height:42px; padding:8px 9px; background:transparent; border-radius:7px; color:#403E3C; font-size:11px; overflow-wrap:anywhere; }
-      #request-list button:hover,#request-list button[aria-current="true"] { background:#F2F4F7; }
-      #request-list small { display:block; color:#736D68; font-size:10px; margin-top:3px; }
+      #request-list button { display:block; text-align:left; width:100%; min-height:42px; padding:8px 9px; background:transparent; border-radius:7px; color:var(--text-body,#403E3C); font-size:11px; overflow-wrap:anywhere; }
+      #request-list button:hover,#request-list button[aria-current="true"] { background:var(--surface-wash,#F2F4F7); }
+      #request-list small { display:block; color:var(--text-muted,#736D68); font-size:10px; margin-top:3px; }
       #request-list button[data-unread="true"] { box-shadow:inset 3px 0 #0040E6; }
-      #request-list button[data-unread="true"] small { color:#0040E6; font-weight:500; }
-      #request-list button[data-state="running"] small { color:#0040E6; }
-      .correction-receipt { margin:16px 0; border:1px solid #DEDAD7; border-radius:10px; padding:14px 17px; background:#FAF8F7; font-size:12px; }
-      .correction-receipt strong { color:#002F93; font-weight:500; }
-      .correction-receipt p { margin:6px 0; color:#736D68; }
+      #request-list button[data-unread="true"] small { color:var(--link-color,#0040E6); font-weight:500; }
+      #request-list button[data-state="running"] small { color:var(--link-color,#0040E6); }
+      .correction-receipt { margin:16px 0; border:1px solid var(--border-strong,#DEDAD7); border-radius:10px; padding:14px 17px; background:var(--surface-warm,#FAF8F7); font-size:12px; }
+      .correction-receipt strong { color:var(--text-accent,#002F93); font-weight:500; }
+      .correction-receipt p { margin:6px 0; color:var(--text-muted,#736D68); }
       .correction-receipt code { font-size:11px; overflow-wrap:anywhere; }
       .correction-receipt details { margin-top:9px; }
       .correction-receipt pre { white-space:pre-wrap; overflow-wrap:anywhere; max-height:260px; overflow:auto; font-size:11px; }
-      .correction-mode { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:10px 12px; border-radius:9px; margin-bottom:10px; background:#F2F4F7; color:#002F93; font-size:11px; }
-      .correction-mode button { min-height:28px; padding:4px 9px; font-size:11px; background:transparent; color:#403E3C; }
+      .correction-mode { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:10px 12px; border-radius:9px; margin-bottom:10px; background:var(--surface-wash,#F2F4F7); color:var(--text-accent,#002F93); font-size:11px; }
+      .correction-mode button { min-height:28px; padding:4px 9px; font-size:11px; background:transparent; color:var(--text-body,#403E3C); }
 
       /* A single chat list, a single composer, and secondary actions on demand. */
       main.app-shell { grid-template-columns:240px minmax(0,1fr); }
       .sidebar { padding-top:28px; }
       .brand { margin-bottom:26px; }
-      .sidebar > .new-request { width:100%; text-align:left; min-height:40px; padding-left:13px; background:white; color:#403E3C; }
+      .sidebar > .new-request { width:100%; text-align:left; min-height:40px; padding-left:13px; background:var(--surface,white); color:var(--text-body,#403E3C); }
       .sidebar > .new-request { transition:background .12s, border-color .12s, transform .08s; }
-      .sidebar > .new-request:hover { background:#DFEAF8; border-color:#A8C4EF; color:#002F93; }
-      .sidebar > .new-request[aria-current="page"] { background:#DFEAF8; border-color:#A8C4EF; color:#002F93; font-weight:600; }
-      .sidebar > .new-request:active { background:#C4D9F5; transform:translateY(1px); }
-      .sidebar > .new-request:focus-visible { outline:2px solid #0047FF; outline-offset:3px; }
+      .sidebar > .new-request:hover { background:var(--surface-selected,#DFEAF8); border-color:var(--border-focus,#A8C4EF); color:var(--text-accent,#002F93); }
+      .sidebar > .new-request[aria-current="page"] { background:var(--surface-selected,#DFEAF8); border-color:var(--border-focus,#A8C4EF); color:var(--text-accent,#002F93); font-weight:600; }
+      .sidebar > .new-request:active { background:var(--surface-selected-active,#C4D9F5); transform:translateY(1px); }
+      .sidebar > .new-request:focus-visible { outline:2px solid var(--focus-accent,#0047FF); outline-offset:3px; }
       .sidebar > .new-request { display:flex; align-items:center; justify-content:space-between; gap:10px; }
-      .new-request-shortcut { color:#736D68; font-size:11px; font-weight:400; }
+      .new-request-shortcut { color:var(--text-muted,#736D68); font-size:11px; font-weight:400; }
       .request-activity { border:0; margin:26px 0 0; padding:0; }
       .request-activity h2 { margin:0 9px 12px; font-size:10px; letter-spacing:1px; }
       #request-list { max-height:none; gap:4px; }
       #request-list button { min-height:52px; padding:10px 12px; font-size:12px; border:0; }
-      #request-list button[aria-current="true"] { background:#DFEAF8; color:#002F93; }
-      .empty-conversations { font-size:12px; color:#9D9893; padding:0 9px; }
+      #request-list button[aria-current="true"] { background:var(--surface-selected,#DFEAF8); color:var(--text-accent,#002F93); }
+      .empty-conversations { font-size:12px; color:var(--text-subtle,#9D9893); padding:0 9px; }
       .workspace-header { padding-top:22px; padding-bottom:21px; }
       .workspace-header .eyebrow { display:none; }
       .chat-options { position:relative; flex-shrink:0; z-index:6; }
-      .chat-options>summary { display:grid; place-items:center; width:34px; height:34px; border-radius:8px; list-style:none; cursor:pointer; font-size:24px; color:#736D68; }
+      .chat-options>summary { display:grid; place-items:center; width:34px; height:34px; border-radius:8px; list-style:none; cursor:pointer; font-size:24px; color:var(--text-muted,#736D68); }
       .chat-options>summary::-webkit-details-marker { display:none; }
-      .chat-options>summary:hover { background:#FAF8F7; }
-      .chat-options-content { position:absolute; top:42px; right:0; width:min(360px,calc(100vw - 34px)); max-height:75vh; overflow:auto; background:white; padding:18px; border:1px solid #ECE9E7; border-radius:12px; box-shadow:0 12px 40px #21201F14; }
-      .menu-label { font-size:10px; color:#9D9893; margin:0 10px 7px; }
+      .chat-options>summary:hover { background:var(--surface-warm,#FAF8F7); }
+      .chat-options-content { position:absolute; top:42px; right:0; width:min(360px,calc(100vw - 34px)); max-height:75vh; overflow:auto; background:var(--surface,white); padding:18px; border:1px solid var(--border-soft,#ECE9E7); border-radius:12px; box-shadow:0 12px 40px #21201F14; }
+      .menu-label { font-size:10px; color:var(--text-subtle,#9D9893); margin:0 10px 7px; }
       .chat-options .workspace-nav button { min-height:36px; padding:7px 10px; }
       .chat-options .more-tools { margin:14px 4px; padding-top:14px; }
       .chat-options .run-details,.chat-options .notes-history { margin:12px 4px; font-size:12px; }
@@ -336,44 +344,44 @@
       #ticket-badge { display:none; }
       #notes-chat { border:0; padding:12px 0 8px; }
       #notes-chat header h2 { display:none; }
-      #notes-chat .notes-badge { margin:0; background:transparent; padding:0 0 8px; color:#736D68; }
+      #notes-chat .notes-badge { margin:0; background:transparent; padding:0 0 8px; color:var(--text-muted,#736D68); }
       #notes-chat p { margin:4px 0 10px; }
       #notes-chat .notes-reset { font-size:10px; margin-left:auto; }
       #notes-session-options { display:grid; gap:8px; margin:14px 4px; }
-      #notes-session-options button { min-height:32px; font-size:11px; padding:6px 10px; background:#FAF8F7; color:#403E3C; }
-      #workflow-form:not([data-answer-open="true"]) { display:none; }
+      #notes-session-options button { min-height:32px; font-size:11px; padding:6px 10px; background:var(--surface-warm,#FAF8F7); color:var(--text-body,#403E3C); }
+      /* A pending continuation always has a usable answer field. */
       .workflow-panel { font-size:13px; padding:16px; }
       .workflow-panel #workflow-help { display:none; }
       .composer-area { padding-top:15px; }
-      .composer-label { color:#9D9893; font-size:10px; }
+      .composer-label { color:var(--text-subtle,#9D9893); font-size:10px; }
       .search #clear { display:none; }
       .search textarea:disabled { opacity:.65; cursor:wait; }
       .submitted-request { margin-top:18px; background:transparent; border:0; padding:4px 0; }
       .submitted-request summary { font-size:11px; }
       #route-status,#status { display:none; }
-      #status.outcome { display:block; padding:12px 16px; border:1px solid #D9E6F7; border-radius:10px; background:#F2F6FC; color:#002F93; margin:0 0 14px; line-height:1.7; }
+      #status.outcome { display:block; padding:12px 16px; border:1px solid var(--border-soft,#D9E6F7); border-radius:10px; background:var(--surface-selected,#F2F6FC); color:var(--text-accent,#002F93); margin:0 0 14px; line-height:1.7; }
       #status.outcome a { margin-left:8px; text-decoration:underline; }
       .card-menu { position:relative; }
-      .card-menu>summary { display:grid; place-items:center; width:32px; height:32px; border-radius:7px; cursor:pointer; list-style:none; color:#736D68; font-size:21px; }
+      .card-menu>summary { display:grid; place-items:center; width:32px; height:32px; border-radius:7px; cursor:pointer; list-style:none; color:var(--text-muted,#736D68); font-size:21px; }
       .card-menu>summary::-webkit-details-marker { display:none; }
-      .card-menu>summary:hover,.card-menu[open]>summary { background:#FAF8F7; color:#403E3C; }
-      .card-menu>summary:focus-visible { outline:2px solid #0040E6; outline-offset:2px; }
-      .card-menu>.card-menu-action { position:absolute; right:0; top:37px; z-index:4; display:flex; align-items:center; gap:9px; width:140px; min-height:42px; padding:10px 13px; border:1px solid #ECE9E7; border-radius:10px; background:#FFFFFF; color:#403E3C; font-size:13px; font-weight:400; line-height:20px; text-align:left; white-space:nowrap; box-shadow:0 6px 20px #21201F0F,0 2px 5px #21201F06; transform:none; transition:background .12s; }
+      .card-menu>summary:hover,.card-menu[open]>summary { background:var(--surface-warm,#FAF8F7); color:var(--text-body,#403E3C); }
+      .card-menu>summary:focus-visible { outline:2px solid var(--focus-accent,#0040E6); outline-offset:2px; }
+      .card-menu>.card-menu-action { position:absolute; right:0; top:37px; z-index:4; display:flex; align-items:center; gap:9px; width:140px; min-height:42px; padding:10px 13px; border:1px solid var(--border-soft,#ECE9E7); border-radius:10px; background:var(--surface,#FFFFFF); color:var(--text-body,#403E3C); font-size:13px; font-weight:400; line-height:20px; text-align:left; white-space:nowrap; box-shadow:0 6px 20px #21201F0F,0 2px 5px #21201F06; transform:none; transition:background .12s; }
       .card-menu-action::before { content:''; flex:none; width:16px; height:16px; background:center/16px no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23736D68' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m16 3 5 5M4 15 16 3a2.1 2.1 0 0 1 5 5L9 20l-6 1z'/%3E%3C/svg%3E"); }
-      .card-menu>.card-menu-action:hover { background:#FAF8F7; }
-      .card-menu>.card-menu-action:focus-visible { outline:2px solid #0040E6; outline-offset:2px; background:#FAF8F7; }
+      .card-menu>.card-menu-action:hover { background:var(--surface-warm,#FAF8F7); }
+      .card-menu>.card-menu-action:focus-visible { outline:2px solid var(--focus-accent,#0040E6); outline-offset:2px; background:var(--surface-warm,#FAF8F7); }
       .card-buttons { align-items:center; gap:6px; }
       .copy-card { padding:20px 22px; margin-bottom:14px; }
       .correction-receipt { background:transparent; border:0; padding:0 2px; margin:12px 0; }
-      .correction-receipt>details>summary { cursor:pointer; font-size:11px; color:#002F93; }
+      .correction-receipt>details>summary { cursor:pointer; font-size:11px; color:var(--text-accent,#002F93); }
       .correction-receipt>details>p { font-size:11px; }
       .hint { font-size:10px; }
       @media (max-width:900px) { main.app-shell { grid-template-columns:205px minmax(0,1fr); } }
       @media (max-width:640px) { main.app-shell { display:block; } .sidebar { padding:16px; } .brand { margin-bottom:14px; } .sidebar>.new-request { width:auto; } .request-activity { margin-top:16px; } #request-list { display:flex; overflow:auto; max-height:120px; } #request-list button { min-width:145px; width:auto; flex-shrink:0; } .sidebar-footer { display:none; } .chat-options .workspace-nav { display:grid; } .chat-options .workspace-nav button { width:100%; } .workspace { min-height:70vh; } }
-      .history-settings { margin-top:20px; font-size:11px; color:#736D68; }
+      .history-settings { margin-top:20px; font-size:11px; color:var(--text-muted,#736D68); }
       .history-settings summary { cursor:pointer; }
       .history-settings p { line-height:1.6; }
-      .history-settings select { width:100%; margin:8px 0; font:inherit; padding:8px; border:1px solid #DEDAD7; border-radius:6px; background:white; }
+      .history-settings select { width:100%; margin:8px 0; font:inherit; padding:8px; border:1px solid var(--border-strong,#DEDAD7); border-radius:6px; background:var(--surface,white); }
       .history-settings button { font-size:11px; }
 
       /* Workflow-aware, display-only history. */
@@ -381,48 +389,55 @@
       .sidebar { padding:24px 16px 18px; height:100dvh; position:sticky; top:0; box-sizing:border-box; }
       .sidebar > * { flex-shrink:0; }
       .history-search { position:relative; margin:18px 0 14px; }
-      .history-search input { width:100%; box-sizing:border-box; padding:11px 37px 11px 13px; border:1px solid #DEDAD7; border-radius:9px; font:12px Graphik,Inter,system-ui,sans-serif; background:#fff; color:#21201F; }
-      .history-search input:focus { outline:2px solid #709AF1; outline-offset:2px; }
-      .history-search button { position:absolute; right:5px; bottom:5px; min-height:28px; width:28px; padding:0; color:#736D68; background:transparent; }
+      .history-search input { width:100%; box-sizing:border-box; padding:11px 37px 11px 13px; border:1px solid var(--border-strong,#DEDAD7); border-radius:9px; font:12px Graphik,Inter,system-ui,sans-serif; background:var(--surface,#fff); color:var(--text-strong,#21201F); }
+      .history-search input:focus { outline:2px solid var(--border-focus,#709AF1); outline-offset:2px; }
+      .history-search button { position:absolute; right:5px; bottom:5px; min-height:28px; width:28px; padding:0; color:var(--text-muted,#736D68); background:transparent; }
       .history-search input::-webkit-search-cancel-button { -webkit-appearance:none; }
-      .history-search label { display:block; font-size:11px; color:#736D68; margin:0 1px 7px; }
+      .history-search label { display:block; font-size:11px; color:var(--text-muted,#736D68); margin:0 1px 7px; }
       .history-filters { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:3px; margin:0 0 14px; }
       .history-filters button:first-child { grid-column:1 / -1; }
-      .history-filters button { display:flex; align-items:center; justify-content:space-between; background:transparent; color:#736D68; border:0; border-radius:7px; min-height:35px; padding:8px 10px; font-size:12px; text-align:left; }
-      .history-filters button[aria-pressed="true"] { background:#DFEAF8; color:#002F93; font-weight:500; }
+      .history-filters button { display:flex; align-items:center; justify-content:space-between; background:transparent; color:var(--text-muted,#736D68); border:0; border-radius:7px; min-height:35px; padding:8px 10px; font-size:12px; text-align:left; }
+      .history-filters button[aria-pressed="true"] { background:var(--surface-selected,#DFEAF8); color:var(--text-accent,#002F93); font-weight:500; }
       .history-filters small { font-size:10px; font-variant-numeric:tabular-nums; }
-      .history-filters .has-unread::before { content:'•'; color:#0040E6; margin-right:5px; }
-      #history-search-status { font-size:11px; color:#736D68; padding:0 7px; margin:0 0 12px; }
-      .history-group { margin:16px 9px 6px; font-size:10px; font-weight:500; letter-spacing:.4px; color:#736D68; }
+      .history-filters .has-unread::before { content:'•'; color:var(--link-color,#0040E6); margin-right:5px; }
+      #history-search-status { font-size:11px; color:var(--text-muted,#736D68); padding:0 7px; margin:0 0 12px; }
+      .history-group { margin:16px 9px 6px; font-size:10px; font-weight:500; letter-spacing:.4px; color:var(--text-muted,#736D68); }
       .conversation-row { display:flex; min-width:0; align-items:flex-start; position:relative; border-radius:9px; }
-      .conversation-row.selected { background:#DFEAF8; }
-      #request-list .conversation-open { flex:1; min-width:0; width:0; padding:11px 8px 11px 11px; background:transparent; color:#403E3C; text-align:left; border-radius:9px; }
-      #request-list .conversation-open:hover { background:#ECE9E7; }
-      #request-list .conversation-open[aria-current="true"] { background:transparent; color:#002F93; }
+      .conversation-row.selected { background:var(--surface-selected,#DFEAF8); }
+      #request-list .conversation-open { flex:1; min-width:0; width:0; padding:11px 8px 11px 11px; background:transparent; color:var(--text-body,#403E3C); text-align:left; border-radius:9px; }
+      #request-list .conversation-open:hover { background:var(--surface-raised,#ECE9E7); }
+      #request-list .conversation-open[aria-current="true"] { background:transparent; color:var(--text-accent,#002F93); }
       .conversation-title { display:block; font-size:12px; font-weight:500; line-height:1.45; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-      .conversation-meta { display:flex; align-items:center; gap:6px; margin:6px 0; color:#736D68; font-size:10px; }
-      .workflow-tag { background:#ECE9E7; color:#403E3C; border-radius:4px; padding:2px 5px; font-size:9px; white-space:nowrap; }
-      .conversation-row.selected .workflow-tag { background:#fff; color:#002F93; }
-      .conversation-preview { display:-webkit-box; -webkit-line-clamp:1; -webkit-box-orient:vertical; overflow:hidden; color:#736D68; font-size:11px; line-height:1.5; margin:5px 0; overflow-wrap:anywhere; }
+      .conversation-meta { display:flex; align-items:center; gap:6px; margin:6px 0; color:var(--text-muted,#736D68); font-size:10px; }
+      .workflow-tag { background:var(--surface-raised,#ECE9E7); color:var(--text-body,#403E3C); border-radius:4px; padding:2px 5px; font-size:9px; white-space:nowrap; }
+      .conversation-row.selected .workflow-tag { background:var(--surface,#fff); color:var(--text-accent,#002F93); }
+      .conversation-preview { display:-webkit-box; -webkit-line-clamp:1; -webkit-box-orient:vertical; overflow:hidden; color:var(--text-muted,#736D68); font-size:11px; line-height:1.5; margin:5px 0; overflow-wrap:anywhere; }
       #request-list[data-searching="true"] .conversation-preview { -webkit-line-clamp:2; }
-      #request-list .conversation-open small { display:block; color:#736D68; font-size:10px; }
+      #request-list .conversation-open small { display:block; color:var(--text-muted,#736D68); font-size:10px; }
       .history-actions { flex:none; margin:10px 2px 0 0; }
-      .history-actions > summary { padding:3px 7px; color:#736D68; cursor:pointer; list-style:none; font-size:18px; }
+      .history-actions > summary { padding:3px 7px; color:var(--text-muted,#736D68); cursor:pointer; list-style:none; font-size:18px; }
       .history-actions > summary::-webkit-details-marker { display:none; }
-      .history-action-panel { position:absolute; right:4px; top:36px; width:220px; box-sizing:border-box; z-index:8; padding:12px; background:#fff; border:1px solid #DEDAD7; border-radius:8px; }
+      .history-action-panel { position:absolute; right:4px; top:36px; width:220px; box-sizing:border-box; z-index:8; padding:12px; background:var(--surface,#fff); border:1px solid var(--border-strong,#DEDAD7); border-radius:8px; }
       .history-action-panel label { display:block; font-size:11px; margin-bottom:6px; }
-      .history-action-panel input { width:100%; box-sizing:border-box; font:12px inherit; padding:8px; border:1px solid #DEDAD7; border-radius:6px; }
-      #request-list .history-action-panel button { min-height:30px; width:100%; background:#FAF8F7; color:#403E3C; font-size:11px; border-radius:5px; margin-top:7px; text-align:center; padding:7px; }
+      .history-action-panel input { width:100%; box-sizing:border-box; font:12px inherit; padding:8px; border:1px solid var(--border-strong,#DEDAD7); border-radius:6px; }
+      #request-list .history-action-panel button { min-height:30px; width:100%; background:var(--surface-warm,#FAF8F7); color:var(--text-body,#403E3C); font-size:11px; border-radius:5px; margin-top:7px; text-align:center; padding:7px; }
       #request-list .history-action-panel .save-title { background:#0040E6; color:#fff; }
-      #request-list .history-action-panel .delete-conversation { color:#C34143; border-top:1px solid #DEDAD7; }
+      #request-list .history-action-panel .delete-conversation { color:var(--error-text,#C34143); border-top:1px solid var(--border-strong,#DEDAD7); }
       #request-list .history-action-panel button:disabled { opacity:.5; cursor:not-allowed; }
-      mark.history-match { background:#DFEAF8; color:#002F93; border-radius:2px; }
-      .selected mark.history-match { background:#fff; }
-      [data-history-match="true"] { border-left:3px solid #0040E6; padding-left:12px; background:#FAF8F7; }
-      .history-notice { border:1px solid #DEDAD7; border-radius:9px; padding:15px 17px; margin:18px 0; background:#FAF8F7; }
-      .history-notice p { color:#403E3C; font-size:12px; line-height:1.7; margin:0 0 10px; }
+      mark.history-match { background:var(--surface-selected,#DFEAF8); color:var(--text-accent,#002F93); border-radius:2px; }
+      .selected mark.history-match { background:var(--surface,#fff); }
+      [data-history-match="true"] { border-left:3px solid var(--focus-accent,#0040E6); padding-left:12px; background:var(--surface-warm,#FAF8F7); }
+      .history-notice { border:1px solid var(--border-strong,#DEDAD7); border-radius:9px; padding:15px 17px; margin:18px 0; background:var(--surface-warm,#FAF8F7); }
+      .history-notice p { color:var(--text-body,#403E3C); font-size:12px; line-height:1.7; margin:0 0 10px; }
       .history-notice button { font-size:12px; min-height:34px; border-radius:6px; }
-      #history-conversation-caption { display:block; margin-top:6px; font-size:11px; color:#736D68; }
+      #clean-session-notice h2 { margin:0 0 6px; font-size:15px; font-weight:500; }
+      .saved-work-actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+      #clean-session-draft { background:var(--surface,#fff); color:var(--text-body,#403E3C); border:1px solid var(--border-strong,#DEDAD7); }
+      #clean-session-ticket { font-size:12px; padding:8px; color:var(--text-accent,#002F93); }
+      #clean-session-notice details { margin-top:12px; font-size:12px; color:var(--text-muted,#736D68); }
+      #clean-session-notice summary { cursor:pointer; }
+      #clean-session-notice details p { margin:8px 0 0; }
+      #history-conversation-caption { display:block; margin-top:6px; font-size:11px; color:var(--text-muted,#736D68); }
       .request-activity { margin-top:12px; display:flex; flex-direction:column; flex:1; min-height:0; }
       #request-list { grid-template-columns:minmax(0,1fr); flex:1; min-height:0; align-content:start; }
       .sidebar-footer { padding-top:16px; }
@@ -434,38 +449,39 @@
     <link rel="stylesheet" href="/ticket-submit.css">
     <style>
       /* Reading surfaces: separate navigation, drafts and controls without glare. */
-      :root { --ink:#21201F; --muted:#57524E; --line:#DEDAD7; --panel:#FAF8F7; --wash:#F2F4F7; }
+      :root { --ink:#21201F; --muted:var(--text-muted,#57524E); --line:var(--border-strong,#DEDAD7); --panel:var(--surface-warm,#FAF8F7); --wash:var(--surface-wash,#F2F4F7); }
       body,.workspace { background:var(--wash); }
-      .sidebar,.sidebar-rail { background:#ECE9E7; }
-      .workspace-header { background:#FAF8F7; }
+      .sidebar,.sidebar-rail { background:var(--surface-raised,#ECE9E7); }
+      .workspace-header { background:var(--surface-warm,#FAF8F7); }
       .sidebar-label,.nav-caption,.sidebar-footer,.eyebrow,.hint,.composer-label,
       .history-group,.conversation-preview,.conversation-meta,
       #request-list .conversation-open small,#history-conversation-caption,
       .history-settings,.empty-conversations,.menu-label,.guide-eyebrow,
       #composer-guide-open { color:var(--muted); }
-      .history-filter-select { background:#DEDAD7; }
-      .conversation-row.selected { background:#DFEAF8; box-shadow:inset 3px 0 #0040E6; }
+      .history-filter-select { background:var(--border-strong,#DEDAD7); }
+      .conversation-row.selected { background:var(--surface-selected,#DFEAF8); box-shadow:inset 3px 0 #0040E6; }
       .conversation-row.selected .conversation-preview,
       .conversation-row.selected .conversation-meta,
-      #request-list .conversation-row.selected small { color:#403E3C; }
+      #request-list .conversation-row.selected small { color:var(--text-body,#403E3C); }
       .copy-card { background:var(--panel); border-color:var(--line); box-shadow:0 3px 12px #21201F0A; }
-      .copy-card-header { margin:-20px -22px 18px; padding:14px 22px; background:#ECE9E7; border-bottom:1px solid var(--line); border-radius:11px 11px 0 0; }
+      .copy-card-header { margin:-20px -22px 18px; padding:14px 22px; background:var(--surface-raised,#ECE9E7); border-bottom:1px solid var(--line); border-radius:11px 11px 0 0; }
       .copy-card-header h2 { color:var(--ink); font-size:14px; font-weight:500; }
       .output pre { color:var(--ink); font-size:15px; line-height:1.8; }
-      .ticket-review-identity,.draft-context-details,#conversation-snapshot { background:#FAF8F7; border-color:var(--line); }
+      .ticket-review-identity,.draft-context-details,#conversation-snapshot { background:var(--surface-warm,#FAF8F7); border-color:var(--line); }
       .ticket-review-label,.ticket-review-identity dt,.ticket-review-help,
       .draft-context-details,.draft-update-status p,.draft-pending,
       .private-note-panel dt,.private-note-panel [data-note-status],
       .ticket-turn-heading,.operator-context { color:var(--muted); }
       .draft-update-status { padding:4px 2px; margin-bottom:10px; background:transparent; border:0; font-size:11px; }
-      .draft-update-status strong { color:#002F93; }
-      .private-note-panel { padding:14px; border:1px solid var(--line); border-radius:8px; background:#ECE9E7; }
-      .private-note-panel button.secondary { background:#FAF8F7; border:1px solid #DEDAD7; }
-      .composer-area { background:linear-gradient(0deg,#F2F4F7 90%,#F2F4F700); }
-      .search { background:#FAF8F7; border-color:#9D9893; box-shadow:0 4px 16px #21201F0D; }
+      .draft-update-status strong { color:var(--text-accent,#002F93); }
+      .private-note-panel { padding:14px; border:1px solid var(--line); border-radius:8px; background:var(--surface-raised,#ECE9E7); }
+      .private-note-panel button.secondary { background:var(--surface-warm,#FAF8F7); border:1px solid var(--border-strong,#DEDAD7); }
+      .composer-area { background:linear-gradient(0deg,var(--surface-wash,#F2F4F7) 90%,var(--surface-clear,#F2F4F700)); }
+      .search { background:var(--surface-warm,#FAF8F7); border-color:var(--text-subtle,#9D9893); box-shadow:0 4px 16px #21201F0D; }
       textarea::placeholder,.history-search input::placeholder { color:var(--muted); opacity:1; }
       .search textarea:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; border-radius:6px; }
     </style>
+    <link rel="stylesheet" href="/theme.css">
   </head>
   <body>
     <main class="app-shell">
@@ -519,6 +535,7 @@
           <option value="zendesk">Zendesk</option>
         </select>
       </label>
+          <button type="button" class="theme-toggle" id="theme-toggle" aria-label="Dark mode" aria-pressed="false" title="Switch to dark mode"><svg class="theme-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 13A8.5 8.5 0 0 1 11 3.5 8.5 8.5 0 1 0 20.5 13Z"/></svg><svg class="theme-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><span data-theme-label>Dark mode</span></button>
           <details class="chat-options" id="chat-options"><summary aria-label="Conversation options" title="Conversation options">⋯</summary><div class="chat-options-content">
             <p class="menu-label">Workflow</p>
         <nav class="workspace-nav" aria-label="Workflows">
@@ -556,7 +573,12 @@
         </div>
 
       </section>
-          <div class="history-notice" id="clean-session-notice" hidden><p id="clean-session-message"></p><button type="button" id="clean-session-open">Open existing draft</button> <button type="button" id="clean-session-draft">Draft using current instructions</button> <a id="clean-session-ticket" target="_blank" rel="noopener noreferrer">View new replies in Zendesk</a></div>
+          <section class="history-notice" id="clean-session-notice" aria-labelledby="saved-work-title" hidden>
+            <h2 id="saved-work-title">Your saved work is here</h2>
+            <p id="clean-session-message"></p>
+            <div class="saved-work-actions"><button type="button" id="clean-session-open">View saved draft</button><button type="button" id="clean-session-draft">Update draft</button><a id="clean-session-ticket" target="_blank" rel="noopener noreferrer">Open in Zendesk</a></div>
+            <details><summary>Why am I seeing this?</summary><p>The app has been updated since this conversation was saved. Your draft and past actions are kept. Before sending or posting anything from this conversation, we’ll ask you to review it. This notice does not mean the ticket is still open.</p></details>
+          </section>
           <div id="ticket-context" class="ticket-context" hidden><span class="notes-badge" id="ticket-badge" role="status">Choose a ticket</span>          <button type="button" class="secondary" id="ticket-check" disabled>Check for new replies</button></div>
       <label class="escalation-mode" id="escalation-controls">Escalation action
         <select id="escalation-mode" aria-label="Escalation action">
@@ -583,15 +605,18 @@
       <p class="request-time" id="request-time" hidden></p>
       <div class="status" id="status" aria-live="polite"></div>
       <section id="request-recovery" class="correction-panel" hidden aria-label="Request recovery">
-        <p id="recovery-message" class="save-help"></p>
-        <button type="button" id="retry-request">Retry request</button>
+        <details id="request-recovery-details" open>
+          <summary id="request-recovery-summary" hidden>Ticket finished · Previous request details (optional)</summary>
+          <p id="recovery-message" class="save-help"></p>
+          <button type="button" id="retry-request">Retry request</button>
+        </details>
       </section>
       <section class="output" id="output" aria-live="polite"></section>
       <section id="conversation-snapshot" hidden aria-label="Retrieved customer conversation"></section>
       <section id="save-tools" class="save-tools" hidden aria-label="Save correction for future use">
         <details class="correction-panel" id="correction-panel">
           <summary>For future use</summary>
-          <p class="save-help">Check existing instructions first. Save only a genuinely new reusable correction. Case details are not future instructions. Nothing is sent or posted.</p>
+          <p class="save-help">Completed draft corrections are reviewed automatically for future use. Only verified reusable changes are saved; case details stay case-only. Use this panel for a manual review or retry. Nothing is sent or posted.</p>
           <div id="correction-preview" class="change-preview"></div>
           <details id="correction-options">
             <summary>Adjust correction</summary>
@@ -617,7 +642,7 @@
         <form id="workflow-form">
 
           <label for="workflow-reply">Your answer</label>
-          <textarea id="workflow-reply" rows="2" placeholder="Type “post it” after sending Slack, or answer the question above."></textarea>
+          <textarea id="workflow-reply" rows="2" aria-describedby="workflow-question" placeholder="Type “post it” after sending Slack, or answer the question above."></textarea>
           <button type="submit" id="workflow-continue">Continue this escalation</button>
           <p class="save-help" id="workflow-help">This reply stays with the current escalation. Use the main input for a new call. Required public channels can be joined automatically; connector restrictions still apply.</p>
         </form>
@@ -674,6 +699,7 @@
     <script src="/ticket-submit.js"></script>
     <script src="/history-view.js"></script>
     <script src="/conversation-view.js"></script>
+    <script src="/automatic-corrections.js"></script>
     <script>
       const form = document.querySelector('#search-form');
       window.addEventListener('load', () => restoreHistory());
@@ -727,6 +753,10 @@
       let correctionTicket = null;
       let runInFlight = false;
       let outputVersion = 0;
+      let renderedCorrectionContext = null;
+      let directCorrectionBinding = null;
+      const automaticCorrections = typeof AutomaticCorrections === 'undefined' ? null
+        : new AutomaticCorrections({request:saveRequest, paused:() => runInFlight});
       const notesPanel = document.querySelector('#notes-chat');
       const notesBadge = document.querySelector('#notes-badge');
       const notesDescription = document.querySelector('#notes-description');
@@ -750,7 +780,8 @@
       let ticketsLoading = false;
       let ticketsLoadVersion = 0;
       const messageGuide = {
-        corrections:{label:'Corrections', title:'Say what should change', description:'Use the main message box. Only treat future guidance as saved after a verified source-save receipt. Source review can fail; draft-only edits do not need that step.', examples:[
+        corrections:{label:'Corrections', title:'Say what should change', description:'Correct a draft in chat or use Edit → Done. Reusable changes are reviewed and saved automatically; case-specific edits are not general rules. Say “this case only” or check that option while editing to skip future-use saving. Trust only the separate verified source-save receipt. Source review can fail without losing your edited draft.', examples:[
+          ['Correct and learn automatically', 'No separate save command is needed for a reusable correction.', 'Revise the draft: [what should change]. Do not send or post.'],
           ['Change this draft only', 'For a one-time wording or case correction.', 'Revise the draft: [what should change]. For this case only. Do not save instructions. Do not send. Do not post.'],
           ['Save new reusable guidance', 'Saves future guidance only. A save receipt does not prove the current output changed; use the saved-guidance example next if needed.', 'Save this reusable guidance for future use: [general rule, no case details]. No customer messages, posts, or record changes.'],
           ['Apply guidance already saved', 'Be specific about how the current draft should change. No duplicate rule is needed.', 'Revise the draft using the saved guidance about [topic]: [what should change]. Do not save instructions again. Do not send. Do not post.'],
@@ -928,6 +959,14 @@
         const cached = (requestRuns.ticketHistory || []).find(chat => chat.ticket_id === data.ticket_id);
         return cached && (!data.ticket_chat || (cached.updated || 0) > (data.ticket_chat.updated || 0)) ? cached : data.ticket_chat || cached;
       }
+      function restoreLatestTicketAnswer(chat, draft) {
+        const last = [...(chat?.turns || [])].reverse().find(turn => turn.role === 'assistant');
+        if (!last || last === draft || last.text === draft?.text) return;
+        if (last.context_only || ['error','timeout','contract_error'].includes(last.status)) {
+          appendCurrentAnswer(last.text, last.context_only ? 'Context answer · Draft preserved'
+            : 'Request incomplete · Previous draft preserved', last.context_only ? 'contextAnswer' : 'incompleteAnswer');
+        }
+      }
       function renderTicketChat(chat) {
         const sameTicket = String(activeTicket) === String(chat.ticket_id);
         activeTicket = chat.ticket_id;
@@ -991,6 +1030,7 @@
                 offerSourceCorrection({route:'zendesk', ticket_id:data.ticket_chat.ticket_id, result:last.text,
                   correction_save:last.correction_save, draft_edit:last.draft_edit, draft_edit_draft:last.draft_edit_draft});
               }
+              restoreLatestTicketAnswer(data.ticket_chat, last);
             }
           }
         } catch (error) {
@@ -1021,6 +1061,7 @@
             offerSourceCorrection({route:'zendesk', ticket_id:number, result:last.text,
               correction_save:last.correction_save, draft_edit:last.draft_edit, draft_edit_draft:last.draft_edit_draft});
           }
+          restoreLatestTicketAnswer(cached, last);
           renderNotesChat(); renderRequestActivity();
           // Refresh transcript state without blocking navigation or replacing edits.
           void refreshTickets(number);
@@ -1280,13 +1321,13 @@
       correctionText.addEventListener('input', invalidateProposal);
       correctionProject.addEventListener('change', invalidateProposal);
 
-      function currentOutput() {
+      function currentOutput(completedOnly = false) {
         return [...output.querySelectorAll('.copy-card')].map(card => {
           const editor = card.querySelector('textarea');
-          const text = editor && !editor.hidden ? editor.value : card.querySelector('pre').textContent;
+          const text = !completedOnly && editor && !editor.hidden ? editor.value : card.querySelector('pre').textContent;
           const label = card.dataset.deliverable === 'pricing-field' ? card.querySelector('h2').textContent + '\n' : '';
           return label + '```\n' + text + '\n```';
-        }).join('\n\n') || output.textContent;
+        }).join('\n\n') || output.querySelector('.plain-response-text')?.textContent || output.textContent;
       }
 
       async function saveRequest(endpoint, payload) {
@@ -1454,8 +1495,19 @@
         }
         applyCorrection.disabled = true;
         saveStatus.textContent = coverage ? 'Updating both drafts using the verified existing rule…'
-          : refreshTicket ? 'Saving the correction, then updating both drafts…' : 'Saving the correction…';
+          : refreshTicket ? (draftFirstCorrectionsAvailable ? 'Updating both drafts first; future-use save follows…'
+            : 'Saving the correction, then updating both drafts…') : 'Saving the correction…';
         try {
+          if (refreshTicket && !coverage && draftFirstCorrectionsAvailable) {
+            const reviewedId = proposalId;
+            proposalId = null; applyCorrection.hidden = true;
+            saveTools.hidden = true;
+            const query = 'Correct the customer reply and internal note using this correction, and save it for future use: ' + savedText;
+            await runRequest(query, null, {query, workflow_route:'zendesk', ticket_id:refreshTicket,
+              pending_correction_id:reviewedId, saved_correction_example:savedExample}, null,
+              {preserveComposer:true});
+            return;
+          }
           const data = coverage || await saveRequest('apply-correction', {proposal_id:proposalId});
           if (['xa-notes','xa-admin-account-merge'].includes(route)) {
             const chatStatus = await saveRequest('notes-chat', {action:'status'});
@@ -1622,6 +1674,8 @@
       document.querySelector('#copy-submitted-request').addEventListener('click', event => copyText(submittedText.textContent, event.currentTarget));
 
       function renderOutput(text, route, hasNote = true) {
+        directCorrectionBinding = null;
+        renderedCorrectionContext = null;
         renderedTicket = route === 'zendesk' ? activeTicket : null;
         outputHasEdits = false;
         output.replaceChildren();
@@ -1634,8 +1688,14 @@
         const fences = [...text.matchAll(/^```[^\r\n]*\r?\n([\s\S]*?)\r?\n```[ \t]*(?=\r?\n|$)/gm)];
         if (!fences.length) {
           const pre = document.createElement('pre');
+          pre.className = 'plain-response-text';
           pre.textContent = text.trim();
-          output.append(pre);
+          const tools = document.createElement('div'); tools.className = 'plain-output-tools';
+          const copy = document.createElement('button'); copy.type = 'button'; copy.className = 'copy';
+          copy.textContent = 'Copy'; copy.setAttribute('aria-label','Copy response');
+          copy.addEventListener('click', () => copyText(pre.textContent,copy));
+          tools.append(copy);
+          output.append(tools,pre);
           return;
         }
         output.classList.add('multi');
@@ -1688,16 +1748,48 @@
           editButton.type = 'button';
           editButton.className = 'card-menu-action';
           editButton.textContent = 'Edit';
+          let editBefore = content;
+          const caseOnlyLabel = document.createElement('label');
+          const caseOnly = document.createElement('input'); caseOnly.type = 'checkbox';
+          caseOnly.setAttribute('aria-label', 'This edit is for this case only');
+          caseOnlyLabel.append(caseOnly, ' This edit is for this case only');
+          caseOnlyLabel.hidden = true;
           editButton.addEventListener('click', () => {
             const editing = editor.hidden;
-            if (editing) editor.value = pre.textContent;
+            if (editing) {
+              if (!directCorrectionBinding && automaticCorrectionSavesAvailable && automaticCorrections) {
+                const view = outputVersion, context = renderedCorrectionContext;
+                const binding = automaticCorrections.bind({route, before:currentOutput(true), onState:receipt => {
+                  if (view !== outputVersion || directCorrectionBinding !== binding) return;
+                  renderCorrectionSave(receipt);
+                  if (receipt.status === 'pending') {
+                    const stop = document.createElement('button'); stop.type = 'button';
+                    stop.textContent = 'Stop future-use save'; stop.className = 'secondary';
+                    stop.addEventListener('click', () => automaticCorrections.cancel(binding));
+                    document.querySelector('#correction-receipt').append(stop);
+                  }
+                  if (context) offerSourceCorrection({...context, correction_save:receipt});
+                }});
+                directCorrectionBinding = binding;
+              }
+              editBefore = pre.textContent; editor.value = pre.textContent;
+              const priorRequest = renderedCorrectionContext ? draftCorrectionEvidence(renderedCorrectionContext).request : '';
+              caseOnly.checked = /\b(?:do not|don't|never)\s+(?:save|remember|learn|persist)\b|\b(?:this|that|current)\s+(?:case|call|ticket|draft)\s+only\b/i.test(priorRequest);
+            }
             else { if (pre.textContent !== editor.value) outputHasEdits = true; pre.textContent = editor.value; }
             editor.hidden = !editing;
             pre.hidden = editing;
             editButton.textContent = editing ? 'Done' : 'Edit';
+            caseOnlyLabel.hidden = !editing || !automaticCorrectionSavesAvailable;
             if (editing) editor.focus();
             invalidateProposal();
             if (!editing && (editor.value !== content || output.querySelectorAll('[data-source-correction-action]').length)) offerSourceCorrection({route});
+            if (!editing && editor.value !== editBefore && directCorrectionBinding) {
+              const receipt = renderedCorrectionContext?.correction_save;
+              automaticCorrections.submit(directCorrectionBinding, currentOutput(true), {caseOnly:caseOnly.checked,
+                evidence:receipt ? [{correction_save:{status:receipt.status,source_verified:receipt.source_verified,
+                  evidence_verified:receipt.evidence_verified,paths:receipt.paths}}] : []});
+            }
           });
           editor.addEventListener('input', () => { outputHasEdits = true; invalidateProposal(); });
           button.addEventListener('click', () => copyText(editor.hidden ? pre.textContent : editor.value, button));
@@ -1706,7 +1798,7 @@
           const menu = document.createElement('details'); menu.className = 'card-menu';
           const toggle = document.createElement('summary'); toggle.textContent = '⋯';
           toggle.setAttribute('aria-label', `More actions for ${title.textContent.toLowerCase()}`);
-          menu.append(toggle, editButton);
+          menu.append(toggle, editButton, caseOnlyLabel);
           buttons.append(button, menu);
           header.append(title, buttons);
           card.append(header, pre, editor);
@@ -1769,6 +1861,7 @@
       function renderWorkflow(data) {
         workflowForm.dataset.answerOpen = 'false';
         workflowForm.replyGuard = null;
+        workflowContinue.disabled = runInFlight;
         data = restoreEscalationQuestion(data);
         if (data.notes_chat) {
           activeWorkflow = data.needs_input ? 'notes' : null;
@@ -1829,7 +1922,7 @@
           if (!confirmed) continue;
           const receipt = document.createElement('p');
           receipt.textContent = label;
-          receipt.style = 'color:#007F5E';
+          receipt.style = 'color:var(--success-text,#007F5E)';
           workflowMessage.append(receipt);
         }
         workflowLinks.replaceChildren();
@@ -1887,6 +1980,18 @@
       function replyChoices(question) {
         const clean = value => value.trim().replace(/^[*`"“']+|[*`"”']+$/g, '').trim();
         const unique = values => [...new Map(values.map(clean).filter(Boolean).map(value => [value.toLowerCase(), value])).values()];
+        // Native merge prompts can offer emails after a requirement statement,
+        // not just a question beginning with "which". Extract only the explicit
+        // primary-email alternative list; never turn unrelated contact facts or
+        // profile-ownership questions into an email selection.
+        const email = "[A-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Z0-9](?:[A-Z0-9.-]*[A-Z0-9])?\\.[A-Z]{2,63}";
+        const primaryOffer = question.replace(/\*\*|`/g,'').match(new RegExp(
+          '\\b(?:requires?|needs?|choose|select|confirm|keep|retain)\\s+(?:(?:a|the|one)\\s+)?primary\\s+email\\b[^?\\n:]*:\\s*('
+          + email + '(?:(?:\\s*,\\s*(?:(?:or|and)\\s+)?|\\s+or\\s+)' + email + ')+)\\s*\\?', 'i'));
+        if (primaryOffer) {
+          const emails = unique(primaryOffer[1].match(new RegExp(email,'gi')) || []);
+          if (emails.length >= 2 && emails.length <= 6) return emails;
+        }
         const bullets = question.split('\n').map(line => line.match(/^\s*(?:[-*•]|\d+[.)])\s+(.+)$/)?.[1]).filter(Boolean);
         if (bullets.length >= 2 && bullets.length <= 6 && bullets.every(value => value.length <= 120 && !value.includes('?'))) return unique(bullets);
         // Native merge prompts may list matches in a statement before asking
@@ -1926,15 +2031,98 @@
         return [];
       }
 
+      function confirmationDecisions(question) {
+        // Compatibility for native prose: recognize the *shape* of an explicit
+        // yes/no question, not a growing list of workflow-specific sentences.
+        // Each clause stays verbatim so answering one never confirms another.
+        const text = question.replace(/```[\s\S]*?(?:```|$)/g, '')
+          .replace(/^[ \t]*>[^\n]*/gm, '').replace(/\*\*|`/g, '');
+        if (/\?\s*or\b/i.test(text)) return [];
+        const auxiliary = '(?:is|are|was|were|do|does|did|should|would|could|can|may|will|have|has|had)';
+        const direct = new RegExp('(?:^|(?<=[.!?])\\s+|\\n)\\s*(' + auxiliary + '\\b[^?\\n]*\\?)', 'gi');
+        const conjunction = new RegExp('\\s*,?\\s+(?:and|also)\\s+(?=' + auxiliary + '\\b)', 'i');
+        const decisions = [];
+        for (const match of text.matchAll(direct)) {
+          for (const value of match[1].slice(0, -1).split(conjunction)) {
+            const clause = value.trim();
+            // Alternatives, negation, dependencies and compound propositions
+            // require a typed answer. Never turn quoted/reported text into consent.
+            if (!clause || clause.length > 350 || /[“”",;:\n]|\b(?:or|not|never|unless|if|then|and|also|but|plus|otherwise)\b|n[’']t\b/i.test(clause)) continue;
+            if (/^(?:can|could|would|will)\s+you\s+(?!like\b)/i.test(clause)) continue;
+            const prompt = clause + '?';
+            const emails = clause.match(/[A-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Z0-9](?:[A-Z0-9.-]*[A-Z0-9])?\.[A-Z]{2,63}/gi) || [];
+            const primary = emails.length === 1 && /\bprimary\b/i.test(clause)
+              && /\bemail\b/i.test(clause) && !/\b(?:account|person|profiles?|belong)\b/i.test(clause);
+            decisions.push({question:prompt, options:[
+              {label:primary ? `Yes—keep ${emails[0]}` : 'Yes', answer:`Regarding “${prompt}”: Yes.`},
+              {label:primary ? 'No—use a different email' : 'No', answer:`Regarding “${prompt}”: No.`},
+            ]});
+          }
+        }
+        return decisions.length <= 6 ? decisions : [];
+      }
+
+      function renderConfirmationDecisions(decisions, currentQuestion, caller) {
+        const selected = new Map();
+        workflowForm.dataset.answerOpen = 'true';
+        const help = document.createElement('p');
+        help.className = 'reply-decision-help';
+        help.textContent = 'Choose each answer separately, then review and submit your reply below. No choice confirms another question.';
+        workflowButtons.append(help);
+        for (const [index, decision] of decisions.entries()) {
+          const group = document.createElement('fieldset');
+          group.className = 'reply-decision';
+          const legend = document.createElement('legend');
+          legend.textContent = decision.question;
+          group.append(legend);
+          const buttons = [];
+          for (const option of decision.options) {
+            const button = document.createElement('button');
+            button.type = 'button'; button.className = 'secondary';
+            button.textContent = option.label; button.disabled = runInFlight;
+            button.setAttribute('aria-pressed', 'false');
+            button.addEventListener('click', () => {
+              if (runInFlight || button.disabled) return;
+              if (!currentQuestion()) {
+                status.textContent = 'Open the current call before choosing its answer.';
+                return;
+              }
+              // Do not silently replace the operator's custom edits.
+              if (workflowReply.value.trim() && workflowReply.value !== (workflowForm.choiceDraft || '')) {
+                status.textContent = 'Your typed answer is preserved. Submit it, or clear it to use the choices.';
+                return;
+              }
+              if (caller) notesAction = 'follow_up';
+              selected.set(index, option.answer);
+              buttons.forEach(other => other.setAttribute('aria-pressed', String(other === button)));
+              workflowReply.value = decisions.flatMap((_, i) => selected.has(i) ? [selected.get(i)] : []).join('\n');
+              workflowForm.choiceDraft = workflowReply.value;
+              status.textContent = 'Answer selected. Review your reply, then click Submit answer.';
+            });
+            buttons.push(button); group.append(button);
+          }
+          workflowButtons.append(group);
+        }
+      }
+
       function renderReplyChoices(question, scope, caller = null, response = '') {
         const displayedQuestion = workflowQuestion.textContent;
         const currentQuestion = () => {
           const savedCaller = caller && notesPayload().notes_chat_context;
-          return activeWorkflow === scope && workflowQuestion.textContent === displayedQuestion
+          return workflowForm.replyGuard === currentQuestion
+            && activeWorkflow === scope && workflowQuestion.textContent === displayedQuestion
             && (!caller || (notesChat.id === caller.id && notesChat.call_id === caller.call_id)
               || (savedCaller?.id === caller.id && savedCaller?.call_id === caller.call_id));
         };
         workflowForm.replyGuard = currentQuestion;
+        workflowForm.choiceDraft = '';
+        const decisions = confirmationDecisions(question);
+        // A legacy single-email shortcut must not hide a second explicit
+        // confirmation merely because both clauses share one question mark.
+        if (decisions.length > 1) {
+          renderConfirmationDecisions(decisions, currentQuestion, caller);
+          return;
+        }
         let answers = replyChoices(question);
         // A single proposed primary email is a yes/no confirmation, not a
         // multiple-choice list. Confirm only the offered email; this does not
@@ -1969,10 +2157,18 @@
         // "profile". Require a named subject and an explicit person reference;
         // unrelated attribute questions still use the free-text fallback.
         const namedIdentityQuestion = plainQuestion.match(/(?:^|[.!]\s+|\n)\s*[Ii]s\s+(?:[“"'][^“”"'\n?]{1,120}[”"']|[\p{Lu}\p{Lt}\p{Lo}][\p{L}\p{M}'’.-]*(?:\s+[\p{Lu}\p{Lt}\p{Lo}][\p{L}\p{M}'’.-]*){0,5})\s+also\s+(?:this|that|the same)\s+(?:buyer|seller|caller|customer|person)\s*\?/u)?.[0];
+        // A native ownership question may name the account itself, optionally
+        // followed by its email, instead of using the word "profile". Offer an
+        // explicit yes/no answer only for named account -> named person wording.
+        const identityName = /(?:[“"'][^“”"'\n?]{1,120}[”"']|[\p{Lu}\p{Lt}\p{Lo}][\p{L}\p{M}'’.-]*(?:\s+[\p{Lu}\p{Lt}\p{Lo}][\p{L}\p{M}'’.-]*){0,5})/u.source;
+        const namedOwnershipQuestion = plainQuestion.match(new RegExp(
+          '(?:^|[.!]\\s+|\\n)\\s*[Dd]oes\\s+' + identityName
+          + '(?:\\s+\\(' + emailPattern.source.replace(/A-Z/g,'A-Za-z') + '\\))?\\s+(?:also\\s+)?belong\\s+to\\s+'
+          + identityName + '\\s*\\?', 'u'))?.[0];
         const identityQuestion = plainQuestion.match(/\bdoes\s+(?:the|this|that)\s+[^?\n]*\bprofile\b[^?\n]*\bbelong\s+to\s+[^?\n]+\?/i)?.[0]
           || plainQuestion.match(/\bis\s+(?:the|this|that)\s+[^?\n]*\bprofile\b[^?\n]*\balso\b[^?\n]*\baccount\s*\?/i)?.[0]
           || plainQuestion.match(/\bdo\s+(?:these|the|both)\s+profiles\s+belong\s+to\s+(?:the\s+)?same\s+person\s*\?/i)?.[0]
-          || namedIdentityQuestion;
+          || namedIdentityQuestion || namedOwnershipQuestion;
         const confirmProfileIdentity = identityQuestion && !answers.length
           && (plainQuestion.match(/\?/g) || []).length === 1
           && !/\b(?:or|not|never|else|another|different)\b|\bno longer\b/i.test(identityQuestion);
@@ -1991,6 +2187,12 @@
             ? [{label:'Yes—same person', answer:'Yes, these profiles belong to the same person.'},
               {label:'No—not the same person', answer:'No, these profiles do not belong to the same person.'}]
           : answers.map(answer => ({label:answer, answer}));
+        if (!choices.length) {
+          if (decisions.length) {
+            renderConfirmationDecisions(decisions, currentQuestion, caller);
+            return;
+          }
+        }
         // Unrecognized wording must never leave a pending question without a
         // response control. Unknown facts need entry, not invented answers.
         const openEmail = !choices.length && /\b(?:what|which|provide|enter|confirm)\b[^?\n]*\bemail\b[^?\n]*\?/i.test(plainQuestion);
@@ -2003,6 +2205,7 @@
         for (const {label, answer, entry} of choices) {
           const choice = document.createElement('button');
           choice.type = 'button'; choice.className = 'secondary'; choice.textContent = label;
+          choice.disabled = runInFlight;
           choice.title = primaryNameReply || 'Choose this option and continue';
           choice.addEventListener('click', () => {
             if (runInFlight || choice.disabled) return;
@@ -2024,6 +2227,17 @@
         }
       }
 
+      function renderDraftReady(run) {
+        if (!run.earlyDraft || !isCurrentRun(run)) return;
+        output.className = 'output visible';
+        renderOutput(run.earlyDraft.result, run.earlyDraft.route || run.route);
+        offerSourceCorrection(run.earlyDraft);
+        renderCorrectionSave(run.earlyDraft.correction_save);
+        workStage.textContent = run.stage;
+        workDetail.textContent = 'You can copy the corrected drafts now. Future-use save review continues separately.';
+        status.textContent = 'Updated drafts, not sent · Future-use save pending.';
+      }
+
       async function readRunResponse(response, onProgress) {
         if (!response.headers?.get('content-type')?.includes('application/x-ndjson')) return response.json();
         const reader = response.body.getReader();
@@ -2033,7 +2247,7 @@
         function consume(line) {
           if (!line.trim()) return;
           const event = JSON.parse(line);
-          if (event.type === 'progress') onProgress(event);
+          if (event.type === 'progress' || event.type === 'draft_ready') onProgress(event);
           if (event.type === 'result') result = event.data;
         }
         try {
@@ -2074,6 +2288,8 @@
         if (!data.timing) return;
         const seconds = ms => ((ms || 0) / 1000).toFixed(2);
         runBreakdown.textContent = `App setup: ${seconds(data.timing.routing_ms + data.timing.preparation_ms)}s · Codex run: ${seconds(data.timing.execution_ms)}s · Total: ${seconds(data.timing.total_ms)}s. Activity timestamps show when Codex reported each step; gaps can include thinking, connection setup and tool waits.`;
+        if (data.timing.draft_available_ms != null) runBreakdown.textContent =
+          `Draft available: ${seconds(data.timing.draft_available_ms)}s · Subsequent source review/save: ${seconds(data.timing.source_review_save_ms)}s. ` + runBreakdown.textContent;
         const runtime = data.runtime_details;
         const phases = data.runtime_timing;
         if (runtime) {
@@ -2115,6 +2331,8 @@
       }
 
       function offerSourceCorrection(data) {
+        if (data.result != null) renderedCorrectionContext = data;
+        else if (renderedCorrectionContext?.route === data.route) data = renderedCorrectionContext;
         if (!['xa-notes','xa-quick-slack','zendesk','xa-admin-account-merge','agent-verification'].includes(data.route)
             || hasVerifiedSourceSave(data.correction_save)) return;
         let button = output.querySelectorAll('[data-source-correction-action]')[0];
@@ -2128,7 +2346,8 @@
         }
         button.correctionContext = data;
         button.hidden = false;
-        button.textContent = hasDirectDraftCorrection() || (data.draft_edit === true && data.draft_edit_draft === true)
+        button.textContent = automaticCorrectionSavesAvailable && hasDirectDraftCorrection()
+          ? 'Review or retry future-use correction' : hasDirectDraftCorrection() || (data.draft_edit === true && data.draft_edit_draft === true)
           ? 'Use this correction going forward' : 'Suggest a correction';
         button.onclick = () => beginSourceCorrection(data);
       }
@@ -2146,6 +2365,8 @@
         if (panel.hidden) return;
         const title = document.createElement('strong');
         const titles = {saved:info.source_verified ? 'Saved locally and verified' : 'Source change observed', already_covered:info.evidence_verified ? 'Already covered by existing source — verified' : 'Existing source coverage unverified', case_only:'Current case only — no reusable rule saved', ticket_only:'Ticket drafts corrected', blocked:'Correction save blocked', unverified:'Correction save needs verification'};
+        titles.pending = 'Draft ready · Future-use save pending';
+        titles.cancelled = 'Future-use save stopped';
         title.textContent = titles[info.status] || 'Correction status';
         const message = document.createElement('p'); message.textContent = info.message || '';
         const disclosure = document.createElement('details');
@@ -2160,6 +2381,11 @@
         for (const evidence of info.evidence || []) {
           const excerpt = document.createElement('pre'); excerpt.textContent = evidence.text;
           disclosure.append(excerpt);
+        }
+        for (const review of info.knowledge_review?.workflows || []) {
+          const line = document.createElement('p');
+          line.textContent = `${review.route}: ${review.status} — ${review.reason}`;
+          disclosure.append(line);
         }
         for (const change of info.changes || []) {
           const details = document.createElement('details'); const summary = document.createElement('summary');
@@ -2180,6 +2406,15 @@
         // Escalations already expose a receipt-aware Verify action in their workflow panel.
         panel.hidden = !run || !['error','cancelled'].includes(run.state) || (!sourceEdit && Boolean(run.data?.workflow_id));
         if (panel.hidden) return;
+        const resolved = HistoryView.ticketResolved({ticketId:run.ticketId,
+          ticketStatus:ticketStatusTracker.snapshot()[run.ticketId]});
+        const details = document.querySelector('#request-recovery-details');
+        const recoveryState = `${run.id}:${resolved}`;
+        if (details.dataset.recoveryState !== recoveryState) {
+          details.open = !resolved;
+          details.dataset.recoveryState = recoveryState;
+        }
+        document.querySelector('#request-recovery-summary').hidden = !resolved;
         const button = document.querySelector('#retry-request');
         button.textContent = sourceEdit ? 'Retry instruction edit' : unstartedNotesCall(run) ? 'Try note again' : run.ticketId ? 'Check previous request' : 'Verify outcome';
         button.disabled = false;
@@ -2199,8 +2434,10 @@
             const query = run.originalQuery || run.query;
             // Only display evidence crosses into source maintenance; never
             // carry action/session commands from the failed operational path.
+            const reference = run.data.review_anchor_id || run.payload?.review_context_id;
+            const anchor = requestRuns().get(reference);
             const payload = {query, workflow_route:run.route,
-              review_context_id:run.data.review_anchor_id || run.payload?.review_context_id || run.id};
+              review_context_id:anchor && conversationKey(anchor) === conversationKey(run) ? anchor.id : run.id};
             if (run.ticketId) payload.ticket_id = run.ticketId;
             await runRequest(query, null, payload);
           } finally { run.recovering = false; }
@@ -2270,6 +2507,31 @@
         timer.textContent = timer.hidden ? '' : `${running ? 'Elapsed time' : 'Processing time'}: ${seconds.toFixed(1)}s`;
       }
 
+      function appendCurrentAnswer(text, title, attribute = 'contextAnswer') {
+        const answer = document.createElement('section'); answer.className = 'draft-context-details';
+        answer.dataset[attribute] = 'true';
+        const heading = document.createElement('strong'); heading.textContent = title;
+        const body = document.createElement('pre'); body.textContent = text;
+        answer.append(heading, body);
+        if (typeof ConversationView !== 'undefined') for (const url of ConversationView.links(text)) {
+          const link = document.createElement('a'); link.href = url; link.textContent = `Open Zendesk #${url.split('/').pop()}`;
+          link.target = '_blank'; link.rel = 'noopener noreferrer'; answer.append(link);
+        }
+        output.className = 'output visible'; output.prepend(answer);
+        return answer;
+      }
+
+      function appendDraftRevisionControl(container, number) {
+        const revise = document.createElement('button'); revise.type = 'button'; revise.className = 'secondary';
+        revise.textContent = 'Revise reply & internal note';
+        revise.addEventListener('click', () => {
+          if (runInFlight) return;
+          const query = ticketDraftRevisionQuery(number, submittedText.textContent);
+          return runRequest(query, null, {query, workflow_route:'zendesk', ticket_id:number});
+        });
+        container.append(revise);
+      }
+
       function displayRunResult(data, elapsed) {
           data = restoreEscalationQuestion(data);
           output.querySelector?.('[data-draft-pending]')?.remove();
@@ -2301,21 +2563,10 @@
               const draft = savedTicketDraft(chat);
               if (draft) { output.className = 'output visible'; renderOutput(draft.text, 'zendesk'); }
             }
-            output.querySelector('[data-context-answer]')?.remove();
+            output.querySelectorAll('[data-context-answer],[data-incomplete-answer]').forEach(node => node.remove());
             output.querySelector('[data-draft-pending]')?.remove();
-            const answer = document.createElement('details'); answer.className = 'draft-context-details'; answer.dataset.contextAnswer = 'true';
-            answer.open = !output.querySelector('.copy-card');
-            const heading = document.createElement('summary'); heading.textContent = 'Context answer · Draft preserved';
-            const body = document.createElement('pre');
-            if (typeof ConversationView !== 'undefined') {
-              const text = String(data.result || data.message || 'Context could not be retrieved.');
-              body.textContent = text;
-              for (const url of ConversationView.links(text)) {
-                const link = document.createElement('a'); link.href = url; link.textContent = `Open Zendesk #${url.split('/').pop()}`;
-                link.target = '_blank'; link.rel = 'noopener noreferrer'; answer.append(link);
-              }
-            } else body.textContent = data.result || data.message;
-            answer.prepend(heading, body); output.className = 'output visible'; output.prepend(answer);
+            appendCurrentAnswer(String(data.result || data.message || 'Context could not be retrieved.'),
+              'Context answer · Draft preserved');
             return;
           }
           if (['maintenance','review'].includes(data.response_kind)) {
@@ -2326,8 +2577,14 @@
             const chat = ticketChatFor(data);
             const fresh = data.status === 'finished' && (data.reply_check_draft === true || data.draft_edit_draft === true);
             const draft = savedTicketDraft(chat);
+            const keepEditors = ['error','timeout','contract_error'].includes(data.status)
+              && renderedTicket === data.ticket_id && outputHasEdits && output.querySelector('.copy-card');
             output.className = 'output visible';
             if (fresh) renderOutput(data.result, 'zendesk');
+            else if (keepEditors) {
+              // Replace only response/status surfaces, never the live editors.
+              output.querySelectorAll('[data-context-answer],[data-incomplete-answer],.draft-update-status,.history-notice').forEach(node => node.remove());
+            }
             else if (data.previous_draft_text) renderOutput(data.previous_draft_text, 'zendesk');
             else if (draft) {
               renderOutput(draft.text, 'zendesk');
@@ -2353,6 +2610,13 @@
             const failedTool = data.tool_receipts?.calls?.find(call => call.outcome === 'failed');
             if (!fresh && failedTool) text.textContent = `Tool check failed: ${failedTool.server ? failedTool.server + '/' : ''}${failedTool.tool}${failedTool.failure_kind ? ` (${failedTool.failure_kind})` : ''}. ` + text.textContent;
             summary.append(heading, text); output.prepend(summary);
+            if (fresh && data.draft_edit) {
+              const explanation = output.querySelector('details.operator-context');
+              if (explanation) explanation.open = true;
+            }
+            if (!fresh && data.result && data.result !== data.message) appendCurrentAnswer(data.result,
+              'Response received · Draft update incomplete', 'incompleteAnswer');
+            if (!fresh && data.status === 'contract_error') appendDraftRevisionControl(summary, data.ticket_id);
             if (data.source_save_draft || ticketMaintenance) renderCorrectionSave(data.correction_save);
             if (fresh) document.querySelector('#clean-session-notice').hidden = true;
             if (fresh) offerSourceCorrection(data);
@@ -2378,6 +2642,20 @@
           if (data.workflow?.stage === 'uncertain' && !data.result) { output.className='output'; output.replaceChildren(); submittedRequest.open=false; return; }
           if (data.status === 'configuration_error') throw new Error(data.message);
           if (data.status === 'error' || data.status === 'timeout' || data.status === 'contract_error') {
+            if (data.route === 'zendesk' && data.ticket_id) {
+              const draft = savedTicketDraft(ticketChatFor(data));
+              if (!output.querySelector('.copy-card') && draft) renderOutput(draft.text, 'zendesk');
+              if (!output.querySelector('.copy-card')) output.replaceChildren();
+              output.querySelectorAll('[data-context-answer],[data-incomplete-answer]').forEach(node => node.remove());
+              const message = data.message || 'The request did not finish.';
+              const answer = appendCurrentAnswer([message, data.result].filter(Boolean).join('\n\n'),
+                output.querySelector('.copy-card') ? 'Request incomplete · Previous draft preserved' : 'Request incomplete',
+                'incompleteAnswer');
+              answer.setAttribute('role', 'alert');
+              if (data.status === 'contract_error') appendDraftRevisionControl(answer, data.ticket_id);
+              status.textContent = 'The latest request did not produce a complete revised draft.';
+              return;
+            }
             if (data.workflow?.stage === 'uncertain') {
               output.className = 'output'; output.replaceChildren(); submittedRequest.open = false; return;
             }
@@ -2604,6 +2882,8 @@
 
       let cleanTicketChat = null;
       let nativeProjectAvailable = typeof window === 'undefined';
+      let draftFirstCorrectionsAvailable = false;
+      let automaticCorrectionSavesAvailable = false;
       let inlineCorrectionDraftsAvailable = typeof window === 'undefined';
       let inlineExistingRuleDraftsAvailable = typeof window === 'undefined';
       function renderCleanSessionNotice(chat, message = '') {
@@ -2618,9 +2898,10 @@
           cleanTicketChat = {...chat, recovery_draft_request:latest?.data?.needs_clean_session ? latest.query || '' : ''};
           const draft = savedTicketDraft(chat);
           document.querySelector('#clean-session-message').textContent = draft
-            ? 'Your draft is preserved. Ask for wording changes below, or explicitly generate a draft using current instructions. Sending or posting from this older session still requires review.'
-            : 'This request did not produce a draft. The saved request is preserved. Use Draft using current instructions to generate the customer reply and internal note. Nothing will be sent or posted.';
+            ? 'View your saved draft or tell us what you’d like to change below. Use Update draft for a fresh version. Nothing is sent or posted when you update a draft.'
+            : 'Your request is saved, but a draft isn’t ready yet. Choose Create draft to prepare a reply and internal note. Nothing will be sent or posted.';
           document.querySelector('#clean-session-open').hidden = !draft;
+          document.querySelector('#clean-session-draft').textContent = draft ? 'Update draft' : 'Create draft';
           document.querySelector('#clean-session-draft').disabled = runInFlight || Boolean(chat.running);
           document.querySelector('#clean-session-ticket').href = `https://opendoor.zendesk.com/agent/tickets/${encodeURIComponent(chat.ticket_id)}`;
         }
@@ -2630,9 +2911,32 @@
       let historyPreferences = {};
       let historySelectionVersion = 0;
       let historyListSignature = null;
+      let historyPointerActive = false;
+      let historyRenderPending = false;
+      let historyRenderForce = false;
+      if (typeof window !== 'undefined') {
+        document.querySelector('#request-list').addEventListener('pointerdown', event => {
+          if (event.button === 0) historyPointerActive = true;
+        });
+        const releaseHistoryPointer = () => setTimeout(() => {
+          historyPointerActive = false;
+          if (!historyRenderPending) return;
+          const force = historyRenderForce;
+          historyRenderPending = historyRenderForce = false;
+          renderRequestActivity(force);
+        },0); // Let the browser dispatch the click before any row reordering.
+        document.addEventListener('pointerup',releaseHistoryPointer);
+        document.addEventListener('pointercancel',releaseHistoryPointer);
+        window.addEventListener('blur',releaseHistoryPointer);
+      }
       const ticketStatusTracker = HistoryView.createStatusTracker({
         request:payload => saveRequest('zendesk-status', payload),
-        changed:() => renderRequestActivity(),
+        changed:() => {
+          renderRequestActivity();
+          const run = [...requestRuns().values()].find(isCurrentRun);
+          if (run) renderRequestRecovery(run);
+          if (typeof TicketSubmit !== 'undefined') TicketSubmit.instance?.refreshStatus();
+        },
       });
       function conversationRows() {
         return HistoryView.build([...requestRuns().values()], requestRuns.tickets || [], historyPreferences,
@@ -2710,7 +3014,17 @@
           if (!history.hidden) history.open = true;
         }
       }
+      function isViewedConversation(row) {
+        return row.ticketId ? row.ticketId === activeTicket && workflowMode.value === 'zendesk'
+          : row.runs.some(isCurrentRun);
+      }
       function renderRequestActivity(force = false) {
+        if (typeof TicketReview !== 'undefined') TicketReview.instance?.refreshActions?.();
+        if (historyPointerActive) {
+          historyRenderPending = true;
+          historyRenderForce ||= force;
+          return;
+        }
         const panel = document.querySelector('#request-activity');
         const list = document.querySelector('#request-list');
         if (!panel || !list) return;
@@ -2737,45 +3051,85 @@
         document.querySelector('#history-search-status').textContent = `${rows.length} ${rows.length === 1 ? 'conversation' : 'conversations'}${historyQuery ? ' found' : ''}`;
         document.querySelector('#history-search-clear').hidden = !historyQuery;
         list.dataset.searching = String(Boolean(historyQuery));
-        const signature = JSON.stringify([historyScope, historyQuery, all.length,
-          rows.map(row => [row.key, row.title, row.preview, row.category, row.updated,
-            row.status, row.state, row.unread, row.pinned, HistoryView.dateGroup(row.updated), row.run?.id, row.match,
+        const rowSignatures = rows.map(row => JSON.stringify([historyQuery, row.key, row.title, row.preview, row.category, row.updated,
+            row.status, row.state, row.unread, HistoryView.activity(row), HistoryView.attentionReason(row), HistoryView.ticketTone(row), row.pinned, HistoryView.dateGroup(row.updated), row.run?.id, row.match,
             row.runs.some(run => run.state === 'running'),
-            (requestRuns.tickets || []).some(ticket => ticket.ticket_id === row.ticketId && ticket.running)])]);
+            (requestRuns.tickets || []).some(ticket => ticket.ticket_id === row.ticketId && ticket.running)]));
+        const signature = JSON.stringify([historyScope, historyQuery, all.length, rowSignatures]);
         if (!force && signature === historyListSignature) {
           // Selection changes do not require rebuilding every conversation row.
           for (const [index, wrapper] of [...list.querySelectorAll('.conversation-row')].entries()) {
             const row = rows[index];
-            const selected = row.run ? isCurrentRun(row.run) : row.ticketId === activeTicket && workflowMode.value === 'zendesk';
+            wrapper.historyRow = row;
+            const selected = isViewedConversation(row);
             wrapper.classList.toggle('selected', selected);
             wrapper.querySelector('.conversation-open').setAttribute('aria-current', String(selected));
           }
           return;
         }
         historyListSignature = signature;
-        list.replaceChildren();
+        // Keep the actual buttons mounted across background status/read/stream
+        // refreshes. Replacing the list between pointerdown and pointerup loses
+        // clicks, and replacing a focused button loses keyboard navigation.
+        const existingRows = new Map([...list.querySelectorAll('.conversation-row')].map(node => [node.dataset.conversationKey,node]));
+        const existingGroups = new Map([...list.querySelectorAll('.history-group')].map(node => [node.textContent,node]));
+        const ordered = [];
         if (!rows.length) {
           const hint = document.createElement('p'); hint.className = 'empty-conversations';
-          hint.textContent = historyQuery ? 'No matching conversations. Try a name, address or ticket number.' : historyScope === 'all' ? 'Your chats will appear here.' : 'No saved conversations in this workflow yet.'; list.append(hint);
-          if (historyScope !== 'all') { const reset = document.createElement('button'); reset.type='button'; reset.textContent='Search all workflows'; reset.addEventListener('click', () => {historyScope='all';renderRequestActivity(true);}); list.append(reset); }
+          hint.textContent = historyQuery ? 'No matching conversations. Try a name, address or ticket number.' : historyScope === 'all' ? 'Your chats will appear here.' : 'No saved conversations in this workflow yet.'; ordered.push(hint);
+          if (historyScope !== 'all') { const reset = document.createElement('button'); reset.type='button'; reset.textContent='Search all workflows'; reset.addEventListener('click', () => {historyScope='all';renderRequestActivity(true);}); ordered.push(reset); }
         }
         let group = '';
-        for (const row of rows) {
+        for (const [index,row] of rows.entries()) {
           const nextGroup = row.pinned ? 'Pinned' : HistoryView.dateGroup(row.updated);
-          if (nextGroup !== group) { const heading = document.createElement('h3'); heading.className='history-group'; heading.textContent=nextGroup;list.append(heading);group=nextGroup; }
-          const wrapper = document.createElement('div'); wrapper.className = 'conversation-row';
-          const selected = row.run ? isCurrentRun(row.run) : row.ticketId === activeTicket && workflowMode.value === 'zendesk';
-          if (selected) wrapper.className += ' selected';
-          const button = document.createElement('button'); button.type = 'button'; button.className='conversation-open';
+          if (nextGroup !== group) { const heading = existingGroups.get(nextGroup) || document.createElement('h3'); heading.className='history-group'; heading.textContent=nextGroup;ordered.push(heading);group=nextGroup; }
+          const wrapper = existingRows.get(row.key) || document.createElement('div');
+          wrapper.dataset.conversationKey = row.key;
+          wrapper.historyRow = row;
+          ordered.push(wrapper);
+          const selected = isViewedConversation(row);
+          wrapper.className = 'conversation-row' + (selected ? ' selected' : '');
+          const retainedButton = wrapper.querySelector('.conversation-open');
+          retainedButton?.setAttribute('aria-current',String(selected));
+          if (!force && wrapper.displaySignature === rowSignatures[index]) continue;
+          wrapper.displaySignature = rowSignatures[index];
+          const activity = HistoryView.activity(row);
+          wrapper.dataset.activity = activity;
+          const button = retainedButton || document.createElement('button'); button.type = 'button'; button.className='conversation-open';
           button.dataset.state = row.state; button.dataset.unread = String(Boolean(row.unread)); button.setAttribute('aria-current', String(selected));
           const title = document.createElement('span');title.className='conversation-title';appendHistoryText(title,row.title);
           const meta = document.createElement('span');meta.className='conversation-meta';
           const badge = document.createElement('span');badge.className='workflow-tag';badge.textContent=HistoryView.labels[row.category];
           const time = document.createElement('span');time.textContent=new Date(row.updated).toLocaleTimeString([], {hour:'numeric', minute:'2-digit'});time.title=new Date(row.updated).toLocaleString();meta.append(badge,time);
           const preview = document.createElement('span');preview.className='conversation-preview';appendHistoryText(preview,row.preview);
-          const state = document.createElement('small');state.textContent=row.status+(row.unread ? ' · New' : '');
+          const state = document.createElement('small');state.textContent=row.status.replace(/ · Working$/, '') + (row.unread && !activity ? ' · New' : '');
+          if (row.category === 'zendesk') {
+            state.className = 'ticket-status';
+            state.dataset.ticketTone = HistoryView.ticketTone(row);
+            const label = document.createElement('span'); label.textContent = state.textContent;
+            const icon = document.createElement('span'); icon.className = 'ticket-status-icon'; icon.setAttribute('aria-hidden','true');
+            icon.textContent = {resolved:'✓',open:'○',waiting:'–',unknown:'?'}[state.dataset.ticketTone];
+            state.replaceChildren(icon,label);
+            state.setAttribute('aria-label', `Ticket status: ${label.textContent}`);
+            state.title = row.ticketStatus?.stale || row.ticketStatus?.unavailable
+              ? 'The current ticket status could not be confirmed. Check Zendesk.'
+              : 'Ticket status in Zendesk. Ready and Needs attention describe your work in this app.';
+          }
           meta.append(state);
-          button.append(title,preview,meta);button.addEventListener('click', () => openHistoryRow(row));wrapper.append(button);
+          if (activity) {
+            const cue = document.createElement('span'); cue.className = 'conversation-activity';
+            cue.textContent = {working:'Working',ready:'Ready',attention:'Needs attention'}[activity];
+            if (activity === 'attention') {
+              cue.title = HistoryView.attentionReason(row);
+              cue.setAttribute('aria-label', `Needs attention: ${cue.title}`);
+            }
+            meta.append(cue);
+          }
+          button.replaceChildren(title,preview,meta);
+          if (!retainedButton) {
+            button.addEventListener('click', () => openHistoryRow(wrapper.historyRow));
+            wrapper.append(button);
+          }
           const actions = document.createElement('details');actions.className='history-actions';
           const summary = document.createElement('summary');summary.textContent='⋯';summary.setAttribute('aria-label','Options for '+row.title);actions.append(summary);
           const menu = document.createElement('div');menu.className='history-action-panel';
@@ -2795,14 +3149,23 @@
           const perform = async changes => {save.disabled=pin.disabled=true;try {await updateHistoryDisplay(row,changes);} catch(error){document.querySelector('#history-status').textContent=error.message;save.disabled=pin.disabled=false;}};
           save.addEventListener('click', () => perform({title:edit.value}));pin.addEventListener('click', () => perform({pinned:!row.pinned}));
           edit.addEventListener('keydown', event => {if(event.key==='Enter'){event.preventDefault();perform({title:edit.value});}});
-          menu.append(label,save,pin,remove);actions.append(menu);wrapper.append(actions);list.append(wrapper);
+          menu.append(label,save,pin,remove);actions.append(menu);
+          wrapper.querySelector('.history-actions')?.remove();wrapper.append(actions);
         }
+        let cursor = list.firstChild;
+        for (const node of ordered) {
+          if (node === cursor) cursor = cursor.nextSibling;
+          else list.insertBefore(node,cursor);
+        }
+        while (cursor) {const next = cursor.nextSibling;cursor.remove();cursor=next;}
         list.scrollTop = scrollTop;
       }
       if (typeof window !== 'undefined') {
         fetch(`${API_BASE}/api/runtime`).then(response => response.json()).then(data => {
           nativeProjectAvailable = data.zendesk_project_native === true;
           inlineCorrectionDraftsAvailable = data.inline_correction_draft_updates === true;
+          draftFirstCorrectionsAvailable = data.draft_first_correction_saves === true;
+          automaticCorrectionSavesAvailable = data.automatic_draft_correction_saves === true;
           inlineExistingRuleDraftsAvailable = data.inline_existing_rule_draft_updates === true;
         }).catch(() => { nativeProjectAvailable = false; });
         document.querySelector('#clean-session-open').addEventListener('click', async () => {
@@ -2841,6 +3204,7 @@
         const transition = navigation?.begin(conversationKey(run), run.ticketId ? `Ticket #${run.ticketId}` : 'saved conversation');
         clearForm(false);
         newChatPending = false;
+        activeTicket = run.ticketId || null;
         run.viewVersion = outputVersion;
         selectedXaRoute = ['agent-verification','xa-admin-account-merge'].includes(run.route) ? run.route : null;
         workflowMode.value = selectedXaRoute ? 'auto' : ['auto','xa-notes','zendesk','xa-quick-slack'].includes(run.route) ? run.route : 'auto';
@@ -2849,9 +3213,14 @@
         document.querySelector('#submitted-label').textContent = 'Latest request';
         submittedRequest.hidden = false; submittedRequest.open = false;
         runInFlight = run.state === 'running';
+        // Recovery controls must reflect the newly selected run, not the one
+        // that happened to be working before this conversation was opened.
+        if (run.ticketId) renderCleanSessionNotice(ticketChatFor({...run.data,ticket_id:run.ticketId}) || {ticket_id:run.ticketId});
         input.disabled = false;
         submit.disabled = runInFlight; submit.textContent = runInFlight ? 'Working…' : 'Run ↑';
         if (runInFlight) {
+          if (!run.earlyDraft && run.data?.draft_first && run.data.correction_save?.status === 'pending') run.earlyDraft = run.data;
+          if (run.earlyDraft) renderDraftReady(run);
           document.querySelector('#stop-request').disabled = Boolean(run.stopping);
           document.querySelector('#stop-request').textContent = run.stopping ? 'Stopping…' : 'Stop';
           workState.hidden = false;
@@ -2880,10 +3249,20 @@
         // Operator continuations, not caller narration or quoted note content.
         // This selects a caller only; it never grants posting/source-save intent.
         const text = String(query || '').trim().replace(/’/g, "'")
+          .replace(/```[\s\S]*?(?:```|$)/g, ' ').replace(/^\s*>[^\n]*/gm, ' ')
+          .replace(/"[^"\n]*"|“[^”\n]*”|(?<!\w)'[^'\n]+'(?!\w)|`[^`\n]+`/g, ' ')
+          .trim()
           .replace(/^(?:please\s+|(?:can|could|would) you\s+(?:please\s+)?)/i, '');
+        // A save can follow an explanation or a pasted output excerpt. Keep
+        // the selected caller; source review still decides permission/meaning.
+        // A new caller's narration never inherits the displayed caller.
+        if (!/\b(?:seller|buyer|customer|agent|caller)\s+(?:called|says|said|asked|wants)\b/i.test(text)
+            && /(?:^|[.!?;:,\n]\s*|\b(?:please|and|also|can you|could you|would you|let's|let us|i (?:want|need) (?:you )?to)\s+)save\b/i.test(text)) return true;
         return /^(?:re-?post|post)(?:\s+(?:it|this|that|(?:(?:the|this|that|my)\s+)?(?:(?:corrected|updated|revised|same|previous|last)\s+)?note))?(?:\s+again)?(?:\s+please)?[.!?\s]*$/i.test(text)
           || /^(?:correct|fix|revise|rewrite|redraft|reword|update|change)\s+(?:(?:the|this|that|my)\s+)?(?:note|draft|wording|it|this|that)\b/i.test(text)
           || /^(?:include|add|remove|omit|replace|don't forget|do not forget)\b/i.test(text)
+          || /^make\s+(?:it|this|that|the (?:reply|draft|note|message))\s+(?:shorter|longer|clearer|more concise)\b/i.test(text)
+          || /^(?:no need(?:\s+to)?\s+(?:say|ask|include|mention|write)|(?:don't|do not|never)\s+(?:say|write|call it|word it|add|include|mention|ask))\b/i.test(text)
           || /^you\s+(?:were supposed to|should (?:have|include)|(?:didn't|did not|forgot to|need to))\b/i.test(text)
           || /^(?:(?:this|that|the)\s+note\s+(?:is|should|needs|was)|it\s+should\s+(?:say|include|be))\b/i.test(text)
           || /^(?:save|remember|apply)\s+(?:this|that|it|these changes)\b/i.test(text);
@@ -2942,7 +3321,9 @@
         document.querySelector('#ticket-check').disabled = true;
         if (ticketContext.ticket_id) document.querySelector('#ticket-badge').textContent = `Ticket #${ticketContext.ticket_id} · Working…`;
         renderNotesChat();
-        const reviewContext = [...requestRuns().values()].find(item => item.viewVersion === outputVersion && item.state !== 'running');
+        const reviewContext = [...requestRuns().values()].find(item => item.viewVersion === outputVersion && item.state !== 'running'
+          && (item.ticketId || null) === (ticketContext.ticket_id || null)
+          && (!workflowId || workflowId === 'notes' || conversationKey(item) === `workflow:${workflowId.replace(/^task:/, '')}`));
         const version = ++outputVersion;
         input.disabled = false;
         // Capture continuation identity before rendering the working conversation.
@@ -3003,6 +3384,7 @@
         workflowPanel.hidden = true;
         if (!continuation) activeWorkflow = null;
         const started = run.started;
+        let finishedTicketChat = null;
         const clock = setInterval(() => {
           if (!isCurrentRun(run)) return;
           const seconds = Math.floor((performance.now() - started) / 1000);
@@ -3014,6 +3396,16 @@
 
           const response = await fetch(`${API_BASE}/api/run`, {method:'POST', headers:{'Content-Type':'application/json', 'Accept':'application/x-ndjson'}, body:JSON.stringify({...run.payload, request_id:run.id})});
           const data = await readRunResponse(response, event => {
+            if (event.type === 'draft_ready') {
+              if ((event.data?.ticket_id || null) !== run.ticketId || event.data?.correction_save?.status !== 'pending'
+                  || event.data?.route !== run.route) return;
+              run.earlyDraft = event.data;
+              run.sourceEdit = true;
+              run.stage = 'Drafts ready · Reviewing future-use save';
+              renderRequestActivity();
+              if (isCurrentRun(run)) renderDraftReady(run);
+              return;
+            }
             if (event.request_kind === 'source_save') run.sourceEdit = true;
             run.stage = event.label;
             if (event.detail) run.detail = event.detail;
@@ -3033,6 +3425,7 @@
             Object.assign(data, {source_save_draft:true, response_kind:'maintenance', ticket_id:run.ticketId});
             if (!data.reply_check_draft) data.previous_draft_text = run.payload.saved_correction_example;
           }
+          finishedTicketChat = data.ticket_chat || null;
           run.data = {...data};
           delete run.data.ticket_chat;
           run.elapsed = ((performance.now() - started) / 1000).toFixed(2);
@@ -3052,12 +3445,28 @@
           if (switchingNotes && data.route === 'xa-quick-slack') {
             selectedXaRoute = null; workflowMode.value = data.route; renderNotesChat();
           }
-          displayRunResult(data, run.elapsed);
+          if (run.earlyDraft && data.status === 'finished' && data.result === run.earlyDraft.result) {
+            // Only the receipt changed. Never overwrite copy-box edits made while saving.
+            const receipt = directCorrectionBinding?.pending ? {status:'pending',paths:[],
+              message:'The earlier correction finished review. Your newer direct edit still needs its own future-use review.'} : data.correction_save;
+            renderCorrectionSave(receipt);
+            status.textContent = hasVerifiedSourceSave(receipt)
+              ? 'Updated drafts, not sent. Future-use guidance saved locally.'
+              : 'Updated drafts, not sent. Check the separate future-use save status.';
+            offerSourceCorrection({...data,correction_save:receipt});
+          } else displayRunResult(data, run.elapsed);
         } catch (error) {
           run.error = error.message;
           if (!run.data) run.data = {status:'error', message:error.message, route:run.route};
           if (run.sourceEdit) Object.assign(run.data, {response_kind:'maintenance', recovery_action:'source_save'});
           if (!isCurrentRun(run)) return;
+          if (run.earlyDraft) {
+            run.data = {...run.earlyDraft, correction_save:{status:'unverified', source_verified:false, paths:[],
+              message:'Drafts are ready, but the connection ended before save confirmation. Verify the save before retrying.'}};
+            renderCorrectionSave(run.data.correction_save);
+            status.textContent = 'Your corrected drafts are preserved. The future-use save is unconfirmed.';
+            return;
+          }
           if (sourceReceipt) {
             run.data = {...run.data, source_save_draft:true, response_kind:'maintenance', ticket_id:run.ticketId,
               correction_save:sourceReceipt, previous_draft_text:run.payload.saved_correction_example};
@@ -3085,6 +3494,12 @@
           workState.hidden = true;
           showElapsedTime(run.elapsed);
           runInFlight = false;
+          // Notices were rendered while this request was still busy. Settle
+          // their disabled state too, including needs-clean-session results.
+          if (run.ticketId) {
+            const recoveryChat = ticketChatFor({...run.data,ticket_id:run.ticketId,ticket_chat:finishedTicketChat}) || cleanTicketChat;
+            if (recoveryChat?.ticket_id === run.ticketId) renderCleanSessionNotice(recoveryChat);
+          }
           renderRequestRecovery(run);
           renderSavedTurns(run);
           input.disabled = false;
@@ -3112,7 +3527,9 @@
           if (isCurrentRun(run)) { button.disabled = false; button.textContent = 'Stop'; workDetail.textContent = error.message; }
         }
       });
-      document.querySelector('#new-request').addEventListener('click', () => {
+      function startNewChat(prepareSession = true) {
+        ++historySelectionVersion; // Invalidate a delayed sidebar open before returning home.
+        if (typeof window !== 'undefined') window.ConversationNavigation?.home?.();
         try { localStorage.removeItem('skill-router-ticket'); } catch {}
         activeTicket = null; selectedXaRoute = null; workflowMode.value = 'auto';
         newChatPending = true; notesAction = 'new_call';
@@ -3121,10 +3538,15 @@
         renderNotesChat(); input.focus();
         const button = document.querySelector('#new-request');
         const label = document.querySelector('#new-request-label');
-        label.textContent = '✓ New chat';
+        label.textContent = prepareSession ? '✓ New chat' : '+ New chat';
         clearTimeout(button.feedbackTimer);
         button.feedbackTimer = setTimeout(() => { label.textContent = '+ New chat'; }, 1400);
-        if (!notesChat.ready && !notesChat.instructions_changed && !notesChat.attention && !notesChat.needs_input) void prepareNotes(false, {background:true});
+        if (prepareSession && !notesChat.ready && !notesChat.instructions_changed && !notesChat.attention && !notesChat.needs_input) void prepareNotes(false, {background:true});
+      }
+      document.querySelector('#new-request').addEventListener('click', () => startNewChat());
+      document.querySelector('.sidebar .brand').addEventListener('click', event => {
+        event.preventDefault();
+        startNewChat(false); // Home is navigation only, including when notes are cold.
       });
       form.addEventListener('submit', event => {
         event.preventDefault();
@@ -3153,6 +3575,17 @@
         current:() => ({ticket:activeTicket, version:outputVersion, route:selectedXaRoute || workflowMode.value, busy:runInFlight}),
         ticketBusy:number => [...requestRuns().values()].some(run => run.ticketId === number && run.state === 'running')
           || (requestRuns.tickets || []).some(chat => chat.ticket_id === number && chat.running),
+        ticketDrafted:number => Boolean(savedTicketDraft(ticketChatFor({ticket_id:number})))
+          || [...requestRuns().values()].some(run => run.ticketId === number && Boolean(savedTicketDraft(run.data?.ticket_chat))),
+        checkExisting:async number => {
+          const data = await saveRequest('ticket-chats', {ticket_id:number});
+          if (data.status !== 'finished' || data.ticket_chat?.ticket_id !== number) {
+            throw Error('Could not verify whether this ticket already has a draft. Refresh and try again; no draft was started.');
+          }
+          requestRuns.tickets = data.tickets || [];
+          requestRuns.ticketHistory = (requestRuns.ticketHistory || []).filter(chat => chat.ticket_id !== number).concat(data.ticket_chat);
+          return Boolean(data.ticket_chat.running || savedTicketDraft(data.ticket_chat));
+        },
         openRunning:number => openTicket(number),
         hasEdits:() => outputHasEdits && output.querySelectorAll('.copy-card').length > 0,
         confirmDiscard:() => window.confirm('Leave the edited draft and open this ticket? Your edits have not been submitted.'),
@@ -3165,6 +3598,26 @@
           return runRequest(query, null, {query, workflow_route:'zendesk', ticket_id:number, zendesk_review_id:reviewId});
         },
       });
+      async function openNextUnsolvedTicket(view) {
+        const stillSelected = () => activeTicket === view.ticket && outputVersion === view.version
+          && workflowMode.value === 'zendesk' && !runInFlight && !input.value.trim();
+        if (!stillSelected()) return;
+        await refreshTicketStatuses(true);
+        if (!stillSelected()) return;
+        const rows = conversationRows();
+        const currentRow = rows.find(row => row.ticketId === view.ticket);
+        if (!HistoryView.ticketResolved(currentRow || {})) return;
+        const index = rows.indexOf(currentRow);
+        const ordered = [...rows.slice(index + 1), ...rows.slice(0,index)];
+        const next = ordered.find(row => row.ticketId && row.ticketId !== view.ticket && row.state !== 'running'
+          && row.ticketStatus && !row.ticketStatus.stale && !row.ticketStatus.unavailable
+          && ['open','new'].includes(row.ticketStatus.status));
+        if (next) await openHistoryRow(next);
+        else {
+          const line = output.querySelector('[data-submit-status]');
+          if (line && !line.textContent.includes('No other open tickets')) line.textContent += ' No other open tickets are available in your saved conversations.';
+        }
+      }
       if (typeof TicketSubmit !== 'undefined') TicketSubmit.instance = TicketSubmit.create({
         document,
         request:async payload => {
@@ -3173,7 +3626,13 @@
             if (['submit','verify'].includes(payload.action)) void refreshTicketStatuses(true);
           }
         },
-        current:() => ({ticket:activeTicket, renderedTicket, version:outputVersion, route:selectedXaRoute || workflowMode.value, busy:runInFlight}),
+        current:() => ({ticket:activeTicket, renderedTicket, version:outputVersion, route:selectedXaRoute || workflowMode.value, busy:runInFlight,
+          ticketStatus:ticketStatusTracker.snapshot()[activeTicket]}),
+        nextOpen:openNextUnsolvedTicket,
+        onConfirmed:async (result,view) => {
+          if (!['solved','closed'].includes(result.plan?.status)) return;
+          await openNextUnsolvedTicket(view);
+        },
       });
       else if (typeof TicketNoteSubmit !== 'undefined') TicketNoteSubmit.instance = TicketNoteSubmit.create({
         document,

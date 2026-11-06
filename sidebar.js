@@ -40,15 +40,16 @@
       switchStatus.textContent = `Viewing ${change.label}`;
       activeSwitch = null;
     },
+    home() {
+      if (conversationKey && !activeSwitch) scrollPositions.set(conversationKey, conversationBody.scrollTop);
+      ++switchVersion;
+      conversationKey = null;
+      activeSwitch = null;
+      conversationBody.scrollTop = 0;
+      conversationBody.removeAttribute('aria-busy');
+      switchStatus.textContent = '';
+    },
   };
-  document.querySelector('#new-request').addEventListener('click', () => {
-    ++switchVersion;
-    conversationKey = null;
-    activeSwitch = null;
-    conversationBody.scrollTop = 0;
-    conversationBody.removeAttribute('aria-busy');
-    switchStatus.textContent = '';
-  });
   let collapsed = false;
   try { collapsed = localStorage.getItem(preferenceKey) === 'true'; } catch {}
   let drawer = false;
@@ -92,6 +93,16 @@
       target.focus();
     }
   }
+  function dismiss() {
+    const wasOpen = drawer || (wide.matches && !collapsed);
+    drawer = false;
+    if (wide.matches) {
+      collapsed = true;
+      try { localStorage.setItem(preferenceKey, 'true'); } catch {}
+    }
+    render();
+    if (wasOpen) document.querySelector('#query').focus({preventScroll:true});
+  }
   function toggleSidebar() {
     if (drawer) close();
     else {
@@ -121,7 +132,7 @@
   }
   // Close before the existing handler focuses the composer, which is inert in a drawer.
   sidebar.addEventListener('click', event => {
-    if (event.target.closest('#new-request,.conversation-open')) {
+    if (event.target.closest('#new-request,.brand,.conversation-open')) {
       const wasDrawer = drawer;
       close(false);
       if (wasDrawer) document.querySelector('#query').focus({preventScroll:true});
@@ -160,6 +171,6 @@
   }
   wide.addEventListener('change', resize);
   mobile.addEventListener('change', resize);
-  window.SidebarNavigation = {search:() => reveal(true)};
+  window.SidebarNavigation = {search:() => reveal(true), dismiss};
   render();
 })();

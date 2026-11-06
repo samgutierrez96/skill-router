@@ -10,6 +10,18 @@ def operator_text(query):
     return re.sub(r'"[^"\n]*"|“[^”\n]*”|(?<!\w)\x27[^\x27\n]+\x27(?!\w)', ' quoted wording ', text)
 
 
+def is_note_post_command(query):
+    """Only the operator's direct Post it command starts a note post."""
+    text = re.sub(r'\s+', ' ', operator_text(query)).strip()
+    if re.search(r"\b(?:do not|don't|never)\s+post\b|\bdraft only\b|"
+                 r"\b(?:should|can|could)\s+(?:i|we)\b|"
+                 r"\b(?:they|caller|customer|seller|buyer|agent|i)\s+(?:said\s+)?(?:they\s+)?"
+                 r"(?:would|will|might|did|already)\s+post\b|"
+                 r"\b(?:say|saying|said|phrase|command)\s+post it\b", text):
+        return False
+    return bool(re.search(r'\bpost it\b', text))
+
+
 def is_operator_feedback(query):
     """Discussion of an existing output, never authority to save or replay it.
 
@@ -51,6 +63,30 @@ def is_source_correction(query, *, has_saved_correction=False, has_workflow_cont
         return False
     if re.search(r'\b(?:should i|should we|should you|can we|could we)\b[^.!?;\n]*\b(?:save|remember|apply)\b', text):
         return False
+    # In an existing workflow, natural save requests refer to the correction
+    # just discussed. This grants source review, not a post or an automatic save
+    # receipt. Concrete document/draft targets keep their own workflows.
+    if has_workflow_context and not re.search(
+            r'\bsave\s+(?:(?:this|that|the|my|a)\s+)?'
+            r'(?:draft|note|message|ticket|case|file|attachment|photo|screenshot|record|template)\b|'
+            r'\bsave\s+(?:this|that|it)\s+(?:as|in|to|into)\s+(?:an?\s+)?(?:slack\s+)?draft\b', text):
+        if re.search(
+                r"(?:^|[.!?;:,\n]\s*|\b(?:please|and|also|can you|could you|would you|"
+                r"let's|let us|i (?:want|need) (?:you )?to)\s+)save\s+"
+                r"(?:this|that|it|what i (?:just )?(?:wrote|said|typed)|the (?:change|correction|fix|update)|where(?:ver)?)\b", text):
+            return True
+        if re.search(r'\bmake sure\s+(?:this|that|it)\s+(?:is |gets )?saved\b', text):
+            return True
+    # Location-deictic saves refer to the selected workflow's guidance only
+    # when the operator explicitly gives future/recurrence scope. The source
+    # planner still decides ownership and whether the rule is already covered.
+    if has_workflow_context and re.search(
+            r"(?:^|[.!?;:,\n]\s*|\b(?:please|and|also|can you|could you)\s+)"
+            r"save\s+(?:(?:this|that|it)\s+)?"
+            r"(?:where(?:ver)?\s+(?:it\s+)?(?:needs to be saved|belongs|should be saved))\b"
+            r"[^.!?;\n]{0,180}\b(?:next time|going forward|future|"
+            r"(?:doesn't|does not|won't|will not)\s+happen\s+again)\b", text):
+        return True
     # A future-scoped wording correction is save intent in a selected thread,
     # even without the literal word "save". Quoted text remains evidence and
     # the source planner still owns the meaning/scope of the requested change.
@@ -78,7 +114,7 @@ def is_source_correction(query, *, has_saved_correction=False, has_workflow_cont
     explicit = bool(re.search(
         r"(?:^|[.!?;]\s*|\b(?:please|and|also|can you|could you)\s+)"
         r"(?:save|remember|apply|implement|update)\b.{0,180}\b"
-        r"(?:rule|skill|instructions?|correction|improvement|process|workflow|guidance|source)\b",text,re.S))
+        r"(?:rule|skill|instructions?|correction|improvement|process|workflow|guidance|source|knowledge|polic(?:y|ies))\b",text,re.S))
     if explicit:
         return True
     if has_workflow_context and re.search(
@@ -94,6 +130,52 @@ def is_source_correction(query, *, has_saved_correction=False, has_workflow_cont
         r"(?:save|svae|remember)\s+"
         r"(?:this|that|it|these changes|(?:this|that|the) (?:change|clarification|refinement))"
         r"(?:\s+(?:too|as well))?(?=\s*$|[.!?;,\n]|\s+(?:and|then)\s+)", text))
+
+
+def is_draft_fact_correction(query):
+    """A direct operator correction, not a quoted complaint or new action."""
+    text = operator_text(query).strip()
+    if re.search(r"(?:^|[.!;]\s*|\bplease\s+)(?:assign|reassign|escalate)\b", text):
+        return False
+    return bool(re.match(
+        r"^(?:(?:hey|no|sorry)[,.!\s]+)*(?:that(?:'s|s| is)|this is|it(?:'s|s| is))\s+"
+        r"(?:incorrect|wrong|not (?:correct|right|what happened))\b", text))
+
+
+def is_automatic_draft_correction(query):
+    """Recognize a completed operator correction, not its reusable meaning.
+
+    Callers must bind it to a selected saved draft. The owning-source planner,
+    not these transport checks, decides what (if anything) is reusable.
+    """
+    text = operator_text(query).strip()
+    if not text or re.search(
+            r"\b(?:this|that|current)\s+(?:case|call|ticket|draft)\s+only\b|"
+            r"\b(?:for|in)\s+(?:this|that)\s+(?:case|call|ticket)\s+only\b|"
+            r"\b(?:just|only)\s+(?:for\s+)?(?:this|that)\s+(?:time|case|call|ticket|draft)\b|"
+            r"\bpreview only\b|\bask me\b.{0,80}\bbefore\b.{0,30}\b(?:saving|applying|writing)\b|"
+            r"\b(?:do not|don't|never)\s+(?:change|update|edit|write)\s+(?:the\s+)?(?:instructions?|rules?|skills?|sources?)\b|"
+            r"\b(?:do not|don't|never)\s+(?:(?:send|post|submit|merge|close)\s*(?:,\s*|(?:and|or|nor)\s+))*"
+            r"(?:save|remember|learn|persist)\b|"
+            r"\b(?:seller|buyer|customer|agent|caller)\s+(?:called|says|said|asked|wants)\b", text):
+        return False
+    if is_tool_process_question(query) or is_ticket_completeness_check(query, allow_explanation_only=True):
+        return False
+    # Questions and requests to display/check an output are not draft edits.
+    if re.match(r"(?:why|what|how|should|is|are|did|does|do i|can (?:i|we))\b", text):
+        return False
+    # is_ticket_draft_edit also rejects positive execution/record-write commands.
+    if not is_ticket_draft_edit(query, allow_source_save=True):
+        return False
+    return bool(is_draft_fact_correction(query) or is_draft_revision(text) or re.search(
+        r"(?:^|[.!?;\n]\s*|\b(?:please|can you|could you|would you)\s+)"
+        r"(?:include|add|remove|omit|replace|don't forget|do not forget|"
+        r"(?:edit|re-?edit|correct|fix|change|update)\s+(?:(?:the|this|that|my)\s+)?"
+        r"(?:(?:customer|internal|email|sms)\s+)?(?:reply|draft|note|message|email)|"
+        r"(?:don't|do not|never)\s+(?:say|write|call it|word it|add|include|mention|ask)|"
+        r"no need(?:\s+to)?\s+(?:say|ask|include|mention|write)|"
+        r"you\s+(?:didn't|did not|don't|do not)\b|this is (?:incorrect|wrong)|"
+        r"(?:say|use|write)\b.{0,160}\binstead\b)", text))
 
 
 def source_edit_recovery(query, response, *, has_workflow_context=False):
@@ -116,9 +198,32 @@ def is_draft_revision(query):
         r"make\s+(?:it|this|that|the (?:reply|draft|note|message))\s+(?:shorter|longer|clearer|more concise)\b)", text))
 
 
+def is_ticket_completeness_check(query, *, allow_explanation_only=False):
+    """Recognize operator checks of the selected draft, not customer quotations."""
+    text = operator_text(query)
+    if re.search(r"\b(?:seller|buyer|customer|agent|caller)\s+(?:called|says|said|asked|wants)\b", text):
+        return False
+    if not allow_explanation_only and re.search(r"\b(?:only explain|just explain|explain only)\b|"
+            r"\b(?:do not|don't|never)\s+(?:edit|revise|rewrite|change|update)\b", text):
+        return False
+    verb = r'(?:send|post|submit|merge|close|schedule|unlock|save|remember|publish)\b'
+    actions = re.sub(r"\b(?:do not|don't|never)\s+" + verb + r'(?:\s+(?:and|or)\s+' + verb + r')*', '', text)
+    if re.search(r'\b' + verb, actions):
+        return False
+    return bool(re.search(
+        r"(?:^|[.!?;\n]\s*)(?:did (?:you|we)\s+(?:catch|cover|miss)\s+(?:everything|anything)|"
+        r"(?:am i|are we)\s+missing\s+(?:something|anything)|"
+        r"did (?:they|the customer)\s+need\s+(?:help|assistance)\s+with\s+anything|"
+        r"(?:is|was)\s+(?:anything|something)\s+(?:missing|missed)|"
+        r"(?:please\s+)?(?:check|review)\s+(?:the\s+)?(?:draft|reply|note)\s+for\s+(?:completeness|missing))\b", text))
+
+
 def is_ticket_draft_edit(query, *, allow_source_save=False):
     """Recognize draft edits, never use them to unlock stale action sessions."""
     if is_tool_process_question(query):
+        return False
+    if (is_ticket_completeness_check(query, allow_explanation_only=True)
+            and not is_ticket_completeness_check(query)):
         return False
     text = str(query).lower().replace('’', "'")
     # Quoted replacement wording is content, not an operational command.
@@ -141,7 +246,7 @@ def is_ticket_draft_edit(query, *, allow_source_save=False):
         r"(?:^|[.!?;\n]\s*)(?:(?:no need(?:\s+to)?|you (?:don't|do not|didn't|did not) (?:have|need) to)\s+"
         r"(?:say|ask|include|mention|write)\b|just\s+(?:let (?:her|him|them|the customer) know|confirm|say|tell (?:her|him|them))\b)",
         operator_text(query))
-    return bool(natural_edit or is_draft_revision(text) or re.search(
+    return bool(is_draft_fact_correction(query) or natural_edit or is_ticket_completeness_check(query) or is_draft_revision(text) or re.search(
         r"\b(?:give|provide|show)\s+me\s+(?:(?:an?|the|updated|revised)\s+)*"
         r"(?:(?:customer|internal|zendesk|sms|email)\s+)?(?:reply|draft|response|note|message)\b|"
         r"(?:^|[.!?;\n]\s*|\b(?:please|can you|could you|would you)\s+)"

@@ -1,3 +1,148 @@
+# Correction recovery loop — November 4, 2026
+
+Implemented locally: re-enable Update/Create draft after settled requests and
+conversation switches using authoritative returned ticket state, retain the
+latest rejected correction, and recognize direct operator fact corrections as
+isolated draft edits. Busy/duplicate guards remain. Synthetic browser coverage
+includes stale-cache/failed-refresh recovery and one draft-only resubmission;
+Python coverage preserves the stale primary action session while a changed-source
+fact correction uses a separate draft session. The owning Zendesk source and
+canonical adapter separately clarify manual ranked assignment and handoff scope.
+No workflow overlay, fixed personal list, customer write or action replay added.
+
+# Automatic review of completed draft corrections — November 4, 2026
+
+Status: implemented locally; synthetic regression checks pass. The idle local app
+was reloaded and its runtime capability and served UI verified read-only. Live
+model classification quality and production latency remain unmeasured.
+Owner: samgutierrez96/skill-router, application root, current codex/work branch.
+Workflow rules remain in the registry/inventory-selected project, skill or
+registered agent source; no Router instruction overlay or fixed business rules.
+
+## Intended behavior
+
+A completed operator draft correction should not require a separate save command
+or future-use button. Review the correction automatically, then save only its
+verified reusable portion through the existing guarded owning-source transaction.
+Keep the revised draft usable independently of whether the future-use save passes.
+Do not describe merely edited draft text as a saved instruction.
+
+## Implementation sequence
+
+1. Add a shared, conversation-bound correction-review entry point. Cover actual
+   chat revision requests and changed copy-box text completed with Edit -> Done,
+   across the five existing supported workflows. A no-op Done, new customer case,
+   quoted instruction, question/review, or restored history is not a new correction.
+   Preserve explicit this-case-only / do-not-save scope. Draft-only/no-send limits
+   still prohibit customer actions; do not confuse those with do-not-save.
+2. Reuse the existing tool-free owning-source planner and guarded save path.
+   Supply the operator request, before/after draft and exact selected conversation.
+   The planner owns reusable versus case-only meaning; transport regexes must not
+   become workflow policy. Reusable updates require exact owner, related-rule
+   review, canonical-copy reconciliation, inventory hashes, validation and readback.
+   Already-covered guidance needs verified source evidence, not another rule.
+   Ambiguity/conflict/unknown ownership stays visibly blocked or asks one focused
+   question; never guess a rule or make an unregistered agent writable.
+3. Preserve the draft-first UX. Show revised drafts immediately when supported,
+   with future-use review pending separately. For direct text edits, retain the
+   exact edited text rather than regenerating it solely to save guidance. On Done,
+   coalesce the completed edit batch; do not save every keystroke or overlap source
+   writers. Bind completion to the original output/conversation so navigation,
+   later edits and pending saves cannot overwrite another draft or show a stale
+   receipt as coverage of newer text. Preserve manual preview/retry controls for
+   blocked reviews and intentional source-only changes.
+4. Route all automatic reviews through a non-operational path. Never resume a
+   completed action or pending send/post, create a Slack draft, merge profiles,
+   reassign tickets, submit, close or publish as a side effect. Explicit execution
+   commands keep their separate authorization checks. Maintain caller isolation,
+   cancellation, duplicate/concurrent request protection and honest recovery.
+5. Show distinct outcomes: reviewing; saved locally and verified; already covered
+   with evidence; current case only; needs clarification/blocked; stopped or
+   unconfirmed. Keep the draft available for every outcome. Update help text and
+   documentation so the future-use button is not presented as normally required.
+
+## Acceptance checks
+
+- Chat wording/formatting correction without save words reaches guarded review.
+- Direct changed Edit -> Done does the same once, without rewriting the text;
+  unchanged Done, typing and restored history do not trigger writes.
+- Changed names, addresses, dates and case outcomes remain case-only; a mixed edit
+  saves only independently supported reusable guidance, never customer data.
+- Existing guidance produces verified coverage without another source mutation.
+- This case only / do not save skips durable changes. Explanation-only questions,
+  new callers and quoted customer commands do not enter automatic save review.
+- Unknown owners, conflicting copies, failed validation/readback and missing
+  syntax validators cannot produce a verified-save claim.
+- Save failure, cancellation or disconnect preserves corrected drafts and reports
+  the actual save state. Repeat/retry/concurrent requests cannot duplicate writes.
+- Subsequent edits during a pending save require their own current evidence;
+  navigation cannot change another conversation's draft or receipt.
+- All five registered workflows remain isolated from completed/pending customer
+  actions. Use only synthetic fixtures and mock connectors; no live sends/posts.
+
+Run focused Python routing/source-save tests and browser tests first, then the
+required repository regression suite. Verify the running local app loads the
+updated capability before claiming deployment. Save locally immediately;
+publication checks/commits/push/main integration remain with the scheduled sync.
+
+## Implementation notes
+
+Chat revision intent in a bound existing conversation now automatically enters
+the guarded source-correction lane without requiring save words. Zendesk retains
+its draft-first path and preserves the customer reply on internal-note-only edits.
+Other registered workflows revise existing text in the tool-free worker rather
+than resuming a completed operational session. New callers, display/review-only
+questions, execution commands, explicit case-only/preview-only/no-save scope and
+unknown conversation references retain their separate boundaries.
+
+`automatic-corrections.js` serializes completed direct edits through the existing
+preview/apply APIs. It coalesces superseded previews, preserves exact draft text,
+supports an explicit case-only checkbox and stopping before a source write, and
+binds receipts to the specific rendered edit. A pending older save cannot claim
+coverage of a newer edit. Manual source review/retry remains available. Existing
+ownership, syntax, privacy, canonical/hash reconciliation and readback checks are
+unchanged; no separate workflow instructions were added to the Router.
+
+Validation uses synthetic drafts, source fixtures, mocked connectors and local
+browser fixtures, not live customer requests or source-save replays. Reload checks
+confirmed no running requests/tickets/notes or unresolved ticket writes and
+unchanged persisted conversation-state hashes. Refresh the Router browser tab to
+load the automatic-review controls. GitHub publication remains separate.
+
+# Draft-first delivery and independent save status — November 4, 2026
+
+Implemented in the active Router: existing streamed requests emit a complete
+supported draft pair before source planning/writing, persist a pending checkpoint,
+then settle the guarded save and its receipt. Current-draft correction intent or
+an accepted inline draft-refresh preview is required; source-only requests retain
+their no-draft path. Inline accepted proposals are reused without replanning.
+Copying/switching chats is available during save review; request completion still
+tracks the save so stops and duplicate protection remain meaningful. This does
+not launch autonomous jobs, send messages, post notes or expand source ownership.
+
+Held-save tests cover early pair availability, one generation, pending/verified
+separation, blocked saves, cancellation, disconnects, operator edits and navigation.
+Read-only source integrity and owning-workflow fact/conflict checks remain before
+early delivery. Production speed/token savings remain unmeasured; publication
+and idle local deployment verification are recorded in PUBLICATION_STATUS.md.
+
+# Company knowledge and conflict resolution — November 4, 2026
+
+Implemented locally: project-owned intent recognition/KB conflict checks,
+inventory-backed combined company saves, local-only shared-knowledge ownership,
+dependent-workflow review/leases, source/hash readback and reviewed-workflow receipts.
+Business scope can expand once from the workflow-only planner without introducing
+Router business rules. Missing evidence blocks definitive policy saves. Requested
+drafts remain a separate isolated read-only path, including semantic-conflict cases;
+physical ownership/validation failures do not authorize use of an unverified source.
+No automatic send/post, customer-record change or publication was added.
+
+Verification uses synthetic source transactions, rollback/concurrency checks,
+same-turn draft tests and the existing browser/transport regressions. Real-ticket
+research quality and end-to-end latency require subsequent live observation; tests
+do not establish that every natural-language conflict can be detected. Local
+deployment/publication results are recorded separately in PUBLICATION_STATUS.md.
+
 # Zendesk ticket-bound review and submission — November 3, 2026
 
 Phase one is implemented locally: active-ticket picker, exact-ticket read and

@@ -69,7 +69,7 @@ try {
     assert.equal(await page.locator('#clean-session-notice').isVisible(),true);
     assert.equal(await page.locator('#clean-session-draft').isVisible(),true);
     assert.equal(await page.locator('#clean-session-open').isVisible(),i === 2);
-    assert.match(await page.locator('#clean-session-message').textContent(),i === 2 ? /draft is preserved/ : /did not produce a draft/);
+    assert.match(await page.locator('#clean-session-message').textContent(),i === 2 ? /View your saved draft/ : /draft isn’t ready yet/);
     if (i === 2) assert.equal(await page.locator('#output .copy-card').count(),2);
   }
   assert.equal(requests.filter(request => request.path === '/api/run').length,0,'Opening failures never replays work');

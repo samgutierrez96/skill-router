@@ -162,6 +162,11 @@ def merge(number, snapshots, previous=None):
 
 
 def context_question(query):
+    from workflow_feedback import is_ticket_completeness_check, is_ticket_draft_edit
+    # Explicit explanation-only review is separate from the draft revision path.
+    if (is_ticket_completeness_check(query, allow_explanation_only=True)
+            and not is_ticket_draft_edit(query)):
+        return True
     text = str(query).lower().strip()
     if re.search(r'\b(?:send|post|reopen|close|schedule|book|save|remember|rewrite|revise|draft|change|update|delete)\b', text):
         return False

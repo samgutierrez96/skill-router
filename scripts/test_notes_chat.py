@@ -411,7 +411,7 @@ class NotesChatTests(unittest.TestCase):
                 patch.object(server, 'notes_revision', return_value='revision-one'), \
                 patch.object(server, 'run_project', side_effect=model):
             original_call = None
-            for index, text in enumerate((initial_query, correction, 'post it again', 'post the corrected note')):
+            for index, text in enumerate((initial_query, correction, 'post it again', 'post it with the corrected note')):
                 conn = HTTPConnection('127.0.0.1', httpd.server_port, timeout=5)
                 conn.request('POST', '/api/run', json.dumps({
                     'query': text, 'workflow_route': 'xa-notes',
@@ -613,7 +613,7 @@ class NotesChatTests(unittest.TestCase):
         catalog = owning_catalog_fixture(self, project, 'xa-notes', source, [source, agents])
         def model(query, workspace, source, **kwargs):
             agents.write_text('Existing instructions.\nKeep the corrected expansion.\n')
-            return {'status':'finished', 'thread_id':'native-one', 'result':
+            return {'status':'finished', 'thread_id':'native-one', 'source_edit_paths':[str(agents)], 'result':
                 'Saved the correction.'}
         state = self.chat.public()
         with patch.object(server, '_notes_chat', self.chat), patch.object(server, 'workflow_workspace', return_value=project), patch.object(server, 'notes_revision', return_value='revision-one'), patch.object(server, 'run_project', side_effect=model), patch.object(server, 'resolve_source', return_value=source), patch.object(server,'owning_source_catalog',side_effect=catalog):

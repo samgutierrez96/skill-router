@@ -21,9 +21,12 @@ assert.equal(calls.length, 1, 'History polling reuses the status check for 30 se
 now += 30000;
 await tracker.refresh(['5123456']);
 assert.equal(row().status, 'Solved', 'An external solve replaces Draft ready');
+assert.equal(row().ticketStatus.status,'solved','Keep the actual category for custom status styling and attention decisions');
+assert.equal(History.ticketTone(row()),'resolved');
 state = 'open';
 await tracker.refresh(['5123456'], true);
 assert.equal(row().status, 'Open', 'Focus/submission refresh also detects reopening');
+assert.equal(History.ticketTone(row()),'open');
 state = 'pending';
 await tracker.refresh(['5123456'], true);
 assert.equal(row().status, 'Requested Action', 'Actual custom status labels are preserved');
@@ -40,6 +43,7 @@ missing = false; state = 'solved';
 await tracker.refresh(['5123456'], true);
 now += 60000;
 assert.equal(row().status, 'Solved · Last checked', 'Expired snapshots are never presented as fresh');
+assert.equal(History.ticketTone(row()),'unknown','An old status must not look like a confirmed solve');
 assert.equal(History.status({category:'zendesk',state:'running',ticketStatus:{label:'Solved'}}), 'Solved · Working');
 assert.equal(History.status({category:'notes',state:'finished',run:{data:{post_status:'posted'}}}), 'Posted');
 

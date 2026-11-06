@@ -14,6 +14,8 @@ ROUTES = {'zendesk': 'zendesk-record-retrieval', 'xa-notes': 'xa-notes',
           'xa-quick-slack': 'xa-quick-slack', 'xa-admin-account-merge': 'xa-admin-account-merge',
           'agent-verification': 'agent-verification'}
 
+SHARED_KNOWLEDGE = {'company-knowledge-update', 'kb-answer-for-callers'}
+
 
 def digest(text):
     return hashlib.sha256(text.encode('utf-8')).hexdigest()
@@ -48,11 +50,15 @@ class SourceCatalog:
         raise ValueError('Unknown packaging transformation; reconcile it in Codex before saving.')
 
     def snapshot(self, route):
-        if route not in ROUTES or route not in self.registry:
+        return self._snapshot(route, ROUTES.get(route))
+
+    def _snapshot(self, route, package):
+        if not package or (route in ROUTES and route not in self.registry):
             raise ValueError('Choose a supported workflow for this source correction.')
-        package = ROUTES[route]
         result = {}
         for record in self.inventory['files']:
+            if record.get('editable') is False:
+                continue  # Retained upstream/provenance documents are not runtime owners.
             dest = record['destination']
             if not (dest.startswith(f'skills/{package}/') or dest.startswith(f'adapters/codex/{package}/')):
                 continue
@@ -73,13 +79,40 @@ class SourceCatalog:
                 raise ValueError('Ambiguous duplicate ownership in the source inventory. Nothing can be saved.')
             result[str(source)] = {'route':route, 'relative':record['source'], 'text':text,
                 'canonical_path':str(destination), 'canonical_text':canonical, 'record':copy.deepcopy(record)}
-        if str(self.registry[route]) not in result:
+        for record in self.inventory.get('local_files', []):
+            if record.get('owner') != package:
+                continue
+            source = self.home / record['source']
+            text = read_regular(source, self.home)
+            if digest(text) != record['sha256'] or str(source) in result:
+                raise ValueError(f'Local knowledge ownership/hash needs reconciliation: {source}')
+            result[str(source)] = {'route':route, 'relative':record['source'], 'text':text,
+                'canonical_path':None, 'canonical_text':None, 'record':copy.deepcopy(record), 'local_only':True}
+        if route in ROUTES and str(self.registry[route]) not in result:
             raise ValueError('Registry source and canonical ownership inventory disagree. No correction was saved.')
         return result
 
+    def company_snapshot(self, route):
+        """Explicit, inventory-backed owners only; never discover writable paths by name."""
+        result = self.snapshot(route)
+        for other in self.registry:
+            if other != route:
+                result.update(self.snapshot(other))
+        for package in sorted(SHARED_KNOWLEDGE):
+            shared = self._snapshot(package, package)
+            owner = self.home / '.codex' / 'skills' / package / 'SKILL.md'
+            if str(owner) not in shared:
+                raise ValueError(f'Shared knowledge ownership is not registered: {package}. Nothing was saved.')
+            result.update(shared)
+        for item in result.values():
+            item['company_scope'] = True
+        return result
+
     def assert_unchanged(self, route, snapshots):
-        current = SourceCatalog(self.repository, self.home,
-            [{'id':key,'source':str(value)} for key,value in self.registry.items()]).snapshot(route)
+        latest = SourceCatalog(self.repository, self.home,
+            [{'id':key,'source':str(value)} for key,value in self.registry.items()])
+        current = (latest.company_snapshot(route) if any(item.get('company_scope') for item in snapshots.values())
+                   else latest.snapshot(route))
         if (set(current) != set(snapshots) or any(current[path]['text'] != item['text']
                 or current[path]['canonical_path'] != item['canonical_path'] for path,item in snapshots.items())):
             raise ValueError('Owning sources changed during the correction review. Generate a fresh preview.')
@@ -93,22 +126,30 @@ class SourceCatalog:
             # A change to any governing passage invalidates the reviewed plan.
             for path, item in snapshots.items():
                 plan['guards'][path] = item['text']
-                plan['guards'][item['canonical_path']] = item['canonical_text']
+                if item['canonical_path']:
+                    plan['guards'][item['canonical_path']] = item['canonical_text']
             inventory = copy.deepcopy(self.inventory)
             extra = []
             for edit in plan['edits']:
                 source = snapshots[edit['path']]
+                if source.get('local_only'):
+                    record = next(row for row in inventory['local_files'] if row['source'] == source['record']['source'])
+                    record['sha256'] = digest(edit['updated'])
+                    continue
                 canonical = self.packaged(source['record'], edit['updated'])
                 extra.append({'path':source['canonical_path'], 'original':source['canonical_text'],
                               'updated':canonical, 'mirror':True})
                 record = next(row for row in inventory['files'] if row['destination'] == source['record']['destination'])
                 record['sha256'] = digest(canonical)
-            if extra:
+            if plan['edits']:
                 extra.append({'path':str(self.inventory_path), 'original':self.inventory_text,
                               'updated':json.dumps(inventory, indent=2, ensure_ascii=False) + '\n', 'mirror':True})
             plan['edits'].extend(extra)
             plan['inventory_path'] = str(self.inventory_path)
             plan['owning_sources'] = list(snapshots)
+            plan['company_scope'] = any(item.get('company_scope') for item in snapshots.values())
+            plan['affected_routes'] = sorted({item['route'] for item in snapshots.values()
+                                             if item['route'] in ROUTES}) if plan['company_scope'] else [plan.get('route')]
 
     def reconcile_observed(self, route, snapshots, after, backup_root):
         """Verify and mirror native Codex edits; never choose their rule content."""

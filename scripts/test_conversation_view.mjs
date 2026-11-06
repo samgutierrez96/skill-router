@@ -96,14 +96,26 @@ try {
     result:'Historical explanation '+ 'https://opendoor.zendesk.com/agent/tickets/5123457'},0),ticket);
   assert.equal(await page.locator('#output .copy-card textarea').first().inputValue(),'Unsaved fixture wording');
   assert.match(await page.locator('[data-context-answer]').textContent(),/Draft preserved/);
-  assert.equal(await page.locator('[data-context-answer]').evaluate(node=>node.tagName),'DETAILS');
-  assert.equal(await page.locator('[data-context-answer]').evaluate(node=>node.open),false,'Explanation starts collapsed when the draft is available');
+  assert.equal(await page.locator('[data-context-answer]').evaluate(node=>node.tagName),'SECTION');
+  assert.equal(await page.locator('[data-context-answer] pre').isVisible(),true,'Current answer remains visible beside the draft');
+  await page.evaluate(() => {document.querySelector('#ticket-history').open=false;});
+  assert.equal(await page.locator('[data-context-answer] pre').isVisible(),true,'Collapsing history never hides the current answer');
+  await page.evaluate(number => displayRunResult({route:'zendesk',ticket_id:number,status:'contract_error',
+    message:'Both draft boxes were missing.',result:'The earlier draft missed an unresolved inquiry.'},0),ticket);
+  assert.equal(await page.locator('[data-incomplete-answer] pre').isVisible(),true);
+  assert.match(await page.locator('[data-incomplete-answer]').textContent(),/missed an unresolved inquiry/);
+  assert.equal(await page.locator('#output .copy-card textarea').first().inputValue(),'Unsaved fixture wording');
+  await page.evaluate(number => displayRunResult({route:'zendesk',ticket_id:number,status:'contract_error',draft_edit:true,
+    draft_edit_draft:false,message:'Both draft boxes were missing.',result:'Review did not produce new drafts.'},0),ticket);
+  assert.match(await page.locator('[data-incomplete-answer]').last().textContent(),/Review did not produce new drafts/);
+  assert.equal(await page.locator('#output .copy-card textarea').first().inputValue(),'Unsaved fixture wording');
   assert.equal(await page.locator('[data-draft-pending]').count(),0,'A completed response cannot retain a processing label');
   assert.equal(modelCalls,0,'History, expansion and snapshot rendering never call the model');
   await page.reload(); await page.evaluate(async number => {await openTicket(number);},ticket);
   assert.equal(await page.locator('#ticket-history').evaluate(node=>node.open),false);
   assert.equal(await page.locator('#conversation-snapshot > details').evaluate(node=>node.open),false);
   assert.equal(await page.locator('#ticket-turns .ticket-turn').count(),6);
+  assert.equal(await page.locator('[data-context-answer] pre').isVisible(),true,'Saved latest answers restore outside collapsed history');
   assert.equal(await page.locator('#ticket-turns .ticket-turn-links a').first().getAttribute('href'),related);
   if (process.env.SKILL_ROUTER_TEST_SCREENSHOT) await page.screenshot({path:process.env.SKILL_ROUTER_TEST_SCREENSHOT,fullPage:true});
   await page.setViewportSize({width:390,height:844});

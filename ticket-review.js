@@ -1,7 +1,7 @@
 /* Read-only picker. Ticket IDs come from connector records, never model prose. */
 (function (root) {
   'use strict';
-  function create({document, request, select, current, draft, hasEdits, confirmDiscard, ticketBusy = () => false, openRunning = () => {}}) {
+  function create({document, request, select, current, draft, hasEdits, confirmDiscard, ticketBusy = () => false, ticketDrafted = () => false, checkExisting = async () => false, openRunning = () => {}}) {
     const dialog = document.querySelector('#ticket-inbox');
     const list = document.querySelector('#ticket-inbox-list');
     const status = document.querySelector('#ticket-inbox-status');
@@ -29,6 +29,12 @@
       const now = current();
       return now.ticket === view.ticket && now.version === view.version && now.route === 'zendesk';
     };
+    function closeForSelection() {
+      dialog.close();
+      // The picker may have opened from a history drawer or expanded sidebar.
+      // Dismiss both layers so the selected response has the full workspace.
+      root.SidebarNavigation?.dismiss?.();
+    }
     function clear() {
       ++selectionVersion;
       preview.hidden = true;
@@ -63,16 +69,40 @@
       preview.append(details);
       preview.hidden = false;
     }
+    function refreshActions() {
+      for (const row of list.querySelectorAll('[data-ticket-id]')) {
+        const id = row.dataset.ticketId, button = row.querySelector('button');
+        const label = ticketBusy(id) ? 'View running draft' : ticketDrafted(id) ? 'View drafted response' : 'Read & draft';
+        button.textContent = label;
+        button.setAttribute('aria-label', label === 'Read & draft' ? `Read and draft ticket ${id}` : `${label} for ticket ${id}`);
+      }
+    }
     async function choose(ticket) {
       if (loading || selecting || !validId(ticket.ticket_id)) return;
       if (hasEdits() && !confirmDiscard()) return;
-      if (ticketBusy(ticket.ticket_id)) { dialog.close(); return openRunning(ticket.ticket_id); }
+      if (ticketBusy(ticket.ticket_id) || ticketDrafted(ticket.ticket_id)) { closeForSelection(); return openRunning(ticket.ticket_id); }
       selecting = true;
       for (const button of list.querySelectorAll('button')) button.disabled = true;
-      const view = select(ticket.ticket_id);
-      const version = ++selectionVersion;
-      status.textContent = `Reading ticket #${ticket.ticket_id}… Nothing will be sent.`;
+      const before = current();
+      let version = ++selectionVersion;
+      status.textContent = `Checking for an existing draft for ticket #${ticket.ticket_id}…`;
       try {
+        // Check durable state too: another tab or a just-finished run may have
+        // completed since these inbox buttons were rendered. Fail closed.
+        const existing = await checkExisting(ticket.ticket_id);
+        const now = current();
+        if (version !== selectionVersion || !visible() || now.ticket !== before.ticket
+            || now.version !== before.version || now.route !== before.route) {
+          status.textContent = 'You changed conversations. No draft was started; choose the intended ticket again.';
+          return;
+        }
+        if (existing || ticketBusy(ticket.ticket_id) || ticketDrafted(ticket.ticket_id)) {
+          closeForSelection();
+          return openRunning(ticket.ticket_id);
+        }
+        const view = select(ticket.ticket_id);
+        version = ++selectionVersion;
+        status.textContent = `Reading ticket #${ticket.ticket_id}… Nothing will be sent.`;
         const data = await request({action:'read', ticket_id:ticket.ticket_id});
         if (version !== selectionVersion || !sameView(view) || !visible()) {
           status.textContent = 'You changed conversations. No draft was started; choose the intended ticket again.';
@@ -90,7 +120,7 @@
         }
         showIdentity(data.ticket);
         status.textContent = `Ticket #${ticket.ticket_id} read. Preparing the draft only…`;
-        dialog.close();
+        closeForSelection();
         // One explicit click prepares only this ticket. No queue auto-drafting.
         // Release the picker after the read, not after the background draft.
         void Promise.resolve(draft(ticket.ticket_id, data.review_id)).catch(() => {
@@ -101,6 +131,7 @@
       } finally {
         selecting = false;
         for (const button of list.querySelectorAll('button')) button.disabled = false;
+        refreshActions();
         flushQueued();
       }
     }
@@ -135,8 +166,8 @@
           details.append(meta,
             make('h3', ticket.subject || 'Subject unavailable'),
             make('p', [ticket.requester_name, ticket.requester_email].filter(Boolean).join(' · ') || 'Requester details load when opened', 'ticket-inbox-meta'));
-          const button = make('button', ticketBusy(ticket.ticket_id) ? 'View running draft' : 'Read & draft');
-          button.type = 'button'; button.setAttribute('aria-label', ticketBusy(ticket.ticket_id) ? `View running draft for ticket ${ticket.ticket_id}` : `Read and draft ticket ${ticket.ticket_id}`);
+          const button = make('button');
+          button.type = 'button';
           button.addEventListener('click', () => choose(ticket));
           row.append(details, button); list.append(row);
         }
@@ -150,11 +181,7 @@
         if (version === listVersion && visible()) {
           refresh.disabled = false; next.disabled = !hasMore; previous.disabled = page === 1;
           for (const button of list.querySelectorAll('button')) button.disabled = false;
-          for (const row of list.querySelectorAll('[data-ticket-id]')) {
-            const busy = ticketBusy(row.dataset.ticketId), button = row.querySelector('button');
-            button.textContent = busy ? 'View running draft' : 'Read & draft';
-            button.setAttribute('aria-label', busy ? `View running draft for ticket ${row.dataset.ticketId}` : `Read and draft ticket ${row.dataset.ticketId}`);
-          }
+          refreshActions();
           if (focusedTicket && [focusedBefore,document.body,dialog].includes(document.activeElement)) {
             (list.querySelector(`[data-ticket-id="${focusedTicket}"] button`) || refresh).focus();
           }
@@ -184,7 +211,7 @@
     refresh.addEventListener('click', () => load(page));
     next.addEventListener('click', () => load(page + 1));
     previous.addEventListener('click', () => load(Math.max(1, page - 1)));
-    return {clear, showIdentity, load, choose, refreshIfVisible};
+    return {clear, showIdentity, load, choose, refreshIfVisible, refreshActions};
   }
   root.TicketReview = {create};
 })(typeof window === 'undefined' ? globalThis : window);

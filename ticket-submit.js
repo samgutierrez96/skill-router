@@ -1,9 +1,9 @@
 /* Ticket-bound form options and exact-payload approval. No AI calls. */
 (function(root){
   'use strict';
-  function create({document,request,current}){
+  function create({document,request,current,onConfirmed=()=>{},nextOpen=()=>{}}){
     const output=document.querySelector('#output');
-    let card=null,panel=null,options=null,approval=null,version=0,busy=false;
+    let card=null,panel=null,options=null,approval=null,version=0,busy=false,completed=false;
     let mode='internal_note',statusChoice='unchanged',edits={};
     const make=(tag,text)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;return n;};
     const reviewDialog=make('dialog');reviewDialog.id='ticket-submit-review';reviewDialog.className='ticket-submit-modal';
@@ -56,8 +56,37 @@
       return {mode,body:message(),status:chosen?.status_category||(statusChoice==='unchanged'?'unchanged':statusChoice),custom_status_id:chosen?.id??null,fields};
     }
     function closeReview(){if(reviewDialog.open)reviewDialog.close();reviewDialog.replaceChildren();}
+    function completion(value,category='solved'){
+      if(!panel)return;
+      const wasCompleted=completed;completed=value;
+      panel.classList.toggle('ticket-submit-completed',value);
+      panel.querySelector('h3').textContent=value?'✓ Done':'Disposition & submit';
+      panel.querySelector('.ticket-submit-header p').textContent=value?`${category==='closed'?'Closed':'Solved'} in Zendesk. This ticket is complete.`:'Choose how to finish this ticket. You stay in control of the final action.';
+      panel.querySelector('[data-submit-options]').hidden=value;
+      panel.querySelector('[data-submit-load]').hidden=value;
+      panel.querySelector('[data-next-open]').hidden=!value;
+      if(value){
+        approval=null;closeReview();
+        if(!wasCompleted)panel.querySelector('[data-submit-status]').textContent='No further submission is needed. You can move on to an open ticket.';
+      }else if(wasCompleted){
+        options=null;edits={};panel.querySelector('[data-submit-options]').replaceChildren();
+        panel.querySelector('[data-submit-status]').textContent='Load the current ticket details before making any further changes.';
+      }
+    }
+    function refreshStatus(){
+      // Live ticket status is not proof that an uncertain write succeeded.
+      if(!panel||busy||['checking','submitting','unconfirmed'].includes(approval?.state))return;
+      const ticket=current().ticketStatus;
+      completion(Boolean(ticket&&!ticket.stale&&!ticket.unavailable&&['solved','closed'].includes(ticket.status)),ticket?.status);
+    }
+    function confirmed(result,view){
+      if(result.state!=='confirmed'||!selected(view))return;
+      // Navigation is separate from the write result; a navigation failure must
+      // never turn a confirmed submission into an uncertain/retryable action.
+      Promise.resolve().then(()=>onConfirmed(result,view)).catch(()=>{});
+    }
     function reviewBusy(value){for(const button of reviewDialog.querySelectorAll('button'))button.disabled=value;}
-    function invalidate(){++version;approval=null;closeReview();if(panel&&!busy){panel.querySelector('[data-submit-review]').replaceChildren();panel.querySelector('[data-submit-status]').textContent='Review the latest text and selections before submitting.';const hint=panel.querySelector('.ticket-submit-mode-hint');if(hint)hint.textContent=modeHint();}}
+    function invalidate(){++version;approval=null;closeReview();if(panel&&!busy&&!completed){panel.querySelector('[data-submit-review]').replaceChildren();panel.querySelector('[data-submit-status]').textContent='Review the latest text and selections before submitting.';const hint=panel.querySelector('.ticket-submit-mode-hint');if(hint)hint.textContent=modeHint();}}
     function openReview(result,view){
       reviewView=view;reviewDialog.replaceChildren();
       const header=make('header');header.className='ticket-submit-modal-header';const titles=make('div');
@@ -136,7 +165,7 @@
       const fields=make('div');fields.dataset.submitFields='';fields.className='ticket-submit-fields';area.append(fields);renderFields();
       const actions=make('div');actions.className='ticket-submit-review-action';const button=make('button','Review submission');button.type='button';button.dataset.submitPrepare='';button.addEventListener('click',prepare);actions.append(button,make('span','Review first. Nothing changes yet.'));area.append(actions);
     }
-    function show(result,view){
+    function show(result,view,live=false){
       if(!panel||!selected(view)||result.ticket_id!==view.ticket)return;
       const area=panel.querySelector('[data-submit-review]');area.replaceChildren();
       const statusLine=panel.querySelector('[data-submit-status]');
@@ -145,8 +174,10 @@
         const text=make('p','Your selections are ready for review. Use Back to edit to make changes.');text.className='ticket-submit-review-ready';area.append(text);
         openReview(result,view);return;
       }
+      if(['checking','submitting','unconfirmed'].includes(result.state))completion(false);
       approval=['checking','submitting','unconfirmed'].includes(result.state)?{...result,view}:null;closeReview();
       if(result.state==='confirmed'){
+        if(live&&['solved','closed'].includes(result.plan?.status))completion(true,result.plan.status);
         statusLine.textContent=result.mode==='fields_only'?'Disposition/status update confirmed. No message was posted.':result.mode==='email_reply'?'Public reply recorded in Zendesk.':'Internal note confirmed in Zendesk.';
         if(result.status_change_requested)statusLine.textContent+=` Ticket submitted as ${result.plan.status}.`;
         if(result.mode==='email_reply')statusLine.textContent+=result.delivery_state==='notification_recorded'?' Email notification recorded; delivery is not yet verified.':' Email notification is not verified. Check Zendesk before any resend.';
@@ -168,7 +199,7 @@
       }
     }
     async function load(){
-      if(busy)return;
+      if(busy||completed)return;
       if(current().busy){panel.querySelector('[data-submit-status]').textContent='Wait for this ticket’s draft to finish, or open a different ticket.';return;}
       const view=current(),revision=++version;busy=true;
       panel.querySelector('[data-submit-status]').textContent='Loading this ticket’s Zendesk form, status and delivery details…';
@@ -178,10 +209,11 @@
         panel.querySelector('[data-submit-review]').replaceChildren();renderOptions();
         panel.querySelector('[data-submit-status]').textContent='Ticket details loaded. Check your selections, then review.';
         panel.querySelector('[data-submit-load]').textContent='Refresh details';
+        if(['solved','closed'].includes(data.context.ticket_status))completion(true,data.context.ticket_status);
       }catch(error){if(selected(view))panel.querySelector('[data-submit-status]').textContent=error.message;}finally{busy=false;}
     }
     async function prepare(){
-      if(busy||!options)return;
+      if(busy||completed||!options)return;
       if(current().busy){panel.querySelector('[data-submit-status]').textContent='Wait for this ticket’s draft to finish before reviewing a submission.';return;}
       const view=current(),value=selection(),revision=++version;busy=true;
       panel.querySelector('[data-submit-review]').replaceChildren();panel.querySelector('[data-submit-status]').textContent='Preparing a read-only approval…';
@@ -195,12 +227,12 @@
       busy=true;reviewBusy(true);for(const n of panel.querySelectorAll('button,select,input,textarea'))n.disabled=true;
       const editors=[...output.querySelectorAll('.copy-card > textarea')];for(const n of editors)n.disabled=true;
       panel.querySelector('[data-submit-status]').textContent='Submitting this approved action once…';
-      try{const data=await request({action:'submit',ticket_id:approved.ticket_id,approval_id:approved.approval_id,selection:approved.selection});if(selected(approved.view))show(data,approved.view);
+      try{const data=await request({action:'submit',ticket_id:approved.ticket_id,approval_id:approved.approval_id,selection:approved.selection});if(selected(approved.view)){show(data,approved.view,true);confirmed(data,approved.view);}
       }catch(error){if(selected(approved.view))show({...approved,state:'unconfirmed'},approved.view);}finally{busy=false;reviewBusy(false);for(const n of editors)n.disabled=false;if(panel&&selected(approved.view))for(const n of panel.querySelectorAll('button,select,input,textarea'))n.disabled=false;}
     }
     async function verify(){
       if(busy||!approval||!selected(approval.view))return;const approved=approval;busy=true;
-      try{const data=await request({action:'verify',ticket_id:approved.ticket_id,approval_id:approved.approval_id});if(selected(approved.view))show(data,approved.view);
+      try{const data=await request({action:'verify',ticket_id:approved.ticket_id,approval_id:approved.approval_id});if(selected(approved.view)){show(data,approved.view,true);confirmed(data,approved.view);}
       }catch(error){if(selected(approved.view))panel.querySelector('[data-submit-status]').textContent='Verification is unavailable. Check Zendesk; do not submit again.';}finally{busy=false;}
     }
     async function receipts(){
@@ -215,7 +247,7 @@
       const next=view.route==='zendesk'&&view.ticket&&view.renderedTicket===view.ticket
         &&cards[0]?.dataset.deliverable==='customer-reply'&&cards[1]?.dataset.deliverable==='internal-note'?cards[1]:null;
       if(next===card&&panel?.isConnected)return;
-      ++version;card=next;panel=null;options=null;approval=null;edits={};closeReview();if(!card)return;
+      ++version;card=next;panel=null;options=null;approval=null;edits={};completed=false;closeReview();if(!card)return;
       panel=make('section');panel.className='ticket-submit-panel';panel.setAttribute('aria-label','Zendesk disposition and submission');
       const header=make('div');header.className='ticket-submit-header';const intro=make('div');intro.append(make('h3','Disposition & submit'),make('p','Choose how to finish this ticket. You stay in control of the final action.'));header.append(intro);
       const loadButton=make('button','Load ticket options');loadButton.type='button';loadButton.className='secondary';loadButton.dataset.submitLoad='';loadButton.addEventListener('click',load);
@@ -223,7 +255,10 @@
       const recover=make('button','Check saved submission');recover.type='button';recover.className='secondary';recover.addEventListener('click',receipts);more.append(recover);
       const toolbar=make('div');toolbar.className='ticket-submit-toolbar';toolbar.append(loadButton,more);header.append(toolbar);
       const statusLine=make('p','Load the current ticket details to get started.');statusLine.dataset.submitStatus='';statusLine.setAttribute('role','status');
-      const form=make('div');form.dataset.submitOptions='';const review=make('div');review.dataset.submitReview='';panel.append(header,statusLine,form,review);card.append(panel);
+      const form=make('div');form.dataset.submitOptions='';const review=make('div');review.dataset.submitReview='';
+      const nextButton=make('button','Next open ticket');nextButton.type='button';nextButton.dataset.nextOpen='';nextButton.hidden=true;
+      nextButton.addEventListener('click',async()=>{const view=current();nextButton.disabled=true;try{await nextOpen(view);}catch(_){if(selected(view))statusLine.textContent='Could not open the next ticket. Your completed ticket has not been resubmitted.';}finally{nextButton.disabled=false;}});
+      panel.append(header,statusLine,form,nextButton,review);card.append(panel);refreshStatus();
     }
     output.addEventListener('input',event=>{if(!event.target.closest('.ticket-submit-panel'))invalidate();});
     reviewDialog.addEventListener('keydown',event=>event.stopPropagation());
@@ -236,7 +271,7 @@
       if(selected(view))panel?.querySelector('[data-submit-prepare]')?.focus({preventScroll:true});
     });
     const observer=new MutationObserver(records=>{if(records.every(r=>r.target.closest?.('.ticket-submit-panel')||r.addedNodes.length>0&&[...r.addedNodes].every(n=>n===panel)&&r.removedNodes.length===0))return;const old=card;attach();if(old===card&&records.some(r=>card?.contains(r.target)))invalidate();});
-    observer.observe(output,{childList:true,subtree:true});attach();return {attach,invalidate};
+    observer.observe(output,{childList:true,subtree:true});attach();return {attach,invalidate,refreshStatus};
   }
   root.TicketSubmit={create};
 })(typeof window==='undefined'?globalThis:window);

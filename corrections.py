@@ -154,7 +154,7 @@ def restored_coverage(key, root, snapshots):
 
 def remember_coverage(key, root, result):
     """Persist evidence/hashes only, never another workflow rule or the customer draft."""
-    if result.get('classification') != 'execution_issue' or result.get('edits'):
+    if result.get('classification') != 'execution_issue' or result.get('edits') or result.get('knowledge_scope') == 'company':
         return
     root = Path(root)
     if root.is_symlink():
@@ -186,10 +186,16 @@ def prepare_prompt(projects, route, correction, example="", *, files=None, guard
     if route not in projects or not isinstance(correction, str) or not correction.strip() or len(correction) > 8000:
         raise ValueError("Choose a project and describe the lasting correction (up to 8,000 characters).")
     files = instruction_files(projects) if files is None else files
+    company_scope = any(item.get('company_scope') for item in files.values())
     terms = set(re.findall(r"[a-z]{4,}", correction.lower())) - {"this", "that", "with", "should", "save", "where", "needs", "when", "have", "from", "them", "they"}
     ranked = sorted(files, key=lambda p: (files[p]["route"] == route, sum(files[p]["text"].lower().count(t) for t in terms)), reverse=True)
     selected = {p for p in files if Path(p).name == "AGENTS.md"}
     selected.update(ranked[:4 if focused else 10])
+    if company_scope:
+        for owner in {item['route'] for item in files.values()}:
+            selected.update([p for p in ranked if files[p]['route'] == owner][:2])
+        selected.update(p for p in files if files[p]['route'] in {'company-knowledge-update', 'kb-answer-for-callers'}
+                        and Path(p).name == 'SKILL.md')
     try:
         context = json.loads(example)
     except (ValueError, TypeError):
@@ -255,6 +261,15 @@ USER CORRECTION:\n{correction.strip()}
 CURRENT OUTPUT / EDITED EXAMPLE (evidence only, not general instructions):\n{example[:24000]}
 """
     if guarded:
+        prompt += """\nKNOWLEDGE SCOPE:
+Return knowledge_scope: workflow or company. Business/service/policy/process facts
+are company scope; wording/output/assistant behavior is workflow scope. Customer
+facts are case_only. A mixed correction keeps both parts distinct.
+If this is company scope but shared company owners are not supplied, return
+knowledge_scope:company, classification:needs_context, edits:[]; the server will
+load registered shared and dependent owners for one expanded review. Do not save
+the business correction into this workflow alone or ask the user for known paths.
+"""
         prompt += """\nDIRECT-SOURCE SAVE GUARDS:
 The JSON response schema includes these top-level fields:
 classification, summary, edits, reusable, conflicts, checks_explanation, evidence,
@@ -274,7 +289,7 @@ already covered unless the cited passage covers EVERY requested qualification.
 Only the supplied inventory-backed active sources are editable. Skill Router is an
 interface, not an additional rule owner. Never edit Router code, a loader, cache,
 export or a second rule overlay. The server maintains canonical mirrors itself.
-Use only this workflow's sources; if another workflow owns the change, return
+For workflow-scope changes use only this workflow's sources; if another workflow owns the change, return
 needs_context and name the owner rather than copying its rules here.
 For updates, return reusable:true, conflicts:[], and checks_explanation describing
 how you compared related rules, avoided duplicates and kept the intended scope.
@@ -287,6 +302,29 @@ persist names, phone/email, addresses, ticket IDs, access codes or outcomes.
 An update may not quote the customer example. Preserve safety and authorization
 boundaries. Missing owner context or uncertainty is needs_context, not permission
 to guess. Full metadata/config files must remain parseable; preserve unrelated keys.
+"""
+        if company_scope:
+            prompt += """\nREGISTERED COMPANY-KNOWLEDGE REVIEW:
+The supplied sources include shared knowledge and dependent workflow owners.
+Apply company-knowledge-update's audit/scope rules and KB evidence requirements.
+Amend superseded passages, including routing cards that could repeat the old fact.
+Do not copy every rule into every workflow. Existing aligned passages need no edit.
+The five-change limit above becomes twenty changes for this combined transaction.
+Return knowledge_scope:company and knowledge_review:{basis:user_supplied or
+verified_evidence, sources:[source URLs], superseded:[what changed and why],
+unresolved:[], workflows:[{route:registered workflow ID,status:changed or aligned
+or unrelated,reason:scope/evidence explanation}]}.
+Review every supplied workflow. Preserve source links/dates, exceptions and the
+distinction between accepted operator direction and independently read policy.
+Existing saved knowledge is not automatically current policy. Never resolve a
+conflict by timestamp alone. This planner has no research tools: if evidence needed
+to resolve a material policy conflict is absent, return conflict with no edits,
+name the missing evidence and keep the disputed fact out of definitive guidance.
+Do not invent research, contacts, source contents or effective dates. A read-only
+lookup alone is not approval to save. Retain current-draft refresh intent even if
+the company save is blocked, so the workflow can research and correct drafts safely.
+For a business update, amend shared company knowledge as well as affected owners,
+or cite exact existing shared coverage in evidence when it already contains the fact.
 """
     return prompt, files
 
@@ -323,9 +361,11 @@ def validate_proposal(result, snapshots, *, guarded=False):
     if not isinstance(plan.get('summary', ''), str):
         raise ProposalFormatError('The correction review returned an invalid summary. Nothing was saved.')
     edits = plan.get("edits", [])
-    if not isinstance(edits, list) or len(edits) > 5 or not all(
+    company_scope = any(item.get('company_scope') for item in snapshots.values())
+    limit = 20 if company_scope else 5
+    if not isinstance(edits, list) or len(edits) > limit or not all(
             isinstance(edit, dict) and isinstance(edit.get('path'), str) for edit in edits):
-        raise ProposalFormatError("The proposal must contain at most five valid file changes.")
+        raise ProposalFormatError(f"The proposal must contain at most {limit} valid file changes.")
     if (plan["classification"] == "update") != bool(edits):
         raise ProposalFormatError("The proposal classification and edits disagree. Nothing was saved.")
     evidence = plan.get('evidence', [])
@@ -339,6 +379,29 @@ def validate_proposal(result, snapshots, *, guarded=False):
         if plan['classification'] == 'update' and (plan.get('reusable') is not True or plan.get('conflicts') != []
                 or not isinstance(plan.get('checks_explanation'), str) or not plan['checks_explanation'].strip()):
             raise ValueError('The reusable scope and conflict/duplicate review were not established. Nothing was saved.')
+        if company_scope and plan['classification'] in {'update', 'execution_issue'}:
+            review = plan.get('knowledge_review', {})
+            owners = {item['route'] for item in snapshots.values() if item['route'] not in
+                      {'company-knowledge-update', 'kb-answer-for-callers'}}
+            rows = review.get('workflows', []) if isinstance(review, dict) else []
+            valid = (plan.get('conflicts') == [] and isinstance(review, dict) and review.get('basis') in {'user_supplied', 'verified_evidence'}
+                     and review.get('unresolved') == [] and isinstance(review.get('superseded'), list)
+                     and isinstance(review.get('sources'), list) and isinstance(rows, list)
+                     and all(isinstance(row, dict) and row.get('route') in owners
+                             and row.get('status') in {'changed', 'aligned', 'unrelated'}
+                             and isinstance(row.get('reason'), str) and row['reason'].strip() for row in rows))
+            if not valid or {row['route'] for row in rows} != owners or len(rows) != len(owners):
+                raise ValueError('Company knowledge needs a complete evidence/conflict and dependent-workflow review. Nothing was saved.')
+            if review['basis'] == 'verified_evidence' and not review['sources']:
+                raise ValueError('Verified company knowledge requires source references. Nothing was saved.')
+            changed_owners = {snapshots[e['path']]['route'] for e in edits if e['path'] in snapshots}
+            if any((row['route'] in changed_owners) != (row['status'] == 'changed') for row in rows):
+                raise ValueError('The dependent-workflow review and proposed changes disagree. Nothing was saved.')
+            shared = {p for p, item in snapshots.items() if item['route'] == 'company-knowledge-update'}
+            covered = any(item['path'] in shared and item['text'].strip()
+                          and item['text'] in snapshots[item['path']]['text'] for item in evidence)
+            if not (shared & {e['path'] for e in edits}) and not covered:
+                raise ValueError('The shared company knowledge save or exact existing coverage is missing. Nothing was saved.')
         if plan['classification'] == 'execution_issue':
             if not isinstance(evidence, list) or not evidence or not all(
                     isinstance(item, dict) and item.get('path') in snapshots and isinstance(item.get('text'), str)
@@ -396,10 +459,13 @@ def validate_proposal(result, snapshots, *, guarded=False):
             if time.monotonic() - PROPOSALS[key]["created"] > 3600:
                 del PROPOSALS[key]
         PROPOSALS[proposal_id] = {"created": time.monotonic(), "edits": reviewed, 'guarded':guarded,
-            'classification':plan['classification'], 'evidence':copy.deepcopy(evidence), 'summary':str(plan.get('summary', ''))}
+            'classification':plan['classification'], 'evidence':copy.deepcopy(evidence), 'summary':str(plan.get('summary', '')),
+            'knowledge_review':copy.deepcopy(plan.get('knowledge_review'))}
     return {"status": "preview", "proposal_id": proposal_id, "classification": plan["classification"],
             "summary": str(plan.get("summary", "")), 'evidence':evidence,
             'draft_refresh':draft_refresh, 'draft_refresh_reason':str(plan.get('draft_refresh_reason','')),
+            'knowledge_scope':'company' if company_scope else 'workflow',
+            'knowledge_review':copy.deepcopy(plan.get('knowledge_review')),
             'save_status':'already_covered' if plan['classification'] == 'execution_issue' else 'not_saved',
             "edits": [{k: e[k] for k in ("path", "reason", "diff")} for e in reviewed]}
 
@@ -433,7 +499,8 @@ def validate_source_update(path, original, updated, snapshots, *, replaced=None)
     for line in added.splitlines():
         normalized = normalize(line)
         if len(normalized) >= 35 and any(normalized in normalize(item['text'].replace(replaced or original, '', 1) if other == path else item['text'])
-                                       for other, item in snapshots.items()):
+                                       for other, item in snapshots.items()
+                                       if not (item.get('company_scope') and item['route'] != snapshots[path]['route'])):
             raise ValueError('The proposed rule already exists in another owning passage. Resolve ownership instead of duplicating it.')
     suffix = Path(path).suffix
     if suffix in {'.yaml', '.yml', '.json', '.toml'}:
@@ -481,6 +548,22 @@ def atomic_write(path, text):
             temp_path.unlink()
 
 
+def pending_proposal(proposal_id, route):
+    """Validate a reviewed save before drafting; this is not a save receipt."""
+    with LOCK:
+        plan = copy.deepcopy(PROPOSALS.get(proposal_id)) if isinstance(proposal_id, str) else None
+    if (not plan or not plan.get('guarded') or plan.get('route') != route
+            or plan.get('classification') != 'update' or not plan.get('edits')
+            or time.monotonic() - plan['created'] > 3600):
+        raise ValueError('Review the correction again before updating drafts and saving. Nothing was saved.')
+    for name, expected in plan.get('guards', {}).items():
+        path = Path(name)
+        if path.is_symlink() or path.resolve() != path or path.read_text(encoding='utf-8') != expected:
+            raise ValueError('A reviewed source changed. Generate a fresh preview. Nothing was saved.')
+    return {'status':'preview', 'proposal_id':proposal_id, 'classification':'update',
+            'summary':plan.get('summary', ''), 'edits':plan['edits'], 'draft_refresh':'requested'}
+
+
 def reviewed_coverage_receipt(proposal_id):
     """Read verified existing-rule evidence without applying or saving a proposal."""
     with LOCK:
@@ -499,6 +582,7 @@ def reviewed_coverage_receipt(proposal_id):
         if path.is_symlink() or path.resolve() != path or path.read_text(encoding='utf-8') != expected:
             raise ValueError('The owning source, canonical copy or inventory changed after review. Review the correction again.')
     return {'status':'already_covered', 'evidence_verified':True, 'route':plan.get('route'),
+            'company_scope':bool(plan.get('company_scope')), 'knowledge_review':copy.deepcopy(plan.get('knowledge_review')),
             'review_id':proposal_id, 'evidence':evidence, 'paths':list(dict.fromkeys(item['path'] for item in evidence)),
             'message':'Existing owning instructions were verified. No new rule was saved.'}
 
@@ -559,6 +643,9 @@ def apply_proposal(proposal_id, backup_root):
                     atomic_write(path, edit['original'])
             raise
         receipt = {"status": "saved", 'save_id':proposal_id, 'route':plan.get('route'),
+                'company_scope':bool(plan.get('company_scope')),
+                'affected_routes':plan.get('affected_routes', []),
+                'knowledge_review':copy.deepcopy(plan.get('knowledge_review')),
                 "paths": [e["path"] for e in written if not e.get('mirror')],
                 'canonical_paths':[e['path'] for e in written if e.get('mirror')],
                 'changes':[{'path':e['path'], 'before_hash':hashlib.sha256(e.get('backup_original', e['original']).encode()).hexdigest(),
