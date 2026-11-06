@@ -72,7 +72,7 @@ try {
     const liveTicket = page.locator('#clean-session-ticket');
     assert.equal(await liveTicket.getAttribute('href'), `https://opendoor.zendesk.com/agent/tickets/${chat.ticket_id}`);
     assert.equal(await liveTicket.getAttribute('target'), '_blank');
-    await page.getByRole('button', {name:'Open existing draft', exact:true}).click();
+    await page.getByRole('button', {name:'View saved draft', exact:true}).click();
     await page.waitForFunction(id => document.querySelector('#output').textContent.includes(`Saved draft for fixture ticket ${id}.`), chat.ticket_id);
     assert.equal(await page.locator('#output .copy-card').count(), 2, 'Restore the real draft pair, not a later save confirmation');
     assert.doesNotMatch(await page.locator('#output').textContent(), /Synthetic source-save confirmation/);
@@ -92,7 +92,9 @@ try {
   await page.evaluate(chat => displayRunResult({route:'zendesk',ticket_id:chat.ticket_id,status:'needs_input',
     needs_clean_session:true,ticket_chat:chat,message:'Old action session.'}, '0.1'), chats[1]);
   assert.ok((await page.locator('#output').textContent()).includes('Saved draft for fixture ticket 5123457.'), 'Blocked stale actions must not blank the existing draft');
-  assert.match(await page.locator('#clean-session-message').textContent(), /Ask for wording changes below/);
+  assert.match(await page.locator('#clean-session-message').textContent(), /tell us what you’d like to change below/);
+  assert.equal(await page.getByText('Why am I seeing this?', {exact:true}).evaluate(node => node.parentElement.open), false);
+  assert.match(await page.locator('#clean-session-notice details').textContent(), /does not mean the ticket is still open/);
   await page.evaluate(() => {nativeProjectAvailable = true; outputHasEdits = true;});
   const checksBefore = requests.length;
   await page.evaluate(() => displayRunResult({route:'zendesk',ticket_id:'5123457',status:'finished',response_kind:'maintenance',
@@ -151,7 +153,7 @@ try {
     createdAt:Date.now()+1000,data:{status:'needs_input',needs_clean_session:true,message:'Saved instructions changed.'},
   }), {ticket:chats[1].ticket_id,query:pendingNote});
   await page.evaluate(chat => renderCleanSessionNotice(chat, 'Saved instructions changed.'), chats[1]);
-  await page.getByRole('button', {name:'Draft using current instructions',exact:true}).click();
+  await page.getByRole('button', {name:'Update draft',exact:true}).click();
   await page.waitForFunction(() => document.querySelector('#output').textContent.includes('Revised drafts, not sent'));
   const revisionRuns = requests.filter(request => request.path === '/api/run').slice(beforeRevision);
   assert.equal(revisionRuns.length, 1, 'One revision control click starts exactly one draft edit');

@@ -44,7 +44,8 @@ try {
   await opener.click();
   assert.equal(await page.getByRole('tab',{name:'Corrections',exact:true}).getAttribute('aria-selected'),'true');
   assert.equal(await page.getByRole('tab').count(),6,'Shared guidance plus each of the five workflows');
-  assert.equal(await page.locator('.guide-example').count(),4);
+  assert.equal(await page.locator('.guide-example').count(),5);
+  assert.match(await page.locator('#guide-panel').innerText(),/reviewed and saved automatically/);
   assert.match(await page.locator('#guide-panel').innerText(),/verified source-save receipt/);
   assert.match(await page.locator('#guide-panel').innerText(),/Source review can fail/);
   await page.getByRole('button',{name:'Copy example: Apply guidance already saved',exact:true}).click();
@@ -119,13 +120,14 @@ try {
   // Check the real intent recognizer so examples do not accidentally disable saving.
   const prompts=await page.evaluate(()=>messageGuide.corrections.examples.map(item=>item[2]));
   const checks=JSON.parse(execFileSync('python3',['-c',
-    'import json,sys; from workflow_feedback import is_source_correction,is_ticket_draft_edit,is_status_check; print(json.dumps([{"save":is_source_correction(q,has_saved_correction=True),"draft":is_ticket_draft_edit(q),"status":is_status_check(q)} for q in json.load(sys.stdin)]))'],
+    'import json,sys; from workflow_feedback import is_source_correction,is_ticket_draft_edit,is_status_check,is_automatic_draft_correction; print(json.dumps([{"save":is_source_correction(q,has_saved_correction=True),"draft":is_ticket_draft_edit(q),"status":is_status_check(q),"automatic":is_automatic_draft_correction(q)} for q in json.load(sys.stdin)]))'],
     {cwd:fileURLToPath(root),input:JSON.stringify(prompts),encoding:'utf8'}));
   assert.equal(checks[0].draft,true);assert.equal(checks[0].save,false);
-  assert.equal(checks[1].save,true);
-  assert.equal(checks[2].draft,true);assert.equal(checks[2].save,false);
-  assert.equal(checks[1].draft,false);
-  assert.equal(checks[3].status,true);assert.equal(checks[3].save,false);
+  assert.equal(checks[0].automatic,true);
+  assert.equal(checks[1].draft,true);assert.equal(checks[1].save,false);assert.equal(checks[1].automatic,false);
+  assert.equal(checks[2].save,true);assert.equal(checks[2].draft,false);
+  assert.equal(checks[3].draft,true);assert.equal(checks[3].save,false);
+  assert.equal(checks[4].status,true);assert.equal(checks[4].save,false);
   assert.equal(calls.filter(call=>call.path==='/api/run').length,0);
   assert.equal(calls.filter(call=>call.path.includes('correction')).length,0);
   assert.equal(calls.filter(call=>call.path==='/api/notes-chat'&&call.payload.action!=='status').length,0);

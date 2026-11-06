@@ -12,6 +12,7 @@ from types import SimpleNamespace
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import codex_runner
 import server
+from test_support import isolate_app_state
 
 
 def events(*items):
@@ -19,6 +20,18 @@ def events(*items):
 
 
 class NativeProjectTests(unittest.TestCase):
+    def setUp(self):
+        isolate_app_state(self)
+
+    def test_only_completed_runtime_file_changes_identify_source_edits(self):
+        parsed = codex_runner.parse_events(events(
+            {'type':'item.completed', 'item':{'type':'fileChange','status':'completed',
+             'changes':[{'path':'AGENTS.md','diff':'Private contents omitted from receipts'}]}},
+            {'type':'item.completed', 'item':{'type':'fileChange','status':'failed','changes':[{'path':'failed.md'}]}},
+            {'type':'item.completed', 'item':{'type':'fileChange','status':'completed','changes':None}},
+            {'type':'item.completed', 'item':{'type':'agent_message','text':'I edited invented.md'}}))
+        self.assertEqual(parsed['source_edit_paths'], ['AGENTS.md'])
+
     def test_full_source_load_requires_every_exact_chunk(self):
         text = 'First section\nSecond section\nLast section\n'
         def read(output, **changes):

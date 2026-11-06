@@ -135,9 +135,9 @@ class ReceiptTests(unittest.TestCase):
         state = server._notes_chat.state
         state.update(call_id='synthetic-call', post_requested=True, needs_input=True)
         with patch.object(server, 'notes_revision', return_value='synthetic-revision'), patch.object(
-                server, 'run_project', return_value={'status':'finished', 'result':text,
-                    'thread_id':'synthetic-thread', 'note_receipts':receipts}), patch.object(
-                server.zendesk_corrections, 'verify', return_value=(text, {'status':'saved'})):
+                server, 'run_owned_project', return_value={'status':'finished', 'result':text,
+                    'thread_id':'synthetic-thread', 'note_receipts':receipts,
+                    'correction_save':{'status':'saved','source_verified':True}}):
             return server.execute_notes_chat('Save this correction and finish the pending note.', {
                 'notes_chat_id':state['id'], 'notes_call_id':state['call_id'],
                 'notes_action':'follow_up', 'request_id':f'correction-{len(state.get("requests", []))}'})
@@ -208,9 +208,9 @@ class ReceiptTests(unittest.TestCase):
         threading.Thread(target=httpd.serve_forever, daemon=True).start()
         try:
             with patch.object(server, 'notes_revision', return_value='synthetic-revision'), patch.object(
-                    server, 'run_project', return_value={'status':'finished', 'result':text,
-                        'thread_id':'synthetic-thread', 'note_receipts':[note_receipts.from_item(item())]}), patch.object(
-                    server.zendesk_corrections, 'verify', return_value=(text, {'status':'saved'})):
+                    server, 'run_owned_project', return_value={'status':'finished', 'result':text,
+                        'thread_id':'synthetic-thread', 'note_receipts':[note_receipts.from_item(item())],
+                        'correction_save':{'status':'saved','source_verified':True}}):
                 conn = HTTPConnection('127.0.0.1', httpd.server_port)
                 conn.request('POST', '/api/run', json.dumps({'query':'Fix the current note and finish the pending post.',
                     'workflow_route':'xa-notes', 'notes_chat_enabled':True, 'request_id':'http-correction',

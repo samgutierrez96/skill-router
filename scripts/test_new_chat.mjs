@@ -14,13 +14,14 @@ const context = vm.createContext({
  setTimeout:() => 1, clearTimeout() {}, notesNewCall:element(), notesFollowUp:element(),
  notesChat:{id:'loaded-session',call_id:'old-call',ready:true}, notesAction:'follow_up',
  notesBusy:false, runInFlight:false, activeTicket:'5123456', selectedXaRoute:'agent-verification',
+ historySelectionVersion:0,
  requestRuns:() => new Map(), isCurrentRun:() => false,
  clearForm() {clears++;context.input.value='';}, renderNotesChat() {},
  fetch() {modelCalls++;throw Error('Unexpected network request');},
  prepareNotes(reset, options) {preparations.push({reset, options});},
 });
 vm.runInContext('let newChatPending = false;', context);
-const newHandler = html.slice(html.indexOf("      document.querySelector('#new-request').addEventListener"),html.indexOf("      form.addEventListener('submit'"));
+const newHandler = html.slice(html.indexOf('      function startNewChat('),html.indexOf("      form.addEventListener('submit'"));
 const callHandlers = html.slice(html.indexOf("      notesNewCall.addEventListener"),html.indexOf('      async function refreshNotesStatus'));
 const payloadFunction = html.slice(html.indexOf('      function notesPayload()'),html.indexOf('      function acceptNotesResponse'));
 vm.runInContext(newHandler + callHandlers + payloadFunction, context);
@@ -57,4 +58,6 @@ assert.equal(preparations.length,0,'Next Caller and Follow-up must not warm up a
 context.notesChat = {ready:false};
 select('#new-request').click();
 assert.deepEqual(JSON.parse(JSON.stringify(preparations)),[{reset:false,options:{background:true}}]);
+vm.runInContext('startNewChat(false)',context);
+assert.equal(preparations.length,1,'Home must never prepare a cold notes session');
 console.log('PASS: New Chat preserves the warm notes session; cold startup prepares without reset; Next Caller and Follow-up retain the loaded notes thread.');

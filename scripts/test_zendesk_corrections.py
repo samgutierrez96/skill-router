@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import codex_runner
 import server
 from ticket_chats import TicketChats
-from test_support import owning_catalog_fixture
+from test_support import owning_catalog_fixture, isolate_app_state
 import zendesk_corrections as learning
 
 OUTPUT = '```\nCorrected customer reply.\n```\n\n```\nCorrected internal note.\n```'
@@ -18,6 +18,7 @@ OUTPUT = '```\nCorrected customer reply.\n```\n\n```\nCorrected internal note.\n
 
 class ZendeskCorrectionTests(unittest.TestCase):
     def setUp(self):
+        isolate_app_state(self)
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name).resolve()
@@ -94,7 +95,8 @@ class ZendeskCorrectionTests(unittest.TestCase):
             self.assertIn('Correct & remember', query)
             self.assertIn(OUTPUT, query)
             self.agents.write_text(self.agents.read_text() + '\nKeep every requested topic in the final reply.\n')
-            return {'status':'finished','result':OUTPUT,'thread_id':'same-ticket'}
+            return {'status':'finished','result':OUTPUT,'thread_id':'same-ticket',
+                    'source_edit_paths':[str(self.agents)]}
         with patch.object(server,'_ticket_chats',chats), patch.object(server,'workflow_workspace',return_value=self.root), patch.object(server,'ROOT',self.root), patch.object(server,'run_project',side_effect=native) as run:
             response=server.execute_ticket_chat('Include the missing topic.', '5123456','correction',correction_requested=True,edited_example=OUTPUT)
             self.assertEqual(response['status'],'finished')
@@ -126,14 +128,15 @@ class ZendeskCorrectionTests(unittest.TestCase):
                 self.assertEqual(response['response_kind'],'conversation')
                 self.assertNotIn('correction_save',response)
 
-    def test_natural_chat_correction_saves_without_requiring_the_button(self):
+    def test_natural_chat_save_correction_does_not_require_the_button(self):
         chats=TicketChats(self.root/'tickets.json')
         self.start_native_ticket(chats, 'same')
         def native(*args, **kwargs):
             self.skill.write_text(self.skill.read_text()+'\nKeep all relevant topics in scope.\n')
-            return {'status':'finished','result':OUTPUT,'thread_id':'same'}
+            return {'status':'finished','result':OUTPUT,'thread_id':'same',
+                    'source_edit_paths':[str(self.skill)]}
         with patch.object(server,'_ticket_chats',chats), patch.object(server,'workflow_workspace',return_value=self.root), patch.object(server,'ROOT',self.root), patch.object(server,'run_project',side_effect=native):
-            response=server.execute_ticket_chat("Don't forget the other topic.",'5123456','natural')
+            response=server.execute_ticket_chat("Don't forget the other topic. Save this correction.",'5123456','natural')
             self.assertEqual(response['correction_save']['status'],'saved')
             self.assertEqual(response['correction_save']['paths'],[str(self.skill)])
             self.assertTrue(server.output_contract_ok('zendesk',response['result']))

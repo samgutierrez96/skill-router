@@ -66,6 +66,37 @@
     if (date.toDateString() === yesterday.toDateString()) return 'Yesterday';
     return 'Earlier';
   }
+  function ticketResolved(row) {
+    const ticket = row.ticketStatus;
+    return Boolean((row.category === 'zendesk' || row.ticketId) && ticket && !ticket.stale
+      && !ticket.unavailable && /^(solved|closed)$/i.test(ticket.status || ticket.label || ''));
+  }
+  function ticketTone(row) {
+    const ticket = row.ticketStatus;
+    if (!ticket || ticket.stale || ticket.unavailable) return 'unknown';
+    if (ticketResolved(row)) return 'resolved';
+    const status = String(ticket.status || ticket.label || '').toLowerCase();
+    return ['open','new'].includes(status) ? 'open' : 'waiting';
+  }
+  function attentionReason(row) {
+    const data = row.run?.data || {};
+    // Live terminal status finishes the ticket's attention lifecycle, not the
+    // individual request's receipts. Keep errors/unsaved guidance in its history.
+    if (ticketResolved(row)) return '';
+    if (row.state === 'error' || ['error','contract_error','timeout','configuration_error'].includes(data.status)) return 'The last request could not finish. Review it before trying again.';
+    if (data.correction_save?.status === 'blocked') return 'Your requested guidance change has not been saved.';
+    if (data.status === 'partial') return 'Only part of the request finished. Check what still needs to be done.';
+    if (['integration_blocked','approval_blocked'].includes(data.workflow?.stage)) return 'This action is waiting for a connection or approval.';
+    if (data.needs_clean_session) return 'Your saved work is available. Review it before continuing this older conversation.';
+    if (data.needs_input || data.status === 'needs_input') return 'A question is waiting for your reply.';
+    return '';
+  }
+  function activity(row) {
+    if (row.state === 'running' || row.runs?.some(run => run.state === 'running')) return 'working';
+    if (ticketResolved(row)) return '';
+    if (attentionReason(row)) return 'attention';
+    return row.unread && row.state === 'finished' ? 'ready' : '';
+  }
   function build(runs, tickets = [], preferences = {}, ticketHistory = [], ticketStatuses = {}) {
     const groups = new Map();
     for (const ticket of tickets) groups.set(`ticket:${ticket.ticket_id}`, {
@@ -87,7 +118,10 @@
       const row = groups.get(`ticket:${ticket.ticket_id}`);
       if (row) row.ticketTurns = ticket.turns || [];
     }
+    const workingTickets = new Set(tickets.filter(ticket => ticket.running).map(ticket => ticket.ticket_id));
     for (const row of groups.values()) {
+      // A newer finished turn must not hide another turn or server-side job still working.
+      if (row.runs.some(run => run.state === 'running') || workingTickets.has(row.ticketId)) row.state = 'running';
       const preference = preferences[row.key] || {};
       const input = row.runs.find(run => run.query && !/^(?:post it|check for new replies|correct)/i.test(run.query))?.query || row.run?.query;
       row.title = preference.title || (row.ticketId ? `Ticket #${row.ticketId}` : excerpt(input, '', 65) || labels[row.category]);
@@ -134,7 +168,8 @@
             for (const id of batch) {
               const item = received.get(id);
               const available = item?.available === true && typeof item.label === 'string' && item.label.trim();
-              items.set(id, {label:available ? item.label : null, unavailable:!available, stale:false, checkedAt:now()});
+              items.set(id, {label:available ? item.label : null, status:available ? item.status : null,
+                unavailable:!available, stale:false, checkedAt:now()});
             }
           } catch (_) {
             for (const id of batch) items.set(id, {...items.get(id), unavailable:true, stale:true, checkedAt:now()});
@@ -145,7 +180,7 @@
     }
     return {snapshot, refresh};
   }
-  const api = {labels, category, key, matches, excerpt, status, dateGroup, build, filter, createStatusTracker};
+  const api = {labels, category, key, matches, excerpt, status, activity, attentionReason, ticketResolved, ticketTone, dateGroup, build, filter, createStatusTracker};
   if (typeof module !== 'undefined') module.exports = api;
   root.HistoryView = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

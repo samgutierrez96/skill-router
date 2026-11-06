@@ -15,7 +15,12 @@ const payloads = [];
 function element() {
   return {hidden:false, value:'', children:[], dataset:{}, focus() {}, setAttribute() {}, removeAttribute() {},
     classList:{toggle() {}}, querySelector(selector) {return selector === '.conversation-open' ? element() : null;},
-    replaceChildren() {this.children = [];}, append(...children) {this.children.push(...children);},
+    get firstChild() {return this.children[0] || null;},
+    get nextSibling() {return this.parent?.children[this.parent.children.indexOf(this)+1] || null;},
+    remove() {if (this.parent) {this.parent.children.splice(this.parent.children.indexOf(this),1);this.parent=null;}},
+    insertBefore(child, before) {child.remove();const at=before ? this.children.indexOf(before) : this.children.length;this.children.splice(at,0,child);child.parent=this;},
+    replaceChildren(...children) {for (const child of [...this.children]) child.remove?.();this.children=[];this.append(...children);},
+    append(...children) {for (const child of children) {child.remove?.();if (typeof child === 'object') child.parent=this;this.children.push(child);}},
     querySelectorAll(selector) {return selector === '.conversation-row'
       ? this.children.filter(child => child.className?.split(' ').includes('conversation-row')) : this.children;},
     addEventListener(type, handler) {this[type] = handler;}};
@@ -826,7 +831,7 @@ const sourceRetry = vm.runInContext('retryRequest(failedSourceEdit)',context);
 await vm.runInContext('retryRequest(failedSourceEdit)',context);
 assert.equal(payloads.length,sourceBefore+1);
 assert.equal(payloads.at(-1).query,context.failedSourceEdit.query);
-assert.equal(payloads.at(-1).review_context_id,'original-output');
+assert.equal(payloads.at(-1).review_context_id,'source-edit-failure','An unavailable anchor falls back to this saved request, never an unchecked context');
 assert.equal(payloads.at(-1).workflow_route,'xa-quick-slack');
 for (const field of ['workflow_id','workflow_action','escalation_mode','task_workflow_id','notes_chat_context']) {
   assert.equal(payloads.at(-1)[field],undefined,`${field} must not cross into isolated source recovery`);
@@ -846,6 +851,8 @@ for (const query of [
   'Please correct the note and post it.', 'Include the appointment details. Draft only.',
   'You forgot to include the appointment details; save this please.',
   'It should say the appointment was confirmed.', 'Save this for future use.',
+  "The timing line is redundant. Don't mention it unless I say it. Let's save where this needs to be saved.",
+  "Let's save this, please.",
 ]) {
   context.continuationQuery = query;
   assert.equal(vm.runInContext('isNotesFollowupQuery(continuationQuery)',context),true,query);
@@ -906,7 +913,7 @@ assert.equal(continuityPayloads.length,2,'Double Enter must not replay a correct
 assert.equal(vm.runInContext('conversationRows()[0].runs.length',context),3);
 
 // A source-only save keeps the caller, but cannot claim a post or become one.
-context.input.value = 'Save this for future use.';
+context.input.value = "The timing line is redundant. Don't mention it unless I say it. Let's save where this needs to be saved.";
 const sourceOnlyNote = submitRequest(event);
 assert.equal(continuityPayloads.at(-1).notes_chat_context.action,'follow_up');
 finishContinuity({response_kind:'maintenance',review_conversation_key:'notes:continuity-call',

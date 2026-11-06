@@ -26,7 +26,8 @@ const server = createServer(async (req, res) => {
       : {tickets:[],zendesk_project_native:true};
     res.end(JSON.stringify({status:'finished',...data})); return;
   }
-  const files = {'/':'index.html','/sidebar.js':'sidebar.js','/sidebar.css':'sidebar.css','/history-view.js':'history-view.js'};
+  const files = {'/':'index.html','/sidebar.js':'sidebar.js','/sidebar.css':'sidebar.css','/history-view.js':'history-view.js',
+    '/theme.js':'theme.js','/theme.css':'theme.css'};
   if (!files[path]) {res.writeHead(404);res.end();return;}
   res.setHeader('Content-Type',path.endsWith('.js') ? 'text/javascript' : path.endsWith('.css') ? 'text/css' : 'text/html');
   res.end(await readFile(new URL(files[path],root)));
@@ -227,13 +228,21 @@ try {
     'Does this phone number belong to Example Caller?',
     'Does this profile not belong to Example Caller?',
     'Does this profile belong to someone else?',
+    'Does “Example Team” (team@example.invalid) also belong to Alex Example or Jordan Example?',
+    'Does “Example Team” (team@example.invalid) not belong to Alex Example?',
+    'Does “Example Team” (team@example.invalid) also belong to Alex Example? Which email should I keep?',
+    'Does “Example Team” (team@example.invalid) belong to the marketing list?',
+    'Does team@example.invalid belong to Alex Example?',
   ]) {
     await page.evaluate(question => renderWorkflow({notes_chat:notesChat,needs_input:true,input_question:question}),question);
     assert.equal(await page.getByRole('button',{name:identityLabels[0],exact:true}).count(),0,'Open-ended, ambiguous and unrelated questions must not become identity confirmations');
   }
   // A named-person identity confirmation must not fall back to text entry.
   // Reopening is read-only; each explicit answer resumes the saved escalation.
-  const namedIdentityQuestion = 'Is “Jordan Example” also this buyer? That matching-phone profile remains unresolved. Slack sending and the OpsHub note are still pending.';
+  for (const namedIdentityQuestion of [
+    'Is “Jordan Example” also this buyer? That matching-phone profile remains unresolved. Slack sending and the OpsHub note are still pending.',
+    'Does “Example Team” (team@example.invalid) also belong to Alex Example? Admin shows a different name and no phone, so the account-merge identity check needs confirmation.\n\nNothing has been merged, sent, or posted.',
+  ]) {
   savedRuns = [{id:'saved-named-identity',route:'xa-quick-slack',query:'Synthetic escalation',state:'finished',
     workflowId:'named-identity-flow',createdAt:Date.now()-2000,updatedAt:Date.now()-1000,
     data:{status:'partial',route:'xa-quick-slack',workflow_id:'named-identity-flow',result:namedIdentityQuestion,
@@ -256,11 +265,17 @@ try {
     assert.equal(calls.at(-1).workflow_action,'reply');
     complete();
     await page.waitForFunction(() => !runInFlight);
+    await handle.evaluate(button => button.click());
+    assert.equal(calls.length,beforeNamedIdentity+index+1,'A detached identity choice cannot replay a settled question');
+  }
   }
   for (const question of [
     'Is "Jordan Example" also this buyer?',
     'Is Jordan Example also this buyer?',
     'Is “Jordan Example” also the same caller?',
+    'Does “Example Team” (team@example.invalid) also belong to Alex Example?',
+    'Does "Example Team" (team@example.invalid) also belong to Alex Example?',
+    'Does Jordan Example also belong to Alex Example?',
   ]) {
     await page.evaluate(question => renderWorkflow({task_workflow_id:'named-identity-task',task_route:'xa-admin-account-merge',needs_input:true,input_question:question}),question);
     assert.deepEqual(await page.locator('#workflow-buttons button').allTextContents(),identityLabels);
@@ -342,7 +357,7 @@ try {
       }
     },mode);
     assert.deepEqual(await page.locator('#workflow-buttons button').allTextContents(),['Answer question']);
-    assert.equal(await page.locator('#workflow-reply').isVisible(),false);
+    assert.equal(await page.locator('#workflow-reply').isVisible(),true,'Pending questions always allow a typed answer');
     const entryHandle = await page.getByRole('button',{name:'Answer question',exact:true}).elementHandle();
     await page.getByRole('button',{name:'Answer question',exact:true}).click();
     assert.equal(await page.locator('#workflow-reply').isVisible(),true);
@@ -380,6 +395,83 @@ try {
   assert.deepEqual(calls.at(-1).notes_chat_context,{id:'synthetic-notes',call_id:'email-entry',action:'follow_up'});
   complete();
   await page.waitForFunction(() => !runInFlight);
+  // A compound native confirmation is one pending reply with independently
+  // selected answers, not a single email click that silently confirms identity.
+  const combinedQuestion = 'Not posted yet. The phone matches Alex Example and an unnamed profile. Are both Alex’s, and should primary@example.invalid be the primary email?';
+  for (const mode of ['notes','task','escalation']) {
+    const before = calls.length;
+    const renderCombined = async () => page.evaluate(({mode,question}) => {
+      if (mode === 'notes') {
+        chooseWorkspace('xa-notes');
+        notesChat = {id:'synthetic-notes',call_id:'combined-call',ready:true,needs_input:true};
+        displayRunResult({status:'partial',route:'xa-notes',notes_chat:notesChat,needs_input:true,input_question:question,result:question},1);
+      } else if (mode === 'task') {
+        renderWorkflow({task_workflow_id:'combined-task',task_route:'xa-admin-account-merge',needs_input:true,input_question:question});
+      } else {
+        chooseWorkspace('xa-quick-slack');
+        renderWorkflow({workflow_id:'combined-flow',workflow:{stage:'needs_input',question}});
+      }
+    }, {mode,question:combinedQuestion});
+    await renderCombined();
+    if (mode === 'notes') {
+      savedRuns = [{id:'saved-combined-confirmation',route:'xa-notes',query:'Synthetic caller note',state:'finished',
+        createdAt:Date.now()-2000,updatedAt:Date.now()-1000,
+        data:{status:'partial',route:'xa-notes',notes_chat:{id:'synthetic-notes',call_id:'combined-call',ready:true,needs_input:true},
+          needs_input:true,input_question:combinedQuestion,result:combinedQuestion}}];
+      await page.reload();
+      await page.waitForFunction(() => requestRuns().has('saved-combined-confirmation'));
+      await page.evaluate(() => showRequest('saved-combined-confirmation'));
+    }
+    assert.equal(await page.locator('#workflow-buttons fieldset').count(),2);
+    assert.equal(calls.length,before,'Rendering confirmation groups never submits');
+    const emailYes = page.getByRole('button',{name:'Yes—keep primary@example.invalid',exact:true});
+    await emailYes.click();
+    assert.equal(calls.length,before,'Selecting email does not run the workflow');
+    assert.doesNotMatch(await page.locator('#workflow-reply').inputValue(),/Alex|same person|merge/);
+    await page.getByRole('group',{name:'Are both Alex’s?',exact:true}).getByRole('button',{name:'Yes',exact:true}).click();
+    const reply = await page.locator('#workflow-reply').inputValue();
+    assert.equal(reply,'Regarding “Are both Alex’s?”: Yes.\nRegarding “should primary@example.invalid be the primary email?”: Yes.');
+    if (mode === 'notes') {
+      for (const width of [1440,390]) {
+        await page.setViewportSize({width,height:1100});
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth),false,`No confirmation overflow at ${width}px`);
+      }
+      await page.setViewportSize({width:1440,height:1100});
+      if (process.env.CONFIRMATION_SCREENSHOT) await page.locator('#workflow-panel').screenshot({path:process.env.CONFIRMATION_SCREENSHOT});
+    }
+    await page.getByRole('button',{name:'Submit answer',exact:true}).click();
+    await page.waitForFunction(() => runInFlight);
+    assert.equal(calls.length,before+1);
+    assert.equal(calls.at(-1).query,reply);
+    if (mode === 'notes') assert.deepEqual(calls.at(-1).notes_chat_context,{id:'synthetic-notes',call_id:'combined-call',action:'follow_up'});
+    if (mode === 'task') assert.equal(calls.at(-1).task_workflow_id,'combined-task');
+    if (mode === 'escalation') assert.equal(calls.at(-1).workflow_id,'combined-flow');
+    complete(); await page.waitForFunction(() => !runInFlight);
+    await renderCombined();
+    const staleEmail = await page.getByRole('button',{name:'Yes—keep primary@example.invalid',exact:true}).elementHandle();
+    await renderCombined();
+    await staleEmail.evaluate(button => button.click());
+    assert.equal(await page.locator('#workflow-reply').inputValue(),'','Even an identical rerender invalidates detached choices');
+    await page.locator('#workflow-reply').fill('Keep my custom clarification.');
+    await page.getByRole('button',{name:'Yes—keep primary@example.invalid',exact:true}).click();
+    assert.equal(await page.locator('#workflow-reply').inputValue(),'Keep my custom clarification.');
+    await page.locator('#workflow-reply').fill('');
+    await page.getByRole('button',{name:'No—use a different email',exact:true}).click();
+    assert.match(await page.locator('#workflow-reply').inputValue(),/”: No\.$/);
+    assert.equal(await page.getByRole('button',{name:'No—use a different email',exact:true}).getAttribute('aria-pressed'),'true');
+    assert.equal(await page.getByRole('button',{name:'Yes—keep primary@example.invalid',exact:true}).getAttribute('aria-pressed'),'false');
+    assert.equal(calls.length,before+1);
+    // Even a previously recognized email phrase must not hide the identity
+    // decision when both are joined into a single native question.
+    await page.evaluate(() => {
+      workflowButtons.replaceChildren();
+      workflowReply.value = '';
+      workflowQuestion.textContent = 'Are both Alex’s, and should I keep primary@example.invalid as the primary email?';
+      renderReplyChoices(workflowQuestion.textContent, activeWorkflow);
+    });
+    assert.equal(await page.locator('#workflow-buttons fieldset').count(),2);
+    assert.equal(calls.length,before+1);
+  }
   assert.deepEqual(errors,[]);
   console.log('PASS: Every pending question has a button; offered names, meaning alternatives, email entry/unavailable and identity choices retain context; saved questions reopen safely; unknown wording opens inline entry; stale typed/button replies and duplicate clicks are blocked.');
 } finally {complete?.();await browser.close();server.closeAllConnections();await new Promise(resolve => server.close(resolve));}

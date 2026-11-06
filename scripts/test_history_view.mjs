@@ -68,3 +68,41 @@ for (const payload of [
 ]) assert.equal(History.build([originalCall,{...reply,payload}]).length,2,'Explicit new callers remain separate');
 assert.equal(History.key({...reply,data:{notes_chat:{call_id:'actual-call'}}}),'notes:actual-call','The authoritative result identifies the actual call');
 console.log('PASS: working/error/stopped replies keep the original caller row and title; new callers stay separate.');
+const overlapping = History.build([
+  run('still-working','zendesk','Working','',{ticketId:'5123456',state:'running'}),
+  run('newer-finished','zendesk','Finished','Done',{ticketId:'5123456',updatedAt:now+1}),
+]);
+assert.equal(History.activity(overlapping[0]),'working');
+assert.equal(History.activity(History.build([records[4]])[0]),'ready');
+assert.equal(History.activity({state:'finished',unread:true,run:{data:{status:'needs_input'}}}),'attention');
+assert.equal(History.activity({state:'cancelled',unread:true}),'');
+assert.equal(History.activity({state:'finished',unread:false}),'');
+assert.equal(History.activity(History.build([run('done','zendesk','','',{ticketId:'5123456'})],
+  [{ticket_id:'5123456',running:true}])[0]),'working');
+
+const oldChat = {category:'zendesk',ticketId:'5123456',state:'finished',unread:true,
+  ticketStatus:{status:'solved',label:'Solved'},
+  run:{data:{status:'needs_input',needs_input:true,needs_clean_session:true}}};
+assert.equal(History.activity(oldChat),'','A solved ticket with only an old-chat safeguard is not unfinished work or a ready result');
+assert.equal(History.attentionReason(oldChat),'');
+assert.equal(History.activity({...oldChat,ticketStatus:{status:'closed',label:'Closed'}}),'');
+assert.equal(History.activity({...oldChat,ticketStatus:{status:'solved',label:'Completed by team'}}),'','Custom labels use the real status category');
+for (const ticketStatus of [undefined,{label:'Open'},{label:'Solved',status:'open'},
+  {label:'Solved',stale:true},{label:'Solved',unavailable:true}]) {
+  assert.equal(History.activity({...oldChat,ticketStatus}),'attention','Open or unverified status cannot silently clear the safeguard');
+}
+for (const data of [{status:'error'}, {status:'contract_error'}, {status:'partial'},
+  {status:'needs_input',needs_input:true}, {correction_save:{status:'blocked'}},
+  {workflow:{stage:'approval_blocked'}}, {workflow:{stage:'integration_blocked'}}]) {
+  const row = {...oldChat,run:{data}};
+  const before = JSON.stringify(row);
+  assert.equal(History.activity(row),'','Confirmed completion clears ticket attention without changing request outcomes');
+  assert.equal(History.attentionReason(row),'');
+  assert.equal(JSON.stringify(row),before,'Error and save receipts stay intact');
+  assert.equal(History.activity({...row,ticketStatus:{status:'open',label:'Open'}}),'attention','Reopening restores unresolved request attention');
+}
+assert.equal(History.activity({...oldChat,state:'error'}),'');
+assert.equal(History.activity({...oldChat,state:'running'}),'working');
+assert.equal(History.activity({...oldChat,state:'finished',run:{data:{status:'finished'}}}),'','Resolved tickets do not show Ready either');
+assert.equal(History.activity({...oldChat,state:'error',ticketStatus:{status:'closed',label:'Closed'}}),'');
+console.log('PASS: confirmed resolved tickets clear attention and Ready without changing receipts; reopen, stale status and working requests stay visible.');

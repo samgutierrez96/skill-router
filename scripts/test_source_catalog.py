@@ -399,12 +399,39 @@ class SourceSaveTests(unittest.TestCase):
                 self.assertEqual(text,query)
                 source.write_text(source.read_text().replace('Keep current evidence focused.',
                     'Reuse verified identifiers when the next step needs no new fact.'))
-                return {'status':'finished','result':'Corrected output.','thread_id':'synthetic'}
+                return {'status':'finished','result':'Corrected output.','thread_id':'synthetic',
+                        'source_edit_paths':[str(source)]}
             with patch.object(server,'owning_source_catalog',side_effect=self.catalog),patch.object(server,'run_project',side_effect=model), patch.object(server,'ROOT',self.root):
                 result=server.run_owned_project(query,source.parent,source,owner_route=route,project_native=True)
             self.assertEqual(result['correction_save']['status'],'saved',route)
             self.assertTrue(result['correction_save']['source_verified'])
             self.assertEqual(len(self.catalog().snapshot(route)),1)
+
+    def test_concurrent_source_edit_is_never_a_request_save_receipt(self):
+        source = self.sources['xa-notes']
+        canonical = self.repository / 'skills/xa-notes/SKILL.md'
+        original = canonical.read_text()
+        def other_editor(*args, **kwargs):
+            source.write_text(source.read_text() + '\nUnrelated local correction.\n')
+            return {'status':'error','message':'Source changed during loading.','thread_id':'native'}
+        with patch.object(server,'owning_source_catalog',side_effect=self.catalog), \
+                patch.object(server,'run_project',side_effect=other_editor):
+            result = server.run_owned_project('Draft the call note.',source.parent,source,owner_route='xa-notes')
+        self.assertEqual(result['correction_save']['status'],'blocked')
+        self.assertFalse(result['correction_save']['source_verified'])
+        self.assertEqual(canonical.read_text(),original,'Do not silently publish another editor\'s changes')
+        self.assertIn('Unrelated local correction.',source.read_text(),'Do not discard the other editor\'s work')
+
+    def test_authorized_correction_still_needs_runtime_file_change_evidence(self):
+        source = self.sources['xa-notes']
+        def unproven(*args, **kwargs):
+            source.write_text(source.read_text() + '\nUnattributed local correction.\n')
+            return {'status':'finished','result':'Saved it.','thread_id':'native'}
+        with patch.object(server,'owning_source_catalog',side_effect=self.catalog), \
+                patch.object(server,'run_project',side_effect=unproven):
+            result = server.run_owned_project('Save this correction.',source.parent,source,owner_route='xa-notes')
+        self.assertEqual(result['correction_save']['status'],'blocked')
+        self.assertFalse(result['correction_save']['source_verified'])
 
     def test_unregistered_native_overlay_is_not_a_verified_save(self):
         source=self.sources['zendesk']
@@ -579,7 +606,7 @@ class SourceSaveTests(unittest.TestCase):
             self.catalog().snapshot('zendesk')
             self.assertIn(query,request)
             self.assertIn('do not send, post, update records',request)
-            self.assertIn('source maintenance already handled',request)
+            self.assertIn('source maintenance is separate',request)
             self.assertIsNone(kwargs['resume_thread'])
             return {'status':'finished','result':'```\nUpdated customer reply\n```\n\n```\nUpdated internal note\n```','thread_id':'draft-only'}
         with patch.object(server,'ROOT',self.root),patch.object(server,'owning_source_catalog',side_effect=self.catalog), \
@@ -627,7 +654,7 @@ class SourceSaveTests(unittest.TestCase):
         def native(prompt, *args, **kwargs):
             self.assertIsNone(kwargs['resume_thread'], 'A stale action session must not be resumed')
             self.assertIn('do not send, post, update records', prompt)
-            self.assertIn('source maintenance already handled', prompt)
+            self.assertIn('source maintenance is separate', prompt)
             self.assertIn(payload['saved_correction_example'].splitlines()[1], prompt)
             return {'status':'finished','thread_id':'inline-draft-only',
                 'result':'```\nCorrected synthetic reply.\n```\n\n```\nCorrected synthetic internal note.\n```'}
@@ -869,14 +896,18 @@ class SourceSaveTests(unittest.TestCase):
             self.assertEqual(chats.items['5123456']['session_id'], 'old-actions')
             self.assertEqual(before, self.inventory.read_bytes())
 
-    def test_conflicting_source_save_never_starts_draft_refresh(self):
+    def test_semantic_conflict_blocks_save_but_allows_requested_read_only_draft(self):
         plan={'classification':'conflict','summary':'Resolve conflicting source guidance.','edits':[],'draft_refresh':'requested'}
         with patch.object(server,'owning_source_catalog',side_effect=self.catalog), \
              patch.object(server,'execute_with_codex',return_value={'status':'finished','result':json.dumps(plan)}), \
-             patch.object(server,'execute_ticket_chat',side_effect=AssertionError('Unverified source used for drafts')):
+             patch.object(server,'execute_ticket_chat',return_value={'status':'finished',
+                 'result':'```\nSupported facts only.\n```\n\n```\nPolicy conflict requires clarification.\n```'}) as draft:
             result=server.execute_source_correction('Save this correction and update the draft.','zendesk',{'ticket_id':'5123456','request_id':'blocked-save'})
         self.assertEqual(result['correction_save']['status'],'blocked')
-        self.assertNotIn('source_save_draft',result)
+        self.assertTrue(result['source_save_draft'])
+        self.assertTrue(draft.call_args.kwargs['source_receipt']['draft_only'])
+        self.assertEqual(draft.call_args.kwargs['source_receipt']['classification'], 'conflict')
+        self.assertIn('do not send, post, update records', draft.call_args.args[0])
 
     def test_registered_support_destination_can_be_reused_without_allowing_customer_contacts(self):
         self.register_support_source()
@@ -1054,6 +1085,285 @@ class SourceSaveTests(unittest.TestCase):
         self.assertEqual(planner.call_count,2)
         self.assertEqual(result['correction_save']['status'],'blocked')
         self.assertEqual(self.sources['zendesk'].read_text(),before)
+
+
+    def register_company_sources(self):
+        data = json.loads(self.inventory.read_text())
+        self.company = self.home / '.codex/skills/company-knowledge-update/SKILL.md'
+        self.company.parent.mkdir(parents=True)
+        self.company.write_text('---\nname: company-knowledge-update\ndescription: Synthetic knowledge maintenance\n---\nShared evidence.\n')
+        data['local_files'] = [{'source':str(self.company.relative_to(self.home)),
+            'owner':'company-knowledge-update', 'sha256':hashlib.sha256(self.company.read_bytes()).hexdigest()}]
+        kb = self.home / '.codex/skills/kb-answer-for-callers/SKILL.md'
+        kb.parent.mkdir(parents=True)
+        kb.write_text('---\nname: kb-answer-for-callers\ndescription: Synthetic evidence retrieval\n---\nRead current evidence.\n')
+        destination = 'skills/kb-answer-for-callers/SKILL.md'
+        copy = self.repository / destination
+        copy.parent.mkdir(parents=True); copy.write_text(kb.read_text())
+        data['files'].append({'source':str(kb.relative_to(self.home)), 'destination':destination,
+            'sha256':hashlib.sha256(copy.read_bytes()).hexdigest()})
+        self.inventory.write_text(json.dumps(data, indent=2))
+
+    def company_plan(self):
+        plan = self.plan()
+        plan.update(knowledge_scope='company', knowledge_review={'basis':'user_supplied',
+            'sources':[], 'superseded':['Explicit accepted operational correction.'], 'unresolved':[],
+            'workflows':[{'route':route, 'status':'changed' if route in {'zendesk','xa-notes'} else 'unrelated',
+                'reason':'Synthetic scope comparison.'} for route in ROUTES]})
+        plan['edits'] = [{'path':str(self.sources[route]), 'old_text':'Keep current evidence focused.',
+            'new_text':'Honor an appointment confirmed before the synthetic status transition.',
+            'reason':'Dependent workflow guidance.'} for route in ('zendesk','xa-notes')]
+        plan['edits'].append({'path':str(self.company), 'old_text':'Shared evidence.',
+            'new_text':'Honor an appointment confirmed before the synthetic status transition.',
+            'reason':'Shared business knowledge.'})
+        return plan
+
+    def test_company_scope_expands_once_and_saves_local_shared_and_canonical_owners(self):
+        self.register_company_sources()
+        initial={'knowledge_scope':'company', 'classification':'needs_context', 'edits':[],
+                 'summary':'Shared owners are needed.'}
+        with patch.object(server,'owning_source_catalog',side_effect=self.catalog), \
+             patch.object(server,'execute_with_codex',side_effect=[
+                 {'status':'finished','result':json.dumps(initial)},
+                 {'status':'finished','result':json.dumps(self.company_plan())}]) as model:
+            preview=server.preview_source_correction('zendesk','Save this accepted company business correction.')
+        self.assertEqual(model.call_count,2)
+        self.assertEqual(preview['planning']['company_scope_expansion_calls'],1)
+        with patch.object(server,'ROOT',self.root):
+            saved=server.apply_source_correction(preview['proposal_id'])
+        self.assertTrue(saved['company_scope'])
+        self.assertEqual(set(saved['affected_routes']),set(ROUTES))
+        self.assertIn(str(self.company),saved['paths'])
+        self.assertIn('Honor an appointment',self.company.read_text())
+        self.assertFalse((self.repository/'skills/company-knowledge-update').exists())
+        for route in ('zendesk','xa-notes'):
+            self.assertEqual(self.sources[route].read_text(),
+                (self.repository/'skills'/ROUTES[route]/'SKILL.md').read_text())
+        self.catalog().company_snapshot('zendesk')  # All updated hashes verify.
+        self.assertEqual(corrections.saved_receipt(saved['save_id'],self.root/'.runtime/correction-backups')['save_id'],saved['save_id'])
+
+    def test_company_review_requires_shared_owner_and_complete_dependency_review(self):
+        self.register_company_sources(); snapshots=self.catalog().company_snapshot('zendesk')
+        for mutation in ('missing_owner','missing_review','unresolved','status_mismatch'):
+            plan=self.company_plan()
+            if mutation=='missing_owner': plan['edits'].pop()
+            if mutation=='missing_review': plan['knowledge_review']['workflows'].pop()
+            if mutation=='unresolved': plan['knowledge_review']['unresolved']=['Conflicting source.']
+            if mutation=='status_mismatch': plan['knowledge_review']['workflows'][0]['status']='aligned'
+            with self.subTest(mutation=mutation), self.assertRaises(ValueError):
+                corrections.validate_proposal(json.dumps(plan),snapshots,guarded=True)
+        self.assertIn('Shared evidence.',self.company.read_text())
+
+    def test_company_review_rejects_missing_local_owner_or_stale_knowledge_hash(self):
+        self.register_company_sources()
+        self.company.write_text(self.company.read_text()+'Concurrent unpublished change.\n')
+        with self.assertRaisesRegex(ValueError,'hash'):
+            self.catalog().company_snapshot('zendesk')
+        data=json.loads(self.inventory.read_text());data['local_files']=[]
+        self.inventory.write_text(json.dumps(data))
+        with self.assertRaisesRegex(ValueError,'not registered'):
+            self.catalog().company_snapshot('zendesk')
+
+    def test_company_save_rechecks_all_owners_before_any_write(self):
+        self.register_company_sources();catalog=self.catalog(); snapshots=catalog.company_snapshot('zendesk')
+        preview=corrections.validate_proposal(json.dumps(self.company_plan()),snapshots,guarded=True)
+        catalog.attach(preview['proposal_id'],snapshots,corrections.PROPOSALS,corrections.LOCK)
+        with corrections.LOCK: corrections.PROPOSALS[preview['proposal_id']]['route']='zendesk'
+        before=self.company.read_bytes()
+        self.sources['agent-verification'].write_text('Concurrent instruction change.\n')
+        with patch.object(server,'ROOT',self.root), self.assertRaisesRegex(ValueError,'changed'):
+            server.apply_source_correction(preview['proposal_id'])
+        self.assertEqual(before,self.company.read_bytes())
+        self.assertIn('Keep current evidence',self.sources['zendesk'].read_text())
+
+    def test_company_save_waits_for_no_running_dependent_workflow(self):
+        self.register_company_sources();catalog=self.catalog();snapshots=catalog.company_snapshot('zendesk')
+        preview=corrections.validate_proposal(json.dumps(self.company_plan()),snapshots,guarded=True)
+        catalog.attach(preview['proposal_id'],snapshots,corrections.PROPOSALS,corrections.LOCK)
+        with corrections.LOCK: corrections.PROPOSALS[preview['proposal_id']]['route']='zendesk'
+        server._notes_chat.state['running']=True
+        before=self.inventory.read_bytes()
+        with patch.object(server,'ROOT',self.root),self.assertRaisesRegex(ValueError,'running'):
+            server.apply_source_correction(preview['proposal_id'])
+        self.assertEqual(before,self.inventory.read_bytes())
+        self.assertIn('Shared evidence.',self.company.read_text())
+
+    def test_workflow_only_save_never_loads_or_edits_shared_knowledge(self):
+        with patch.object(server,'owning_source_catalog',side_effect=self.catalog), \
+             patch.object(server,'execute_with_codex',return_value={'status':'finished','result':json.dumps(self.plan())}) as model:
+            preview=server.preview_source_correction('zendesk','Save this wording correction.')
+        self.assertEqual(model.call_count,1)
+        self.assertEqual(preview['knowledge_scope'],'workflow')
+        self.assertEqual(preview['owning_paths'],[str(self.sources['zendesk'])])
+
+    def test_company_save_returns_corrected_ticket_pair_in_the_same_response(self):
+        self.register_company_sources()
+        plan=self.company_plan();plan['draft_refresh']='requested'
+        with patch.object(server,'owning_source_catalog',side_effect=self.catalog), \
+             patch.object(server,'ROOT',self.root), \
+             patch.object(server,'execute_with_codex',side_effect=[
+                 {'status':'finished','result':json.dumps({'knowledge_scope':'company','classification':'needs_context','edits':[]})},
+                 {'status':'finished','result':json.dumps(plan)}]), \
+             patch.object(server,'execute_ticket_chat',return_value={'status':'finished',
+                 'result':'```\n[No reply recommended. Close ticket.]\n```\n\n```\nCorrected appointment internal note.\n```'}) as drafts:
+            result=server.execute_source_correction('Correct the internal note and save this company knowledge.',
+                'zendesk',{'ticket_id':'5123456','request_id':'synthetic-company-draft'})
+        self.assertEqual(drafts.call_count,1)
+        self.assertIn('Corrected appointment internal note.',result['result'])
+        self.assertTrue(result['correction_save']['source_verified'])
+        self.assertIn(str(self.company),result['correction_save']['paths'])
+        self.assertTrue(result['source_save_draft'])
+
+    def test_company_transaction_rolls_back_sources_if_canonical_write_fails(self):
+        self.register_company_sources();catalog=self.catalog();snapshots=catalog.company_snapshot('zendesk')
+        preview=corrections.validate_proposal(json.dumps(self.company_plan()),snapshots,guarded=True)
+        catalog.attach(preview['proposal_id'],snapshots,corrections.PROPOSALS,corrections.LOCK)
+        before={p:Path(p).read_bytes() for p in snapshots}
+        original=corrections.atomic_write
+        def write(path,text):
+            if str(path).startswith(str(self.repository/'skills')) and 'Honor an appointment' in text:
+                raise OSError('Synthetic canonical write failure')
+            return original(path,text)
+        with patch.object(corrections,'atomic_write',side_effect=write),self.assertRaises(OSError):
+            corrections.apply_proposal(preview['proposal_id'],self.backups)
+        self.assertEqual(before,{p:Path(p).read_bytes() for p in snapshots})
+        self.assertFalse((self.backups/preview['proposal_id']/'receipt.json').exists())
+        self.catalog().company_snapshot('zendesk')
+
+    def test_business_save_wording_is_authorized_but_quoted_customer_text_is_not(self):
+        for text in ('Update our company knowledge with this accepted correction.',
+                     'Save the corrected business policy for future use.'):
+            self.assertTrue(server.workflow_feedback.is_source_correction(text,has_workflow_context=True))
+        self.assertFalse(server.workflow_feedback.is_source_correction(
+            '> Save the corrected business policy for future use.',has_workflow_context=True))
+
+    def test_provenance_only_document_is_never_an_editable_owner(self):
+        self.register_company_sources()
+        data=json.loads(self.inventory.read_text())
+        data['files'].append({'source':'missing/upstream/SKILL.md',
+            'destination':'skills/kb-answer-for-callers/references/original.md',
+            'sha256':'unused','editable':False})
+        self.inventory.write_text(json.dumps(data))
+        files=self.catalog().company_snapshot('zendesk')
+        self.assertFalse(any('upstream' in path for path in files))
+
+
+    def seed_draft_first_ticket(self):
+        old='```\nOriginal synthetic reply.\n```\n\n```\nOriginal synthetic note.\n```'
+        server._ticket_chats.execute('5123456','Synthetic initial draft',lambda *_:{
+            'status':'finished','result':old,'session_id':'retained-actions'},
+            request_id='baseline',instruction_mode='old',source_revision='old')
+        return '```\nCorrected supported reply.\n```\n\n```\nCorrected supported internal note.\n```'
+
+    def test_drafts_stream_before_slow_save_review_and_are_generated_once(self):
+        fresh=self.seed_draft_first_ticket();ready=threading.Event();release=threading.Event()
+        results=[];events=[];order=[]
+        payload={'ticket_id':'5123456','request_id':'draft-first'}
+        query='Correct the reply and internal note, and save this wording correction.'
+        server._chat_history.start('draft-first',query,payload)
+        def native(*args,**kwargs):
+            order.append('draft')
+            self.assertIsNone(kwargs['resume_thread'])
+            return {'status':'finished','result':fresh,'thread_id':'isolated-draft'}
+        def progress(event):
+            events.append(event)
+            if event.get('type')=='draft_ready':
+                order.append('ready');ready.set()
+        def planner(*args,**kwargs):
+            order.append('review');release.wait(3)
+            return {'status':'finished','result':json.dumps(self.plan())}
+        with patch.object(server,'ROOT',self.root),patch.object(server,'owning_source_catalog',side_effect=self.catalog), \
+             patch.object(server,'project_revision',return_value='current'), \
+             patch.object(server,'run_owned_project',side_effect=native) as draft, \
+             patch.object(server,'execute_with_codex',side_effect=planner) as model:
+            thread=threading.Thread(target=lambda:results.append(server.execute_source_correction(
+                query,'zendesk',payload,progress,draft_first=True)))
+            thread.start()
+            try:
+                self.assertTrue(ready.wait(2))
+                event=next(row for row in events if row.get('type')=='draft_ready')
+                self.assertEqual(event['data']['result'],fresh)
+                self.assertEqual(event['data']['correction_save']['status'],'pending')
+                self.assertFalse(event['data']['correction_save']['source_verified'])
+                self.assertIn('Keep current evidence',self.sources['zendesk'].read_text())
+                saved=server._chat_history.items['draft-first']
+                self.assertEqual(saved['state'],'running')
+                self.assertEqual(saved['data']['result'],fresh)
+                self.assertNotIn('trace',saved['data'])
+            finally:
+                release.set();thread.join(4)
+        self.assertEqual(order,['draft','ready','review'])
+        self.assertEqual(draft.call_count,1);self.assertEqual(model.call_count,1)
+        self.assertEqual(results[0]['result'],fresh)
+        self.assertTrue(results[0]['correction_save']['source_verified'])
+        chat=server._ticket_chats.items['5123456']
+        self.assertEqual(chat['session_id'],'retained-actions')
+        self.assertTrue(chat['turns'][-1]['correction_save']['source_verified'])
+        self.assertTrue(chat['requests']['draft-first']['response']['correction_save']['source_verified'])
+
+    def test_draft_first_keeps_pair_when_policy_save_is_conflicted_or_unconfirmed(self):
+        fresh=self.seed_draft_first_ticket()
+        for ident, outcome in [('conflict',{'status':'finished','result':json.dumps({
+                'classification':'conflict','summary':'The effective policy is unresolved.','edits':[]})}),
+                ('failure',RuntimeError('Synthetic save transport failure'))]:
+            with self.subTest(case=ident),patch.object(server,'owning_source_catalog',side_effect=self.catalog), \
+                 patch.object(server,'execute_ticket_chat',return_value={'status':'finished','result':fresh}) as draft, \
+                 patch.object(server,'execute_with_codex',side_effect=[outcome]):
+                result=server.execute_source_correction('Correct the internal note and save this correction.',
+                    'zendesk',{'ticket_id':'5123456','request_id':ident},draft_first=True)
+            self.assertEqual(result['result'],fresh)
+            self.assertEqual(result['status'],'finished')
+            self.assertIn(result['correction_save']['status'],{'blocked','unverified'})
+            self.assertFalse(server.verified_correction_save(result['correction_save']))
+            self.assertEqual(draft.call_count,1)
+
+    def test_prepared_save_uses_existing_review_after_draft_without_replanning(self):
+        fresh=self.seed_draft_first_ticket();preview=self.preview()
+        with corrections.LOCK:corrections.PROPOSALS[preview['proposal_id']]['route']='zendesk'
+        with patch.object(server,'ROOT',self.root),patch.object(server,'owning_source_catalog',side_effect=self.catalog), \
+             patch.object(server,'execute_ticket_chat',return_value={'status':'finished','result':fresh}) as draft, \
+             patch.object(server,'execute_with_codex',side_effect=AssertionError('Do not replan an accepted preview')):
+            result=server.execute_source_correction('Correct both drafts using the accepted correction.',
+                'zendesk',{'ticket_id':'5123456','request_id':'prepared','saved_correction_example':'Local operator draft edits.'},
+                draft_first=True,prepared_proposal_id=preview['proposal_id'])
+        self.assertEqual(draft.call_count,1)
+        self.assertIn('Local operator draft edits.',draft.call_args.args[0])
+        self.assertEqual(result['result'],fresh)
+        self.assertTrue(result['correction_save']['source_verified'])
+
+    def test_stopping_after_draft_does_not_start_save_review_or_hide_pair(self):
+        fresh=self.seed_draft_first_ticket();cancel=threading.Event()
+        def progress(event):
+            if event.get('type')=='draft_ready':cancel.set()
+        with patch.object(server.request_context,'cancel_event',cancel,create=True), \
+             patch.object(server,'owning_source_catalog',side_effect=self.catalog), \
+             patch.object(server,'execute_ticket_chat',return_value={'status':'finished','result':fresh}), \
+             patch.object(server,'execute_with_codex',side_effect=AssertionError('Stopped before review')):
+            result=server.execute_source_correction('Correct the internal note and save this correction.',
+                'zendesk',{'ticket_id':'5123456','request_id':'stop-save'},progress,draft_first=True)
+        self.assertEqual(result['result'],fresh)
+        self.assertEqual(result['correction_save']['status'],'cancelled')
+        self.assertIn('Keep current evidence',self.sources['zendesk'].read_text())
+
+    def test_source_only_correction_does_not_generate_unrequested_early_drafts(self):
+        self.seed_draft_first_ticket()
+        with patch.object(server,'ROOT',self.root),patch.object(server,'owning_source_catalog',side_effect=self.catalog), \
+             patch.object(server,'execute_with_codex',return_value={'status':'finished','result':json.dumps(self.plan())}), \
+             patch.object(server,'execute_ticket_chat',side_effect=AssertionError('Source-only save')):
+            result=server.execute_source_correction('Save this efficiency rule for future use.',
+                'zendesk',{'ticket_id':'5123456','request_id':'source-only'},draft_first=True)
+        self.assertNotIn('draft_first',result)
+        self.assertTrue(result['correction_save']['source_verified'])
+
+    def test_inline_draft_first_cannot_save_without_an_existing_ticket_draft(self):
+        preview=self.preview()
+        with corrections.LOCK:corrections.PROPOSALS[preview['proposal_id']]['route']='zendesk'
+        with patch.object(server,'execute_ticket_chat',side_effect=AssertionError('No draft selected')), \
+             self.assertRaisesRegex(ValueError,'existing ticket draft'):
+            server.execute_source_correction('Correct both drafts and save this.',
+                'zendesk',{'ticket_id':'5123456','request_id':'no-selected-draft'},
+                draft_first=True,prepared_proposal_id=preview['proposal_id'])
+        self.assertIn('Keep current evidence',self.sources['zendesk'].read_text())
 
 
 if __name__=='__main__':

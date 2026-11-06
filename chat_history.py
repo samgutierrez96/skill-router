@@ -55,6 +55,19 @@ class ChatHistory:
                 notesCallId=call_id, state='running', data=None, seenAt=None)
             self._save()
 
+    def checkpoint(self, request_id, response):
+        """Persist a usable draft without claiming the pending save is complete."""
+        with self.lock:
+            item = self.items.get(request_id)
+            if not item or item['state'] != 'running':
+                return
+            data = copy.deepcopy(response)
+            for key in ('trace', 'thread_id', 'session_id', 'ticket_chat'):
+                data.pop(key, None)
+            item.update(data=data, updatedAt=time.time()*1000,
+                        route=data.get('route', item['route']), ticketId=data.get('ticket_id') or item['ticketId'])
+            self._save()
+
     def finish(self, request_id, response):
         with self.lock:
             if request_id not in self.items:

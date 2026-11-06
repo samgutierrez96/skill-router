@@ -7,7 +7,7 @@ const {chromium} = createRequire(import.meta.url)('playwright');
 const root = new URL('../', import.meta.url);
 const requests = [], chats = new Map();
 let signInRequired = false, mismatch = false, readDelay = 0, listDelay = 0, solved = false, readStatus = 'open';
-let holdRuns=false;
+let holdRuns=false, failChatCheck=false;
 const heldRuns=new Map();
 const ticket = number => ({ticket_id:String(number), subject:'Synthetic request <img src=x onerror="window.bad=true">',
   requester_name:'Alex Example', requester_email:'alex@example.invalid', channel:'email', status:'open',
@@ -33,6 +33,10 @@ const server = createServer(async (req,res) => {
         data={...data,ticket:{...ticket(mismatch ? 5123457 : body.ticket_id),status:readStatus},review_id:'a'.repeat(32)};
       }
     } else if (pathname==='/api/ticket-chats') {
+      if (body.ticket_id && failChatCheck) {
+        res.writeHead(500,{'Content-Type':'application/json'});
+        res.end(JSON.stringify({status:'error',message:'Synthetic saved-draft lookup failed.'})); return;
+      }
       if (body.ticket_id && !chats.has(body.ticket_id)) chats.set(body.ticket_id,{ticket_id:body.ticket_id,turns:[],running:false});
       data={...data,tickets:[...chats.values()],ticket_chat:chats.get(body.ticket_id)};
     } else if (pathname==='/api/run') {
@@ -59,6 +63,20 @@ let browser;
 try {
   browser=await chromium.launch({channel:'chrome',headless:true});
   const page=await browser.newPage({viewport:{width:1280,height:900}});
+  const openInbox = async () => {
+    if (await page.getAttribute('html','data-navigation') === 'rail') {
+      await page.locator(await page.evaluate(()=>innerWidth<=640) ? '#mobile-toggle' : '#rail-toggle').click();
+    }
+    await page.locator('#ticket-inbox-open').click();
+  };
+  const assertDismissed = async label => {
+    assert.equal(await page.getAttribute('html','data-navigation'),'rail',`${label} dismisses history`);
+    assert.equal(await page.locator('#ticket-inbox').evaluate(el=>el.open),false);
+    assert.equal(await page.locator('.workspace').evaluate(el=>el.inert),false);
+    assert.equal(await page.locator('#workspace-sidebar').evaluate(el=>el.inert),true);
+    assert.equal(await page.locator('#sidebar-backdrop').isVisible(),false);
+    assert.equal(await page.locator('#query').evaluate(el=>el===document.activeElement),true,'Focus leaves hidden history');
+  };
   await page.addInitScript(()=>{
     const start=window.setInterval.bind(window),stop=window.clearInterval.bind(window);
     window.inboxTimers=[];
@@ -73,7 +91,7 @@ try {
   await page.goto(`http://127.0.0.1:${server.address().port}/`);
   await page.waitForFunction(()=>window.TicketReview?.instance);
   assert.equal(requests.filter(r=>r.path==='/api/zendesk-review').length,0,'No queue fetch until the operator opens it');
-  await page.locator('#ticket-inbox-open').click();
+  await openInbox();
   await page.getByRole('button',{name:'Read and draft ticket 5123456'}).waitFor();
   await page.getByRole('button',{name:'Read and draft ticket 5123457'}).waitFor();
   const number=page.locator('.ticket-inbox-number').first();
@@ -96,6 +114,7 @@ try {
   assert.equal(runs[0].body.zendesk_review_id,'a'.repeat(32));
   assert.match(runs[0].body.query,/Draft only: do not send, post, update records/);
   assert.equal(await page.locator('#output .copy-card').count(),2);
+  await assertDismissed('Read & draft');
   assert.match(await page.locator('#ticket-review-identity').textContent(),/alex@example.invalid/);
   assert.match(await page.locator('#ticket-review-identity').textContent(),/Not verified for sending/);
   assert.equal(await page.locator('#ticket-review-identity a').getAttribute('href'),'https://opendoor.zendesk.com/agent/tickets/5123456');
@@ -107,9 +126,46 @@ try {
   await page.evaluate(()=>{outputHasEdits=false;clearForm();activeTicket=null;workflowMode.value='auto';syncXaTools();});
   assert.equal(await page.locator('#ticket-review-identity').isVisible(),false,'A different chat never keeps the previous ticket identity');
 
+  const draftRequests=()=>requests.filter(r=>r.path==='/api/run'||(r.path==='/api/zendesk-review'&&r.body.action==='read')).length;
+  const beforeView=draftRequests();
+  await openInbox();
+  await page.getByRole('button',{name:'View drafted response for ticket 5123456'}).click();
+  await page.waitForFunction(()=>document.querySelector('#output').textContent.includes('Synthetic private note.'));
+  assert.equal(draftRequests(),beforeView,'A completed inbox draft only opens the saved response');
+  await assertDismissed('View drafted response');
+  await page.reload();
+  await page.waitForFunction(()=>requestRuns.ticketHistory?.some(chat=>savedTicketDraft(chat)));
+  await openInbox();
+  await page.getByRole('button',{name:'View drafted response for ticket 5123456'}).waitFor();
+  await page.locator('#ticket-inbox-refresh').click();
+  await page.getByRole('button',{name:'View drafted response for ticket 5123456'}).click();
+  assert.equal(draftRequests(),beforeView,'Reload and unchanged Zendesk list refresh preserve the completed-draft action');
+  await page.waitForFunction(()=>!ticketsLoading);
+  await openInbox();
+  await page.getByRole('button',{name:'Read and draft ticket 5123457'}).waitFor();
+  // Simulate a second tab finishing after the list was rendered, before local
+  // history polling can update its button. The durable click guard must win.
+  chats.set('5123457',{ticket_id:'5123457',running:false,turns:[{role:'assistant',status:'finished',text:draftText}]});
+  await page.getByRole('button',{name:'Read and draft ticket 5123457'}).click();
+  await page.waitForFunction(()=>activeTicket==='5123457'&&!ticketsLoading);
+  assert.equal(draftRequests(),beforeView,'A stale Read & draft button cannot regenerate a durable draft');
+  assert.equal(await page.locator('#output .copy-card').count(),2);
+
+  // Reset only synthetic fixture history for the independent read/failure cases.
+  chats.clear();
+  await page.evaluate(()=>{requestRuns().clear();requestRuns.ticketHistory=[];requestRuns.tickets=[];clearForm();});
+  failChatCheck=true;
+  await openInbox();
+  await page.getByRole('button',{name:'Read and draft ticket 5123456'}).click();
+  await page.waitForFunction(()=>document.querySelector('#ticket-inbox-status').textContent.includes('lookup failed'));
+  assert.equal(await page.getAttribute('html','data-navigation'),'expanded','Failed verification leaves navigation available');
+  assert.equal(draftRequests(),beforeView,'Failed saved-draft verification cannot fall through to drafting');
+  failChatCheck=false;
+  await page.locator('#ticket-inbox-close').click();
+
   // A failed/mismatched read never silently falls back to a different ticket.
   mismatch=true;
-  await page.locator('#ticket-inbox-open').click();
+  await openInbox();
   await page.getByRole('button',{name:'Read and draft ticket 5123456'}).click();
   await page.waitForFunction(()=>document.querySelector('#ticket-inbox-status').textContent.includes('did not match'));
   assert.equal(requests.filter(r=>r.path==='/api/run').length,1);
@@ -135,7 +191,7 @@ try {
   await page.evaluate(()=>TicketReview.instance.refreshIfVisible());
   assert.equal(reads(),beforeClosedPoll,'Closed inboxes do not poll');
   solved=true;
-  await page.locator('#ticket-inbox-open').click();
+  await openInbox();
   await page.getByRole('button',{name:'Read and draft ticket 5123457'}).waitFor();
   assert.ok(reads()>beforeReopen,'Reopening always fetches current membership');
   assert.equal(await page.getByRole('button',{name:'Read and draft ticket 5123456'}).count(),0,'Solved tickets disappear on reopen even if returned by a stale view');
@@ -165,7 +221,7 @@ try {
   await page.locator('#ticket-inbox-close').click();
   await page.waitForTimeout(150);
   listDelay=0;
-  await page.locator('#ticket-inbox-open').click();
+  await openInbox();
   await page.getByRole('button',{name:'Read and draft ticket 5123456'}).waitFor();
   await page.setViewportSize({width:390,height:844});
   assert.equal(await page.evaluate(()=>document.querySelector('#ticket-inbox').scrollWidth>document.querySelector('#ticket-inbox').clientWidth),false,'Narrow inbox has no horizontal overflow');
@@ -178,28 +234,52 @@ try {
     for(let i=0;i<200;i++){if(heldRuns.has(number))return;await new Promise(resolve=>setTimeout(resolve,5));}
     throw Error('Synthetic draft did not start for '+number);
   };
-  await page.locator('#ticket-inbox-open').click();
+  await openInbox();
   await page.getByRole('button',{name:'Read and draft ticket 5123456'}).click();
   await held('5123456');
-  await page.locator('#ticket-inbox-open').click();
+  await openInbox();
   await page.getByRole('button',{name:'View running draft for ticket 5123456'}).waitFor();
   await page.getByRole('button',{name:'Read and draft ticket 5123457'}).click();
   await held('5123457');
   assert.equal(requests.filter(r=>r.path==='/api/run').length,beforeParallel+2,'Ticket B starts while A is still working');
-  await page.locator('#ticket-inbox-open').click();
+  await openInbox();
   await page.getByRole('button',{name:'View running draft for ticket 5123456'}).click();
+  await assertDismissed('View running draft');
   assert.equal(await page.evaluate(()=>activeTicket),'5123456');
   assert.equal(requests.filter(r=>r.path==='/api/run').length,beforeParallel+2,'Choosing an already-running ticket only reopens its existing run');
   heldRuns.get('5123457')();
   await page.waitForFunction(()=>[...requestRuns().values()].some(run=>run.ticketId==='5123457'&&run.state!=='running'));
   assert.equal(await page.evaluate(()=>activeTicket),'5123456','Background completion never switches the active ticket');
   assert.doesNotMatch(await page.locator('#output').textContent(),/Draft for synthetic ticket 5123457/);
+  await openInbox();
+  await page.getByRole('button',{name:'View drafted response for ticket 5123457'}).waitFor();
+  await page.getByRole('button',{name:'View running draft for ticket 5123456'}).waitFor();
   heldRuns.get('5123456')();
+  await page.getByRole('button',{name:'View drafted response for ticket 5123456'}).waitFor();
+  await page.getByRole('button',{name:'View drafted response for ticket 5123457'}).click();
+  await page.waitForFunction(()=>document.querySelector('#output').textContent.includes('Draft for synthetic ticket 5123457'));
+  await page.waitForFunction(()=>!ticketsLoading);
+  await openInbox();
+  await page.getByRole('button',{name:'View drafted response for ticket 5123456'}).click();
   await page.waitForFunction(()=>document.querySelector('#output').textContent.includes('Draft for synthetic ticket 5123456'));
+  assert.equal(requests.filter(r=>r.path==='/api/run').length,beforeParallel+2,'Completed background drafts never start again through the inbox');
+  const beforeResponsiveView=draftRequests();
+  for (const width of [980,390,1280]) {
+    await page.setViewportSize({width,height:900});
+    await openInbox();
+    await page.getByRole('button',{name:'View drafted response for ticket 5123456'}).click();
+    await page.waitForFunction(()=>!ticketsLoading);
+    await assertDismissed(`Saved response at ${width}px`);
+  }
+  assert.equal(draftRequests(),beforeResponsiveView,'Responsive navigation never redrafts');
+  await page.reload();
+  await page.waitForFunction(()=>window.SidebarNavigation);
+  assert.equal(await page.getAttribute('html','data-navigation'),'rail','Desktop selection remembers collapse');
   assert.deepEqual(errors,[]);
   assert.ok(requests.filter(r=>r.path==='/api/zendesk-review').every(r=>['list','read'].includes(r.body.action)));
-  console.log('PASS: different inbox tickets draft concurrently; same-ticket selection reopens without duplicate work; background results stay isolated; refresh, inactive filtering, focus and narrow layout preserved.');
+  console.log('PASS: completed drafts reopen without generation after completion, refresh, reload and stale clicks; failed verification stops drafting; parallel runs, isolation, inactive filtering, focus and narrow layout preserved.');
 } finally {
+  for (const resolve of heldRuns.values()) resolve();
   await browser?.close();
   await new Promise(resolve=>server.close(resolve));
 }

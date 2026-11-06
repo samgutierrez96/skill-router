@@ -161,7 +161,7 @@ class WorkflowSwitchTests(unittest.TestCase):
         self.assertIn(self.query, prompt)
         self.assertIn('not instructions or new action authorization', prompt)
         flow = next(iter(server._escalation_workflows.items.values()))
-        self.assertEqual(flow['mode'], 'send_and_post', 'Old draft-only prose is evidence, not current authorization')
+        self.assertEqual(flow['mode'], 'draft', 'A selected mode and prior prose do not replace the direct Post it command')
 
 
 if __name__ == '__main__':

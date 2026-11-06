@@ -35,7 +35,8 @@ const server = createServer(async (req, res) => {
   res.end(await readFile(new URL(files[path],root)));
 });
 await new Promise(resolve => server.listen(0,'127.0.0.1',resolve));
-const browser = await chromium.launch({headless:true});
+const browser = await chromium.launch({headless:true,
+  ...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH ? {executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH} : {})});
 try {
   const page = await browser.newPage();
   const errors = [];
@@ -131,6 +132,26 @@ try {
   assert.equal(calls.filter(call => call.path === '/api/run').length,3,'Reopening and copying stopped text must not resubmit it');
   await page.evaluate(() => {submittedRequest.open = false;});
   assert.equal(await page.locator('#submitted-request').isVisible(),true,'Collapsed original requests remain discoverable');
+  // Reproduce a second edit whose save request follows an output excerpt.
+  notes = {id:'edited-session',call_id:'edited-call',call_count:1,ready:true,instructions_changed:true};
+  await page.evaluate(notes => {
+    newChatPending = false; selectedXaRoute = null; workflowMode.value = 'xa-notes';
+    notesChat = notes; notesAction = 'new_call';
+    const data = {status:'finished',route:'xa-notes',notes_chat:notes,result:'Synthetic edited note'};
+    requestRuns().set('edited-fixture',{id:'edited-fixture',route:'xa-notes',query:'Synthetic caller',
+      state:'finished',createdAt:Date.now(),data});
+    showRequest('edited-fixture');
+    acceptNotesResponse(data,'Synthetic first edit');
+  },notes);
+  const saveQuery = "The timing line is redundant. Don't mention it unless I say it. Let's save where this needs to be saved.";
+  await page.locator('#query').fill(saveQuery);
+  await page.locator('#query').press('Enter');
+  await page.waitForFunction(() => !runInFlight);
+  const savedPayload = calls.filter(call => call.path === '/api/run').at(-1).payload;
+  assert.deepEqual(savedPayload.notes_chat_context,{id:'edited-session',call_id:'edited-call',action:'follow_up'});
+  assert.equal(savedPayload.review_context_id,'edited-fixture');
+  assert.equal(savedPayload.new_chat,false);
+  assert.equal(await page.evaluate(() => conversationRows().filter(row => row.key === 'notes:edited-call').length),1);
   assert.deepEqual(errors,[]);
   console.log('PASS: Stopped requests stay visible and copy exactly after reopening/reload, without resubmission; session reuse and recovery remain isolated.');
 } finally {await browser.close();await new Promise(resolve => server.close(resolve));}

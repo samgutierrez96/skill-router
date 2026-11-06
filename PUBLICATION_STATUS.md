@@ -1,3 +1,156 @@
+# End-of-day publication review — November 5, 2026
+
+Reviewed the combined local application changes against current GitHub main in
+an isolated checkout. Validation passed: 424 Python tests using the documented
+fixture-only configured-model override, all 38 JavaScript checks (including
+submission), and 17 routing plus 9 helper cases with authoritative local skills.
+The home-navigation test now waits for the intentional post-click selection
+render; application behavior is unchanged by that test fix. Tests used synthetic
+fixtures and did not replay live customer actions. Indexed publication and
+whitespace checks are required before commit. No deployment or service restart
+is part of this synchronization. Earlier local-save entries below are historical.
+
+# Correction recovery loop and manual handoff scope — local, November 4, 2026
+
+Fixed Update/Create draft remaining disabled after a settled blocked request or
+conversation switch. The returned settled ticket state survives a failed cache
+refresh, while newer cached state still takes priority. Recovery retains the
+latest rejected wording correction and preserves busy/double-submit guards.
+Direct operator fact corrections, including unpunctuated variants, select an
+isolated draft session instead of looping through the stale action-session gate.
+Quoted customer complaints and new execution commands do not gain permissions.
+
+The owning Zendesk rules/canonical adapter separately recommend ranked verified
+owners for Sam to assign by default, distinguish assignment from escalation and
+do not treat the handoff as completion of underlying work. Their updated local
+verification scenarios and inventory hashes agree across all 37 Zendesk sources.
+No fixed personal ranking or observed customer case is saved in shared sources.
+
+Validation: all 424 Python tests passed with the existing fixture-only model
+override, including a stale-primary-session fact-correction check. New synthetic
+browser coverage reproduces the disabled control, failed cache refresh, retained
+pending correction and one draft-only recovery. Existing recovery/inline-draft,
+submission, routing/helper, skill-format and whitespace checks passed. The idle
+4178 service was reloaded after no-active-work/unresolved-submission checks;
+runtime confirms ticket_fact_correction_recovery, the served UI matches local
+source and persisted conversation-state hashes are unchanged. Refresh the tab.
+No live reassignment, note post, send, closure or customer-action replay occurred.
+Changes are saved locally; GitHub publication remains pending the scheduled sync.
+
+# Automatic review of completed draft corrections — local, November 4, 2026
+
+Implemented on the existing codex/work branch in the canonical skill-router
+workspace, preserving unrelated pending work. Bound chat draft corrections now
+enter source review without save words. Completed Edit -> Done changes use a
+serialized/coalescing direct-review queue and the existing guarded preview/apply
+transaction; they do not regenerate text or run customer actions. Explicit
+case-only/no-save/preview-only scope remains non-saving. Current-rule evidence,
+owner/canonical hashes, validation and verified readback remain required.
+
+Non-Zendesk corrections use the tool-free text worker, not retained operational
+sessions. Pending/reviewed/verified/case-only/blocked states remain distinct from
+draft readiness, and a source receipt cannot claim coverage of a newer direct
+edit. Help text describes automatic review and the case-only checkbox. Two stale
+browser assertions were aligned with the existing saved-draft recovery copy.
+
+All 35 JavaScript suites passed after those assertion updates; focused automatic
+transport/queue/browser tests use only synthetic data. The complete Python suite
+passed all 423 tests, including the additional HTTP isolation test. Provider-free
+routing (17 cases),
+fast-path helpers (9 cases), submission and whitespace checks passed. The suite
+uses the existing fixture-only configured-model override and local authoritative
+packages. These checks do not prove live model classification or production speed.
+
+The idle local service on 4178 was reloaded after read-only checks found no active
+requests/tickets/notes or unresolved ticket submissions. Runtime confirms
+automatic_draft_correction_saves; the served module matches the local source and
+persisted conversation-state hashes are unchanged. Refresh the browser tab to load
+the UI. No live customer sends/posts, source-save replay, commits or pushes were
+performed. GitHub publication remains pending the scheduled synchronization.
+
+# Finished-ticket attention lifecycle — local, November 4, 2026
+
+Saved in the canonical Skill Router workspace on `codex/work`; fetched origin
+before inspecting repository history and preserved unrelated local changes.
+Fresh Zendesk Solved/Closed status now clears Needs attention and Ready without
+retrying prior requests. Failed-request recovery becomes collapsed optional
+details. Original errors, guidance-save receipts and source verification gates
+remain unchanged; reopening restores unresolved attention and running work still
+shows Working. Missing/stale status is not treated as confirmed completion.
+
+New ticket requests cannot inherit a different viewed ticket's review context.
+Instruction-edit recovery uses only a matching saved conversation anchor or its
+own saved request. The backend cross-conversation rejection remains intact.
+
+Validation: all 423 Python tests passed using the existing fixture-only
+`SKILL_ROUTER_CODEX_MODEL=configured-model` override. Routing regression passed
+17/17 cases and fast-path regression 9/9. Submission, history/status models,
+synthetic status/context/recovery browser tests, source-edit recovery, home
+activity and ticket navigation passed, as did `git diff --check`. Browser tests
+used the existing temporary Playwright install. No live sends/posts/model calls
+were used. Static browser refresh loads the fix; no server restart is needed.
+No commit, push or main integration was performed; publication remains for the
+configured scheduled synchronization task.
+
+# Draft-first correction delivery — local, November 4, 2026
+
+Implemented in the active codex/work source without disturbing unrelated pending
+changes. Selected-ticket correction/save requests now stream a completed supported
+reply/internal-note pair before source planning/writing, then finish the guarded
+save under a separate pending/verified/blocked status. Inline draft-refresh saves
+reuse the accepted preview without another planning call. Source-only updates do
+not produce unrequested drafts; the older client and existing-rule paths remain.
+The request stays active during saving for stop/duplicate controls, while copying
+or switching chats is available. No autonomous job, send or post was added.
+
+Private history checkpoints retain the usable draft without claiming save success.
+Matching ticket turns/cached responses receive final receipts without regenerated
+text. The UI preserves operator edits, early drafts across disconnects/save failures,
+and other active chats. All local-source and owning-workflow conflict/evidence gates
+remain. Numeric draft-availability/source-review timings are separate; no production
+latency or token savings are claimed from synthetic tests.
+
+Validation: 416 Python tests passed with the fixture-only model override. The new
+held-save real-browser test covers early usable copy boxes, one draft generation,
+pending checkpoint restoration, blocked saves, disconnects, local edits, inline
+preview reuse and cross-chat completion. Existing source-save/inline-draft browser
+tests, submission handlers, 17 routing and 9 helper cases pass. No live customer
+research or operational actions were replayed. GitHub publication remains assigned
+to the scheduled 7 p.m. sync. Final targeted source-save checks passed all 78
+tests after layout normalization. The idle 4178 service was reloaded after checking
+active requests/workflows and in-flight ticket writes; read-only runtime verification
+confirms draft_first_correction_saves. Conversation/workflow state hashes are
+unchanged. Refresh the page to load the early-copy-box/save-status controls.
+
+# Company knowledge and conflicting guidance — local, November 4, 2026
+
+Implemented on existing codex/work, preserving unrelated pending work. Company
+corrections expand once to inventory-registered shared and workflow owners; output
+corrections remain workflow-only. Combined saves require evidence/conflict and
+changed/aligned/unrelated dependency review, shared-knowledge coverage, leases,
+exact preconditions, backups and readback. Company-reference contents stay local:
+the agent-skills inventory registers six local-only files, not a public copy.
+Upstream KB provenance is non-editable. The receipt displays reviewed outcomes.
+Zendesk's owning rules/first-pass index invoke shared KB research when business
+guidance is missing, stale or conflicting and distinguish sender/subject intent
+from disclosure authority. Semantic conflicts block definitive saves while
+requested isolated draft reviews remain available; source/hash failures stay blocked.
+
+Validation: 410 Python tests passed with the fixture-only configured-model override;
+the final targeted source-save suite passed all 72 tests after guard refinements.
+Synthetic real-browser source-save/inline-draft checks, submission checks, 17 routing
+cases and 9 helper cases passed. Both shared skills validate; all 56 registered
+company-scope owner snapshots verify, including source/distribution hashes.
+Whitespace checks pass in Router, active Zendesk and agent-skills. No live customer
+research, sends, posts or policy-resolution quality was claimed by these tests;
+arbitrary natural-language conflict detection and latency are not proven.
+
+The idle 4178 service was reloaded after checking request/workflow state and
+in-flight ticket writes. Read-only runtime checks expose company_knowledge_corrections
+and company_conflict_draft_reviews. Conversation/workflow state hashes are unchanged.
+Refresh the app for the updated receipt UI. No commit/push/main integration;
+publication remains assigned to the existing 7 p.m. America/New_York sync.
+
 # November 3, 2026 end-of-day publication batch
 
 The application changes recorded below form the reviewed nightly batch, including
@@ -1232,3 +1385,30 @@ No real ticket was replayed and no live sends/posts were used for validation.
 
 Saved locally, not committed or pushed. Publication validation and GitHub/main
 integration remain assigned to the existing 7 p.m. America/New_York sync.
+
+# Independent confirmation controls — local, November 5, 2026
+
+Reconciled the canonical workspace on `codex/work` against fetched `origin/main`
+(`00e4ab1`), preserving all unrelated pending changes. The shared pending-question
+UI now decomposes explicit native confirmation clauses instead of requiring a
+new workflow-specific wording matcher for every variant. Identity and proposed
+primary email get separate controls; selections compose exact, scoped answers
+for review and explicit submission. No selection implies another answer or
+executes a request. Ambiguous or missing facts retain typed entry. Owning skill
+sources, native prompts and backend action permissions are unchanged.
+
+Synthetic browser coverage exercises all three continuation scopes, saved-chat
+reopening, exact reply payloads, retained caller/task/escalation identifiers,
+custom-edit preservation, negative answers and detached-button guards. No real
+caller data is used in tests or saved source. No live sends, posts or merges,
+commits, pushes or main integration were performed. Publication remains pending
+the existing daily 7 p.m. America/New_York synchronization. Static tab refresh
+loads the change; no service restart is required.
+
+Validation: all 424 Python tests passed with the existing fixture-only
+`SKILL_ROUTER_CODEX_MODEL=configured-model` override and locally installed
+authoritative skills. Generic-confirmation, actual submission and synthetic
+real-browser composer-choice, reply-navigation and notes-reuse checks passed,
+as did 17 routing/9 fast-path cases. Whitespace checks passed.
+Desktop and 390px layouts were checked; the grouped controls use existing brand
+and theme colors. The running 4178 service serves the exact local HTML hash.
