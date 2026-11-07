@@ -2,6 +2,7 @@
 .ticket-submit-panel h3 { margin:0 0 4px; color:var(--text-strong,#21201F); font-size:17px; font-weight:500; letter-spacing:-.02em; }
 .ticket-submit-completed { border-color:var(--success-text,#007F5E); }
 .ticket-submit-completed h3 { color:var(--success-text,#007F5E); }
+.ticket-submit-sent { margin:16px 0; padding:12px 14px; border:1px solid var(--border-strong,#DEDAD7); border-radius:8px; background:var(--surface,#FFFFFF); color:var(--text-strong,#21201F); font-size:13px; }
 .ticket-submit-panel [hidden] { display:none !important; }
 .ticket-submit-header { display:flex; align-items:flex-start; justify-content:space-between; gap:20px; }
 .ticket-submit-header > div:first-child { min-width:0; }.ticket-submit-header p { margin:0; max-width:470px; color:var(--text-muted,#736D68); font-size:13px; }
@@ -45,9 +46,21 @@
 .ticket-submit-modal-message { padding-top:16px; border-top:1px solid var(--border-soft,#ECE9E7); }.ticket-submit-modal-message h3 { margin:0 0 12px; color:var(--text-muted,#736D68); font-size:12px; font-weight:500; }
 .ticket-submit-modal-message pre { margin:0; max-height:none; overflow:visible; white-space:pre-wrap; overflow-wrap:anywhere; font:14px/1.75 Graphik,Inter,system-ui,sans-serif; }
 .ticket-submit-modal-extra { margin:20px 0 0; color:var(--text-muted,#736D68); font-size:12px; }.ticket-submit-modal-extra summary { cursor:pointer; }.ticket-submit-modal-extra p { margin:8px 0; overflow-wrap:anywhere; }
-.ticket-submit-modal-footer { display:flex; flex:none; align-items:center; justify-content:flex-end; gap:12px; padding:16px 24px; border-top:1px solid var(--border-strong,#DEDAD7); background:var(--surface-warm,#FAF8F7); }
+.ticket-submit-modal-footer { display:flex; flex:none; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:12px; padding:16px 24px; border-top:1px solid var(--border-strong,#DEDAD7); background:var(--surface-warm,#FAF8F7); }
+.ticket-submit-modal [data-submit-progress] { flex:1 1 100%; margin:0; color:var(--text-muted,#736D68); font-size:13px; }
+.ticket-submit-modal [hidden] { display:none !important; }
 .ticket-submit-modal button { flex:none; min-height:42px; padding:9px 16px; border:1px solid transparent; border-radius:7px; font:500 14px/1.5 Graphik,Inter,system-ui,sans-serif; box-shadow:none; transform:none; }
 .ticket-submit-modal button:hover { box-shadow:none; transform:none; }.ticket-submit-modal button.secondary { border-color:var(--border-strong,#DEDAD7); background:var(--surface,#FFFFFF); color:var(--text-body,#403E3C); }
 .ticket-submit-modal button:focus-visible,.ticket-submit-modal-scroll:focus-visible { outline:2px solid var(--focus-accent,#0040E6); outline-offset:2px; }
 .ticket-submit-review-ready { margin:0; color:var(--text-muted,#736D68); font-size:12px; }
+.ticket-submit-attachments { margin:12px 0 20px; font-size:13px; }
+.ticket-submit-attachments summary { cursor:pointer; color:var(--link-color,#0040E6); padding:6px 0; }
+.ticket-submit-drop { margin-top:10px; padding:14px; border:1px dashed var(--border-strong,#DEDAD7); border-radius:8px; background:var(--surface,#FFFFFF); }
+.ticket-submit-drop.drag-over { border-color:var(--focus-accent,#0040E6); outline:2px solid var(--focus-accent,#0040E6); }
+.ticket-submit-drop input { border:0; padding:6px 0; min-height:32px; font-size:12px; }
+.ticket-submit-attachment-hint { color:var(--text-muted,#736D68); font-size:12px; line-height:1.6; }
+.ticket-submit-attachment-list { list-style:none; margin:10px 0; padding:0; }
+.ticket-submit-attachment-list li { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:8px 0; border-bottom:1px solid var(--border-soft,#ECE9E7); }
+.ticket-submit-attachment-list span { min-width:0; overflow-wrap:anywhere; }
+.ticket-submit-attachment-list button { flex:none; margin:0; }
 @media(max-width:600px) { .ticket-submit-modal { width:calc(100% - 20px); max-height:calc(100dvh - 24px); border-radius:10px; }.ticket-submit-modal-header { padding:16px; gap:12px; }.ticket-submit-modal h2 { font-size:18px; }.ticket-submit-modal-scroll { padding:16px; }.ticket-submit-modal-summary { grid-template-columns:minmax(0,1fr); gap:3px; }.ticket-submit-modal-summary dd { margin-bottom:8px; }.ticket-submit-modal-footer { padding:12px 16px; gap:8px; flex-wrap:wrap; }.ticket-submit-modal-footer button { flex:1; min-width:130px; }.ticket-submit-modal-header button { min-height:36px; padding:6px 10px; font-size:12px; } }

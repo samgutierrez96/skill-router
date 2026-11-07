@@ -8,6 +8,43 @@ LABELS = {'new':'New', 'open':'Open', 'pending':'Pending', 'hold':'On hold',
           'solved':'Solved', 'closed':'Closed', 'deleted':'Deleted'}
 
 
+def read_ownership(rows, api):
+    """Best-effort display metadata; failed ownership reads never hide status."""
+    active = {number:row for number,row in rows.items() if row['status'] in {'open','new'}}
+    result, assigned = {}, {}
+    for number,row in active.items():
+        owner = row.get('assignee_id')
+        if 'assignee_id' in row and owner is None:
+            result[number] = {'ownership':'unassigned'}
+        elif type(owner) is int and owner > 0:
+            assigned[number] = owner
+    if not assigned:
+        return result
+    try:
+        actor = api._request('GET', '/api/v2/users/me.json').get('user')
+        if (not isinstance(actor, dict) or type(actor.get('id')) is not int or actor['id'] <= 0
+                or actor.get('role') not in {'agent','admin'} or actor.get('active') is not True
+                or actor.get('suspended') is True):
+            return result
+    except (ReviewUnavailable, TypeError, AttributeError):
+        return result
+    for number,owner in assigned.items():
+        result[number] = {'ownership':'yours' if owner == actor['id'] else 'elsewhere'}
+    others = sorted(set(assigned.values()) - {actor['id']})
+    if others:
+        try:
+            users = api._request('GET', '/api/v2/users/show_many.json?ids=' + ','.join(map(str, others))).get('users', [])
+            names = {user['id']:user['name'].strip()[:100] for user in users
+                     if isinstance(user, dict) and type(user.get('id')) is int
+                     and user['id'] in others and isinstance(user.get('name'), str) and user['name'].strip()}
+            for number,owner in assigned.items():
+                if owner in names:
+                    result[number]['assignee_name'] = names[owner]
+        except (ReviewUnavailable, TypeError, AttributeError):
+            pass
+    return result
+
+
 def read_statuses(numbers, api_factory=NoteAPI):
     if not isinstance(numbers, list) or not 1 <= len(numbers) <= 100:
         raise ReviewUnavailable('Choose between 1 and 100 saved tickets.')
@@ -35,6 +72,7 @@ def read_statuses(numbers, api_factory=NoteAPI):
                       and type(row.get('id')) is int and isinstance(row.get('agent_label'), str)}
         except (ReviewUnavailable, TypeError):
             pass  # A verified standard category is still useful without its custom label.
+    ownership = read_ownership(rows, api)
     checked = time.time()
     result = []
     for number in numbers:
@@ -45,5 +83,7 @@ def read_statuses(numbers, api_factory=NoteAPI):
             option = custom.get(row.get('custom_status_id'), {})
             label = option.get('agent_label', '').strip() if option.get('status_category') == status else ''
             item.update(status=status, label=label[:100] or LABELS[status])
+            if status in {'open','new'}:
+                item.update(ownership.get(number, {'ownership':'unknown'}))
         result.append(item)
     return {'status':'finished', 'tickets':result, 'read_only':True}

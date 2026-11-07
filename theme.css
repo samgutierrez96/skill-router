@@ -26,6 +26,8 @@ html[data-theme="dark"] {
   --error-border:#9C5A5B;
   --success-text:#80D7B6;
   --success-surface:#223B32;
+  --warning-text:#F1CB78;
+  --warning-surface:#40351F;
 }
 
 .theme-toggle {

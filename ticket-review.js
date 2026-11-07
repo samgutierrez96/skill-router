@@ -32,7 +32,7 @@
     function closeForSelection() {
       dialog.close();
       // The picker may have opened from a history drawer or expanded sidebar.
-      // Dismiss both layers so the selected response has the full workspace.
+      // Close compact overlays, but retain wide-window ticket navigation.
       root.SidebarNavigation?.dismiss?.();
     }
     function clear() {

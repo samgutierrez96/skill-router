@@ -39,7 +39,7 @@ try {
   const page = await browser.newPage({viewport:{width:1440,height:1000}});
   const errors = []; page.on('pageerror', error => errors.push(error.message));
   const selectOutputWord = async () => {
-    const point = await page.locator('#output pre').evaluate(el => {
+    const point = await page.locator('#output .plain-response-text').evaluate(el => {
       const range = document.createRange();range.selectNodeContents(el);
       const rect = range.getClientRects()[0];return {x:rect.x+12,y:rect.y+rect.height/2};
     });

@@ -152,6 +152,22 @@ try {
   assert.equal(savedPayload.review_context_id,'edited-fixture');
   assert.equal(savedPayload.new_chat,false);
   assert.equal(await page.evaluate(() => conversationRows().filter(row => row.key === 'notes:edited-call').length),1);
+  for (const complaint of ['this is still the incorrect website........','The link is wrong.',"That's still wrong.",
+      'Just want to make a correction here, use the revised appointment wording.',
+      'ok thanks. post the corrected note.']) {
+    await page.locator('#query').fill(complaint);
+    await page.locator('#query').press('Enter');
+    await page.waitForFunction(() => !runInFlight);
+    const payload=calls.filter(call => call.path==='/api/run').at(-1).payload;
+    assert.deepEqual(payload.notes_chat_context,{id:'edited-session',call_id:'edited-call',action:'follow_up'});
+    assert.ok(payload.review_context_id,'The displayed correction remains the saved anchor');
+    assert.equal(await page.evaluate(() => conversationRows().filter(row=>row.key==='notes:edited-call').length),1);
+  }
+  await page.evaluate(() => displayRunResult({status:'finished',route:'xa-notes',result:'Synthetic corrected draft',
+    response_kind:'maintenance',note_correction:{state:'ready',posted:false,message:'Corrected draft ready — not posted.'},
+    correction_save:{status:'blocked',paths:[],message:'Synthetic ownership conflict.'}},'0.1'));
+  assert.match(await page.locator('#note-correction-status').textContent(),/not posted/);
+  assert.match(await page.locator('#correction-receipt').textContent(),/blocked/);
   assert.deepEqual(errors,[]);
   console.log('PASS: Stopped requests stay visible and copy exactly after reopening/reload, without resubmission; session reuse and recovery remain isolated.');
 } finally {await browser.close();await new Promise(resolve => server.close(resolve));}

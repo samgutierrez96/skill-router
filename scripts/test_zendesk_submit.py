@@ -136,6 +136,24 @@ class SubmissionTests(unittest.TestCase):
             with self.subTest(fields=fields),self.assertRaises(submit.ReviewUnavailable):self.actions.prepare('5123456',chosen)
         self.assertEqual(self.api.writes,[])
 
+    def test_disposition_contact_is_required_before_review_for_every_status(self):
+        contact=self.api.schema['fields'][1]
+        contact['title']='Disposition Point of Contact';contact['required']=False
+        for status,custom_id in [('unchanged',None),('open',600),('pending',800),('solved',700)]:
+            chosen=selection(status=status);chosen['custom_status_id']=custom_id;chosen['fields']={}
+            with self.subTest(status=status),self.assertRaisesRegex(submit.ReviewUnavailable,'Disposition Point of Contact'):
+                self.actions.prepare('5123456',chosen)
+        self.assertEqual(self.api.writes,[])
+
+    def test_prefilled_contact_is_valid_and_hidden_contact_is_not_required(self):
+        chosen=selection(status='unchanged');chosen['fields']={}
+        self.api.ticket['custom_fields'][0]['value']='agent'
+        self.actions.prepare('5123456',chosen)
+        self.api.ticket['custom_fields'][0]['value']=None
+        self.api.schema['fields'][2]['title']='Disposition Point of Contact'
+        self.api.schema['fields'][1]['title']='Optional category'
+        self.actions.prepare('5123456',chosen)
+
     def test_conditions_all_none_custom_status_and_unknown_fail_closed(self):
         context=self.api.context('5123456');rule=context['schema']['conditions'][0]['child_fields'][0]
         rule['required_on_statuses']={'type':'ALL_STATUSES'}
@@ -213,7 +231,48 @@ class SubmissionTests(unittest.TestCase):
     def test_same_reply_cannot_be_resent_by_creating_a_fresh_approval(self):
         chosen=selection('email_reply');row=self.actions.prepare('5123456',chosen)
         self.actions.submit(row['approval_id'],'5123456',chosen)
+        self.api.ticket.update(status='open',custom_status_id=600)
         with self.assertRaises(submit.ReviewUnavailable):self.actions.prepare('5123456',chosen)
+        self.assertEqual(len(self.api.writes),1)
+
+    def test_stale_form_preparing_a_solved_ticket_returns_done_without_an_approval(self):
+        self.api.ticket.update(status='solved',custom_status_id=700)
+        result=self.actions.prepare('5123456',selection('email_reply','unchanged'))
+        self.assertEqual(result['state'],'resolved')
+        self.assertEqual(result['ticket_status'],'solved')
+        self.assertNotIn('approval_id',result)
+        self.assertEqual(self.actions.receipts('5123456')['actions'],[])
+        self.assertEqual(self.api.writes,[])
+
+    def test_sent_reply_restores_receipt_and_can_finish_without_another_comment(self):
+        chosen=selection('email_reply','unchanged')
+        ready=self.actions.prepare('5123456',chosen)
+        sent=self.actions.submit(ready['approval_id'],'5123456',chosen)
+        self.assertEqual(sent['state'],'confirmed')
+        self.assertEqual(self.api.ticket['status'],'open')
+        reopened=submit.TicketActions(self.path,lambda:self.api)
+        options=reopened.options('5123456')
+        self.assertEqual(options['context']['ticket_status'],'open')
+        self.assertEqual(options['saved_actions'][0]['approval_id'],sent['approval_id'])
+        self.assertNotIn('ticket',options['saved_actions'][0]['context'])
+        with self.assertRaises(submit.ReviewUnavailable):
+            reopened.prepare('5123456',selection('email_reply','solved'))
+        finish=selection('fields_only','solved')
+        approved=reopened.prepare('5123456',finish)
+        self.assertEqual(len(self.api.writes),1,'Review never applies a status change')
+        result=reopened.submit(approved['approval_id'],'5123456',finish)
+        self.assertEqual(result['state'],'confirmed')
+        self.assertEqual(self.api.ticket['status'],'solved')
+        self.assertEqual(sum(e['type']=='Comment' for audit in self.api.saved for e in audit['events']),1)
+        self.assertEqual(reopened.options('5123457')['saved_actions'],[],'Receipts are ticket-bound')
+
+    def test_options_restore_uncertain_send_without_treating_solved_as_confirmation(self):
+        chosen=selection('email_reply','solved')
+        ready=self.actions.prepare('5123456',chosen);self.api.fail=TimeoutError
+        self.actions.submit(ready['approval_id'],'5123456',chosen)
+        options=self.actions.options('5123456')
+        self.assertEqual(options['context']['ticket_status'],'solved')
+        self.assertEqual(options['saved_actions'][0]['state'],'unconfirmed')
         self.assertEqual(len(self.api.writes),1)
 
     def test_schema_ignores_explicitly_inactive_form_fields_not_unknown_fields(self):

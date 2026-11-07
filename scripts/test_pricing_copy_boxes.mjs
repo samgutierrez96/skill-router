@@ -8,7 +8,8 @@ const root=new URL('../',import.meta.url),requests=[];
 const server=createServer(async(req,res)=>{
   const path=new URL(req.url,'http://localhost').pathname;
   if(path.startsWith('/api/')){
-    requests.push(path);res.setHeader('Content-Type','application/json');
+    let raw='';for await (const chunk of req)raw+=chunk;
+    requests.push({path,action:raw?JSON.parse(raw).action:null});res.setHeader('Content-Type','application/json');
     res.end(JSON.stringify({status:'finished',runs:[],preferences:{},ticket_history:[],tickets:[],notes_chat:{id:'fixture',ready:true}}));return;
   }
   const file=path==='/'?'index.html':path.slice(1);
@@ -48,7 +49,7 @@ try{
   assert.equal(await page.locator('[data-deliverable="pricing-field"] .ticket-submit-panel').count(),0);
   await render('```\nFlip Token:\nThis is not a complete Pricing form.\n```');
   assert.equal(await page.locator('#output .copy-card').count(),1,'Partial/misleading field labels are not split');
-  assert.equal(requests.some(path=>/zendesk-(submit|notes)/.test(path)),false,'Rendering never sends or posts');
+  assert.equal(requests.some(({path,action})=>/zendesk-(submit|notes)/.test(path)&&!['options','receipts'].includes(action)),false,'Rendering never sends or posts');
   assert.deepEqual(errors,[]);
   console.log('PASS: separate/legacy Pricing fields, exact copy, labeled serialization, ordinary draft pair and submission isolation.');
 }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}

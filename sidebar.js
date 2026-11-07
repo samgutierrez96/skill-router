@@ -13,6 +13,74 @@
   const railToggle = document.querySelector('#rail-toggle');
   const search = document.querySelector('#history-search');
   const preferenceKey = 'skill-router-sidebar-collapsed';
+  const resizer = document.querySelector('#sidebar-resizer');
+  const widthKey = 'skill-router-sidebar-width';
+  const defaultWidth = 260;
+  const minWidth = 220;
+  let preferredWidth = defaultWidth;
+  try {
+    const storedWidth = Number(localStorage.getItem(widthKey));
+    if (Number.isFinite(storedWidth) && storedWidth >= minWidth && storedWidth <= 480) preferredWidth = storedWidth;
+  } catch {}
+  let drag = null;
+  const maxWidth = () => Math.min(480, Math.floor(document.querySelector('.app-shell').clientWidth * .45));
+  function applyWidth(value = preferredWidth) {
+    const width = Math.round(Math.max(minWidth, Math.min(maxWidth(), value)));
+    root.style.setProperty('--sidebar-width', `${width}px`);
+    resizer.setAttribute('aria-valuemin', String(minWidth));
+    resizer.setAttribute('aria-valuemax', String(maxWidth()));
+    resizer.setAttribute('aria-valuenow', String(width));
+    resizer.setAttribute('aria-valuetext', `${width} pixels`);
+    return width;
+  }
+  function rememberWidth(value) {
+    preferredWidth = value;
+    try { localStorage.setItem(widthKey, String(value)); } catch {}
+  }
+  function finishDrag(cancel = false) {
+    if (!drag) return;
+    const previous = drag;
+    drag = null;
+    root.removeAttribute('data-sidebar-resizing');
+    // A resize notification can arrive after pointerup; never save a partial
+    // drag across a viewport change even when that notification is delayed.
+    if (cancel || window.innerWidth !== previous.viewportWidth) applyWidth();
+    else rememberWidth(Number(resizer.getAttribute('aria-valuenow')));
+    if (resizer.hasPointerCapture(previous.id)) resizer.releasePointerCapture(previous.id);
+  }
+  resizer.addEventListener('pointerdown', event => {
+    if (event.button !== 0 || !event.isPrimary || root.dataset.navigation !== 'expanded' || drag) return;
+    event.preventDefault();
+    drag = {id:event.pointerId, x:event.clientX, width:sidebar.getBoundingClientRect().width, viewportWidth:window.innerWidth};
+    resizer.setPointerCapture(event.pointerId);
+    resizer.focus({preventScroll:true});
+    root.setAttribute('data-sidebar-resizing', '');
+  });
+  resizer.addEventListener('pointermove', event => {
+    if (drag?.id === event.pointerId) applyWidth(drag.width + event.clientX - drag.x);
+  });
+  resizer.addEventListener('pointerup', event => { if (drag?.id === event.pointerId) finishDrag(); });
+  resizer.addEventListener('pointercancel', event => { if (drag?.id === event.pointerId) finishDrag(true); });
+  resizer.addEventListener('lostpointercapture', () => finishDrag(true));
+  window.addEventListener('blur', () => finishDrag(true));
+  resizer.addEventListener('dblclick', () => {
+    finishDrag(true);
+    rememberWidth(defaultWidth);
+    applyWidth();
+  });
+  resizer.addEventListener('keydown', event => {
+    if (root.dataset.navigation !== 'expanded' || drag) return;
+    const width = Number(resizer.getAttribute('aria-valuenow'));
+    const step = event.shiftKey ? 50 : 10;
+    const next = {ArrowLeft:width-step, ArrowRight:width+step, Home:minWidth, End:maxWidth()}[event.key];
+    if (next === undefined) return;
+    event.preventDefault();
+    rememberWidth(applyWidth(next));
+  });
+  window.addEventListener('resize', () => {
+    finishDrag(true);
+    applyWidth();
+  });
   const conversationBody = document.querySelector('.conversation-body');
   const switchStatus = document.createElement('span');
   switchStatus.className = 'conversation-switch-status';
@@ -23,8 +91,11 @@
   let conversationKey = null;
   let switchVersion = 0;
   let activeSwitch = null;
+  let handoffVersion = 0;
+  let handoffTransition = null;
   window.ConversationNavigation = {
     begin(key, label) {
+      if (handoffTransition && handoffTransition.key !== key) handoffTransition.transition.skipTransition();
       if (conversationKey && !activeSwitch) scrollPositions.set(conversationKey, conversationBody.scrollTop);
       const change = {version:++switchVersion, key, label, changed:key !== conversationKey};
       activeSwitch = change;
@@ -40,7 +111,32 @@
       switchStatus.textContent = `Viewing ${change.label}`;
       activeSwitch = null;
     },
+    async handoff({from, key, label, canContinue, open}) {
+      const version = ++handoffVersion;
+      const selection = switchVersion;
+      const valid = () => version === handoffVersion && selection === switchVersion && canContinue();
+      const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      switchStatus.textContent = `${from} complete · Opening ${label}…`;
+      try {
+        // Let the confirmed outcome register before changing tickets. This pause
+        // never blocks typing, manual navigation, or the confirmed write receipt.
+        await new Promise(resolve => setTimeout(resolve, 240));
+        if (!valid()) return;
+        const change = async () => { if (valid()) await open(); };
+        if (!reduced && typeof document.startViewTransition === 'function' && document.visibilityState === 'visible') {
+          const transition = document.startViewTransition(change);
+          const pending = {key, transition};
+          handoffTransition = pending;
+          try { await transition.finished; }
+          finally { if (handoffTransition === pending) handoffTransition = null; }
+        } else await change();
+      } finally {
+        if (version === handoffVersion && selection === switchVersion) switchStatus.textContent = `Viewing ${from}`;
+      }
+    },
     home() {
+      ++handoffVersion;
+      handoffTransition?.transition.skipTransition();
       if (conversationKey && !activeSwitch) scrollPositions.set(conversationKey, conversationBody.scrollTop);
       ++switchVersion;
       conversationKey = null;
@@ -58,6 +154,9 @@
   function render() {
     const expanded = wide.matches && !collapsed && !drawer;
     root.dataset.navigation = drawer ? 'drawer' : expanded ? 'expanded' : 'rail';
+    if (!expanded) finishDrag(true);
+    resizer.tabIndex = expanded ? 0 : -1;
+    if (expanded) applyWidth();
     sidebar.inert = !drawer && !expanded;
     backdrop.hidden = !drawer;
     workspace.inert = drawer;
@@ -96,10 +195,8 @@
   function dismiss() {
     const wasOpen = drawer || (wide.matches && !collapsed);
     drawer = false;
-    if (wide.matches) {
-      collapsed = true;
-      try { localStorage.setItem(preferenceKey, 'true'); } catch {}
-    }
+    // Ticket selection dismisses only the compact overlay. Keep wide-window
+    // ticket context visible and leave the operator's manual preference alone.
     render();
     if (wasOpen) document.querySelector('#query').focus({preventScroll:true});
   }
@@ -139,6 +236,12 @@
     }
   }, true);
   document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && drag) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      finishDrag(true);
+      return;
+    }
     if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && !event.isComposing && event.key.toLowerCase() === 'b') {
       event.preventDefault();
       event.stopImmediatePropagation();

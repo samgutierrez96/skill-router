@@ -1,19 +1,19 @@
 import assert from 'node:assert/strict';
 import History from '../history-view.js';
 
-let now = 100000, state = 'open', fail = false, missing = false, calls = [], changes = 0;
+let now = 100000, state = 'open', ownership = 'yours', fail = false, missing = false, calls = [], changes = 0;
 const tracker = History.createStatusTracker({now:() => now, changed:() => { changes++; }, request:async payload => {
   calls.push(payload);
   if (fail) throw Error('Disconnected');
   return {status:'finished', tickets:payload.ticket_ids.map(ticket_id => ({ticket_id,
-    available:!missing, status:state, label:state === 'solved' ? 'Solved' : state === 'pending' ? 'Requested Action' : 'Open'}))};
+    available:!missing, status:state, ownership, assignee_name:'Taylor Example', label:state === 'solved' ? 'Solved' : state === 'pending' ? 'Requested Action' : 'Open'}))};
 }});
 const run = {id:'synthetic', ticketId:'5123456', route:'zendesk', state:'finished', updatedAt:10,
   data:{result:'Synthetic reply', status:'finished'}};
 const row = () => History.build([run], [], {}, [], tracker.snapshot())[0];
 assert.equal(row().status, 'Checking status…');
 await tracker.refresh(['5123456']);
-assert.equal(row().status, 'Open');
+assert.equal(row().status, 'Open · Yours');
 assert.equal(changes, 1);
 state = 'solved';
 await tracker.refresh(['5123456']);
@@ -25,8 +25,29 @@ assert.equal(row().ticketStatus.status,'solved','Keep the actual category for cu
 assert.equal(History.ticketTone(row()),'resolved');
 state = 'open';
 await tracker.refresh(['5123456'], true);
-assert.equal(row().status, 'Open', 'Focus/submission refresh also detects reopening');
+assert.equal(row().status, 'Open · Yours', 'Focus/submission refresh also detects reopening');
 assert.equal(History.ticketTone(row()),'open');
+ownership = 'elsewhere';
+await tracker.refresh(['5123456'], true);
+assert.equal(row().status,'Open · Assigned elsewhere');
+assert.equal(History.ticketTone(row()),'elsewhere');
+assert.match(History.ticketTooltip(row()),/Taylor Example/);
+assert.equal(History.ticketResolved(row()),false,'A handoff never solves a ticket');
+ownership = 'unassigned';
+await tracker.refresh(['5123456'], true);
+assert.equal(row().status,'Open · Unassigned');
+assert.equal(History.ticketTone(row()),'unassigned');
+ownership = undefined;
+await tracker.refresh(['5123456'], true);
+assert.equal(row().status,'Open · Ownership unknown');
+assert.equal(History.ticketTone(row()),'unknown');
+assert.match(History.ticketTooltip(row()),/could not be verified/);
+ownership = 'elsewhere';
+await tracker.refresh(['5123456'], true);
+now += 60000;
+assert.equal(History.ticketTone(row()),'unknown');
+assert.match(History.ticketTooltip(row()),/could not be confirmed/);
+ownership = 'yours';
 state = 'pending';
 await tracker.refresh(['5123456'], true);
 assert.equal(row().status, 'Requested Action', 'Actual custom status labels are preserved');

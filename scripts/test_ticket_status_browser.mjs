@@ -5,7 +5,7 @@ import {readFile} from 'node:fs/promises';
 import {createRequire} from 'node:module';
 const {chromium} = createRequire(import.meta.url)('playwright');
 const root = new URL('../', import.meta.url), requests = [];
-let label = 'Open', offline = false, unavailable = false;
+let label = 'Open', ownership = 'yours', assigneeName = 'Taylor Example', offline = false, unavailable = false;
 const run = {id:'synthetic-zendesk',route:'zendesk',ticketId:'5123456',state:'finished',
   query:'Ticket #5123456',createdAt:Date.now(),updatedAt:Date.now(),seenAt:1,
   data:{status:'finished',route:'zendesk',result:'```\nSynthetic customer reply.\n```\n\n```\nSynthetic internal note.\n```'}};
@@ -26,6 +26,7 @@ const server = createServer(async (req,res) => {
       if (offline) { res.writeHead(400,{'Content-Type':'application/json'});res.end(JSON.stringify({status:'error',message:'Synthetic connection failure'}));return; }
       data = {...data,read_only:true,tickets:body.ticket_ids.map(ticket_id => ({ticket_id,
         status:ticket_id === '5123457' ? 'open' : label === 'Solved' ? 'solved' : label === 'Closed' ? 'closed' : 'open',
+        ownership:ticket_id === '5123457' ? 'yours' : ownership,assignee_name:assigneeName,
         label:ticket_id === '5123457' ? 'Open' : label,available:!unavailable}))};
     }
     res.setHeader('Content-Type','application/json');res.end(JSON.stringify(data));return;
@@ -46,7 +47,7 @@ try {
   page.on('pageerror', error => errors.push(error.message));
   await page.goto(`http://127.0.0.1:${server.address().port}/`);
   const row = page.locator('.conversation-row').filter({hasText:'Ticket #5123456'});
-  await row.getByText('Open',{exact:true}).waitFor();
+  await row.getByText('Open · Yours',{exact:true}).waitFor();
   assert.doesNotMatch(await row.textContent(),/Draft ready/);
   await page.evaluate(() => {
     const run = requestRuns().get('synthetic-zendesk');
@@ -80,16 +81,37 @@ try {
   label = 'Closed'; await focus(); await row.getByText('Closed',{exact:true}).waitFor();
   assert.equal(await row.locator('.conversation-activity').count(),0);
   assert.equal(await page.evaluate(() => requestRuns().get('synthetic-zendesk').data.correction_save.status),'blocked','Completion never fabricates a save');
-  label = 'Requested Action'; await focus(); await row.getByText('Requested Action',{exact:true}).waitFor();
+  label = 'Requested Action'; await focus(); await row.getByText('Requested Action · Yours',{exact:true}).waitFor();
   assert.equal(await row.locator('.conversation-activity').textContent(),'Needs attention','Reopening restores actionable errors');
   assert.equal(await details.evaluate(el => el.open),true);
   label = 'Solved'; await focus(); await row.getByText('Solved',{exact:true}).waitFor();
   assert.equal(await row.locator('.conversation-activity').count(),0);
   assert.equal(await details.evaluate(el => el.open),false,'A live solve collapses recovery automatically');
-  label = 'Requested Action'; await focus(); await row.getByText('Requested Action',{exact:true}).waitFor();
-  offline = true; await focus(); await row.getByText('Requested Action · Last checked',{exact:true}).waitFor();
+  label = 'Requested Action'; await focus(); await row.getByText('Requested Action · Yours',{exact:true}).waitFor();
+  offline = true; await focus(); await row.getByText('Requested Action · Yours · Last checked',{exact:true}).waitFor();
   offline = false; unavailable = true; await focus(); await row.getByText('Status unavailable',{exact:true}).waitFor();
-  unavailable = false; label = 'Open'; await focus(); await row.getByText('Open',{exact:true}).waitFor();
+  unavailable = false; label = 'Open'; await focus(); await row.getByText('Open · Yours',{exact:true}).waitFor();
+  const badge = row.locator('.ticket-status');
+  for (const theme of ['light','dark']) {
+    await page.evaluate(theme => document.documentElement.dataset.theme = theme,theme);
+    const colors = [];
+    for (const [owner,text,tone] of [['yours','Yours','open'],['elsewhere','Assigned elsewhere','elsewhere'],['unassigned','Unassigned','unassigned'],['unknown','Ownership unknown','unknown']]) {
+      ownership = owner; await focus(); await row.getByText(`Open · ${text}`,{exact:true}).waitFor();
+      assert.equal(await badge.getAttribute('data-ticket-tone'),tone);
+      colors.push(await badge.evaluate(el => getComputedStyle(el).color));
+      assert.match(await badge.getAttribute('aria-label'),new RegExp(text));
+      if (process.env.ATTENTION_SCREENSHOT && owner === 'elsewhere') await page.screenshot({path:`${process.env.ATTENTION_SCREENSHOT}-handoff-${theme}.png`,animations:'disabled'});
+    }
+    assert.equal(new Set(colors.slice(0,3)).size,3,`${theme}: yours, handed-off and unassigned have distinct text colors: ${colors}`);
+  }
+  ownership = 'elsewhere'; await focus(); await row.getByText('Open · Assigned elsewhere',{exact:true}).waitFor();
+  assert.match(await badge.getAttribute('title'),/Taylor Example/);
+  assigneeName = 'Morgan Example'; await focus();
+  await page.waitForFunction(() => document.querySelector('.ticket-status').title.includes('Morgan Example'));
+  offline = true; await focus(); await row.getByText('Open · Assigned elsewhere · Last checked',{exact:true}).waitFor();
+  assert.equal(await badge.getAttribute('data-ticket-tone'),'unknown');
+  assert.doesNotMatch(await badge.getAttribute('title'),/Morgan Example/);
+  offline = false; ownership = 'yours'; await focus(); await row.getByText('Open · Yours',{exact:true}).waitFor();
   // Merely showing statuses leaves draft content and execution receipts alone.
   assert.equal(await page.locator('.conversation-row').count(),1);
   assert.equal(requests.filter(request => ['/api/run','/api/zendesk-submit','/api/zendesk-notes'].includes(request.path)).length,0);
@@ -105,7 +127,7 @@ try {
       {role:'assistant',status:'finished',text:'```\nSaved fixture reply\n```\n\n```\nSaved fixture note\n```'}]});
   });
   const openRow = page.locator('.conversation-row').filter({hasText:'Ticket #5123457'});
-  await openRow.getByText('Open',{exact:true}).waitFor();
+  await openRow.getByText('Open · Yours',{exact:true}).waitFor();
   for (const theme of ['light','dark']) {
     await page.evaluate(theme => document.documentElement.dataset.theme = theme,theme);
     const styles = await page.evaluate(() => ['resolved','open'].map(tone => {
@@ -144,7 +166,8 @@ try {
   const retryRequestBody = requests.filter(request => request.path === '/api/run').at(-1).body;
   assert.equal(retryRequestBody.ticket_id,'5123456');
   assert.equal(retryRequestBody.review_context_id,'synthetic-zendesk','Recovery stays with its saved ticket, not the other conversation');
-  assert.equal(requests.filter(request => ['/api/zendesk-submit','/api/zendesk-notes'].includes(request.path)).length,0);
+  assert.equal(requests.filter(request => ['/api/zendesk-submit','/api/zendesk-notes'].includes(request.path)
+    && !['options','receipts'].includes(request.body.action)).length,0,'Automatic read-only draft options and receipts never submit a ticket');
   assert.deepEqual(errors,[]);
   console.log('PASS: solved/closed tickets clear stale attention and collapse optional retries; original errors/blocked receipts retained; reopen/offline/working handling and themes/mobile; no model calls, sends, posts or UI errors.');
 } finally {

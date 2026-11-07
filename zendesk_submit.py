@@ -12,6 +12,9 @@ import time
 import urllib.error
 import urllib.request
 import uuid
+from urllib.parse import quote
+
+from zendesk_attachments import AttachmentStore, ids as attachment_ids, metadata as attachment_metadata
 
 from zendesk_notes import NoteAPI, NoteActions, NoteConflict, NoteUnconfirmed, HOST, digest, note_body
 from zendesk_review import ticket_id, ReviewUnavailable, ReviewSignInRequired
@@ -28,11 +31,14 @@ def same_value(field,a,b):
 
 
 def choices(value):
-    if not isinstance(value,dict) or set(value) != {'mode','body','status','custom_status_id','fields'}:
+    if not isinstance(value,dict) or set(value)-{'mode','body','status','custom_status_id','fields','attachment_ids'} or not {'mode','body','status','custom_status_id','fields'}<=set(value):
         raise ReviewUnavailable('Review the message, disposition and status together.')
     result=copy.deepcopy(value)
     if result['mode'] not in KINDS or result['status'] not in STATUSES:
         raise ReviewUnavailable('Unsupported submission or status.')
+    selected=attachment_ids(result.get('attachment_ids',[]))
+    if selected and result['mode']!='email_reply':
+        raise ReviewUnavailable('Attachments can only accompany the customer email reply. Remove them before choosing another action.')
     if result['mode']=='fields_only':
         if result['body']!='':raise ReviewUnavailable('Status/disposition-only submission cannot include a message.')
     else:result['body']=note_body(result['body'])
@@ -90,6 +96,11 @@ def effective_fields(schema,ticket,selection):
                 visible.add(key)
                 if required_now(child):required.add(key)
         if before==visible:break
+    # Point of contact must be chosen before Router review, even when keeping
+    # the ticket open. Other requiredness still comes from the active form.
+    for key in visible:
+        field=fields[key]
+        if field.get('editable') and re.search(r'\bdisposition(?:\s+point\s+of)?\s+contact\b',field.get('title',''),re.I):required.add(key)
     return values,visible,required
 
 
@@ -133,7 +144,7 @@ def submission_plan(context,selection):
             if typ=='date' and ticket.get('type')!='task':continue
             if typ in {'description','subject'}:continue  # Message/subject remains validated by Zendesk.
         else:value=values.get(key)
-        if value is None or value=='' or value==[] or value is False:
+        if value is None or isinstance(value,str) and not value.strip() or value==[] or value is False:
             raise ReviewUnavailable(f"Complete required field: {field['title']}."[:200])
     if selection['mode']=='email_reply' and not context['email']['allowed']:
         raise ReviewUnavailable(context['email']['reason'])
@@ -169,8 +180,10 @@ class SubmitAPI(NoteAPI):
                 or ticket['safe_update'] is not True or set(ticket['metadata'])!={'skill_router_submission_action'}):
                 raise ReviewUnavailable('Only a reviewed collision-protected ticket submission is supported.')
             comment=ticket.get('comment')
-            if comment is not None and (not isinstance(comment,dict) or set(comment)!={'body','public','author_id'} or type(comment['public']) is not bool):
+            if comment is not None and (not isinstance(comment,dict) or not {'body','public','author_id'}<=set(comment) or set(comment)-{'body','public','author_id','uploads'} or type(comment['public']) is not bool):
                 raise ReviewUnavailable('Invalid reviewed comment.')
+            if comment is not None and 'uploads' in comment and (comment['public'] is not True or not isinstance(comment['uploads'],list) or not 1<=len(comment['uploads'])<=5 or any(not isinstance(t,str) or not re.fullmatch('[A-Za-z0-9_-]{1,256}',t) for t in comment['uploads'])):
+                raise ReviewUnavailable('Invalid reviewed attachment uploads.')
             if 'status' in ticket and ticket['status'] not in {'open','pending','solved'}:raise ReviewUnavailable('Unsupported status.')
         else:raise ReviewUnavailable('Unsupported submission operation.')
         request=urllib.request.Request(HOST+path,headers=self.headers,method=method,
@@ -265,11 +278,30 @@ class SubmitAPI(NoteAPI):
             'type':ticket.get('type'),'schema':schema,'email':email,'incoming_id':incoming_id})
         return basic
 
+    def upload_attachment(self, item):
+        # Binary POST to one fixed host, using the existing non-redirecting session.
+        headers={**self.headers,'Content-Type':item['content_type']}
+        request=urllib.request.Request(HOST+'/api/v2/uploads.json?filename='+quote(item['name'],safe=''),
+            data=item['data'],headers=headers,method='POST')
+        try:
+            with self.opener.open(request,timeout=30) as response:
+                upload=json.loads(response.read(1_000_001))['upload']
+            attachment=upload['attachment'];token=upload['token']
+            if (not isinstance(token,str) or not re.fullmatch('[A-Za-z0-9_-]{1,256}',token) or
+                type(attachment.get('id')) is not int or attachment['id']<=0 or
+                attachment.get('file_name')!=item['name'] or attachment.get('size')!=item['size'] or
+                attachment.get('malware_scan_result') in {'malware_found','failed_to_scan'}):
+                raise ValueError()
+            return {'token':token,'id':attachment['id'],'name':item['name'],'size':item['size']}
+        except Exception:
+            raise ReviewUnavailable('Attachment upload was not confirmed. Check the saved attempt in Zendesk; no automatic resend was made.') from None
+
     def put_submission(self,row):
         selection,plan=row['selection'],row['plan']
         value={'safe_update':True,'updated_stamp':row['context']['stamp'],
             'metadata':{'skill_router_submission_action':row['id']}}
         if selection['mode']!='fields_only':value['comment']={'body':selection['body'],'public':selection['mode']=='email_reply','author_id':row['context']['actor']['id']}
+        if row.get('uploads'):value['comment']['uploads']=[v['token'] for v in row['uploads']]
         if plan['status']!='unchanged':value['status']=plan['status']
         if plan['custom_status_id'] is not None:value['custom_status_id']=plan['custom_status_id']
         if plan['fields']:value['custom_fields']=plan['fields']
@@ -290,14 +322,29 @@ class TicketActions(NoteActions):
 
     def options(self,number):
         context=self.api_factory().context(ticket_id(number))
+        # Restore durable outcomes alongside fresh options. A sent reply and a
+        # solved ticket are different facts; neither is inferred from draft text.
+        with self._connect() as db:
+            rows=db.execute("SELECT data FROM actions WHERE ticket_id=? AND state IN ('confirmed','checking','submitting','unconfirmed') ORDER BY created DESC LIMIT 100",(ticket_id(number),)).fetchall()
         return {'status':'finished','ticket_id':ticket_id(number),'context':{k:v for k,v in context.items() if k not in {'ticket'}},
+            'saved_actions':[self._public(json.loads(row['data'])) for row in rows],
             'values':{str(v['id']):v.get('value') for v in context['ticket'].get('custom_fields',[])},
             'system_values':{k:context['ticket'].get(k) for k in ('type','priority','custom_status_id','status')}}
 
     def prepare(self,number,selection):
         number,selection=ticket_id(number),choices(selection)
         api=self.api_factory();context=api.context(number)
+        if context['ticket_status'] in {'solved','closed'}:
+            # A stale form cannot prepare another action for a completed ticket.
+            # Pending writes still need verification, even with a solved status.
+            with self._connect() as db:
+                pending=db.execute("SELECT id FROM actions WHERE ticket_id=? AND state IN ('checking','submitting','unconfirmed') LIMIT 1",(number,)).fetchone()
+            if pending:raise NoteUnconfirmed('A previous attempt needs verification. No new submission was prepared.')
+            return {'status':'finished','state':'resolved','ticket_id':number,'ticket_status':context['ticket_status']}
         plan=submission_plan(context,selection)
+        if selection.get('attachment_ids'):
+            with AttachmentStore(self).connect() as db:
+                plan['attachments']=attachment_metadata(AttachmentStore(self).records(db,number,selection['attachment_ids'],api.session_hash))
         action_hash=digest({'selection':selection,'plan':plan})
         with self._connect() as db:
             db.execute('BEGIN IMMEDIATE')
@@ -337,15 +384,34 @@ class TicketActions(NoteActions):
         if row['state']=='stale':return self._public(row)
         try:
             api=self.api_factory();context=api.context(number,force_schema=True)
-            if api.session_hash!=row['session_hash'] or context['fingerprint']!=row['context']['fingerprint'] or submission_plan(context,selection)!=row['plan']:
+            plan=submission_plan(context,selection)
+            records=[]
+            if selection.get('attachment_ids'):
+                with AttachmentStore(self).connect() as db:
+                    records=AttachmentStore(self).records(db,number,selection['attachment_ids'],api.session_hash,ident)
+                    plan['attachments']=attachment_metadata(records)
+            if api.session_hash!=row['session_hash'] or context['fingerprint']!=row['context']['fingerprint'] or plan!=row['plan']:
                 return self._state(row,'stale')
+            if records:
+                with AttachmentStore(self).connect() as db:
+                    db.execute('BEGIN IMMEDIATE')
+                    records=AttachmentStore(self).records(db,number,selection['attachment_ids'],api.session_hash,ident)
+                    for item in records:db.execute('UPDATE attachments SET action_id=? WHERE id=?',(ident,item['id']))
         except Exception:return self._state(row,'stale')
         self._state(row,'submitting')
         try:
+            row['uploads']=[]
+            for item in records:
+                row['uploads'].append(api.upload_attachment(item))
+                self._state(row,'submitting')  # Save upload identity before the comment write.
             api.put_submission(row)
             return self._verify(row,api)
         except NoteConflict:return self._state(row,'stale')
         except Exception:return self._state(row,'unconfirmed')
+        finally:
+            if records:
+                with AttachmentStore(self).connect() as db:
+                    db.execute('DELETE FROM attachments WHERE action_id=?',(ident,))
 
     def _verify(self,row,api):
         if row.get('kind')!='submission-v1':return super()._verify(row,api)
@@ -363,6 +429,20 @@ class TicketActions(NoteActions):
                         audit=candidate;comment_id=event['id'];break
                 if audit:break
         if not audit:return self._state(row,'unconfirmed')
+        if row['plan'].get('attachments'):
+            # The audit body alone does not prove files were attached. Read the
+            # exact recorded comment independently; never follow content URLs.
+            uploads=row.get('uploads',[])
+            if len(uploads)!=len(row['plan']['attachments']):return self._state(row,'unconfirmed')
+            comments=api._request('GET',f"/api/v2/tickets/{row['ticket_id']}/comments.json?sort_order=desc&per_page=20").get('comments',[])
+            comment=next((c for c in comments if c.get('id')==comment_id),{})
+            actual=comment.get('attachments',[])
+            if (comment.get('body')!=row['body'] or comment.get('public') is not True or
+                comment.get('author_id')!=row['context']['actor']['id'] or
+                len(actual)!=len(uploads) or
+                {(v.get('id'),v.get('file_name'),v.get('size')) for v in actual}!={(v['id'],v['name'],v['size']) for v in uploads} or
+                any(v.get('deleted') or v.get('malware_scan_result') in {'malware_found','failed_to_scan'} for v in actual)):
+                return self._state(row,'unconfirmed')
         ticket=api._request('GET',f"/api/v2/tickets/{row['ticket_id']}.json").get('ticket',{})
         plan=row['plan'];values={str(v['id']):v.get('value') for v in ticket.get('custom_fields',[])}
         if str(ticket.get('id'))!=row['ticket_id'] or (plan['status']!='unchanged' and ticket.get('status')!=plan['status']):return self._state(row,'unconfirmed')

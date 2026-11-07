@@ -7,6 +7,8 @@ import threading
 import time
 from pathlib import Path
 from workflow_feedback import recover_format_error, source_edit_recovery
+from workflow_feedback import is_correction_introduction
+from notes_corrections import body as note_body
 
 
 class ChatHistory:
@@ -53,6 +55,8 @@ class ChatHistory:
                 route=payload.get('workflow_route', 'auto'), ticketId=payload.get('ticket_id'),
                 workflowId=('task:' + payload['task_workflow_id']) if payload.get('task_workflow_id') else payload.get('workflow_id'),
                 notesCallId=call_id, state='running', data=None, seenAt=None)
+            if call_id and context.get('id'):
+                self.items[request_id]['notesChatId'] = context['id']
             self._save()
 
     def checkpoint(self, request_id, response):
@@ -98,6 +102,26 @@ class ChatHistory:
     def list(self):
         with self.lock:
             rows = copy.deepcopy(sorted(self.items.values(), key=lambda item: item['createdAt']))
+            # Both handles survive errors/reloads. Older rows can recover the
+            # session only from the same caller, never the last active session.
+            sessions = {}
+            for row in rows:
+                recovery = row.get('notesRecovery')
+                if recovery:
+                    row.update(notesCallId=recovery['call_id'],notesChatId=recovery['id'])
+                    row['data'] = {**(row.get('data') or {}),
+                        'notes_chat':{'id':recovery['id'],'call_id':recovery['call_id'],
+                                      'ready':False,'correction_only':True},
+                        'review_conversation_key':'notes:' + recovery['call_id']}
+                call = (row.get('data') or {}).get('notes_chat') or {}
+                call_id = call.get('call_id') or row.get('notesCallId')
+                chat_id = call.get('id') or row.get('notesChatId')
+                if row.get('route') == 'xa-notes' and call_id and chat_id:
+                    sessions.setdefault(call_id,set()).add(chat_id)
+            for row in rows:
+                call_id = row.get('notesCallId')
+                if row.get('route') == 'xa-notes' and call_id and len(sessions.get(call_id,())) == 1:
+                    row.setdefault('notesChatId',next(iter(sessions[call_id])))
             for row in rows:
                 if row.get('route') in {'zendesk','xa-notes','xa-quick-slack','xa-admin-account-merge','agent-verification'}:
                     source_recovery = source_edit_recovery(row['query'], row.get('data') or {},
@@ -109,6 +133,37 @@ class ChatHistory:
                 if recovered:
                     row.update(data=recovered, state='finished')
             return rows
+
+    def attach_notes_correction(self, correction_id, note_id):
+        """Explicit local recovery link; retain original requests and outcomes."""
+        with self.lock:
+            source, target = self.items.get(correction_id), self.items.get(note_id)
+            if not source or not target or source.get('route') != 'xa-notes' or target.get('route') != 'xa-notes':
+                raise ValueError('Choose a saved Notes correction and its original corrected draft.')
+            target_data = target.get('data') or {}
+            call = target_data.get('notes_chat') or {}
+            if not note_body(target_data.get('result','')) or not call.get('id') or not call.get('call_id'):
+                raise ValueError('The selected original call has no complete saved note or caller identity.')
+            source_key, target_key = self.conversation_key(source), self.conversation_key(target)
+            if source_key == target_key:
+                return 0
+            members = [row for row in self.items.values() if self.conversation_key(row) == source_key]
+            if not any(is_correction_introduction(row.get('query','')) for row in members):
+                raise ValueError('Only a detached instruction-correction chat can be recovered this way.')
+            if any(row['state'] == 'running' or note_body((row.get('data') or {}).get('result',''))
+                   or any((row.get('data') or {}).get(key) for key in ('post_receipt','note_receipts','post_status','task_post_requested'))
+                   for row in members):
+                raise ValueError('This conversation has its own note, action or running request; it cannot be relinked.')
+            if target['state'] == 'running':
+                raise ValueError('Wait for the selected original note to finish.')
+            for row in members:
+                row['notesRecovery'] = {'id':call['id'],'call_id':call['call_id'],
+                    'target_request_id':note_id,'source_conversation_key':source_key}
+            # Surface the chosen complete draft, not an old missing-context
+            # error. This is recovery metadata, not a fabricated new user turn.
+            target['notesRecoveryUpdatedAt'] = time.time() * 1000
+            self._save()
+            return len(members)
 
     def display_preferences(self):
         with self.lock:
@@ -134,6 +189,8 @@ class ChatHistory:
 
     @staticmethod
     def conversation_key(item):
+        if item.get('route') == 'xa-notes' and item.get('notesRecovery'):
+            return 'notes:' + item['notesRecovery']['call_id']
         if (item.get('data') or {}).get('response_kind') in {'review','maintenance'} and (item.get('data') or {}).get('review_conversation_key'):
             return item['data']['review_conversation_key']
         if item.get('ticketId'): return 'ticket:' + str(item['ticketId'])

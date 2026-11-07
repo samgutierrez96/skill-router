@@ -11,7 +11,7 @@ def operator_text(query):
 
 
 def is_note_post_command(query):
-    """Only the operator's direct Post it command starts a note post."""
+    """A direct command to post the selected note, never quoted/reported intent."""
     text = re.sub(r'\s+', ' ', operator_text(query)).strip()
     if re.search(r"\b(?:do not|don't|never)\s+post\b|\bdraft only\b|"
                  r"\b(?:should|can|could)\s+(?:i|we)\b|"
@@ -19,7 +19,23 @@ def is_note_post_command(query):
                  r"(?:would|will|might|did|already)\s+post\b|"
                  r"\b(?:say|saying|said|phrase|command)\s+post it\b", text):
         return False
-    return bool(re.search(r'\bpost it\b', text))
+    return bool(is_note_repost_command(query) or re.search(r'\bpost it\b', text) or re.fullmatch(
+        r"(?:(?:ok(?:ay)?|thanks|thank you)[,.!\s]+)*"
+        r"(?:(?:please|can you|could you|would you)\s+)?post\s+"
+        r"(?:(?:the|this|that|my)\s+)?(?:corrected|updated|revised)\s+note"
+        r"(?:\s+please)?[.!?\s]*", text))
+
+
+
+def is_note_repost_command(query):
+    """Only a direct repeat command overrides a confirmed-note duplicate skip."""
+    text = re.sub(r'\s+', ' ', operator_text(query)).strip()
+    return bool(re.fullmatch(
+        r"(?:(?:ok(?:ay)?|thanks|thank you)[,.!\s]+)*"
+        r"(?:(?:please|can you|could you|would you)\s+)?"
+        r"(?:repost\s+(?:it|(?:(?:the|this|that|my)\s+)?(?:(?:corrected|updated|revised)\s+)?note)|"
+        r"post\s+(?:it|(?:(?:the|this|that|my)\s+)?(?:(?:corrected|updated|revised)\s+)?note)\s+again)"
+        r"(?:\s+please)?[.!?\s]*", text))
 
 
 def is_operator_feedback(query):
@@ -139,7 +155,46 @@ def is_draft_fact_correction(query):
         return False
     return bool(re.match(
         r"^(?:(?:hey|no|sorry)[,.!\s]+)*(?:that(?:'s|s| is)|this is|it(?:'s|s| is))\s+"
-        r"(?:incorrect|wrong|not (?:correct|right|what happened))\b", text))
+        r"(?:still\s+)?(?:(?:the|an?)\s+)?(?:incorrect|wrong|not (?:correct|right|what happened))\b", text))
+
+
+def is_notes_correction(query):
+    """Transport intent only; quoted caller complaints never select a caller."""
+    text = operator_text(query).strip()
+    if re.search(r'\b(?:seller|buyer|customer|agent|caller)\s+(?:called|says|said|asked|wants)\b', text):
+        return False
+    return bool(is_correction_introduction(query) or is_corrected_note_request(query)
+        or is_draft_fact_correction(query) or is_draft_revision(text) or re.match(
+        r"^you\s+(?:were supposed to|should (?:have|include)|(?:didn't|did not|forgot to|need to))\b",text) or re.match(
+        r'^(?:please\s+)?(?:correct|fix|revise|rewrite|update|change)\s+'
+        r'(?:(?:the|this|that|my)\s+)?(?:(?:current|saved|original|previous)\s+)?(?:call\s+)?(?:note|draft|wording|it|this|that)\b', text) or re.match(
+        r"^(?:(?:please|no|sorry)[,.!\s]+)*(?:(?:the|this|that)\s+)?"
+        r"(?:website|link|url|email|number|contact|note|draft|answer)\s+"
+        r"(?:is|was|remains)\s+(?:still\s+)?(?:incorrect|wrong|not (?:correct|right))\b", text))
+
+
+def is_correction_introduction(query):
+    """A conversational correction still belongs to the selected output.
+
+    This recognizes transport intent, not the correction's reusable meaning or
+    permission to mutate a customer record. Quoted content is never a command.
+    """
+    text = operator_text(query).strip()
+    return bool(re.match(
+        r"^(?:(?:ok(?:ay)?|thanks|thank you|hey|no|sorry)[,.!\s]+)*"
+        r"(?:i\s+)?(?:just\s+)?(?:want|need|wanted)\s+to\s+"
+        r"(?:make|add|offer)\s+(?:a|one|another)\s+correction\b", text))
+
+
+def is_corrected_note_request(query):
+    """Request the selected corrected draft; this alone grants no post authority."""
+    text = operator_text(query).strip()
+    return bool(re.match(
+        r"^(?:(?:ok(?:ay)?|thanks|thank you)[,.!\s]+)*"
+        r"(?:(?:please|can you|could you|would you)\s+)?"
+        r"(?:show|give|return|display|post|repost)\s+(?:me\s+)?"
+        r"(?:(?:the|this|that|my)\s+)?(?:corrected|updated|revised)\s+note"
+        r"(?:\s+please)?[.!\s]*$", text))
 
 
 def is_automatic_draft_correction(query):
@@ -174,7 +229,7 @@ def is_automatic_draft_correction(query):
         r"(?:(?:customer|internal|email|sms)\s+)?(?:reply|draft|note|message|email)|"
         r"(?:don't|do not|never)\s+(?:say|write|call it|word it|add|include|mention|ask)|"
         r"no need(?:\s+to)?\s+(?:say|ask|include|mention|write)|"
-        r"you\s+(?:didn't|did not|don't|do not)\b|this is (?:incorrect|wrong)|"
+        r"you\s+(?:didn't|did not|don't|do not)\b|this is (?:still\s+)?(?:(?:the|an?)\s+)?(?:incorrect|wrong)|"
         r"(?:say|use|write)\b.{0,160}\binstead\b)", text))
 
 
