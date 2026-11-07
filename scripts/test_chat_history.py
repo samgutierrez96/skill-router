@@ -10,6 +10,17 @@ from taskflows import Sessions
 
 
 class HistoryTests(unittest.TestCase):
+    def test_both_note_handles_survive_interruption_and_process_restart(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path=Path(directory)/'history.json';history=ChatHistory(path)
+            history.start('follow-up','post the corrected note please',{'workflow_route':'xa-notes',
+                'notes_chat_context':{'id':'saved-session','call_id':'saved-call','action':'follow_up'}})
+            restored=ChatHistory(path);row=restored.list()[0]
+            self.assertEqual(row['state'],'error')
+            self.assertEqual(row['notesChatId'],'saved-session')
+            self.assertEqual(row['notesCallId'],'saved-call')
+            self.assertEqual(restored.conversation_key(row),'notes:saved-call')
+
     def test_followup_identity_survives_working_failure_and_restart(self):
         with tempfile.TemporaryDirectory() as directory:
             history = ChatHistory(Path(directory)/'history.json')

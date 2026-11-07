@@ -28,7 +28,10 @@ const server = createServer(async (req, res) => {
     res.end(JSON.stringify({status:'finished', ...data}));
     return;
   }
-  const files = {'/':'index.html','/history-view.js':'history-view.js','/sidebar.js':'sidebar.js','/sidebar.css':'sidebar.css'};
+  const files = Object.fromEntries(['history-view.js','sidebar.js','sidebar.css','theme.js','theme.css',
+    'ticket-review.js','ticket-review.css','ticket-submit.js','ticket-submit.css',
+    'ticket-note-submit.js','conversation-view.js'].map(file => ['/'+file, file]));
+  files['/'] = 'index.html';
   if (!files[path]) {res.writeHead(404);res.end();return;}
   res.setHeader('Content-Type', path.endsWith('.js') ? 'text/javascript' : path.endsWith('.css') ? 'text/css' : 'text/html');
   res.end(await readFile(new URL(files[path], root)));
@@ -63,7 +66,68 @@ try {
   });
   assert.equal(await mode(), 'expanded');
   assert.equal((await layout()).workspaceLeft, 260);
+  await page.evaluate(() => window.SidebarNavigation.dismiss());
+  assert.equal(await mode(), 'expanded', 'Selecting a ticket keeps wide history visible');
+  assert.equal(await page.evaluate(() => localStorage.getItem('skill-router-sidebar-collapsed')), null, 'Automatic dismissal does not write a desktop preference');
   await page.locator('#query').fill('Unsent synthetic draft');
+  const handle = page.locator('#sidebar-resizer');
+  const sidebarWidth = () => page.locator('#workspace-sidebar').evaluate(el => el.getBoundingClientRect().width);
+  async function dragSidebar(delta, finish = true) {
+    const box = await handle.boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + 200);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2 + delta, box.y + 200, {steps:8});
+    if (finish) await page.mouse.up();
+  }
+  await dragSidebar(100);
+  assert.equal(await sidebarWidth(), 360, 'Dragging the edge widens the sidebar');
+  assert.equal((await layout()).workspaceLeft, 360, 'Workspace follows the resized edge');
+  assert.equal(await handle.getAttribute('aria-valuenow'), '360');
+  assert.equal(await page.evaluate(() => localStorage.getItem('skill-router-sidebar-width')), '360');
+  assert.equal(await page.locator('#query').inputValue(), 'Unsent synthetic draft');
+  await page.reload();
+  await page.waitForFunction(() => document.documentElement.dataset.navigation === 'expanded');
+  assert.equal(await sidebarWidth(), 360, 'Width survives reload');
+  await page.locator('#query').fill('Unsent synthetic draft');
+  await page.locator('#sidebar-toggle').click();
+  assert.equal(await handle.isVisible(), false, 'Rail has no resize handle');
+  await page.locator('#rail-toggle').click();
+  assert.equal(await sidebarWidth(), 360, 'Width survives collapse and expansion');
+  await dragSidebar(1500);
+  assert.equal(await sidebarWidth(), 480, 'Dragging beyond the viewport stays capped');
+  assert.equal((await layout()).overflow, false);
+  await dragSidebar(-1000);
+  assert.equal(await sidebarWidth(), 220, 'Dragging left respects the minimum');
+  await handle.focus();
+  await page.keyboard.press('ArrowRight');
+  assert.equal(await sidebarWidth(), 230);
+  await page.keyboard.press('Shift+ArrowRight');
+  assert.equal(await sidebarWidth(), 280);
+  await page.keyboard.press('End');
+  assert.equal(await sidebarWidth(), 480);
+  await page.keyboard.press('Home');
+  assert.equal(await sidebarWidth(), 220);
+  await page.keyboard.press('ArrowLeft');
+  assert.equal(await sidebarWidth(), 220, 'Keyboard resizing respects limits');
+  await handle.dblclick();
+  assert.equal(await sidebarWidth(), 260, 'Double-click resets the default width');
+  await dragSidebar(80, false);
+  await page.keyboard.press('Escape');
+  await page.mouse.up();
+  assert.equal(await sidebarWidth(), 260, 'Escape cancels an unfinished drag');
+  assert.equal(await page.evaluate(() => document.documentElement.hasAttribute('data-sidebar-resizing')), false);
+  await dragSidebar(60, false);
+  await handle.dispatchEvent('pointercancel', {pointerId:1});
+  await page.mouse.up();
+  assert.equal(await sidebarWidth(), 260, 'Pointer cancellation restores the saved width');
+  await dragSidebar(60, false);
+  await page.setViewportSize({width:980,height:800});
+  await page.mouse.up();
+  await page.waitForFunction(() => document.documentElement.dataset.navigation === 'rail');
+  assert.equal(await page.evaluate(() => document.documentElement.hasAttribute('data-sidebar-resizing')), false);
+  await page.setViewportSize({width:1440,height:900});
+  await page.waitForFunction(() => document.documentElement.dataset.navigation === 'expanded');
+  assert.equal(await sidebarWidth(), 260, 'Breakpoint change cancels dragging without saving a partial width');
   for (const modifier of ['Meta', 'Control']) {
     await page.locator('#query').focus();
     await page.keyboard.press(`${modifier}+b`);
@@ -82,6 +146,9 @@ try {
   await page.keyboard.press('Meta+b');
   await page.locator('#sidebar-toggle').click();
   assert.equal(await mode(), 'rail');
+  await page.evaluate(() => window.SidebarNavigation.dismiss());
+  assert.equal(await mode(), 'rail', 'Automatic dismissal respects manual collapse');
+  assert.equal(await page.evaluate(() => localStorage.getItem('skill-router-sidebar-collapsed')), 'true');
   await page.reload();
   await page.waitForFunction(() => document.documentElement.dataset.navigation === 'rail');
   assert.equal(await page.locator('#workspace-sidebar').evaluate(el => el.inert), true);
@@ -111,6 +178,7 @@ try {
       await page.locator('#query').focus();
       await page.keyboard.press(`${modifier}+b`);
       assert.equal(await mode(), 'drawer', `${modifier}+B opens compact history`);
+      assert.equal(await handle.isVisible(), false, 'Compact drawer is not draggable');
       // Reproduce a compact media notification delivered after the shortcut.
       await page.evaluate(() => window.dispatchEvent(new Event('sidebar-test-resize')));
       assert.equal(await mode(), 'drawer', 'A delayed compact media event preserves the open drawer');
@@ -151,10 +219,22 @@ try {
   await page.waitForFunction(() => document.documentElement.dataset.navigation === 'expanded');
   assert.equal(await mode(), 'expanded', 'Wide preference survives compact layouts');
   assert.equal(await page.locator('.workspace').evaluate(el => el.inert), false);
+  const noStorage = await browser.newPage({viewport:{width:1440,height:900}});
+  noStorage.on('pageerror', error => errors.push(error.message));
+  await noStorage.addInitScript(() => {
+    Storage.prototype.getItem = () => { throw new Error('Storage blocked'); };
+    Storage.prototype.setItem = () => { throw new Error('Storage blocked'); };
+  });
+  await noStorage.goto(page.url());
+  await noStorage.waitForFunction(() => document.documentElement.dataset.navigation === 'expanded');
+  await noStorage.locator('#sidebar-resizer').focus();
+  await noStorage.keyboard.press('ArrowRight');
+  assert.equal(await noStorage.locator('#workspace-sidebar').evaluate(el => el.getBoundingClientRect().width), 270, 'Resizing works with unavailable storage');
+  await noStorage.close();
   assert.deepEqual(errors, [], 'No browser errors');
   assert.deepEqual(mutations, [], 'Navigation never runs a workflow or posts externally');
   if (process.env.SIDEBAR_SCREENSHOT) await page.screenshot({path:process.env.SIDEBAR_SCREENSHOT});
-  console.log('PASS: Command+B/Control+B toggling and repeat protection; responsive layouts, visible composer, remembered collapse, drawer focus/Escape/backdrop/selection, search/filter, scroll and draft preservation; no live actions.');
+  console.log('PASS: Drag/keyboard sidebar resizing, limits, reset, cancellation, width persistence and unavailable storage; Command+B/Control+B toggling and repeat protection; responsive layouts, visible composer, remembered collapse, drawer focus/Escape/backdrop/selection, search/filter, scroll and draft preservation; no live actions.');
 } finally {
   await browser.close();
   await new Promise(resolve => server.close(resolve));

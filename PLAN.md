@@ -1,3 +1,21 @@
+# Shared merge-choice output and continuation controls — November 6, 2026
+
+Implemented locally. The registry-owned shared merge skill now emits explicit
+finite answer lists in every containing workflow, with independent groups for
+several required decisions. Installed source, agent-skills package and inventory
+hash match. Router owns the shared list renderer, independent-selection review,
+compatibility for saved same-person/separate-customer prose, and the durable UI
+invariant in AGENTS.md; no parallel merge-policy source was added here.
+
+Validation passed: synthetic browser choices in Notes, retained tasks and
+Escalations (both identity answers, uncertainty, reopening, caller/workflow IDs,
+independent decisions, duplicate/stale controls), confirmation/list unit checks,
+submission checks, 120 focused Python tests, 17 routing and nine fast-path cases,
+both skill validators, source/mirror/inventory readback and both whitespace checks.
+The running local app serves the exact updated HTML. No live merge/post/send or
+model behavioral evaluation ran. Refresh the browser to load the UI; publication
+and full end-of-day checks remain with the existing 7 p.m. synchronization task.
+
 # Correction recovery loop — November 4, 2026
 
 Implemented locally: re-enable Update/Create draft after settled requests and

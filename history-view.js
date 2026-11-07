@@ -13,6 +13,7 @@
     return !payload?.new_chat && payload?.notes_chat_context?.action === 'follow_up' ? payload.notes_chat_context.call_id : null;
   }
   function key(run) {
+    if (run.route === 'xa-notes' && run.notesRecovery?.call_id) return `notes:${run.notesRecovery.call_id}`;
     if (['review','maintenance'].includes(run.data?.response_kind) && run.data.review_conversation_key) return run.data.review_conversation_key;
     if (run.ticketId) return `ticket:${run.ticketId}`;
     const data = run.data || {};
@@ -35,16 +36,59 @@
     const start = positions.length ? Math.max(0, Math.min(...positions) - 35) : 0;
     return (start ? '…' : '') + clean.slice(start, start + limit) + (clean.length > start + limit ? '…' : '');
   }
+  function inputQuestion(value) {
+    const outside = String(value || '').replace(/```[\s\S]*?(?:```|$)/g, '').replace(/^[ \t]*>[^\n]*/gm, '');
+    const paragraphs = outside.trim().split(/\n[ \t]*\n/);
+    const direct = /(?:^|[.!?,:][ \t]+|\n)[ \t]*(?:which|what|who|where|when|how|should|would|could|can|may|will|do|does|did|is|are|was|were|have|has|had)\b[^\n?]*\?/i;
+    const request = /(?:^|[.!?:][ \t]+|\n)[ \t]*(?:please[ \t]+)?(?:provide|enter|select|choose|confirm|clarify|specify|tell me|let me know)\b[^\n]+/i;
+    const questions = [];
+    for (let index = 0; index < paragraphs.length; index++) {
+      if (!direct.test(paragraphs[index]) && !request.test(paragraphs[index])) continue;
+      const choices = paragraphs[index + 1]?.match(/^(?:[ \t]*(?:[-*•]|\d+[.)])[ \t]+[^\r\n]+(?:\r?\n|$))+/)?.[0];
+      questions.push(paragraphs[index].trim() + (choices ? '\n' + choices.trim() : ''));
+    }
+    return questions.join('\n\n');
+  }
+  function pendingOutcome(data = {}) {
+    if (!['xa-notes','xa-quick-slack','xa-admin-account-merge','agent-verification'].includes(data.route || data.task_route)
+        || ['maintenance','review'].includes(data.response_kind) || data.status === 'cancelled') return null;
+    const state = data.workflow || {};
+    const outside = String(data.result || '').replace(/```[\s\S]*?(?:```|$)/g, '').replace(/^[ \t]*>[^\n]*/gm, '').trim();
+    const posted = Boolean(data.post_receipt || ['posted','already_posted'].includes(data.post_status)
+      || state.posted_note || state.note_id || state.stage === 'complete');
+    const reportedNotPosted = !posted && /(?:^|\n|[.!]\s+)(?:NOT POSTED\b|(?:the (?:OpsHub )?note (?:was |is ))?not posted\b)/i.test(outside);
+    const blocked = data.needs_input || ['partial','needs_input','error','timeout','contract_error'].includes(data.status)
+      || ['needs_input','blocked','uncertain','integration_blocked','approval_blocked','slack_sent'].includes(state.stage);
+    const reportedPending = /\b(?:posting|OpsHub note)\b[^.!?\n]{0,45}\b(?:pending|blocked|unconfirmed|not confirmed)\b/i.test(outside);
+    const pendingPost = !posted && (data.task_post_requested || reportedNotPosted || reportedPending || state.stage === 'slack_sent');
+    const question = data.input_question || state.question || (!posted && !state.blocker_code
+      && !['integration_blocked','approval_blocked','drafted'].includes(state.stage) ? inputQuestion(outside) : '');
+    if (!blocked && !question && !pendingPost) return null;
+    const headline = pendingPost
+      ? reportedNotPosted ? 'OpsHub note not posted (reported)' : 'OpsHub note posting not confirmed'
+      : posted ? 'Action required · Earlier note posted' : 'Action required';
+    return {headline, question, pendingPost, reportedNotPosted,
+      detail:outside || data.message || state.message || 'Review the outcome before continuing. Do not repeat completed actions.'};
+  }
   function status(row) {
     const data = row.run?.data || {};
     if (row.category === 'zendesk' || row.ticketId) {
       const ticket = row.ticketStatus;
-      const label = ticket?.label ? ticket.stale ? `${ticket.label} · Last checked` : ticket.label
+      const owner = ticketOwnership(row);
+      const base = ticket?.label && owner ? `${ticket.label} · ${{yours:'Yours',elsewhere:'Assigned elsewhere',unassigned:'Unassigned',unknown:'Ownership unknown'}[owner]}` : ticket?.label;
+      const label = base ? ticket.stale ? `${base} · Last checked` : base
         : ticket?.unavailable ? 'Status unavailable' : 'Checking status…';
       return row.state === 'running' ? `${label} · Working` : label;
     }
     if (row.state === 'running') return 'Working';
     if (row.state === 'cancelled') return 'Stopped';
+    if (data.note_correction?.state === 'not_submitted') return 'Not posted · Stopped before submission';
+    if (data.note_correction && data.note_correction.state !== 'posted') return data.note_correction.state === 'ready'
+      ? 'Corrected draft · Not posted' : 'Correction unresolved · Posting blocked';
+    const pending = pendingOutcome({route:row.run?.route || (row.category === 'notes' ? 'xa-notes' : row.category === 'escalations' ? 'xa-quick-slack' : ''), ...data});
+    if (pending?.pendingPost) return (pending.reportedNotPosted ? 'Not posted (reported)' : 'Posting unconfirmed')
+      + (pending.question ? ' · Reply needed' : ' · Review blocker');
+    if (pending?.question) return 'Reply needed';
     if (row.state === 'error') return 'Needs attention';
     if (row.run?.data?.needs_clean_session) return 'Action needs review';
     if (row.run?.data?.status === 'needs_input' || row.run?.data?.needs_input) return 'Needs input';
@@ -76,13 +120,31 @@
     if (!ticket || ticket.stale || ticket.unavailable) return 'unknown';
     if (ticketResolved(row)) return 'resolved';
     const status = String(ticket.status || ticket.label || '').toLowerCase();
-    return ['open','new'].includes(status) ? 'open' : 'waiting';
+    return ['open','new'].includes(status) ? {yours:'open',elsewhere:'elsewhere',unassigned:'unassigned',unknown:'unknown'}[ticketOwnership(row)] || 'unknown' : 'waiting';
+  }
+  function ticketOwnership(row) {
+    const ticket = row.ticketStatus;
+    if (!ticket || !['open','new'].includes(ticket.status)) return '';
+    return ['yours','elsewhere','unassigned'].includes(ticket.ownership) ? ticket.ownership : 'unknown';
+  }
+  function ticketTooltip(row) {
+    const ticket = row.ticketStatus;
+    if (!ticket || ticket.stale || ticket.unavailable) return 'The current ticket status and ownership could not be confirmed. Check Zendesk.';
+    const owner = ticketOwnership(row);
+    return {yours:'Assigned to you in Zendesk.',
+      elsewhere:ticket.assigneeName ? `Assigned to ${ticket.assigneeName} in Zendesk, not you.` : 'Assigned to another agent in Zendesk, not you.',
+      unassigned:'No individual agent is assigned in Zendesk.',
+      unknown:'Ticket status is confirmed; ownership could not be verified. Check Zendesk.'}[owner]
+      || 'Ticket status in Zendesk. Ready and Needs attention describe your work in this app.';
   }
   function attentionReason(row) {
     const data = row.run?.data || {};
     // Live terminal status finishes the ticket's attention lifecycle, not the
     // individual request's receipts. Keep errors/unsaved guidance in its history.
     if (ticketResolved(row)) return '';
+    const pending = pendingOutcome({route:row.run?.route || (row.category === 'notes' ? 'xa-notes' : row.category === 'escalations' ? 'xa-quick-slack' : ''), ...data});
+    if (pending) return pending.headline + ': ' + text(pending.question || pending.detail);
+    if (data.note_correction && ['unresolved','submitting','unconfirmed'].includes(data.note_correction.state)) return 'The correction or its posting outcome is unresolved. Do not repeat the earlier post.';
     if (row.state === 'error' || ['error','contract_error','timeout','configuration_error'].includes(data.status)) return 'The last request could not finish. Review it before trying again.';
     if (data.correction_save?.status === 'blocked') return 'Your requested guidance change has not been saved.';
     if (data.status === 'partial') return 'Only part of the request finished. Check what still needs to be done.';
@@ -106,8 +168,8 @@
     for (const run of runs) {
       const id = key(run), prior = groups.get(id) || {key:id, runs:[], ticketTurns:[], unread:false, updated:0};
       prior.runs.push(run);
-      const updated = Number(run.updatedAt || run.createdAt || 0);
-      if (!prior.run || updated >= Number(prior.run.updatedAt || prior.run.createdAt || 0)) {
+      const updated = Math.max(Number(run.updatedAt || run.createdAt || 0),Number(run.notesRecoveryUpdatedAt || 0));
+      if (!prior.run || updated >= Math.max(Number(prior.run.updatedAt || prior.run.createdAt || 0),Number(prior.run.notesRecoveryUpdatedAt || 0))) {
         Object.assign(prior, {run, ticketId:run.ticketId, category:category(run.route, run.ticketId), state:run.state});
       }
       prior.updated = Math.max(updated, prior.updated);
@@ -169,6 +231,8 @@
               const item = received.get(id);
               const available = item?.available === true && typeof item.label === 'string' && item.label.trim();
               items.set(id, {label:available ? item.label : null, status:available ? item.status : null,
+                ownership:available ? item.ownership : null,
+                assigneeName:available && typeof item.assignee_name === 'string' ? item.assignee_name : null,
                 unavailable:!available, stale:false, checkedAt:now()});
             }
           } catch (_) {
@@ -180,7 +244,7 @@
     }
     return {snapshot, refresh};
   }
-  const api = {labels, category, key, matches, excerpt, status, activity, attentionReason, ticketResolved, ticketTone, dateGroup, build, filter, createStatusTracker};
+  const api = {labels, category, key, matches, excerpt, inputQuestion, pendingOutcome, status, activity, attentionReason, ticketResolved, ticketTone, ticketOwnership, ticketTooltip, dateGroup, build, filter, createStatusTracker};
   if (typeof module !== 'undefined') module.exports = api;
   root.HistoryView = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

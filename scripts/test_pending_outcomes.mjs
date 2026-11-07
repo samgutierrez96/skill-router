@@ -1,0 +1,114 @@
+// Synthetic saved-state/browser checks. No models, customer records or live writes.
+import assert from 'node:assert/strict';
+import {createServer} from 'node:http';
+import {readFile} from 'node:fs/promises';
+import {createRequire} from 'node:module';
+import History from '../history-view.js';
+const {chromium} = createRequire(import.meta.url)('playwright');
+const note = '```\nProperty Address: N/A\n\nReason for Call: Synthetic access question.\n\nCustomer Concerns: Appointment access.\n\nSolution Offered: Explained appointment access timing.\n\nFollow Up Link: N/A\n```';
+const blocker = 'Not posted. Customer-detail lookup failed, so the caller record could not be verified. Please provide the caller email or OpsHub customer-page link.';
+const call = {id:'saved-session',call_id:'saved-call',ready:true,attention:true};
+const original = {status:'partial',route:'xa-notes',result:note+'\n\n'+blocker,
+  notes_chat:call,task_post_requested:true};
+const runs = [{id:'blocked',route:'xa-notes',state:'finished',query:'Synthetic caller +1 202-555-0112; post it.',
+  createdAt:Date.now(),updatedAt:Date.now(),data:original}];
+const unchanged = JSON.stringify(original);
+assert.equal(History.pendingOutcome(original).headline,'OpsHub note not posted (reported)');
+assert.equal(History.status({run:runs[0]}),'Not posted (reported) · Reply needed');
+assert.equal(History.status({run:{route:'xa-notes',data:{status:'finished',result:'Posting pending. Which email should remain primary?'}}}), 'Posting unconfirmed · Reply needed');
+assert.equal(History.status({run:{route:'xa-notes',data:{status:'finished',result:'Which caller is this?'}}}), 'Reply needed');
+assert.match(History.attentionReason({run:runs[0]}),/Customer-detail lookup failed/);
+assert.equal(JSON.stringify(original),unchanged,'Presentation cannot rewrite saved receipts or source data');
+const unknown = {...original,result:note+'\n\nPosting result unavailable.'};
+assert.equal(History.pendingOutcome(unknown).headline,'OpsHub note posting not confirmed');
+for (const quote of ['```\nPlease provide the caller email.\n```','> Please provide the caller email.',
+  'Confirmed the appointment.','Reference: https://example.invalid/?which=customer']) {
+  assert.equal(History.inputQuestion(quote),'');
+}
+const calls = [];
+let complete;
+const files = new Set(['index.html','history-view.js','sidebar.js','sidebar.css','theme.js','theme.css','conversation-view.js']);
+const server = createServer(async (req,res) => {
+  const path = new URL(req.url,'http://localhost').pathname;
+  if (path.startsWith('/api/')) {
+    let raw=''; for await (const chunk of req) raw+=chunk;
+    const payload=raw?JSON.parse(raw):{};
+    res.setHeader('Content-Type','application/json');
+    if (path==='/api/run') {
+      calls.push(payload);
+      complete=()=>res.end(JSON.stringify({status:'finished',route:'xa-notes',notes_chat:call,result:note,
+        post_status:'posted',post_receipt:{note_id:'synthetic-note',customer_url:'https://opshub.apps.opendoor.com/customers/synthetic'}}));
+      return;
+    }
+    res.end(JSON.stringify({status:'finished',...(path==='/api/chat-history'?{runs,preferences:{},ticket_history:[]}
+      :path==='/api/notes-chat'?{notes_chat:{id:'other-session',call_id:'other-call',ready:true}}
+      :{tickets:[],zendesk_project_native:true})}));return;
+  }
+  const file=path==='/'?'index.html':path.slice(1);
+  if (!files.has(file)) {res.writeHead(404);res.end();return;}
+  res.setHeader('Content-Type',file.endsWith('.js')?'text/javascript':file.endsWith('.css')?'text/css':'text/html');
+  res.end(await readFile(new URL('../'+file,import.meta.url)));
+});
+await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+const browser=await chromium.launch({headless:true});
+try {
+  const page=await browser.newPage();const errors=[];page.on('pageerror',error=>errors.push(error.message));
+  await page.goto(`http://127.0.0.1:${server.address().port}/`);
+  await page.waitForFunction(()=>requestRuns().has('blocked'));
+  await page.evaluate(()=>showRequest('blocked'));
+  const alert=page.locator('[data-workflow-blocker]');
+  assert.equal(await alert.isVisible(),true);
+  assert.match(await alert.textContent(),/OpsHub note not posted \(reported\).*Customer-detail lookup failed/s);
+  assert.equal(await page.locator('#output').evaluate(el=>el.firstElementChild.hasAttribute('data-workflow-blocker')),true);
+  assert.equal(await page.locator('details.operator-context').getAttribute('open'),'');
+  assert.equal(await page.locator('#workflow-panel').isVisible(),true);
+  assert.equal(await page.locator('#notes-badge').textContent(),'Reply needed');
+  assert.equal(await page.locator('#notes-preparation-status').isVisible(),false,'An unrelated ready session cannot hide a saved-call blocker');
+  assert.equal(await page.locator('#workflow-buttons button').first().textContent(),'Answer question');
+  assert.equal(calls.length,0,'Opening legacy history performs no action');
+  await page.locator('#workflow-buttons button').first().click();
+  assert.equal(calls.length,0,'Opening text entry performs no action');
+  await page.locator('#workflow-reply').fill('caller@example.invalid');
+  await page.locator('#workflow-continue').click();
+  await page.waitForFunction(()=>runInFlight);
+  assert.deepEqual(calls[0].notes_chat_context,{id:call.id,call_id:call.call_id,action:'follow_up'});
+  assert.equal(calls[0].query,'caller@example.invalid');
+  await page.locator('#workflow-continue').evaluate(button=>button.click());
+  assert.equal(calls.length,1,'Duplicate clicks cannot submit a second action');
+  complete();await page.waitForFunction(()=>!runInFlight);
+  assert.equal(await page.locator('[data-workflow-blocker]').count(),0,'Verified receipt clears the old blocker');
+  const merge='Not posted. Merge needs identity confirmation. Which email should remain primary?\n\n- primary@example.invalid\n- alternate@example.invalid';
+  for (const extra of [
+    {route:'xa-notes',notes_chat:call,task_post_requested:true},
+    {route:'xa-notes',task_route:'xa-notes',task_workflow_id:'retained-notes',task_post_requested:true},
+    {route:'xa-admin-account-merge',task_route:'xa-admin-account-merge',task_workflow_id:'retained-merge'},
+    {route:'xa-quick-slack',workflow_id:'saved-escalation',workflow:{stage:'uncertain'}},
+  ]) {
+    await page.evaluate(({note,merge,extra})=>displayRunResult({status:'partial',result:note+'\n\n'+merge,...extra},1),{note,merge,extra});
+    assert.equal(await alert.isVisible(),true);
+    assert.match(await alert.textContent(),/Merge needs identity confirmation/);
+    assert.equal(await page.locator('#workflow-panel').isVisible(),true);
+    assert.deepEqual(await page.locator('#workflow-buttons button').allTextContents(),['primary@example.invalid','alternate@example.invalid']);
+    assert.equal(calls.length,1,'Rendering choices never grants merge/post authorization');
+  }
+  const imperative='Not posted. Please choose the primary email.\n\n- primary@example.invalid\n- alternate@example.invalid\n\nPlease confirm profile identity.\n\n- Same person\n- Separate customer';
+  for (const extra of [
+    {route:'xa-notes',notes_chat:call,task_post_requested:true},
+    {route:'xa-notes',task_route:'xa-notes',task_workflow_id:'retained-notes',task_post_requested:true},
+    {route:'xa-quick-slack',workflow_id:'saved-escalation',workflow:{stage:'uncertain'}},
+  ]) {
+    await page.evaluate(({note,imperative,extra})=>displayRunResult({status:'partial',result:note+'\n\n'+imperative,...extra},1),{note,imperative,extra});
+    assert.deepEqual(await page.locator('#workflow-buttons button').allTextContents(),[
+      'primary@example.invalid','alternate@example.invalid','Same person','Separate customer']);
+    await page.locator('#workflow-buttons button').first().click();
+    assert.equal(calls.length,1,'Selecting a scoped answer must not submit or confirm identity');
+    assert.doesNotMatch(await page.locator('#workflow-reply').inputValue(),/Same person|merge/);
+  }
+  await page.evaluate(data=>displayRunResult(data,1),unknown);
+  assert.match(await alert.textContent(),/posting not confirmed/);
+  assert.doesNotMatch(await alert.textContent(),/not posted \(reported\)/);
+  await page.evaluate(()=>displayRunResult({status:'finished',route:'xa-notes',result:'Verified completion.',post_status:'posted',post_receipt:{note_id:'synthetic'}},1));
+  assert.equal(await alert.count(),0);
+  assert.deepEqual(errors,[]);
+  console.log('PASS: visible unposted/unknown outcomes, imperative requests, legacy caller continuity, Notes/tasks/Merge/Escalations choices, receipt clearing and duplicate guards; no live actions.');
+} finally {await browser.close();await new Promise(resolve=>server.close(resolve));}

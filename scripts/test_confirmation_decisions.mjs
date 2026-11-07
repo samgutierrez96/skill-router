@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 const html = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const context = vm.createContext({});
-vm.runInContext(html.slice(html.indexOf('      function confirmationDecisions('),
+vm.runInContext(html.slice(html.indexOf('      function listedReplyDecisions('),
   html.indexOf('      function renderConfirmationDecisions(')), context);
 const decisions = question => JSON.parse(JSON.stringify(context.confirmationDecisions(question)));
 const combined = 'Not posted yet. The phone matches Alex Example and an unnamed profile. Are both Alex’s, and should primary@example.invalid be the primary email?';
@@ -47,3 +47,26 @@ for (const question of [
   'What is the caller’s email?',
 ]) assert.deepEqual(decisions(question), [], question);
 console.log('PASS: Generic explicit confirmations split independent decisions, retain exact question scope and reject unsafe inference.');
+
+const listed = question => JSON.parse(JSON.stringify(context.listedReplyDecisions(question)));
+const listQuestion = 'Which email should remain primary?\n\n- primary@example.invalid\n- alternate@example.invalid\n\nDoes this account belong to the verified caller?\n\n- Same person\n- Separate customer\n- I’m not sure';
+assert.deepEqual(listed(listQuestion).map(item => item.options.map(option => option.label)), [
+  ['primary@example.invalid','alternate@example.invalid'], ['Same person','Separate customer','I’m not sure'],
+]);
+assert.equal(listed(listQuestion)[0].options[0].answer,'Regarding “Which email should remain primary?”: primary@example.invalid');
+assert.doesNotMatch(listed(listQuestion)[0].options[0].answer,/same person|Same person|merge/);
+const imperative = 'Please choose the primary email.\n\n- primary@example.invalid\n- alternate@example.invalid\n\nPlease confirm the profile identity.\n\n- Same person\n- Separate customer';
+assert.deepEqual(listed(imperative).map(item=>item.options.map(option=>option.label)),[
+  ['primary@example.invalid','alternate@example.invalid'],['Same person','Separate customer'],
+]);
+assert.doesNotMatch(listed(imperative)[0].options[0].answer,/Same person|merge/);
+for (const question of [
+  'Completed work\n\n- Same person\n- Separate customer',
+  'Which answer?\n\n- Only one',
+  'Which answer?\n\n- Duplicate\n- Duplicate',
+  'Which answer?\n\n- Is this a question?\n- Separate customer',
+  '```\nWhich answer?\n\n- Same person\n- Separate customer\n```',
+  '> Which answer?\n>\n> - Same person\n> - Separate customer',
+  'Which answer?\n\n' + Array.from({length:7},(_,i) => `- Option ${i}`).join('\n'),
+]) assert.deepEqual(listed(question),[],question);
+console.log('PASS: Explicit answer lists preserve independent question scope without inferring or inventing a choice.');

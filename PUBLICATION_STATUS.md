@@ -1,4 +1,138 @@
+# End-of-day publication review — November 6, 2026
+
+Reviewed current local changes against GitHub main in an isolated checkout.
+Corrected-note transport now follows the owning project's explicit repost
+exception: a direct repeat command can start one new exact-body/target attempt
+after a confirmed post. Ordinary follow-ups remain deduplicated; unresolved or
+unconfirmed attempts cannot be unlocked by a repeat command. A failing synthetic
+regression reproduced the suppressed explicit repost before the fix; server/gate
+and actual worker tests now cover the exception without any live writes.
+
+Two older browser tests were updated to distinguish read-only options/receipt
+requests from writes and to select the plain-response text beside the new blocker
+notice. All 481 Python tests pass with the documented fixture-only model override.
+Full JavaScript, routing/helper, indexed publication and whitespace results are
+recorded in the pull request after completion. No deployment or service restart
+is part of this sync. Earlier local-save entries below are historical.
+
 # End-of-day publication review — November 5, 2026
+
+## Subsequent local change: visible posting blockers — November 6, 2026
+
+Saved in the canonical Skill Router workspace on codex/work after fetching
+origin/main (08ed90d). Preserved existing accepted local changes and the older
+branch/index layout; published files may still appear untracked on this branch.
+No commit, push or integration was performed. Include this focused change in
+the existing evening synchronization, reconciling against main without dropping
+other local work.
+
+Application presentation and shared input recovery now expose posting blockers
+above notes and in history, recognize imperative requests without punctuation,
+and retain independent listed choices for Notes, retained tasks and Escalations.
+Reported non-posting and receipt-unknown outcomes stay distinct. This is not a
+business-skill correction or policy overlay. No customer fixtures were added.
+
+479 Python tests pass with installed source packages and the configured-model
+fixture override; submission/history/confirmation, composer-choice,
+Notes-continuity, synthetic pending-outcome browser checks and 17 routing/nine
+fast-path cases pass. The service was restarted idle on 4178, and the new runtime
+capability is confirmed. Conversation/ticket/task stores were unchanged during
+restart; existing-page polling warmed the Notes session. The real saved blocked
+call was opened read-only in a separate browser tab and the visible blocker and
+reply controls verified. No operational send, note post or account merge occurred.
+Publication validation, staging and remote integration remain with the evening task.
+
+## Subsequent local change: same-caller corrections and exact-note gate — November 6, 2026
+
+Saved application changes in the canonical Router workspace on codex/work.
+Fetched origin/main remains 08ed90d; the existing branch/index layout and unrelated
+local work are preserved. No commit, push, main integration, history merge or
+customer-record mutation was performed. Reconcile the pending local work with
+the fetched main during the existing scheduled synchronization; files already
+published on main can still appear untracked against this older local branch.
+
+New modules: notes_corrections.py (private hash/handle state and fail-closed
+posting gate) and knowledge_research.py (bounded, allowlisted read-only Glean).
+Browser/server continuation binding, registered-reference loading, isolated
+correction drafts, exact-body/customer posting and receipt handoff are covered
+by synthetic tests. Blocked historical saves and unknown attempts cannot replay
+an operational turn. Existing split conversations remain untouched.
+
+The existing active and canonical business-source update was preserved and
+verified with a 57-source company snapshot; Router contains no duplicate business
+rule. Fresh direct Router Glean research remains blocked by HTTP 401 and needs
+connector sign-in. The chat's connected KB/Drive evidence lookup succeeded;
+these are distinct authentication paths. Do not claim the Router connection was
+repaired or that a live corrected note was posted. Test data are synthetic, with
+reserved 555 phone numbers; runtime journals remain ignored under .runtime.
+
+Validation: all 463 Python tests pass with installed authoritative packages;
+submission-state, Notes continuity, source-recovery, automatic/inline correction,
+exact-post transport, history/new-chat/startup and 17 routing/nine fast-path checks
+pass. The indexed publication guard and whitespace checks pass. The production
+model selection is isolated from the configured-model fixture, without changing
+the production model. No live model classification, send or post was used.
+
+After idle checks, the 4178 service was restarted in place. Its four new runtime
+capabilities are confirmed; persisted .runtime JSON hashes are unchanged. Refresh
+the existing browser tab to load the static UI. Glean sign-in remains the specific
+external-research blocker; no OAuth/cache changes were made. GitHub publication
+and integration remain pending for the scheduled 7 p.m. America/New_York task.
+
+## Subsequent local change: sent-reply completion recovery — November 5, 2026
+
+Restored durable submission receipts during options loading. Confirmed matching
+customer replies show a separate checked sent notice and default to status-only
+completion without another comment. Solved preflight returns a terminal read-only
+result without an approval. Uncertain attempts remain verification-only across
+reloads, editing and solved sidebar status. No automatic solve or resend was
+introduced; selected status/disposition changes still need explicit approval.
+
+Canonical Router source and existing pending work were reconciled against fetched
+`origin/main` at `08ed90d` on `codex/work`. This is application transport/UI state,
+not a workflow-source overlay. Preserve the other outstanding local edits. No
+commit, push or main integration was performed; publication remains scheduled.
+No customer case, screenshot or real-ticket fixture was added.
+
+443 Python tests pass with the documented fixture-only configured-model override
+and installed authoritative sources; new synthetic browser recovery tests and
+existing submission/completion suites pass, as do submission-state checks, status
+model tests, 17 routing/9 helper cases, syntax and whitespace checks. The mobile
+sent-state layout was visually inspected. The running local service advertises
+`ticket_sent_reply_recovery`; saved conversation/workflow hashes were unchanged.
+Refresh the browser tab. No live sends/posts/status changes were made. Required
+publication-index validation remains with the scheduled GitHub synchronization.
+
+## Subsequent local change: optional email attachments — November 5, 2026
+
+Added collapsed pick/drop/remove attachment controls to customer-email submission,
+brand/theme-matched to existing controls. Local expiring staging binds file hashes
+and metadata to ticket/session. Exact approval includes files; explicit send
+uploads and submits once. Independent comment readback verifies attachment
+identity/name/size; uncertain outcomes never auto-retry. Common “I've attached”
+claims without files block sending, not draft preparation/copying. No workflow
+source changes or automatic OpsHub document fetching.
+
+Ownership/history reconciliation used fetched `origin/main` at `08ed90d`; the
+three attachment-affected submission modules matched that remote content before
+editing. Changes are in the active canonical `codex/work` workspace, preserving
+unrelated pending work. No commits, pushes or main integration in this change;
+awaiting the scheduled synchronization (the earlier November 5 run predates it).
+
+All 434 Python tests pass with the documented fixture-only
+`SKILL_ROUTER_CODEX_MODEL=configured-model` override and installed authoritative
+skills. Without the override, the existing model-name fixture assertion fails;
+it is unrelated to attachments and was not rewritten. Extended synthetic Chrome
+tests cover picker/drop/remove, unchanged draft wording, mode-switch guards,
+approval invalidation, filenames in review and one approved submission. Existing
+submission checks and 17 routing/9 fast-path cases pass. Syntax and whitespace
+checks pass. No live customer sends, posts or uploads. Publication-index checks
+remain with the scheduled synchronization, not this local save.
+
+Reloaded the idle 4178 service after read-only checks found zero active
+requests/tickets/notes and zero uncertain submissions. Runtime advertises
+`ticket_email_attachments`; the served module matches local source. Persisted
+conversation-state hashes are unchanged. Refresh the Router tab to load controls.
 
 Reviewed the combined local application changes against current GitHub main in
 an isolated checkout. Validation passed: 424 Python tests using the documented
@@ -1412,3 +1546,25 @@ real-browser composer-choice, reply-navigation and notes-reuse checks passed,
 as did 17 routing/9 fast-path cases. Whitespace checks passed.
 Desktop and 390px layouts were checked; the grouped controls use existing brand
 and theme colors. The running 4178 service serves the exact local HTML hash.
+# Open-ticket ownership indicators — local, November 5, 2026
+
+Saved in the canonical Skill Router workspace on `codex/work`, preserving the
+existing unrelated changes. Origin was fetched for reconciliation; the affected
+status/history source matched remote main before this edit, and existing sidebar
+resize/transition work was preserved. No workflow skill sources were changed.
+
+Open/New pills now distinguish yours (blue), assigned elsewhere (gray, assignee
+name on hover where verified), unassigned (amber), and unknown ownership (neutral).
+Live authenticated-agent and ticket-assignee reads determine ownership; stale or
+failed reads never claim a fresh handoff or personal ownership. Solved/Closed
+remains green. Selected-row styling preserves badge colors and labels provide
+the distinction without color. Ownership does not alter ticket state, routing,
+app activity safeguards or navigation behavior.
+
+Validation: 86 targeted Zendesk Python tests; history/status model tests;
+synthetic status/ownership browser coverage in both themes and mobile layout;
+completed-ticket browser regression; submission-state tests; whitespace checks.
+No live Zendesk send, post, status change or assignment was performed. The idle
+local 4178 service was reloaded and `ticket_live_ownership` verified. GitHub
+publication/integration checks remain for the scheduled sync; no commit or push
+was made for this change.

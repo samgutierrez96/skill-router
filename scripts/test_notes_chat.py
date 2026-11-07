@@ -380,7 +380,7 @@ class NotesChatTests(unittest.TestCase):
         self.submit_note('draft only', action='follow_up', post=False)
         self.assertFalse(self.calls[-1][2])
 
-    def test_http_corrected_repost_retains_caller_and_requires_matching_body_receipt(self):
+    def test_http_corrected_repost_retains_caller_and_deduplicates_matching_body_receipt(self):
         httpd = server.ThreadingHTTPServer(('127.0.0.1', 0), server.Handler)
         threading.Thread(target=httpd.serve_forever, daemon=True).start()
         self.addCleanup(httpd.server_close)
@@ -406,10 +406,23 @@ class NotesChatTests(unittest.TestCase):
                 result['note_receipts'] = [receipt(NOTE, 'synthetic-old')]
             return result
 
+        worker_calls=[]
+        def correction_transport(prompt, route, **kwargs):
+            worker_calls.append(kwargs.get('mode'))
+            return {'status':'finished','result':corrected,
+                    **({'note_receipts':[receipt(corrected,'synthetic-corrected')]}
+                       if kwargs.get('mode')=='opshub-post' else {})}
+
         state = self.chat.public()
+        source=server.resolve_source(next(row['source'] for row in server.load_registry() if row['id']=='xa-notes'))
         with patch.object(server, '_notes_chat', self.chat), \
                 patch.object(server, 'notes_revision', return_value='revision-one'), \
+                patch.object(server, 'owning_source_catalog') as catalog, \
+                patch.object(server, 'preview_source_correction', return_value={'edits':[],
+                    'classification':'case_only','save_status':'not_saved','summary':'Synthetic case wording only.'}), \
+                patch.object(server, 'execute_with_codex', side_effect=correction_transport), \
                 patch.object(server, 'run_project', side_effect=model):
+            catalog.return_value.snapshot.return_value={str(source):{'text':'Synthetic note instructions.','route':'xa-notes'}}
             original_call = None
             for index, text in enumerate((initial_query, correction, 'post it again', 'post it with the corrected note')):
                 conn = HTTPConnection('127.0.0.1', httpd.server_port, timeout=5)
@@ -421,6 +434,7 @@ class NotesChatTests(unittest.TestCase):
                     **({'review_context_id': f'continuity-{index - 1}'} if index else {})}))
                 result = json.loads(conn.getresponse().read())
                 conn.close()
+                self.assertIn('notes_chat', result, result)
                 state = result['notes_chat']
                 original_call = original_call or state['call_id']
                 self.assertEqual(state['call_id'], original_call)
@@ -431,13 +445,13 @@ class NotesChatTests(unittest.TestCase):
                                      receipt(NOTE if index == 0 else corrected, 'unused')['body_sha256'])
                 elif index == 1:
                     self.assertEqual(result['result'], corrected)
-                    self.assertFalse(result['task_post_requested'], 'Completed posting intent is not replayed')
+                    self.assertFalse(result.get('task_post_requested'), 'Completed posting intent is not replayed')
                     self.assertNotIn('post_receipt', result)
                 else:
-                    self.assertEqual(result['status'], 'partial')
-                    self.assertNotIn('post_receipt', result)
-                    self.assertNotEqual(result.get('post_status'), 'posted')
-        self.assertEqual([thread for _, thread in calls], ['native-one'] * 4)
+                    self.assertEqual(result['post_status'], 'already_posted')
+                    self.assertEqual(result['post_receipt']['body_sha256'],receipt(corrected,'unused')['body_sha256'])
+        self.assertEqual([thread for _, thread in calls], ['native-one'],'Only the initial caller may run in the operational model')
+        self.assertEqual(worker_calls,['correction-plan','opshub-post'],'One isolated correction and one exact post; no replay')
         rows = server._chat_history.list()
         self.assertEqual(len(rows), 4)
         self.assertEqual({server._chat_history.conversation_key(row) for row in rows},
@@ -456,6 +470,26 @@ class NotesChatTests(unittest.TestCase):
         self.submit_note('confirmed primary', action='follow_up', post=None)
         self.assertTrue(self.calls[-1][2])
         self.assertEqual(self.calls[-1][3], result['notes_chat']['call_id'])
+
+    def test_imperative_blockers_retain_question_and_posting_intent(self):
+        for report in (
+            'Not posted. Customer-detail lookup failed. Please provide the caller email or customer-page link.',
+            'Not posted. Duplicate profiles need review. Please choose the primary email.\n\n- primary@example.invalid\n- alternate@example.invalid',
+        ):
+            with self.subTest(report=report):
+                state = self.chat.public()
+                with patch.object(server, '_notes_chat', self.chat), patch.object(server, 'notes_revision', return_value='revision-one'), patch.object(server, 'run_project', return_value={'status':'finished', 'thread_id':'native-one', 'result':NOTE + '\n\n' + report}):
+                    result = server.execute_notes_chat('post it', {
+                        'notes_chat_id':state['id'], 'notes_call_id':state['call_id'],
+                        'notes_action':'follow_up' if state['call_id'] else 'new_call',
+                        'request_id':'imperative-' + str(len(report))})
+                self.assertTrue(result['needs_input'])
+                self.assertTrue(result['notes_chat']['needs_input'])
+                self.assertTrue(result['task_post_requested'])
+                self.assertIn('Please', result['input_question'])
+                self.assertNotIn('post_receipt', result)
+                self.assertEqual(self.submit_note()['status'], 'error', 'New caller cannot consume a pending answer')
+
 
     def test_verification_report_retains_pending_intent_without_posting(self):
         self.submit_note(post=True, result={'status':'partial'})

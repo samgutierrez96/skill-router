@@ -143,6 +143,17 @@ class TaskFlowTests(unittest.TestCase):
         result = flows.execute('agent-verification', 'verify', runner, request_id='busy')
         self.assertEqual(result['status'], 'timeout')
 
+    def test_imperative_requests_survive_retained_notes_and_merge(self):
+        question = 'Not posted. Please provide the verified caller email.'
+        for route in ('xa-notes', 'xa-admin-account-merge', 'agent-verification'):
+            with self.subTest(route=route), patch.object(server, '_task_workflows', taskflows.Sessions()), patch.object(server, 'run_project', return_value={
+                'status':'finished','result':question,'thread_id':'retained-imperative'}) as run:
+                result = server.execute_with_codex('unused',route,query='original request',request_id='imperative')
+                self.assertTrue(result['needs_input'])
+                self.assertEqual(result['input_question'],question)
+                server.execute_with_codex('unused',route,query='caller@example.invalid',request_id='answer',task_workflow_id=result['task_workflow_id'])
+                self.assertEqual(run.call_args.kwargs['resume_thread'],'retained-imperative')
+
     def test_native_runs_load_full_current_source_without_business_overlay(self):
         for route in taskflows.ROUTES:
             with patch.object(server, '_task_workflows', taskflows.Sessions()), patch.object(server, 'run_project', return_value={'status':'finished','result':'Question or outcome','thread_id':'native'}) as run:

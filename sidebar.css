@@ -1,7 +1,13 @@
 /* Responsive navigation overrides the earlier stacked history layout. */
 .visually-hidden { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; border:0; }
-main.app-shell { display:grid; grid-template-columns:260px minmax(0,1fr); max-width:none; min-height:100dvh; }
+main.app-shell { display:grid; grid-template-columns:clamp(220px,var(--sidebar-width,260px),min(480px,45vw)) minmax(0,1fr); max-width:none; min-height:100dvh; }
 .sidebar { position:sticky; top:0; height:100dvh; max-height:100dvh; padding:18px 12px 12px; border-right:1px solid var(--line); border-bottom:0; overflow:hidden; }
+.sidebar-resizer { display:none; position:absolute; top:0; right:0; bottom:0; width:10px; z-index:3; cursor:col-resize; touch-action:none; outline:none; }
+html[data-navigation="expanded"] .sidebar-resizer { display:block; }
+.sidebar-resizer::after { content:''; position:absolute; top:0; bottom:0; right:0; width:2px; background:var(--line); }
+.sidebar-resizer:hover::after,.sidebar-resizer:focus-visible::after,html[data-sidebar-resizing] .sidebar-resizer::after { background:var(--focus-accent,#0040E6); }
+.sidebar-resizer:focus-visible::after { width:3px; }
+html[data-sidebar-resizing],html[data-sidebar-resizing] * { cursor:col-resize !important; user-select:none !important; }
 .sidebar-heading { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:20px; }
 .sidebar-heading .brand { margin:0 0 0 4px; gap:9px; font-size:15px; letter-spacing:-.4px; }
 .sidebar-heading .brand-mark { width:30px; height:32px; border-radius:10px; font-size:23px; }
@@ -26,10 +32,12 @@ main.app-shell { display:grid; grid-template-columns:260px minmax(0,1fr); max-wi
 #request-list .conversation-meta small { display:inline; font-size:9px; margin:0; }
 .conversation-meta small::before { content:'·'; margin-right:5px; }
 /* Ticket lifecycle is a pill; app activity keeps its separate dot badge. */
-#request-list .conversation-meta .ticket-status { display:inline-flex; align-items:center; gap:4px; border:1px solid currentColor; border-radius:999px; padding:1px 6px; font-weight:500; color:var(--text-muted,#736D68); }
+#request-list .conversation-meta small.ticket-status { display:inline-flex; align-items:center; gap:4px; border:1px solid currentColor; border-radius:999px; padding:1px 6px; font-weight:500; color:var(--text-muted,#736D68); }
 .conversation-meta .ticket-status::before { content:none; }
-#request-list .ticket-status[data-ticket-tone="open"] { background:var(--surface-selected,#DFEAF8); color:var(--text-accent,#002F93); }
-#request-list .ticket-status[data-ticket-tone="resolved"] { background:var(--success-surface,#EBF5EE); color:var(--success-text,#007F5E); }
+#request-list .conversation-meta .ticket-status[data-ticket-tone="open"] { background:var(--surface-selected,#DFEAF8); color:var(--text-accent,#002F93); }
+#request-list .conversation-meta .ticket-status[data-ticket-tone="elsewhere"] { background:var(--surface-raised,#ECE9E7); color:var(--text-body,#403E3C); }
+#request-list .conversation-meta .ticket-status[data-ticket-tone="unassigned"] { background:var(--warning-surface,#FFF4D6); color:var(--warning-text,#805600); }
+#request-list .conversation-meta .ticket-status[data-ticket-tone="resolved"] { background:var(--success-surface,#EBF5EE); color:var(--success-text,#007F5E); }
 .ticket-status-icon { font-size:11px; line-height:1; }
 .workflow-tag { font-size:9px; padding:1px 4px; }
 .history-actions { margin:8px 0 0; }
@@ -56,6 +64,12 @@ html { scrollbar-gutter:stable; }
 #history-conversation-caption { display:none; }
 .conversation-switch-status:not(:empty)::before { content:''; display:inline-block; width:6px; height:6px; margin-right:6px; border-radius:50%; background:currentColor; vertical-align:1px; }
 .conversation-row { transition:none; }
+/* Only the explicit completed-ticket handoff starts a view transition. Manual
+   navigation stays immediate; the existing brand surfaces remain stationary. */
+::view-transition-old(root),::view-transition-new(root) { animation-duration:160ms; animation-timing-function:ease-out; }
+@media (prefers-reduced-motion:reduce) {
+  ::view-transition-old(root),::view-transition-new(root) { animation:none; }
+}
 /* Viewing is navigation; activity is a separate, text-labelled cue. */
 #request-list .conversation-row.selected { background:var(--surface-hover,#DEDAD7); box-shadow:inset 2px 0 var(--focus-accent,#0040E6); }
 #request-list .conversation-row.selected > .conversation-open { background:transparent; }

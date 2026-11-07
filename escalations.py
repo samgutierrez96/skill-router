@@ -117,16 +117,18 @@ def native_question(text):
     outside = re.sub(r'(?m)^[ \t]*>[^\n]*', '', outside)
     paragraphs = re.split(r'\n[ \t]*\n', outside.strip())
     direct = r'(?:^|[.!?,:][ \t]+|\n)[ \t]*(?:which|what|who|where|when|how|should|would|could|can|may|will|do|does|did|is|are|was|were|have|has|had)\b[^\n?]*\?'
+    request = r'(?:^|[.!?:][ \t]+|\n)[ \t]*(?:please[ \t]+)?(?:provide|enter|select|choose|confirm|clarify|specify|tell me|let me know)\b[^\n]+'
+    questions = []
     for index, paragraph in enumerate(paragraphs):
-        if not re.search(direct, paragraph, re.I):
+        if not re.search(direct, paragraph, re.I) and not re.search(request, paragraph, re.I):
             continue
         question = paragraph.strip()
         if index + 1 < len(paragraphs):
             choices = re.match(r'(?:[ \t]*(?:[-*•]|\d+[.)])[ \t]+[^\r\n]+(?:\r?\n|$))+', paragraphs[index + 1])
             if choices:
                 question += '\n' + choices.group().strip()
-        return question
-    return ''
+        questions.append(question)
+    return '\n\n'.join(questions)
 
 
 def input_question(result):

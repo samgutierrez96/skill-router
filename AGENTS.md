@@ -22,6 +22,24 @@ works around it. Unknown ownership, conflicting copies and incomplete validation
 must stop a verified-save claim. Keep source content, canonical local mirrors and
 inventory hashes consistent; do not publish during ordinary daytime saves.
 
+## Pending-choice UI invariant
+
+Finite answers offered by a workflow must render as buttons through the shared
+pending-question controls, regardless of which workflow contains the question.
+Explicit question-and-answer lists take precedence over prose compatibility
+matchers; do not require an exact identity-question phrase. Keep independent
+decisions separate so selecting a primary email cannot also confirm identity.
+Unknown facts retain text entry. A choice continues only the retained caller or
+workflow, under existing stale/duplicate/action-authorization guards; opening a
+saved question performs no action. Regressions must cover Notes, retained tasks
+and Escalations, not just a single screen or sentence. Workflow answer-generation
+instructions belong to their registry/inventory-selected source, not this file.
+Unresolved posting outcomes and their actual blockers must remain visible above
+the note, not only inside collapsed context or a generic attention badge.
+Operator input requests such as “Please provide…” do not require a question mark
+to open the shared reply controls. Reported non-posting and unconfirmed outcomes
+must stay distinct; neither prose nor a missing receipt proves a successful post.
+
 ## Daytime work and end-of-day integration
 
 Sam updated this workflow on October 28, 2026: save changes locally immediately.

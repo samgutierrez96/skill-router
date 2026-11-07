@@ -62,6 +62,48 @@ class StatusTests(unittest.TestCase):
                                    ReviewUnavailable('Metadata unavailable')]
         self.assertEqual(status.read_statuses(['5123456'], lambda:api)['tickets'][0]['label'], 'Solved')
 
+    def test_live_ownership_and_batched_names_do_not_expose_user_records(self):
+        tickets = [{'id':5123456+i, 'status':'open', 'assignee_id':owner}
+                   for i,owner in enumerate([42,43,None,43])]
+        api = Mock()
+        api._request.side_effect = [{'tickets':tickets},
+            {'user':{'id':42,'role':'agent','active':True}},
+            {'users':[{'id':43,'name':'Taylor Example','email':'private@example.invalid'}]}]
+        rows = status.read_statuses([str(row['id']) for row in tickets], lambda:api)['tickets']
+        self.assertEqual([row['ownership'] for row in rows], ['yours','elsewhere','unassigned','elsewhere'])
+        self.assertEqual(rows[1]['assignee_name'], 'Taylor Example')
+        self.assertNotIn('email', json.dumps(rows))
+        self.assertEqual(api._request.call_args_list[-1].args,
+                         ('GET','/api/v2/users/show_many.json?ids=43'))
+        self.assertTrue(all(call.args[0] == 'GET' for call in api._request.call_args_list))
+
+    def test_ownership_failure_preserves_verified_status_without_guessing(self):
+        for actor in [ReviewUnavailable('Offline'), {'user':{'id':42,'role':'end-user','active':True}},
+                      {'user':{'id':True,'role':'agent','active':True}}]:
+            api = Mock()
+            api._request.side_effect = [{'tickets':[{'id':5123456,'status':'open','assignee_id':43}]}, actor]
+            row = status.read_statuses(['5123456'], lambda:api)['tickets'][0]
+            self.assertEqual((row['label'],row['ownership']), ('Open','unknown'))
+            self.assertNotIn('assignee_name', row)
+
+    def test_missing_assignee_is_not_unassigned_and_terminal_status_needs_no_actor(self):
+        for ticket,ownership in [({'status':'new'},'unknown'),
+                ({'status':'open','assignee_id':False},'unknown'),
+                ({'status':'open','assignee_id':None},'unassigned'),
+                ({'status':'solved','assignee_id':43},None)]:
+            api = self.api([{'id':5123456,**ticket}])
+            row = status.read_statuses(['5123456'], lambda:api)['tickets'][0]
+            self.assertEqual(row.get('ownership'),ownership)
+            self.assertEqual(api._request.call_count,1)
+
+    def test_name_failure_does_not_hide_verified_handoff(self):
+        api = Mock()
+        api._request.side_effect = [{'tickets':[{'id':5123456,'status':'open','assignee_id':43}]},
+            {'user':{'id':42,'role':'admin','active':True}}, ReviewUnavailable('Names unavailable')]
+        row = status.read_statuses(['5123456'], lambda:api)['tickets'][0]
+        self.assertEqual(row['ownership'],'elsewhere')
+        self.assertNotIn('assignee_name',row)
+
     def test_read_transport_allows_only_bounded_fixed_get_paths(self):
         api = object.__new__(NoteAPI)
         api.headers = {}
@@ -69,7 +111,11 @@ class StatusTests(unittest.TestCase):
         api.opener.open.return_value.__enter__.return_value = io.BytesIO(b'{"tickets":[]}')
         self.assertEqual(api._request('GET', '/api/v2/tickets/show_many.json?ids=5123456'), {'tickets':[]})
         self.assertEqual(api.opener.open.call_args.args[0].method, 'GET')
+        api.opener.open.return_value.__enter__.return_value = io.BytesIO(b'{"users":[]}')
+        api._request('GET', '/api/v2/users/show_many.json?ids=42,43')
         for path in ['/api/v2/tickets/show_many.json?ids=5123456&include=users',
+                     '/api/v2/users/show_many.json?ids=42&include=organizations',
+                     '/api/v2/users/show_many.json?ids=' + ','.join(['42'] * 101),
                      '/api/v2/tickets/show_many.json?ids=' + ','.join(['5123456'] * 101)]:
             with self.assertRaises(ReviewUnavailable): api._request('GET', path)
         with self.assertRaises(ReviewUnavailable):

@@ -1,3 +1,322 @@
+# Explicit corrected-note reposts — November 6, 2026
+
+After a confirmed corrected-note post, a direct “Post it again” or “repost the
+corrected note” follows the owning Notes project's explicit repost override.
+The new attempt uses the same verified customer and reviewed five-field body,
+with a new durable attempt and matching receipt required. Ordinary “Post it”
+follow-ups remain deduplicated. Pending, interrupted and unconfirmed attempts
+remain blocked; a repeat command cannot establish that a prior write failed.
+Quoted, reported, negated or draft-only wording does not grant this override.
+Synthetic server and deterministic worker tests cover these boundaries.
+
+# Visible workflow blockers and imperative replies — November 6, 2026
+
+Unresolved operational outcomes now show their posting status and actual blocker
+above the note, with the same specific status in conversation history. Reported
+non-posting is labeled as reported; a missing receipt alone remains unconfirmed.
+Saved pending calls show Reply needed rather than an unrelated session's Ready
+status. The underlying history and action receipts are not rewritten.
+
+Shared reply recovery recognizes direct input requests such as “Please provide…”
+without requiring a question mark. Notes, retained Notes/Merge tasks and
+Escalations keep all independent listed decisions, exact answer scope, caller
+identity, and existing stale/duplicate/action-authorization guards. Opening a
+saved call or its text-entry control performs no operational action. Successful
+receipts and connector/approval restrictions are not overridden by prose.
+
+Validation: 479 Python tests pass using local authoritative packages and the
+configured-model fixture override. Submission, history, explicit-decision,
+composer-choice, Notes-continuity and new pending-outcome browser regressions
+pass with synthetic fixtures; 17 routing and nine fast-path cases pass. No live
+send, post or account merge was performed. The idle service was restarted on
+4178 and its visible_pending_workflow_blockers capability verified. Existing
+conversation, ticket and task stores were preserved; open-page polling warmed
+the Notes session. Refresh an idle existing tab to load the updated display.
+Saved locally on codex/work; publication awaits the scheduled evening sync.
+
+# Exact note-body transport and pre-submit outcomes — November 6, 2026
+
+Corrected-note transport now passes only the validated five-field body, not the
+entire generated response. The worker independently extracts one fenced note
+when needed, ignores surrounding display commentary, rejects ambiguous/mutated
+bodies before connector reads, and never rewrites an approved correction using
+customer-profile property fields. The exact body/customer hash still gates writes.
+
+Typed preflight outcomes prove when note creation was never attempted. Those
+failures display **Not posted · Stopped before submission**, not an unknown
+posting outcome; only a new explicit command retries them. Timeouts, disconnects,
+untyped errors and writes without matching note-ID receipts remain unconfirmed
+and cannot auto-retry. A bounded recovery action can reclassify the legacy
+deterministic body-mismatch failure only when its recorded attempt, caller,
+correction, exact internal error and body hash all agree. Arbitrary prose or a
+missing receipt never unlocks an uncertain attempt.
+
+Synthetic validation covers commentary before/after a fenced note, plain body,
+multiple boxes, changed bodies/targets, non-mutating profile context, typed
+preflight rejection, explicit retry, legacy recovery and uncertain-write guards.
+477 Python tests, submission/browser continuity checks, exact-post transport,
+17 routing and nine fast-path cases pass using local source dependencies.
+This is an application transport fix, with no workflow-policy overlay or skill
+edit. Saved locally on codex/work; publication awaits the evening sync.
+
+# Failed-call continuity and direct corrected-note posting — November 6, 2026
+
+Saved follow-ups now retain both the caller and Notes-session handles through
+errors and reloads. Legacy failed rows recover the session only from that same
+saved caller. Error responses keep the validated identity instead of becoming
+new sidebar conversations. Direct “post the corrected note please” requests use
+the existing exact-body/verified-customer posting gate, bypassing source-review,
+draft regeneration and stale operational-session restoration. Quoted, reported,
+negated and draft-only wording still grants no action authority. The owning
+Notes skill, warm-up contract, project adapter and canonical inventory agree.
+
+An explicit local `attach_notes_correction` history action reconnects a chosen
+detached instruction-correction chat to a chosen complete saved note. It refuses
+other real calls, running work, and conversations with their own notes or action
+receipts. All original requests, answers and identity evidence remain stored;
+auditable handle-only links group them without deleting or replaying anything.
+Opening history alone never links calls or posts. No last-caller inference is
+used. The selected complete draft is surfaced after recovery.
+
+Synthetic HTTP tests verify a natural-language corrected-note request creates
+one exact matching note receipt without an operational model or session restore.
+Browser tests cover restored failures, an unrelated active caller, one sidebar
+row before/after submission and reload, and no automatic replay. Changes are
+local; publication remains with the scheduled 7 p.m. synchronization.
+
+Local validation: 473 Python tests, the saved-failure/natural-post browser suite,
+Notes reuse, submission-state checks, exact-post transport, 17 routing and nine
+fast-path cases pass. Both owning/canonical skill validators and all eight Notes
+source/mirror/inventory comparisons pass. The idle service was reloaded and its
+new continuity capability verified; saved-state hashes were unchanged by restart.
+The explicitly selected detached correction was linked locally without changing
+the posting journal. Live UI inspection confirms one recovered vendor conversation
+with the complete corrected draft and Follow-up selected. No live note was posted
+as a test, and no earlier posting command was automatically replayed.
+
+# Conversational correction continuity — November 6, 2026
+
+Conversational introductions such as “just want to make a correction here”
+continue the explicitly selected call instead of starting a caller and rotating
+away its context. Requests for the corrected note, including acknowledgement
+prefixes, regenerate the full saved draft with the prior correction and current
+owning instructions in the isolated text-only path. Save acknowledgements cannot
+push the latest complete note out of the bounded evidence window. Retrieving the
+corrected draft does not run another source-save review or resume an old action
+session. The owning workflow's explicit **Post it** requirement and exact
+body/customer/receipt guards remain unchanged.
+
+Previously split conversations are not silently attached to another customer;
+select the original saved call before correcting it. Changes are local on
+`codex/work`, awaiting the scheduled evening sync. No live customer post is used
+for validation.
+
+Validation: 468 Python tests, submission checks, synthetic Notes continuity,
+source-edit recovery, automatic correction UI, exact-note transport, 17 routing
+and nine fast-path cases pass. The indexed publication guard and whitespace
+checks pass. These use locally configured source dependencies, not a clean hosted
+environment or a live customer-post evaluation. No workflow instruction or
+canonical skill source was changed for this application transport fix.
+
+# Merge answer buttons across workflows — November 6, 2026
+
+The shared account-merge skill now supplies explicit question-and-answer lists
+whenever a genuinely missing finite choice blocks progress, whether called from
+Notes, Escalations, Zendesk or its standalone workflow. The owning global skill
+and agent-skills package/hash agree locally. This is an output contract, not
+another Router workflow-policy overlay or a new merge authorization.
+
+Router renders offered answers as buttons through its shared continuation
+controls. Multiple question/list groups remain separate decisions, assembled for
+review and one submission; choosing an email never confirms identity. Existing
+prose-only "same person or a separate customer" questions also receive the two
+identity buttons. Unknown facts still allow text entry. Existing caller/workflow,
+stale-control and duplicate-request guards apply; reopening saved history does
+not merge or post. `scripts/test_composer_choices.mjs` covers both identity
+answers, explicit lists including uncertainty, independent decisions, saved
+history and all three continuation scopes using synthetic records only.
+
+The durable application invariant is in AGENTS.md; workflow wording stays in the
+owning merge skill. Refresh the Router page to load the static UI change. Save
+locally now; GitHub publication remains with the scheduled evening sync. No live
+customer merge, post or send is used for validation.
+
+Local validation passed: the synthetic choice browser suite, confirmation/list
+unit and submission checks, 120 focused Python tests, 17 routing and nine fast-path
+cases, both skill validators, source/mirror/inventory readback, and whitespace
+checks in both repositories. Read-only verification confirms that the running
+app serves the updated HTML. This is not a live-model merge evaluation.
+
+# Same-caller correction and exact-note posting gates — November 6, 2026
+
+Natural complaints such as an incorrect website remain attached to the selected
+caller in both the browser and server. Source-only, archived and failed revisions
+retain their caller handles; maintenance stays in Follow-up until Next caller or
+New chat is explicitly chosen. New-caller narration and quoted customer text do
+not acquire correction, save or posting authority.
+
+Correction review follows inventory-registered local reference links and expands
+missing source context once. Company reviews may request one bounded, read-only
+Glean search through an allowlisted transport; search excerpts cannot establish
+unread conditions or supersession. No research worker gets customer-write tools.
+The local Router Glean credentials currently return HTTP 401: reconnect that
+connector before relying on fresh in-app research. Missing evidence stays blocked,
+never described as verified or saved. The connected chat KB/Drive tools were used
+separately to verify the disputed guidance; the 57-source company snapshot verifies
+the existing active/canonical link correction. No skill/business-rule overlay was
+added to Router and no concurrent skill edit was overwritten.
+
+A private hash-only correction journal separates corrected-draft, reusable-save
+and corrected-post outcomes. Unresolved or repeated rejected references, blocked
+evidence, stale hashes and uncertain attempts cannot resume an old posting model.
+An authorized corrected post uses the exact revised body and original verified
+customer, checked again before the deterministic mutation. A returned matching
+note ID/body/target receipt is required; prose cannot confirm it. Confirmed repeats
+reuse the receipt, while interrupted/unknown attempts are verification-only across
+restart. A combined correction plus explicit Post it can finish through this same
+gate; correcting or saving alone does not post. Earlier blocked-save conversations
+also fail closed. Existing split history is retained, not silently merged/deleted.
+
+Synthetic tests cover caller binding, source references, research allowlists,
+case-only requests, conflicting evidence, rejected URLs, exact targets/bodies,
+combined correction/post, duplicate/restart/corrupt-journal guards and receipt
+handoff through HTTP. The production-model setting no longer leaks into the
+configured-model transport fixture. No live customer send/post was used.
+Changes are local on codex/work, reviewed against fetched origin/main at 08ed90d;
+publication and branch integration remain with the scheduled 7 p.m. sync.
+
+Validation: 463 Python tests, submission-state checks, synthetic Notes browser
+continuity, source-edit recovery, automatic/inline correction browser suites,
+exact-post transport, history/new-chat/startup checks, 17 routing and nine fast-path
+cases pass. The indexed publication guard and whitespace checks pass; these are
+not hosted dependency-free tests or live model/post validation. The idle 4178
+service was restarted, all four new runtime capabilities verified, and persisted
+JSON state hashes stayed unchanged. Refresh the existing Router tab for the UI.
+
+# Sent replies and status-only completion — November 5, 2026
+
+Ticket options now restore confirmed and uncertain submission receipts from the
+local action journal. A matching customer reply displays **✓ Reply already sent**
+and defaults to **Disposition/status only · no message**, including after reload.
+The recorded reply cannot be selected for another send; disposition and status
+remain separately reviewable with a new exact-payload approval. Keeping the
+current status never silently means Solved. The confirmation explicitly says
+when the ticket status was left unchanged, and email delivery is not claimed.
+Receipt matching is ticket-, body-, mode- and inbound-message-bound, so a new
+incoming message does not inherit an old reply's sent state.
+
+A fresh solved preflight returns Done without creating another approval. Solved
+status received during review preparation closes that review. Uncertain attempts
+remain verification-only, including across reloads and when the sidebar already
+says Solved; verification never resends. Verified solved/closed state hides the
+form and disables Review. Existing brand typography, surfaces and completion
+styles are reused; the sent-reply notice does not style an open ticket as Done.
+
+Validation: 443 Python tests pass using installed authoritative skill packages
+and the documented fixture-only `SKILL_ROUTER_CODEX_MODEL=configured-model`
+override. Synthetic Chrome suites cover sent-reply recovery, status-only finish,
+one public reply, stale solved forms, uncertain recovery, new inbound isolation,
+existing submission/attachment behavior and completed-ticket navigation. Mobile
+recovery layout was inspected. Submission-state checks, live-status model tests,
+17 routing/9 fast-path regressions, syntax and whitespace checks pass. No live
+customer sends, posts or status changes were made. The running 4178 service
+reports `ticket_sent_reply_recovery`; refresh the Router tab for the new UI.
+Saved locally on `codex/work`; GitHub publication awaits the scheduled sync.
+
+# Immediate review/send feedback and required contact — November 5, 2026
+
+Disposition Point of Contact must be selected before Review, even when retaining
+the current ticket status. The active form's other conditional required fields
+also block Review locally; missing selections are named beside the disabled
+button. Existing valid contact values are accepted, hidden branches are not
+required, and the backend independently enforces the contact requirement.
+
+Review opens an immediate read-only progress window while Zendesk details are
+verified; the final action appears only after the exact-payload approval returns.
+Back to edit/Escape during preparation discards a late approval. Send reply now
+changes immediately to Sending…, with an in-window confirmation-wait message.
+Repeated clicks remain blocked. The Zendesk preflight, write and audit readback
+remain required: this improves immediate feedback, not external API latency or
+the evidence needed to report success. No automatic retry or optimistic success
+was added. Existing brand typography/colors are reused for the progress states.
+
+Synthetic browser coverage holds prepare/send responses to verify synchronous
+feedback, local validation, cancellation and duplicate-click protection. Backend
+tests cover missing contacts across statuses, prefills and hidden branches.
+No customer recording, screenshot or live ticket is used as a repository fixture.
+The submission, draft-first-save and completed-ticket browser suites, submission
+state checks, 82 targeted Zendesk Python tests, 17 routing cases, 9 fast paths,
+syntax and whitespace checks passed. The full Python suite passed 435/436;
+the previously documented runtime-model fixture mismatch remains unrelated.
+The idle local 4178 service was reloaded; its ticket_required_contact_review
+capability and served feedback JavaScript were verified. Refresh the browser.
+Saved locally on codex/work; GitHub publication awaits the scheduled sync.
+
+# Optional attachments and a shorter review path — November 5, 2026
+
+Attachment wording is not an upload requirement. Replies can refer to files
+already sent or attached in Zendesk without selecting or re-uploading anything
+in Router. The UI and backend no longer infer a missing-file blocker from reply
+text, add a confirmation step, or rewrite the accepted wording. Review still
+shows the exact payload and any newly selected files before explicit submission.
+
+The default path is ticket choices, any editable disposition fields, Review,
+then the final approval. The optional attachment disclosure stays collapsed below
+Review, and forms without editable disposition fields omit the empty section.
+Explicitly selected files retain staging, expiry, ownership/hash, upload/readback
+and approval-invalidation checks. No file is fetched or attached automatically.
+
+This is a local Router correction, not a change to workflow business sources.
+Synthetic backend/browser tests cover reviewing and explicitly sending attachment
+wording with no new upload, the shortened empty-form layout, and opt-in uploads.
+The idle local service was reloaded after confirming no active runs; its
+`ticket_attachments_optional` capability confirms the new backend is loaded.
+Refresh the browser for the matching UI. Thirty targeted Python tests and the
+submission, draft-first-save and completed-ticket browser suites passed, along
+with submission-state, syntax and whitespace checks. No live sends/posts were
+made. GitHub publication remains deferred to the scheduled sync.
+
+# Copy-only public replies — November 5, 2026
+
+When a draft contains a customer reply but delivery is unavailable (including
+SMS/phone-number conversations), **Disposition & submit** is hidden instead of
+falling back to an internal-note submission. Both draft copy buttons remain
+available for pasting into Zendesk. Internal-note-only drafts (no reply or an
+explicit no-reply placeholder) retain disposition, approved internal-note posting
+and explicit status changes, including Solved. Verified-email replies are
+unchanged. Editing a note-only draft into a public reply hides the controls and
+invalidates any open approval. Completed-ticket navigation remains available.
+
+This is a local Router UI guard, not a workflow-source or delivery-permission
+change. Synthetic browser tests cover copy-only replies, note-only submission,
+approval invalidation and completion; no live ticket actions are used. Refresh
+the browser tab to load the change. Publication awaits the scheduled GitHub sync.
+
+# Independent draft submission and source saving — November 5, 2026
+
+Ticket details load automatically when a ticket's draft pair is displayed;
+**Refresh details** is an optional recovery action, not a required first step.
+Read-only options can load during a draft rewrite. Review remains blocked until
+the corrected draft checkpoint arrives; a source-save routing label alone does
+not release an unfinished draft. Once that checkpoint is ready, exact-payload
+review and explicitly approved submission can proceed while future-use source
+review/saving continues. Its pending/verified receipt remains independent.
+
+Loading options no longer leaves the attachment picker disabled. Submission
+feedback appears immediately below the form beside Review rather than above
+the long form. Attachments are optional regardless of the draft wording.
+No submission occurs automatically. These are Router UI/state fixes, not workflow
+source changes. Browser fixtures cover a held draft rewrite followed by a held
+source save, an approved synthetic submission during that save, and attachment
+picker availability. No live sends or posts are used for validation.
+
+Local validation: draft-first save/submission, unified submission and completed-
+ticket navigation browser suites passed, along with submission state tests,
+17 routing cases, 9 fast-path cases and whitespace/syntax checks. The broader
+Python suite passed 433/434; the existing runtime-model expectation test reported
+the configured runtime model instead of its fixture's `configured-model` value.
+Publication checks, commits and pushes remain deferred to scheduled sync.
+
 # Reply controls and reliable conversation clicks — November 5, 2026
 
 Named account-ownership questions (with an optional parenthesized email) also
@@ -84,14 +403,20 @@ automatic_draft_correction_saves capability and served module verified. Refresh
 the browser tab. Live model classification quality and performance are not
 established by these fixtures. Local saves await scheduled GitHub synchronization.
 
-# Inbox selection dismisses history — November 4, 2026
+# Inbox selection preserves wide-window history — November 5, 2026
 
 Choosing **View drafted response**, **View running draft**, or a successfully
-verified **Read & draft** closes both the inbox and the history sidebar/drawer,
-leaving the full message workspace visible. Desktop collapse is remembered;
-compact layouts keep their existing desktop preference. Focus moves out of the
-hidden history panel. Cancelled selections and failed reads keep the inbox open.
+verified **Read & draft** closes the inbox and any compact history drawer.
+Wide windows (over 1100 CSS pixels) keep the sidebar and selected ticket visible.
+Selection never changes the saved manual-collapse preference; the collapse button
+and keyboard shortcut still work. Compact layouts retain their existing behavior.
+Focus moves to the ticket composer. Cancelled selections and failed reads keep the inbox open.
 Synthetic browser coverage lives in `scripts/test_ticket_review.mjs`.
+Sidebar, inbox review (including 1100/1101-pixel boundaries), ticket navigation,
+home/activity and submission checks passed, plus JavaScript syntax and
+`git diff --check`. Fixtures made no live customer actions. Refresh the existing
+browser tab to load the change; no server restart is needed. Saved locally on
+`codex/work`, awaiting scheduled GitHub synchronization.
 
 # Draft-first correction saves — November 4, 2026
 
@@ -146,6 +471,25 @@ not authorize saving or external actions. A semantic policy conflict blocks a sa
 but can still start an explicitly requested isolated, read-only draft review;
 ownership/hash failures remain blocked. Save status never replaces the two updated
 draft boxes. No customer-specific fixtures or operational actions are used in tests.
+
+# Smoother completed-ticket handoff — November 5, 2026
+
+Confirmed completion and **Next open ticket** now briefly acknowledge the finished
+ticket in the existing header cue before opening the next eligible ticket. A
+160 ms native crossfade softens the content swap without sliding the workspace or
+sidebar. Manual conversation clicks remain immediate. The handoff retains the
+existing brand typography and color tokens. Reduced-motion preferences skip the
+animation; browsers without View Transitions use the same guarded direct switch.
+Typing, choosing another conversation, or returning home cancels a pending handoff.
+Navigation never repeats a submission or starts drafting.
+
+Synthetic completion browser tests cover the cue, transition, cancellation,
+reduced motion and browser fallback alongside existing solve/verification guards.
+Completion, ticket-navigation, sidebar, inbox-review and submission browser tests
+passed, as did syntax and whitespace checks. The synthetic handoff screenshot was
+visually reviewed; no live customer actions were used.
+Saved locally on `codex/work`; refresh the browser tab to load the static files.
+GitHub publication remains pending the scheduled synchronization.
 
 # Done state and next open ticket — November 4, 2026
 
@@ -446,8 +790,8 @@ active drafts settle to load the saved frontend changes; no server restart.
 Loading ticket options now defaults to **Customer reply** when the reply draft
 is usable and email delivery has been verified. An explicit no-reply placeholder
 or missing reply defaults to **Internal note**, and the customer-reply option is
-disabled for that placeholder. Unverified email delivery also falls back safely
-with a clear explanation. A normal reply that happens to say “no need to reply”
+disabled for that placeholder. When a public reply is present but delivery is
+unavailable, the submission panel is hidden for manual sending in Zendesk. A normal reply that happens to say “no need to reply”
 after its greeting is not treated as a no-reply directive. These defaults add no
 model calls, do not override a subsequent manual selection and never authorize
 submission. The backend retains the matching no-reply send guard.
@@ -468,7 +812,7 @@ business sources, Zendesk metadata, delivery permissions or status policy.
 # Disposition, status and approved ticket submission — November 3, 2026
 
 **Disposition & submit** replaces the separate private-note posting controls.
-Click **Load ticket options** beneath the drafts, choose internal note, verified
+Ticket options load automatically beneath the drafts. Choose internal note, verified
 email reply, or disposition/status only; then choose the form's disposition and
 an explicit Open/Pending/Solved status (or keep the current status). Review the
 exact submission and click the final action. One collision-protected update
@@ -492,8 +836,9 @@ Email sending is enabled only when recent public inbound evidence establishes
 an email delivery thread with the verified requester and complete, active To/CC/
 internal-follower metadata. An email on a profile, or an API/email ticket creation
 channel alone, does not establish delivery. Ambiguous, SMS, missing or mismatched
-delivery evidence disables email sending; private-note and status-only paths
-remain available. To/CC/followers are displayed read-only before approval.
+delivery evidence disables email sending. Private-note and status-only controls
+remain available for note-only/no-reply drafts, not as a fallback for a public
+reply that still needs sending through Zendesk. To/CC/followers are displayed read-only before approval.
 Replies that say no reply is recommended cannot be submitted as customer email.
 
 The new adapter shares the existing ignored private SQLite action journal with
@@ -2404,8 +2749,20 @@ the shortcut also appears on the New chat button. **⌘K** focuses conversation 
 
 ### Responsive conversation sidebar — October 28, 2026
 
-Wide windows (over 1100 CSS pixels) show a compact 260-pixel sidebar. Its
-collapse button switches to a 60-pixel rail; that wide-window preference stays
+Wide windows (over 1100 CSS pixels) start with a compact 260-pixel sidebar. Drag
+its right edge to resize it from 220 to 480 pixels (capped at 45% of the window).
+The width is remembered locally independently of the collapse preference.
+Double-click the edge to reset to 260 pixels. Keyboard users can focus the edge
+and use Left/Right (10 pixels), Shift+Left/Right (50 pixels), or Home/End for the
+limits. Escape cancels a drag. Resizing never submits work or clears a draft;
+compact drawers retain their existing fixed width. The resize handle uses the
+existing warm-grey divider and branded focus accent.
+Resize checks cover dragging, keyboard limits, reset, cancellation, reload and
+collapse persistence, unavailable storage, and draft preservation using synthetic
+fixtures only. Saved locally November 5, 2026; publication awaits the scheduled
+GitHub synchronization.
+
+The collapse button switches to a 60-pixel rail; that wide-window preference stays
 saved on this Mac. Windows from 641–1100 pixels use the rail automatically.
 At 640 pixels and below, History and New chat move into the workspace header.
 History and Search open an overlay drawer in compact windows, keeping the chat
@@ -3084,3 +3441,93 @@ for missing facts retain typed entry; this does not promise buttons for arbitrar
 prose. Synthetic checks are in `scripts/test_confirmation_decisions.mjs` and
 `scripts/test_composer_choices.mjs`. Refresh the Router tab to load the static UI.
 Saved locally on `codex/work`; GitHub publication awaits the scheduled 7 p.m. sync.
+
+## Optional customer-reply attachments — November 5, 2026
+
+Once ticket details load, customer replies have a collapsed **Attach files
+(optional)** control. Pick or drop PDF, PNG, JPG, DOCX, XLSX, TXT or CSV files;
+remove individual files before review. Limits are five files, 10 MiB per file
+and 20 MiB total. Attachments are supported for verified email replies only,
+not internal notes or status-only updates. No automatic OpsHub downloads.
+
+Files are staged locally in the ignored, private submission journal, bound to
+ticket, authentication session, filename, length and SHA-256. They expire after
+one hour; expired bytes are purged on the next attachment-store operation.
+Removing a file deletes its unclaimed local bytes. Attachment bytes are deleted
+after a send attempt; the receipt retains metadata, not file contents. The normal
+customer-data exclusions cover these files too. A page reload/navigation clears
+the picker; add files again rather than assuming a restored draft includes them.
+
+Review lists the exact filenames/sizes alongside recipients, text and status.
+Adding/removing files invalidates approval. File selection and review do not
+upload to Zendesk or send anything. Explicit send approval performs binary
+uploads to the fixed Zendesk host using the existing no-redirect session, then
+one collision-protected ticket update with the returned upload tokens. No
+automatic upload/send retries. Interrupted upload/send outcomes stay uncertain
+and require verification/manual Zendesk review; unused remote uploads may remain
+until Zendesk expires them. Attachment identity, filename and size must match an
+independent read of the exact recorded comment before confirming the receipt.
+Known malware/scan-failure results do not confirm; no scan override is requested.
+
+Drafts can still say “I've attached,” including references to a file already sent
+in Zendesk. Wording is not rewritten or used to require another upload. Review
+and explicitly approved sending work with no new attachments; only files actually
+selected in Router are uploaded by this submission. Copying remains available.
+
+Synthetic coverage: `scripts/test_zendesk_attachments.py` and the extended
+`scripts/test_ticket_submit.mjs`. Tests never upload to or write real tickets.
+The new backend requires a local service reload; refresh the tab afterward.
+Saved locally on `codex/work`; publication awaits the scheduled GitHub sync.
+# Ownership-aware open-ticket badges — November 5, 2026
+
+The sidebar preserves the actual Zendesk status while distinguishing ownership:
+blue `Open · Yours`, neutral gray `Open · Assigned elsewhere`, and amber
+`Open · Unassigned`. New tickets use the same ownership suffix; custom status
+labels remain intact. Handed-off tickets show the verified assignee name on
+hover, when available. Solved/Closed stays green. Selection no longer overrides
+the semantic badge text color. The neutral handoff and blue ownership states
+use the existing brand palette; amber is reserved for unassigned tickets.
+
+Ownership comes from the live ticket assignee and authenticated Zendesk agent,
+not reply activity, draft history or a guessed identity. Missing or failed
+ownership verification displays `Ownership unknown` without hiding a verified
+status. Stale snapshots lose their semantic color and say `Last checked`.
+Ownership/name reads are bounded, read-only and batched; no ticket is reassigned,
+solved, sent or posted by this display change. Existing app activity/attention
+and next-ticket navigation behavior is unchanged.
+
+All 86 targeted Zendesk Python tests, history/status model tests, synthetic
+ownership/status browser checks, completed-ticket navigation browser checks,
+submission-state tests and `git diff --check` passed. Browser checks cover both
+themes, selected rows, mobile fit, handoffs, reassignment, name-only changes,
+unassigned/unknown ownership and disconnected snapshots. The idle local 4178
+service was reloaded and its `ticket_live_ownership` capability verified; refresh
+the browser. Saved locally on `codex/work`; no commit, push or main integration
+was performed. Publication awaits the scheduled GitHub sync.
+
+# Workflow-ticket note continuation — November 6, 2026
+
+Finished prepared/uncertain Escalations responses now offer **Post it** without
+requiring a particular heading, Slack draft ID or tool-observation format. This is an
+explicit operator confirmation that the ticket was submitted, continuing only
+the retained escalation's existing note-only action. It does not mark Slack or
+OpsHub complete, send another Slack message, rewrite saved receipts, or run an
+action when history opens. The owning project still verifies the submitted
+ticket links and CONTACT-note outcome.
+
+Interrupted/recovery runs, pending questions, blockers and existing note receipts
+keep their existing verification/input controls. Uncertain outcomes retain
+**Verify current state** alongside **Post it**; offering an explicit command does
+not establish delivery or erase uncertainty. The owning workflow's existing
+receipt, session, source-version and duplicate-post checks remain authoritative.
+The reply field no longer tells the operator to type a command already offered
+as a button. Synthetic submission and browser tests cover ordinary heading-free
+responses, missing/opaque tool observations, safely reopening saved responses,
+note-only context, duplicate clicks, stale/detached actions and these exclusions.
+This is a static UI change; refresh the browser, with no server restart needed.
+Local validation passed: submission-state tests, the synthetic browser choice
+suite (Notes, retained tasks and Escalations), 48 escalation Python tests,
+confirmation/list checks, 17 routing cases, nine fast-path cases and
+`git diff --check`. The local 4178 service serves the updated page. No live send
+or post was executed during validation.
+Saved locally for the scheduled 7 p.m. synchronization; not yet published.

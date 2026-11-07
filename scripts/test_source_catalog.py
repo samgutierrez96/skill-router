@@ -1104,6 +1104,35 @@ class SourceSaveTests(unittest.TestCase):
             'sha256':hashlib.sha256(copy.read_bytes()).hexdigest()})
         self.inventory.write_text(json.dumps(data, indent=2))
 
+    def test_registered_references_are_loaded_not_requested_from_operator(self):
+        self.register_company_sources()
+        reference=self.company.parent/'references'/'synthetic-policy.md'
+        reference.parent.mkdir();reference.write_text('Synthetic full evidence passage.\n')
+        self.company.write_text(self.company.read_text()+'\n[Policy](references/synthetic-policy.md)\n')
+        inventory=json.loads(self.inventory.read_text())
+        inventory['local_files'][0]['sha256']=hashlib.sha256(self.company.read_bytes()).hexdigest()
+        inventory['local_files'].append({'source':str(reference.relative_to(self.home)),
+            'owner':'company-knowledge-update','sha256':hashlib.sha256(reference.read_bytes()).hexdigest()})
+        self.inventory.write_text(json.dumps(inventory))
+        snapshots=self.catalog().company_snapshot('xa-notes')
+        prompt,_=corrections.prepare_prompt(
+            {'xa-notes':self.sources['xa-notes'].parent},'xa-notes','Save the correction.',files=snapshots,guarded=True)
+        self.assertIn('FILE: '+str(reference)+'\nSynthetic full evidence passage.',prompt)
+
+    def test_company_evidence_research_is_read_only_bounded_and_rechecked(self):
+        self.register_company_sources()
+        initial={'knowledge_scope':'company','classification':'needs_context','edits':[],'summary':'Load shared owners.'}
+        research={**initial,'research_queries':['Synthetic policy portal']}
+        with patch.object(server,'owning_source_catalog',side_effect=self.catalog), \
+             patch.object(server.knowledge_research,'research',return_value=[{'read_only':True,'content':'Synthetic observed policy evidence.'}]) as reader, \
+             patch.object(server,'execute_with_codex',side_effect=[{'status':'finished','result':json.dumps(plan)}
+                 for plan in (initial,research,self.company_plan())]) as model:
+            preview=server.preview_source_correction('zendesk','Save this accepted business correction.')
+        reader.assert_called_once_with(['Synthetic policy portal'])
+        self.assertIn('Synthetic observed policy evidence.',model.call_args.args[0])
+        self.assertEqual(preview['planning']['knowledge_research_calls'],1)
+        self.assertIn('Keep current evidence focused.',self.sources['zendesk'].read_text(),'Research is not a source write')
+
     def company_plan(self):
         plan = self.plan()
         plan.update(knowledge_scope='company', knowledge_review={'basis':'user_supplied',

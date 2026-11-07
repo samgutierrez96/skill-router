@@ -400,12 +400,30 @@ function customerCandidates(value, output = []) {
   return output;
 }
 
-async function runOpshubPost(query, note) {
+async function runOpshubPost(query, note, approval = null) {
+  const exact = approval?.corrected_note === true;
+  const rejected = (code, message) => ({status:'error',post_attempted:false,preflight_error:code,message});
+  let approvedBody = null;
+  if (exact) {
+    // The approval covers the five-field copy box, never surrounding routing
+    // commentary. Reject ambiguity rather than posting additional response text.
+    const boxes = [...String(note).matchAll(/```(?:text)?[ \t]*\r?\n([\s\S]*?)\r?\n```/g)];
+    approvedBody = boxes.length === 1 ? boxes[0][1].trim() : boxes.length === 0 && !String(note).includes('```') ? String(note).trim() : null;
+    const labels = ['Property Address:','Reason for Call:','Customer Concerns:','Solution Offered:','Follow Up Link:'];
+    if (!approvedBody || !approvedBody.startsWith(labels[0])
+        || labels.some(label => approvedBody.split(label).length !== 2)
+        || labels.some((label,index) => index && approvedBody.indexOf(labels[index-1]) >= approvedBody.indexOf(label))) {
+      return rejected('invalid_note_body','A single complete approved note is required. Nothing was posted.');
+    }
+    const approvedSha = crypto.createHash('sha256').update(approvedBody.replace(/\r\n/g,'\n').trim()).digest('hex');
+    if (approvedSha !== approval.body_sha256) return rejected('note_body_mismatch','The note changed after correction review. Nothing was posted.');
+  }
   const configured = loadConfiguredMcp();
-  if (!configured.opshub) return { status: "error", message: "OpsHub MCP is not configured." };
+  if (!configured.opshub) return exact ? rejected('connector_unavailable','OpsHub MCP is not configured. Nothing was posted.') : { status: "error", message: "OpsHub MCP is not configured." };
   const identifiers = extractPostIdentifiers(query);
   const caller = (query.match(/\b(agent|buyer|seller|appraiser|inspector|vendor)\b/i)?.[1] || "caller").toLowerCase();
   if (!identifiers.phone && !identifiers.email && !identifiers.address) {
+    if (exact) return rejected('missing_identifier','The saved caller identifier is unavailable. Nothing was posted.');
     return { status: "finished", result: `${note}\nNOT POSTED: A caller phone, email, or property address is required to select the customer page.` };
   }
   if (!opshubClient) {
@@ -434,9 +452,12 @@ async function runOpshubPost(query, note) {
   }
   if (matchingCandidates.length !== 1) {
     const reason = matchingCandidates.length > 1 ? "Multiple customer records matched the identifier." : "No customer record matched the exact identifier.";
-    return { status: "finished", result: `${note}\nNOT POSTED: ${reason}` };
+    return exact ? rejected('customer_unresolved',`${reason} Nothing was posted.`) : { status: "finished", result: `${note}\nNOT POSTED: ${reason}` };
   }
   const customerUuid = matchingCandidates[0].uuid;
+  if (exact && approval.customer_url !== `https://opshub.apps.opendoor.com/customers/${customerUuid}`) {
+    return rejected('customer_mismatch','The corrected note target differs from the verified original customer. Nothing was posted.');
+  }
 
   const profile = await opshubClient.callTool("get_customer_profile", { customer_uuid: customerUuid });
   const addressToken = firstValue(profile, ["addressToken", "address_token"])
@@ -444,18 +465,23 @@ async function runOpshubPost(query, note) {
   const fullAddress = firstValue(profile, ["fullAddress", "full_address"])
     || firstValue(propertyResult, ["fullAddress", "full_address"]);
   if (identifiers.address && !addressToken) {
+    if (exact) return rejected('property_unresolved','The supplied property could not be verified. Nothing was posted.');
     return { status: "finished", result: `${note}\nNOT POSTED: OpsHub is connected, but no property record matched the supplied address, so a property page URL could not be created.` };
   }
   const operatorToken = firstValue(whoamiResult, ["token"]);
-  if (!operatorToken) return { status: "error", message: "OpsHub operator token was unavailable." };
+  if (!operatorToken) return exact ? rejected('operator_unavailable','OpsHub operator token was unavailable. Nothing was posted.') : { status: "error", message: "OpsHub operator token was unavailable." };
 
   let updatedNote = note;
-  if (fullAddress) updatedNote = updatedNote.replace(/Property Address:\s*[^\n]*/, `Property Address: ${fullAddress}`);
-  if (addressToken) updatedNote = updatedNote.replace(/Follow Up Link:\s*[^\n]*/, `Follow Up Link: https://opshub.apps.opendoor.com/property/${addressToken}`);
+  if (!exact && fullAddress) updatedNote = updatedNote.replace(/Property Address:\s*[^\n]*/, `Property Address: ${fullAddress}`);
+  if (!exact && addressToken) updatedNote = updatedNote.replace(/Follow Up Link:\s*[^\n]*/, `Follow Up Link: https://opshub.apps.opendoor.com/property/${addressToken}`);
 
-  const body = updatedNote.replace(/^```(?:\w+)?\s*\n?/, "").replace(/\n?```\s*$/, "").trim();
+  const body = exact ? approvedBody : updatedNote.replace(/^```(?:\w+)?\s*\n?/, "").replace(/\n?```\s*$/, "").trim();
+  const bodySha = crypto.createHash('sha256').update(body.replace(/\r\n/g,'\n').trim()).digest('hex');
+  if (exact && bodySha !== approval.body_sha256) {
+    return rejected('note_body_mismatch','The note changed after correction review. Nothing was posted.');
+  }
   const explicitAlreadyPosted = /\b(?:already posted|posted already|was posted|has been posted)\b/i.test(query);
-  if (explicitAlreadyPosted || wasPostedAlready(customerUuid, body)) {
+  if (!(exact && approval.explicit_repost === true) && (explicitAlreadyPosted || wasPostedAlready(customerUuid, body))) {
     return {
       status: "finished",
       result: `${updatedNote}\nALREADY POSTED: Skipped the duplicate on the customer OpsHub page. LINK: https://opshub.apps.opendoor.com/customers/${customerUuid}`,
@@ -472,6 +498,15 @@ async function runOpshubPost(query, note) {
   });
   if (createResult?._error) {
     return { status: "finished", result: `${updatedNote}\nNOT POSTED: ${createResult._error}` };
+  }
+  if (exact) {
+    const id = createResult?.notes?.createNote?.note?.id;
+    if (createResult?.errors?.length || typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,200}$/.test(id)) {
+      return {status:'partial', message:'The corrected-note operation returned no verifiable note ID. Do not retry before checking OpsHub.'};
+    }
+    const receipt = {note_id:id,customer_url:approval.customer_url,body_sha256:bodySha};
+    rememberPostedNote(customerUuid, body);
+    return {status:'finished',result:note,note_receipts:[receipt]};
   }
   rememberPostedNote(customerUuid, body);
   return {
@@ -526,7 +561,7 @@ for await (const line of rl) {
       : mode === "slack-upload"
       ? await uploadSlackPhotos(payload)
       : mode === "opshub-post"
-      ? await runOpshubPost(query, note)
+      ? await runOpshubPost(query, note, payload)
       : await runRequest(prompt, connectors, query, workspace);
     process.stdout.write(`${JSON.stringify(result)}\n`);
   } catch (error) {

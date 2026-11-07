@@ -23,7 +23,7 @@ const context = vm.createContext({
 vm.runInContext('let newChatPending = false;', context);
 const newHandler = html.slice(html.indexOf('      function startNewChat('),html.indexOf("      form.addEventListener('submit'"));
 const callHandlers = html.slice(html.indexOf("      notesNewCall.addEventListener"),html.indexOf('      async function refreshNotesStatus'));
-const payloadFunction = html.slice(html.indexOf('      function notesPayload()'),html.indexOf('      function acceptNotesResponse'));
+const payloadFunction = html.slice(html.indexOf('      function selectedNotesCall('),html.indexOf('      function acceptNotesResponse'));
 vm.runInContext(newHandler + callHandlers + payloadFunction, context);
 select('#new-request').click();
 assert.equal(modelCalls,0,'New Chat must not submit a caller note');
@@ -48,7 +48,7 @@ assert.equal(vm.runInContext('notesPayload().new_chat',context),true,'New chat s
 assert.equal(context.notesAction,'new_call');
 assert.equal(preparations.length,0,'New chat must not run or replay the interrupted caller');
 vm.runInContext('newChatPending=false;',context);
-context.requestRuns = () => new Map([['saved', {data:{notes_chat:{id:'archived-session',call_id:'archived-call'}}}]]);
+context.requestRuns = () => new Map([['saved', {route:'xa-notes',data:{notes_chat:{id:'archived-session',call_id:'archived-call'}}}]]);
 context.isCurrentRun = () => true;
 assert.deepEqual(JSON.parse(JSON.stringify(vm.runInContext('notesPayload().notes_chat_context',context))),
   {id:'archived-session',call_id:'archived-call',action:'follow_up'},'A saved caller must never send its follow-up into the new caller');

@@ -72,7 +72,7 @@ class NoteAPI:
             raise ReviewSignInRequired('The configured Zendesk session is unavailable. Reconnect Zendesk, then review the note again.') from None
 
     def _request(self, method, path, payload=None):
-        get_path = re.fullmatch(r'/api/v2/(?:custom_statuses\.json|tickets/show_many\.json\?ids=[1-9][0-9]*(?:,[1-9][0-9]*){0,99}|users/(?:me|[1-9][0-9]*)\.json|tickets/[1-9][0-9]*(?:\.json|/audits\.json\?sort_order=desc&per_page=100&page=[12]))', path)
+        get_path = re.fullmatch(r'/api/v2/(?:custom_statuses\.json|(?:tickets|users)/show_many\.json\?ids=[1-9][0-9]*(?:,[1-9][0-9]*){0,99}|users/(?:me|[1-9][0-9]*)\.json|tickets/[1-9][0-9]*(?:\.json|/audits\.json\?sort_order=desc&per_page=100&page=[12]))', path)
         if method == 'GET' and get_path and payload is None:
             raw = None
         elif method == 'PUT' and re.fullmatch(r'/api/v2/tickets/[1-9][0-9]*\.json', path):

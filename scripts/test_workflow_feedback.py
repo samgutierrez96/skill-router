@@ -35,11 +35,39 @@ class WorkflowFeedbackTests(unittest.TestCase):
     def test_only_direct_post_it_authorizes_note_posting(self):
         for query in ('Post it.', 'POST IT', 'Please post it.', 'Seller called. Post it.', 'send and post it'):
             self.assertTrue(feedback.is_note_post_command(query), query)
+        for query in ('post the corrected note please', 'ok thanks. post the corrected note.',
+                      'Please post the updated note.', 'Can you post the revised note?'.rstrip('?')):
+            self.assertTrue(feedback.is_note_post_command(query), query)
         for query in ('Post', 'posted', 'I sent the Slack message', 'Save this.',
                       'Post the note', 'Do not post it', 'Should we post it?',
                       'They said they would post it', 'The command is "Post it".',
                       'Only when I say post it.', '> Post it', '```\nPost it\n```'):
             self.assertFalse(feedback.is_note_post_command(query), query)
+
+    def test_conversational_corrections_and_corrected_draft_requests_keep_caller(self):
+        for query in (
+            'Just want to make a correction here, use the appointment confirmation.',
+            'I wanted to add another correction: use the revised wording.',
+            'Please show me the updated note.',
+            'Correct the current note using the saved guidance.',
+        ):
+            self.assertTrue(feedback.is_notes_correction(query), query)
+            self.assertFalse(feedback.is_note_post_command(query), query)
+        for query in (
+            'Caller said "just want to make a correction here".',
+            '> Just want to make a correction here.',
+            '```\npost the corrected note\n```',
+            'Seller called to make a correction.',
+            'Next caller needs a corrected note.',
+        ):
+            self.assertFalse(feedback.is_notes_correction(query), query)
+
+    def test_corrected_post_prohibitions_and_quoted_commands_stay_non_operational(self):
+        for query in ('Do not post the corrected note.', 'Post the corrected note. Draft only.',
+                      'Should we post the corrected note?', 'They said post the corrected note please.',
+                      'The command is "post the corrected note please".',
+                      '> post the corrected note please', '```\npost the corrected note please\n```'):
+            self.assertFalse(feedback.is_note_post_command(query),query)
 
     def test_save_in_the_right_place_for_recurrence_is_source_intent(self):
         for query in (

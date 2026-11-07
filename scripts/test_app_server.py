@@ -298,8 +298,12 @@ class PersistentTransportTests(unittest.TestCase):
 
     def test_default_runner_preserves_full_skill_and_sanitized_activity(self):
         progress = []
-        result = codex_runner.run_project('Exact user request', self.workspace, self.source,
-            preload_source=True, on_progress=progress.append)
+        # The server pins its production model at import; this fixture tests
+        # the no-override path regardless of unittest discovery/import order.
+        with patch.dict(os.environ):
+            os.environ.pop('SKILL_ROUTER_CODEX_MODEL', None)
+            result = codex_runner.run_project('Exact user request', self.workspace, self.source,
+                preload_source=True, on_progress=progress.append)
         self.assertEqual(result['status'], 'finished')
         self.assertEqual(result['execution_mode'], 'codex-app-server')
         prompt = json.loads(result['result'])['current']

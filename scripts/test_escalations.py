@@ -325,6 +325,8 @@ class EscalationTests(unittest.TestCase):
             'Can you confirm the property address?',
             'Where should this escalation go?',
             'Do you want the existing draft or the revised draft?',
+            'Not posted. Please provide the caller email or customer-page link.',
+            'Duplicate profiles found. Please choose the primary email.\n- primary@example.invalid\n- alternate@example.invalid',
         ]
         for question in questions:
             for status in ('finished', 'needs_input', 'partial'):

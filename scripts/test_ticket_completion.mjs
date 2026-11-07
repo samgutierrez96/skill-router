@@ -13,7 +13,7 @@ let last,uncertain=false,delaySubmit=false,offline=false;
 const runs=ids.map((ticketId,index)=>({id:`fixture-${index}`,ticketId,route:'zendesk',state:'finished',seenAt:1,
   createdAt:Date.now()-index,updatedAt:Date.now()-index,query:`Ticket #${ticketId}`,
   data:{status:'finished',route:'zendesk',ticket_id:ticketId,
-    result:'```\nSynthetic reply only.\n```\n\n```\nSynthetic note only.\n```'}}));
+    result:'```\nNo customer reply needed.\n```\n\n```\nSynthetic note only.\n```'}}));
 const context=id=>({subject:'Synthetic ticket',ticket_status:states.get(id),actor:{name:'Test Agent'},
   email:{allowed:false,reason:'Synthetic channel'},schema:{form_name:'Fixture form',fields:[],conditions:[],
     statuses:[{id:700,agent_label:'Solved',status_category:'solved',active:true},{id:800,agent_label:'Pending',status_category:'pending',active:true}]}});
@@ -53,6 +53,13 @@ let browser;
 try{
   browser=await chromium.launch({channel:'chrome',headless:true});
   const page=await browser.newPage({viewport:{width:1280,height:900}});page.on('pageerror',e=>errors.push(e.message));
+  await page.addInitScript(()=>{
+    window.handoffTransitions=0;
+    if(document.startViewTransition){
+      const start=document.startViewTransition.bind(document);
+      document.startViewTransition=callback=>{++window.handoffTransitions;return start(callback);};
+    }
+  });
   const row=id=>page.locator('.conversation-open').filter({has:page.locator('.conversation-title',{hasText:`Ticket #${id}`})});
   const open=async id=>{await row(id).click();await page.waitForFunction(id=>activeTicket===id&&renderedTicket===id,id);await page.locator('.ticket-submit-panel').waitFor();};
   const refresh=()=>page.evaluate(()=>refreshTicketStatuses(true));
@@ -64,6 +71,15 @@ try{
     await page.getByRole('button',{name:'Review submission',exact:true}).click();await page.locator('[data-submit-approve]').waitFor();
   };
   await page.goto(`http://127.0.0.1:${server.address().port}/`);await row(ids[3]).getByText('Solved',{exact:true}).waitFor();
+  await page.evaluate(()=>{
+    const handoff=ConversationNavigation.handoff.bind(ConversationNavigation);
+    window.handoffs=[];
+    ConversationNavigation.handoff=async options=>{
+      const event={from:options.from,finished:false};window.handoffs.push(event);
+      try{return await handoff(options);}finally{event.finished=true;}
+    };
+  });
+  const settled=()=>page.waitForFunction(()=>window.handoffs.at(-1)?.finished);
   await open(ids[3]);await page.locator('.ticket-submit-completed').waitFor();
   assert.match(await page.locator('.ticket-submit-panel h3').textContent(),/Done/);
   assert.equal(await page.locator('[data-submit-load]').isVisible(),false);
@@ -75,9 +91,17 @@ try{
   }
   await page.getByRole('button',{name:'Next open ticket',exact:true}).click();
   await page.waitForFunction(()=>activeTicket==='5123456');
+  await settled();
   // A confirmed solve skips the pending conversation and opens the next open one.
   await prepare();await page.locator('[data-submit-approve]').click();
+  await page.waitForFunction(()=>document.querySelector('.conversation-switch-status').textContent.includes('Ticket #5123456 complete · Opening Ticket #5123458'));
+  assert.equal(await page.evaluate(()=>activeTicket),ids[0],'Completion is acknowledged before the next ticket replaces it');
+  if(process.env.COMPLETION_SCREENSHOT)await page.screenshot({path:`${process.env.COMPLETION_SCREENSHOT}-handoff.png`});
   await page.waitForFunction(()=>activeTicket==='5123458');
+  await settled();
+  assert.ok(await page.evaluate(()=>window.handoffTransitions)>=2,'Explicit and automatic next-ticket navigation use the short crossfade');
+  assert.equal(await page.getAttribute('html','data-navigation'),'expanded','The wide sidebar stays visible throughout the handoff');
+  assert.equal(await page.locator('.conversation-switch-status').textContent(),'Viewing Ticket #5123458');
   assert.equal(count('submit'),1);await row(ids[0]).getByText('Solved',{exact:true}).waitFor();
   await open(ids[0]);await page.locator('.ticket-submit-completed').waitFor();
   // Reopen is based on live state, not an old solve receipt.
@@ -107,11 +131,28 @@ try{
   await refresh();assert.equal(await page.evaluate(()=>activeTicket),ids[1],'A late solve cannot steal a newer selection');
   delaySubmit=false;
   states.set(ids[0],'open');await refresh();await open(ids[0]);await prepare();
-  await page.evaluate(()=>document.querySelector('#query').value='Preserve this unsent follow-up');
-  await page.locator('[data-submit-approve]').click();await page.locator('.ticket-submit-completed').waitFor();await refresh();
-  assert.equal(await page.evaluate(()=>activeTicket),ids[0],'A typed follow-up prevents automatic navigation');
+  await page.locator('[data-submit-approve]').click();
+  await page.waitForFunction(()=>document.querySelector('.conversation-switch-status').textContent.includes('complete · Opening'));
+  await page.locator('#query').fill('Preserve this unsent follow-up');
+  await settled();await refresh();
+  assert.equal(await page.evaluate(()=>activeTicket),ids[0],'Typing during the handoff prevents automatic navigation');
   assert.equal(await page.locator('#query').inputValue(),'Preserve this unsent follow-up');
+  assert.equal(await page.locator('.conversation-switch-status').textContent(),'Viewing Ticket #5123456','Cancelled handoffs clear the pending cue');
   await page.locator('#query').fill('');
+  // Manual selection during the acknowledgement cannot be overwritten later.
+  await page.locator('[data-next-open]').click();
+  await page.waitForFunction(()=>document.querySelector('.conversation-switch-status').textContent.includes('complete · Opening'));
+  await open(ids[1]);await settled();
+  assert.equal(await page.evaluate(()=>activeTicket),ids[1],'Manual navigation cancels the pending automatic destination');
+  // Reduced motion and older browsers keep the acknowledgement without animation.
+  await open(ids[0]);await page.emulateMedia({reducedMotion:'reduce'});
+  const beforeReduced=await page.evaluate(()=>window.handoffTransitions);
+  await page.locator('[data-next-open]').click();await page.waitForFunction(()=>activeTicket==='5123458');await settled();
+  assert.equal(await page.evaluate(()=>window.handoffTransitions),beforeReduced,'Reduced motion skips the crossfade');
+  await page.emulateMedia({reducedMotion:'no-preference'});
+  await open(ids[0]);await page.evaluate(()=>document.startViewTransition=undefined);
+  await page.locator('[data-next-open]').click();await page.waitForFunction(()=>activeTicket==='5123458');await settled();
+  assert.equal(await page.evaluate(()=>window.handoffTransitions),beforeReduced,'Fallback navigation works without View Transitions');
   // No other open ticket: keep the clear done state, with no duplicate write.
   states.set(ids[0],'pending');states.set(ids[2],'open');await refresh();await open(ids[2]);
   await prepare();await page.locator('[data-submit-approve]').click();
@@ -125,5 +166,5 @@ try{
   if(process.env.COMPLETION_SCREENSHOT)await page.locator('.ticket-submit-panel').screenshot({path:`${process.env.COMPLETION_SCREENSHOT}-mobile.png`});
   offline=true;await refresh();assert.equal(await page.locator('.ticket-submit-completed').count(),0,'Unavailable status must not claim done');
   assert.equal(requests.filter(r=>r.path==='/api/run').length,0);assert.deepEqual(errors,[]);
-  console.log('PASS: persisted done state, hidden review, confirmed-only next-open navigation, pending/uncertain/reopen/offline guards, no-candidate handling, stale-selection safety and mobile layout; synthetic actions only.');
+  console.log('PASS: confirmed-only next-open navigation, completion cue and crossfade, typing/manual-selection cancellation, reduced-motion and browser fallback, persisted done state, pending/uncertain/reopen/offline guards and mobile layout; synthetic actions only.');
 }finally{await browser?.close();await new Promise(resolve=>server.close(resolve));}

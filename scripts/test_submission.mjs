@@ -8,6 +8,7 @@ import HistoryView from '../history-view.js';
 const html = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const submitHandler = html.slice(html.indexOf('      function renderWorkflow'), html.lastIndexOf('    </script>'));
 const commandRouting = html.slice(html.indexOf('      function operatorRoutingText('), html.indexOf('      function ticketPayload('));
+const notesSelection = html.slice(html.indexOf('      function selectedNotesCall('), html.indexOf('      function notesPayload('));
 const clearHandler = html.slice(html.indexOf('      function clearForm('), html.indexOf('      function resizeInput()'));
 let submitRequest;
 let continueRequest;
@@ -21,6 +22,7 @@ function element() {
     insertBefore(child, before) {child.remove();const at=before ? this.children.indexOf(before) : this.children.length;this.children.splice(at,0,child);child.parent=this;},
     replaceChildren(...children) {for (const child of [...this.children]) child.remove?.();this.children=[];this.append(...children);},
     append(...children) {for (const child of children) {child.remove?.();if (typeof child === 'object') child.parent=this;this.children.push(child);}},
+    prepend(...children) {this.children.unshift(...children);},
     querySelectorAll(selector) {return selector === '.conversation-row'
       ? this.children.filter(child => child.className?.split(' ').includes('conversation-row')) : this.children;},
     addEventListener(type, handler) {this[type] = handler;}};
@@ -60,6 +62,7 @@ const context = vm.createContext({
   },
 });
 vm.runInContext(commandRouting, context);
+vm.runInContext(notesSelection, context);
 vm.runInContext(`let newChatPending = false; let runInFlight = false; let outputVersion = 0; let activeWorkflow = null; let selectedXaRoute = null; let correctionModeTicket = null; let renderedTicket = null; let outputHasEdits = false;\n${clearHandler}\n${submitHandler}`, context);
 const event = { preventDefault() {} };
 const first = submitRequest(event);
@@ -171,7 +174,7 @@ finish('Prepared message', {route:'xa-quick-slack', workflow_id:'restricted-flow
 await restricted;
 assert.equal(context.workflowHeading.textContent, 'Slack sending blocked by connector');
 assert.equal(context.workflowButtons.children[0].textContent, 'Create Slack draft');
-assert.equal(context.workflowQuestion.textContent, 'After sending Slack manually, type “post it” here');
+assert.equal(context.workflowQuestion.textContent, 'Create a Slack draft below, then send it manually in Slack.');
 const safeDraft = context.workflowButtons.children[0].click();
 assert.equal(payloads.at(-1).workflow_action, 'draft');
 assert.equal(payloads.at(-1).workflow_id, 'restricted-flow');
@@ -193,6 +196,77 @@ await manualPost;
 assert.equal(context.workflowButtons.children.length, 0, 'Manual-send completion has no verify or draft buttons');
 assert.equal(context.workflowForm.hidden, true);
 console.log('PASS: connector restrictions offer a draft rather than a repeated send confirmation.');
+
+// Workflow-ticket forms have no Slack draft receipt. Opening a saved response
+// offers an explicit note-only continuation, never a send or automatic post.
+const workflowTicket = {
+  status:'finished', route:'xa-quick-slack', workflow_id:'workflow-ticket-flow',
+  result:'--- WORKFLOW TICKET ---\nFull Address:\n```\n100 Example St\n```\n\nWorkflow response:\n```\nSynthetic assessment follow-up.\n```',
+  workflow:{stage:'uncertain', message:'Completion was not independently confirmed.'},
+  tool_receipts:{version:1, truncated:false, calls:[
+    {kind:'command', tool:'command_execution', outcome:'completed', result_check:'no-reported-error'},
+    {kind:'mcp', server:'opshub', tool:'global_search', outcome:'completed', result_check:'no-reported-error'},
+    {kind:'mcp', server:'codex_apps', tool:'slack.slack_search_public_and_private', outcome:'completed', result_check:'no-reported-error'},
+  ]},
+};
+context.savedWorkflowTicket = workflowTicket;
+const beforeTicketOpen = requests;
+vm.runInContext('renderWorkflow(savedWorkflowTicket)', context);
+assert.equal(requests, beforeTicketOpen, 'Opening the saved form performs no action');
+assert.equal(workflowTicket.workflow.stage, 'uncertain', 'Presentation does not rewrite action evidence');
+assert.equal(context.workflowHeading.textContent, 'Verify before retrying', 'A Post it button does not turn uncertainty into a receipt');
+assert.deepEqual(Array.from(context.workflowButtons.children, button => button.textContent), ['Post it','Verify current state']);
+assert.match(context.workflowQuestion.textContent, /After submitting the ticket/);
+const ticketPost = context.workflowButtons.children[0].click();
+assert.equal(payloads.at(-1).workflow_action, 'post_note');
+assert.equal(payloads.at(-1).workflow_id, 'workflow-ticket-flow');
+assert.equal(payloads.at(-1).query, 'Slack sent — post OpsHub note', 'Use the existing note-only Post it command');
+await context.workflowButtons.children[0]?.click();
+assert.equal(requests, beforeTicketOpen + 1, 'Repeated clicks do not start a second post');
+finish('Confirmed posted note', {route:'xa-quick-slack', workflow_id:'workflow-ticket-flow', workflow:{stage:'complete'}});
+await ticketPost;
+assert.equal(context.workflowButtons.children.length, 0);
+for (const change of [
+  {status:'timeout'}, {status:'partial'}, {recovery_required:true},
+  {workflow:{stage:'uncertain', posted_note:{note_id:'already-posted'}}},
+  {workflow:{stage:'uncertain', note_id:'already-posted'}},
+  {workflow:{stage:'needs_input', question:'Which email?'}},
+  {workflow:{stage:'uncertain', blocker_code:'approval_rejected'}},
+  {needs_input:true}, {source_refresh_required:true}, {blockers:['approval_rejected']},
+  {workflow:{stage:'complete'}}, {workflow:{stage:'blocked'}},
+]) {
+  context.savedWorkflowTicket = {...workflowTicket, ...change};
+  assert.equal(vm.runInContext('workflowTicketPostAvailable(savedWorkflowTicket)', context), false, JSON.stringify(change));
+  vm.runInContext('renderWorkflow(savedWorkflowTicket)', context);
+  assert.equal(context.workflowButtons.children.some(button => button.textContent === 'Post it'), false);
+}
+for (const change of [
+  {result:'Urgent Escalation\n\nSynthetic assessment follow-up.', tool_receipts:null},
+  {result:'A differently named workflow form.', tool_receipts:{...workflowTicket.tool_receipts, truncated:true}},
+  {result:'Synthetic escalation draft.', tool_receipts:{calls:[{kind:'dynamic', tool:'exec'}]}},
+  {workflow:{stage:'prepared'}}, {workflow:{stage:'uncertain', draft_id:'synthetic-draft'}},
+]) {
+  context.savedWorkflowTicket = {...workflowTicket, ...change};
+  const before = requests;
+  vm.runInContext('renderWorkflow(savedWorkflowTicket)', context);
+  assert.equal(requests, before, 'Rendering alternate wording or saved state never posts');
+  assert.equal(context.workflowButtons.children.filter(button => button.textContent === 'Post it').length,1);
+  assert.doesNotMatch(context.workflowReply.placeholder, /type.*post it/i);
+  if (context.savedWorkflowTicket.workflow.stage === 'uncertain') {
+    assert.equal(context.workflowButtons.children.some(button => button.textContent === 'Verify current state'),true);
+  }
+}
+const stalePost = context.workflowButtons.children.find(button => button.textContent === 'Post it');
+context.savedWorkflowTicket = {...workflowTicket,workflow_id:'different-escalation'};
+vm.runInContext('renderWorkflow(savedWorkflowTicket)', context);
+const beforeStalePost = requests;
+await stalePost.click();
+assert.equal(requests,beforeStalePost,'A detached Post it button cannot continue a different escalation');
+const replacedPost = context.workflowButtons.children[0];
+vm.runInContext('renderWorkflow(savedWorkflowTicket)', context);
+await replacedPost.click();
+assert.equal(requests,beforeStalePost,'A replaced Post it button cannot replay even for the same escalation');
+console.log('PASS: completed escalations offer retained Post it regardless of headings or tool transport; verification, pending-input, recovery, duplicate and stale-action guards remain.');
 
 // Operational XA replies stay on their retained session even when Auto is selected.
 context.input.value = 'synthetic verification';

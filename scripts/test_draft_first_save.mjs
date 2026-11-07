@@ -8,7 +8,9 @@ const root=new URL('../',import.meta.url),ticket='5123456';
 const old='```\nOriginal synthetic reply.\n```\n\n```\nOriginal synthetic note.\n```';
 const fresh='```\nCorrected supported reply.\n```\n\n```\nCorrected supported note.\n```';
 const pending={status:'pending',source_verified:false,paths:[],message:'Drafts ready; future-use save pending.'};
-let release,saveStatus='saved',disconnect=false,runs=0,previews=0,applies=0;
+let release,releaseDraft,saveStatus='saved',disconnect=false,runs=0,previews=0,applies=0,approval,submissions=0;
+const schema={form_name:'Synthetic form',fields:[],conditions:[],statuses:[]};
+const context={subject:'Synthetic support request',ticket_status:'open',email:{allowed:true,to:[{email:'customer@example.invalid'}],cc:[],followers:[]},schema};
 const chat=()=>({ticket_id:ticket,has_session:true,instruction_mode:'project-native-v1',
   turns:[{role:'user',text:'Synthetic initial request.'},{role:'assistant',status:'finished',text:old}]});
 const server=createServer(async(req,res)=>{
@@ -21,6 +23,11 @@ const server=createServer(async(req,res)=>{
     if(path==='/api/notes-chat')data.notes_chat={id:'fixture',ready:true};
     if(path==='/api/chat-history')Object.assign(data,{runs:[],preferences:{},ticket_history:[chat()]});
     if(path==='/api/ticket-chats')Object.assign(data,{tickets:[{ticket_id:ticket}],...(payload.ticket_id?{ticket_chat:chat()}: {})});
+    if(path==='/api/zendesk-submit'){
+      if(payload.action==='options')data={...data,ticket_id:ticket,context,values:{},system_values:{status:'open'}};
+      else if(payload.action==='prepare')data=approval={...data,ticket_id:ticket,state:'ready',approval_id:'synthetic-approval',selection:payload.selection,body:payload.selection.body,mode:payload.selection.mode,context,expires_at:Date.now()/1000+300,plan:{status:'unchanged',review_fields:[]}};
+      else if(payload.action==='submit'){submissions++;data={...approval,state:'confirmed'};}
+    }
     if(path==='/api/preview-correction'){
       previews++;data={status:'preview',proposal_id:'prepared-review',classification:'update',
         summary:'Accepted wording correction.',edits:[{path:'/synthetic/owner/AGENTS.md',reason:'Existing owner',diff:'- Old\n+ New'}]};
@@ -30,9 +37,12 @@ const server=createServer(async(req,res)=>{
       runs++;
       if(payload.pending_correction_id)assert.equal(payload.pending_correction_id,'prepared-review');
       const gate=new Promise(resolve=>{release=resolve;});
+      const draftGate=new Promise(resolve=>{releaseDraft=resolve;});
       const base={status:'finished',route:'zendesk',ticket_id:ticket,result:fresh,
         source_save_draft:true,reply_check:true,reply_check_draft:true,draft_first:true,response_kind:'maintenance'};
       res.writeHead(200,{'Content-Type':'application/x-ndjson'});
+      res.write(JSON.stringify({type:'progress',request_kind:'source_save',label:'Checking source before draft correction',route:'zendesk'})+'\n');
+      await draftGate;
       res.write(JSON.stringify({type:'draft_ready',data:{...base,correction_save:pending,draft_ready_ms:50}})+'\n');
       await gate;
       if(disconnect){res.destroy();return;}
@@ -43,7 +53,8 @@ const server=createServer(async(req,res)=>{
     }
     res.setHeader('Content-Type','application/json');res.end(JSON.stringify(data));return;
   }
-  const files={'/':'index.html','/sidebar.js':'sidebar.js','/sidebar.css':'sidebar.css','/history-view.js':'history-view.js'};
+  const files={'/':'index.html','/sidebar.js':'sidebar.js','/sidebar.css':'sidebar.css','/history-view.js':'history-view.js',
+    '/ticket-submit.js':'ticket-submit.js','/ticket-submit.css':'ticket-submit.css'};
   if(!files[path]){res.writeHead(404);res.end();return;}
   res.setHeader('Content-Type',path.endsWith('.js')?'text/javascript':path.endsWith('.css')?'text/css':'text/html');
   res.end(await readFile(new URL(files[path],root)));
@@ -62,6 +73,10 @@ try{
   async function start(){
     await select();await page.locator('#query').fill('Correct the internal note and save this wording correction.');
     await page.locator('#submit').click();
+    await page.waitForFunction(()=>runInFlight&&[...requestRuns().values()].some(run=>run.sourceEdit));
+    await page.getByRole('button',{name:'Review submission',exact:true}).waitFor();
+    assert.equal(await page.getByRole('button',{name:'Review submission',exact:true}).isDisabled(),true,'A source-save label alone cannot release an unfinished rewrite');
+    releaseDraft();
     await page.waitForFunction(()=>runInFlight&&document.querySelector('#output').textContent.includes('Corrected supported note.'));
     assert.equal(await page.locator('#output .copy-card').count(),2);
     assert.match(await page.locator('#correction-receipt').innerText(),/save pending/i);
@@ -69,6 +84,13 @@ try{
   }
   await start();
   assert.equal(runs,1);assert.equal(previews,0);assert.equal(applies,0);
+  await page.waitForFunction(()=>!document.querySelector('[data-submit-prepare]').disabled);
+  assert.match(await page.locator('[data-submit-pending]').innerText(),/save continues separately/);
+  await page.getByRole('button',{name:'Review submission',exact:true}).click();
+  await page.locator('[data-submit-approve]').click();
+  await page.waitForFunction(()=>document.querySelector('[data-submit-status]').textContent.includes('Public reply recorded'));
+  assert.equal(submissions,1,'The exact approved reply can submit while the source save is held');
+  assert.equal(await page.evaluate(()=>runInFlight),true,'Submitting does not complete or cancel the source save');
   await page.evaluate(()=>{
     const run=[...requestRuns().values()].find(item=>item.state==='running');
     run.data=run.earlyDraft;run.earlyDraft=null;showRequest(run.id);
@@ -79,11 +101,18 @@ try{
   await page.locator('#output .output-editor').first().fill('Operator edit made while save was pending.');
   await page.getByRole('button',{name:'Done',exact:true}).first().click();
   release();await page.waitForFunction(()=>!runInFlight);
+  assert.equal(await page.getByRole('button',{name:'Review submission',exact:true}).isEnabled(),true,'Save settlement cannot leave Review disabled');
   assert.match(await page.locator('#output').innerText(),/Operator edit made while save was pending/);
   assert.match(await page.locator('#correction-receipt').innerText(),/Saved locally and verified/);
   assert.equal(runs,1,'Save completion must not regenerate the drafts');
 
-  saveStatus='blocked';await start();release();await page.waitForFunction(()=>!runInFlight);
+  saveStatus='blocked';await start();
+  await page.getByRole('button',{name:'Review submission',exact:true}).click();
+  await page.locator('[data-submit-approve]').waitFor();
+  release();await page.waitForFunction(()=>!runInFlight);
+  assert.equal(await page.locator('#ticket-submit-review').evaluate(node=>node.open),true,'A source-save result alone cannot close an exact draft review');
+  await page.getByRole('button',{name:'Back to edit',exact:true}).click();
+  assert.equal(await page.getByRole('button',{name:'Review submission',exact:true}).isEnabled(),true);
   assert.match(await page.locator('#output').innerText(),/Corrected supported reply/);
   assert.match(await page.locator('#output').innerText(),/Corrected supported note/);
   assert.match(await page.locator('#correction-receipt').innerText(),/Correction save blocked/);
@@ -100,6 +129,8 @@ try{
   await page.locator('#apply-correction').waitFor({state:'visible'});
   await page.locator('#query').fill('Unsent next request stays here.');
   await page.locator('#apply-correction').click();
+  await page.waitForFunction(()=>[...requestRuns().values()].some(run=>run.state==='running'&&run.sourceEdit));
+  releaseDraft();
   await page.waitForFunction(()=>runInFlight&&document.querySelector('#output').textContent.includes('Corrected supported note.'));
   assert.equal(applies,0);assert.equal(previews,1);
   assert.equal(await page.locator('#query').inputValue(),'Unsent next request stays here.');
@@ -111,4 +142,4 @@ try{
   assert.match(await page.locator('#output').innerText(),/Another chat reply/);
   assert.deepEqual(errors,[]);
   console.log('PASS: Copy boxes arrive before a held save; save/connection failures and local edits preserve drafts; inline review is reused; no extra generation or cross-chat overwrite.');
-}finally{if(release)release();await browser.close();await new Promise(resolve=>server.close(resolve));}
+}finally{if(releaseDraft)releaseDraft();if(release)release();await browser.close();await new Promise(resolve=>server.close(resolve));}

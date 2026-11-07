@@ -524,6 +524,7 @@
       </section>
         </div>
         <div class="sidebar-footer"><span class="local-dot" aria-hidden="true"></span> Saved on this Mac · Search stays local</div>
+        <div class="sidebar-resizer" id="sidebar-resizer" role="separator" tabindex="0" aria-label="Resize conversation sidebar" aria-orientation="vertical" aria-controls="workspace-sidebar" title="Drag to resize · Double-click to reset · Arrow keys to adjust"></div>
       </aside>
       <section class="workspace" aria-label="Current conversation">
         <header class="workspace-header"><div class="workspace-heading"><button type="button" class="icon-button mobile-navigation" id="mobile-toggle" aria-label="Open conversation history" title="Open conversation history" aria-controls="workspace-sidebar" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button><div><span class="eyebrow">SKILL ROUTER</span><h1 id="workspace-title">Your workspace</h1><span id="history-conversation-caption"></span></div></div><button type="button" class="icon-button mobile-navigation" id="mobile-new" aria-label="New chat" title="New chat (⌘O)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
@@ -611,6 +612,7 @@
           <button type="button" id="retry-request">Retry request</button>
         </details>
       </section>
+      <p class="status" id="note-correction-status" hidden role="status"></p>
       <section class="output" id="output" aria-live="polite"></section>
       <section id="conversation-snapshot" hidden aria-label="Retrieved customer conversation"></section>
       <section id="save-tools" class="save-tools" hidden aria-label="Save correction for future use">
@@ -642,7 +644,7 @@
         <form id="workflow-form">
 
           <label for="workflow-reply">Your answer</label>
-          <textarea id="workflow-reply" rows="2" aria-describedby="workflow-question" placeholder="Type “post it” after sending Slack, or answer the question above."></textarea>
+          <textarea id="workflow-reply" rows="2" aria-describedby="workflow-question" placeholder="Answer a question or add details for this escalation…"></textarea>
           <button type="submit" id="workflow-continue">Continue this escalation</button>
           <p class="save-help" id="workflow-help">This reply stays with the current escalation. Use the main input for a new call. Required public channels can be joined automatically; connector restrictions still apply.</p>
         </form>
@@ -1176,26 +1178,43 @@
         document.querySelector('#new-request').disabled = notesBusy;
         notesPanel.hidden = newChatPending || Boolean(selectedXaRoute) || workflowMode.value !== 'xa-notes' || (!notesChat.call_id && !notesChat.needs_input);
         const busy = notesBusy || notesChat.running || [...requestRuns().values()].some(run => run.state === 'running' && run.route === 'xa-notes');
-        notesBadge.textContent = busy ? 'Working…' : notesChat.attention ? 'Verify current call' : notesChat.needs_input ? 'Waiting for your reply' : notesChat.instructions_changed ? 'Instructions updated' : notesChat.ready ? 'Ready' : notesChat.id ? 'Reconnect' : 'Not started';
-        notesDescription.textContent = notesChat.needs_input ? 'Answer the current call’s question using Follow-up. Its caller and posting request stay together.'
+        const selected = [...requestRuns().values()].find(isCurrentRun);
+        const pending = !newChatPending && selected?.route === 'xa-notes' ? HistoryView.pendingOutcome({route:selected.route,...selected.data}) : null;
+        if (pending) {
+          preparationStatus.hidden = true;
+          if (!selectedXaRoute && workflowMode.value === 'xa-notes') notesPanel.hidden = false;
+        }
+        notesBadge.textContent = busy ? 'Working…' : pending ? pending.question ? 'Reply needed' : 'Review posting blocker' : notesChat.needs_input ? 'Waiting for your reply' : notesChat.attention ? 'Verify current call' : notesChat.instructions_changed ? 'Instructions updated' : notesChat.ready ? 'Ready' : notesChat.id ? 'Reconnect' : 'Not started';
+        notesDescription.textContent = pending ? pending.headline + '. The blocker and reply controls are below. Follow-up stays with this saved caller; do not repeat completed actions.'
+          : notesChat.needs_input ? 'Answer the current call’s question using Follow-up. Its caller and posting request stay together.'
           : notesChat.attention ? 'Check the last call’s outcome before continuing. Use Follow-up to resolve it; do not repeat a completed post.'
           : notesChat.ready ? `Same chat · ${notesChat.call_count || 0} ${notesChat.call_count === 1 ? 'call' : 'calls'}. ${notesAction === 'new_call' ? 'New caller shorthand starts a new call. Corrections and reposts continue the open note.' : 'Your next message continues the current call.'} Clear keeps this chat ready.`
           : 'Prepare once, then keep taking calls here.';
         notesReady.disabled = busy;
         notesReady.hidden = notesChat.ready && !notesChat.instructions_changed;
         notesReady.textContent = notesChat.id ? 'Reconnect / refresh' : 'Ready';
-        notesNewCall.disabled = busy || notesChat.needs_input || notesChat.attention;
+        notesNewCall.disabled = busy || notesChat.needs_input || notesChat.attention || Boolean(pending);
         notesFollowUp.disabled = busy || !notesChat.call_id;
         notesDescription.hidden = false;
-        const context = notesChat.context || {};
+        const context = (pending ? selected.data?.notes_chat : notesChat)?.context || {};
         notesDescription.textContent += notesChat.instructions_changed ? ' Saved instruction sources changed; the next settled new call starts a fresh session.' : notesChat.rotation_due ? ' Context limit reached; the next settled new call starts a fresh session.' : context.percent != null ? ` Context: ${context.percent}% used (refresh at 80%).` : context.tokens != null ? ` Context: ${context.tokens.toLocaleString()} tokens (refresh at ${context.limit.toLocaleString()}).` : ' Context measurement unavailable; refresh after 40 calls.';
-        notesReset.disabled = busy || notesChat.needs_input || notesChat.attention;
+        notesReset.disabled = busy || notesChat.needs_input || notesChat.attention || Boolean(pending);
         notesNewCall.setAttribute('aria-pressed', String(notesAction === 'new_call'));
         notesFollowUp.setAttribute('aria-pressed', String(notesAction === 'follow_up'));
       }
 
+      function selectedNotesCall(run = [...requestRuns().values()].find(isCurrentRun)) {
+        if (newChatPending || !run || run.route !== 'xa-notes') return null;
+        const own = run.data?.notes_chat || (run.notesChatId && run.notesCallId ? {id:run.notesChatId,call_id:run.notesCallId}
+          : run.payload?.notes_chat_context?.action === 'follow_up' ? run.payload.notes_chat_context : null);
+        if (own?.id && own.call_id) return own;
+        // Failed and source-only revisions still select their original caller,
+        // including after reload. Never fall back to an unrelated active call.
+        const key = conversationKey(run);
+        return [...requestRuns().values()].find(item => conversationKey(item) === key && item.data?.notes_chat?.id && item.data.notes_chat.call_id)?.data.notes_chat || null;
+      }
       function notesPayload() {
-        const savedCall = !newChatPending && [...requestRuns().values()].find(isCurrentRun)?.data?.notes_chat;
+        const savedCall = selectedNotesCall();
         const previousCall = savedCall?.id && savedCall.call_id && (savedCall.id !== notesChat.id || savedCall.call_id !== notesChat.call_id);
         return {notes_chat_enabled:true, new_chat:newChatPending, notes_chat_context:previousCall
           ? {id:savedCall.id, call_id:savedCall.call_id, action:'follow_up'}
@@ -1205,7 +1224,7 @@
       function acceptNotesResponse(data, query) {
         if (!data.notes_chat) return;
         notesChat = data.notes_chat;
-        notesAction = notesChat.needs_input || notesChat.attention ? 'follow_up' : 'new_call';
+        notesAction = data.note_correction || data.response_kind === 'maintenance' || notesChat.needs_input || notesChat.attention ? 'follow_up' : 'new_call';
         if (notesHistoryId !== notesChat.id) {
           document.querySelector('#notes-turns').replaceChildren();
           notesHistoryId = notesChat.id;
@@ -1383,6 +1402,7 @@
         document.querySelector('#correction-panel').open = true;
         document.querySelector('#correction-options').open = !correctionText.value.trim();
         document.querySelector('#correction-receipt').hidden = true;
+        document.querySelector('#note-correction-status').hidden = true;
         if (correctionText.value.trim()) void previewSourceCorrection();
         else {
           saveStatus.textContent = 'What should be different in future drafts?';
@@ -1591,6 +1611,7 @@
       });
 
       function clearForm(renderActivity = true) {
+        document.querySelector('#note-correction-status').hidden = true;
         if (typeof TicketReview !== 'undefined') TicketReview.instance?.clear();
         document.querySelector('#saved-history').hidden = true;
         document.querySelector('#view-current-thread').hidden = true;
@@ -1673,7 +1694,7 @@
 
       document.querySelector('#copy-submitted-request').addEventListener('click', event => copyText(submittedText.textContent, event.currentTarget));
 
-      function renderOutput(text, route, hasNote = true) {
+      function renderOutput(text, route, hasNote = true, pending = null) {
         directCorrectionBinding = null;
         renderedCorrectionContext = null;
         renderedTicket = route === 'zendesk' ? activeTicket : null;
@@ -1809,12 +1830,22 @@
         if (extra.length) {
           const details = document.createElement('details');
           details.className = 'operator-context';
+          details.open = Boolean(pending);
           const summary = document.createElement('summary');
-          summary.textContent = route === 'xa-quick-slack' ? 'Escalation details' : 'Operator context';
+          summary.textContent = pending ? 'Action required · Current blocker' : route === 'xa-quick-slack' ? 'Escalation details' : 'Operator context';
           const pre = document.createElement('pre');
           pre.textContent = extra.join('\n\n');
           details.append(summary, pre);
           output.append(details);
+        }
+        if (pending) {
+          const notice = appendCurrentAnswer(pending.detail, pending.headline, 'workflowBlocker');
+          notice.setAttribute('role', 'alert');
+          if (pending.pendingPost) {
+            const help = document.createElement('p');
+            help.textContent = 'No verified posting receipt for this note. Continue this same caller below; verify existing actions before retrying.';
+            notice.append(help);
+          }
         }
       }
 
@@ -1902,18 +1933,23 @@
           workflowReply.value = '';
           return;
         }
-        workflowReply.placeholder = 'Type “post it” after sending Slack, or answer the question above.';
+        workflowReply.placeholder = 'Answer a question or add details for this escalation…';
         workflowContinue.textContent = 'Submit answer';
         workflowHelp.textContent = 'This reply stays with the current escalation. Use the main input for a new call. Required public channels can be joined automatically; connector restrictions still apply.';
         const state = data.workflow;
         workflowPanel.hidden = !state;
         activeWorkflow = data.workflow_id || null;
         if (!state) return;
+        // Post it is an explicit operator command, not a delivery receipt.
+        // Do not depend on native headings or tool-observation formatting to
+        // offer the same note-only continuation already available by typing.
+        const workflowTicketPost = workflowTicketPostAvailable(data);
         const labels = {complete:'Slack sent · OpsHub note posted', drafted:'Left in Slack drafts',
           needs_input:'Your input is needed', slack_sent:'Slack sent · OpsHub note pending',
           integration_blocked:'Slack sending blocked by connector', approval_blocked:'Sending blocked by approval review',
           blocked:'Escalation needs attention', uncertain:'Verify before retrying', prepared:'Escalation prepared'};
         workflowHeading.textContent = labels[state.stage] || 'Escalation';
+        if (workflowTicketPost && state.stage === 'prepared') workflowHeading.textContent = 'Escalation ready · OpsHub note pending';
         if (state.draft_id && ['integration_blocked', 'approval_blocked'].includes(state.stage)) workflowHeading.textContent = 'Left in Slack drafts';
         workflowMessage.textContent = state.message || data.message || '';
         for (const [confirmed, label] of [
@@ -1934,39 +1970,59 @@
         }
         workflowButtons.replaceChildren();
         function addAction(label, action) {
+          const workflowId = activeWorkflow, version = outputVersion;
           const button = document.createElement('button');
           button.type = 'button'; button.textContent = label;
-          button.addEventListener('click', () => runRequest('', action));
+          button.disabled = runInFlight;
+          button.addEventListener('click', () => {
+            if (runInFlight || activeWorkflow !== workflowId || outputVersion !== version
+                || !Array.from(workflowButtons.children).includes(button)) return;
+            return runRequest('', action);
+          });
           workflowButtons.append(button);
         }
+        if (workflowTicketPost) addAction('Post it', 'post_note');
         if (activeWorkflow && state.stage === 'uncertain') addAction('Verify current state', 'verify');
         if (activeWorkflow && ['integration_blocked', 'approval_blocked'].includes(state.stage) && !state.draft_id) addAction('Create Slack draft', 'draft');
         if (activeWorkflow && ['integration_blocked','approval_blocked','drafted'].includes(state.stage) && state.draft_id) addAction('Post it', 'post_note');
         if (activeWorkflow && state.stage === 'slack_sent') addAction('Post OpsHub note', 'post_note');
         workflowQuestion.textContent = state.stage === 'complete' ? '' : state.stage === 'integration_blocked'
-          ? 'After sending Slack manually, type “post it” here'
+          ? 'Create a Slack draft below, then send it manually in Slack.'
           : state.question || 'Continue this escalation';
         if (state.draft_id && ['drafted','integration_blocked','approval_blocked'].includes(state.stage)) workflowQuestion.textContent = 'After sending Slack manually, click Post it';
+        if (workflowTicketPost) workflowQuestion.textContent = 'After submitting the ticket or sending the escalation in Slack, click Post it. If unsure whether the note was already posted, verify current state first.';
         if (activeWorkflow && state.stage === 'needs_input') renderReplyChoices(state.question || '', activeWorkflow, null, data.result || '');
         workflowForm.hidden = !activeWorkflow || state.stage === 'complete';
         workflowReply.value = '';
       }
 
+      function workflowTicketPostAvailable(data) {
+        const state = data.workflow;
+        if (data.route !== 'xa-quick-slack' || !data.workflow_id || data.status !== 'finished'
+            || data.recovery_required || !state || !['prepared', 'uncertain'].includes(state.stage)
+            || data.source_refresh_required || state.blocker_code || state.posted_note || state.note_id
+            || state.question || data.needs_input || data.blockers?.length) return false;
+        // Native responses are not required to use Router headings, markers,
+        // draft IDs or a particular tool transport. Evidence still controls the
+        // outcome display; the owning workflow checks receipts before posting.
+        return true;
+      }
+
       function nativeInputQuestion(text) {
-        const outside = text.replace(/```[\s\S]*?(?:```|$)/g, '').replace(/^[ \t]*>[^\n]*/gm, '');
-        const paragraphs = outside.trim().split(/\n[ \t]*\n/);
-        const direct = /(?:^|[.!?,:][ \t]+|\n)[ \t]*(?:which|what|who|where|when|how|should|would|could|can|may|will|do|does|did|is|are|was|were|have|has|had)\b[^\n?]*\?/i;
-        for (let index = 0; index < paragraphs.length; index++) {
-          if (!direct.test(paragraphs[index])) continue;
-          const choices = paragraphs[index + 1]?.match(/^(?:[ \t]*(?:[-*•]|\d+[.)])[ \t]+[^\r\n]+(?:\r?\n|$))+/)?.[0];
-          return paragraphs[index].trim() + (choices ? '\n' + choices.trim() : '');
-        }
-        return '';
+        return HistoryView.inputQuestion(text);
       }
 
       function restoreEscalationQuestion(data) {
         // Repair old display snapshots without rerunning a model, rewriting
         // history, or claiming that any send/post/merge succeeded.
+        const pending = HistoryView.pendingOutcome(data);
+        if (pending?.question && !data.needs_input && !data.post_receipt
+            && !['posted','already_posted'].includes(data.post_status)
+            && (data.notes_chat || data.task_workflow_id)
+            && ['finished','partial','needs_input'].includes(data.status)) {
+          data = {...data, needs_input:true, input_question:pending.question,
+            message:pending.pendingPost ? 'Posting pending — reply below to continue this call.' : 'Reply below to continue this workflow.'};
+        }
         const state = data.workflow;
         if (data.route !== 'xa-quick-slack' || !data.workflow_id || !state
             || !['uncertain','prepared','blocked'].includes(state.stage)
@@ -2029,6 +2085,35 @@
           if (choices.length >= 2 && choices.length <= 6 && choices.every(value => value.length <= 120 && !/[\r\n?!]/.test(value))) return choices;
         }
         return [];
+      }
+
+      function listedReplyDecisions(question) {
+        // Explicit question + answer lists are the workflow-independent contract.
+        // Keep separate decisions separate; wording recognition is compatibility
+        // for older saved prose, not a prerequisite for a clickable answer.
+        const text = question.replace(/```[\s\S]*?(?:```|$)/g, '')
+          .replace(/^[ \t]*>[^\n]*/gm, '').replace(/\*\*|`/g, '');
+        const bullet = /^\s*(?:[-*•]|\d+[.)])\s+(.+)$/;
+        const lines = text.split('\n');
+        const decisions = [];
+        let context = [];
+        for (let i = 0; i < lines.length; i++) {
+          if (!bullet.test(lines[i])) { context.push(lines[i]); continue; }
+          const answers = [];
+          while (i < lines.length && bullet.test(lines[i])) answers.push(lines[i++].match(bullet)[1].trim());
+          i--;
+          const paragraph = context.join('\n').trim().split(/\n[ \t]*\n/).at(-1) || '';
+          const prompt = paragraph.match(/(?:^|[.!]\s+|\n)\s*((?:which|what|who|where|when|how|should|would|could|can|may|will|do|does|did|is|are|was|were|have|has|had)\b[^?\n]*\?)\s*$/i)?.[1]
+            || paragraph.match(/(?:^|[.!]\s+|\n)\s*((?:please\s+)?(?:provide|enter|select|choose|confirm|clarify|specify)\b[^\n]+)\s*$/i)?.[1];
+          if (prompt && answers.length >= 2 && answers.length <= 6
+              && answers.every(answer => answer.length <= 120 && !answer.includes('?'))
+              && new Set(answers.map(answer => answer.toLowerCase())).size === answers.length) {
+            decisions.push({question:prompt, options:answers.map(answer => ({label:answer,
+              answer:`Regarding “${prompt}”: ${answer}`}))});
+          }
+          context = [];
+        }
+        return decisions;
       }
 
       function confirmationDecisions(question) {
@@ -2116,7 +2201,8 @@
         };
         workflowForm.replyGuard = currentQuestion;
         workflowForm.choiceDraft = '';
-        const decisions = confirmationDecisions(question);
+        const listedDecisions = listedReplyDecisions(question);
+        const decisions = listedDecisions.length ? listedDecisions : confirmationDecisions(question);
         // A legacy single-email shortcut must not hide a second explicit
         // confirmation merely because both clauses share one question mark.
         if (decisions.length > 1) {
@@ -2165,13 +2251,22 @@
           '(?:^|[.!]\\s+|\\n)\\s*[Dd]oes\\s+' + identityName
           + '(?:\\s+\\(' + emailPattern.source.replace(/A-Z/g,'A-Za-z') + '\\))?\\s+(?:also\\s+)?belong\\s+to\\s+'
           + identityName + '\\s*\\?', 'u'))?.[0];
+        // Compatibility for existing prose-only identity alternatives. New merge
+        // prompts list their answers explicitly instead of depending on a phrase.
+        const identityAlternatives = plainQuestion.match(new RegExp(
+          '(?:^|[.!]\\s+|\\n)\\s*[Ii]s\\s+' + identityName
+          + '(?:\\s+\\(' + emailPattern.source.replace(/A-Z/g,'A-Za-z') + '\\))?'
+          + '\\s+(?:the\\s+)?same\\s+(?:person|customer|caller|buyer|seller)\\s*,?\\s+or\\s+'
+          + '(?:(?:a|an|the)\\s+)?(?:separate|different|another)\\s+(?:person|customer|caller|buyer|seller)\\s*\\?', 'u'))?.[0];
         const identityQuestion = plainQuestion.match(/\bdoes\s+(?:the|this|that)\s+[^?\n]*\bprofile\b[^?\n]*\bbelong\s+to\s+[^?\n]+\?/i)?.[0]
           || plainQuestion.match(/\bis\s+(?:the|this|that)\s+[^?\n]*\bprofile\b[^?\n]*\balso\b[^?\n]*\baccount\s*\?/i)?.[0]
           || plainQuestion.match(/\bdo\s+(?:these|the|both)\s+profiles\s+belong\s+to\s+(?:the\s+)?same\s+person\s*\?/i)?.[0]
-          || namedIdentityQuestion || namedOwnershipQuestion;
+          || namedIdentityQuestion || namedOwnershipQuestion || identityAlternatives;
         const confirmProfileIdentity = identityQuestion && !answers.length
           && (plainQuestion.match(/\?/g) || []).length === 1
-          && !/\b(?:or|not|never|else|another|different)\b|\bno longer\b/i.test(identityQuestion);
+          && (identityAlternatives
+            ? !/\b(?:not|never|unless|if|and)\b|\bno longer\b/i.test(identityAlternatives)
+            : !/\b(?:or|not|never|else|another|different)\b|\bno longer\b/i.test(identityQuestion));
         // Older saved escalations retained only the question in workflow state.
         // Recover its email list from the displayed response outside copy boxes.
         if (!answers.length && /\bemail\b/i.test(question)) {
@@ -2179,7 +2274,9 @@
           const at = question ? outside.indexOf(question) : -1;
           if (at >= 0) answers = replyChoices(outside.slice(at));
         }
-        const choices = primaryNameReply
+        const choices = listedDecisions.length === 1
+          ? listedDecisions[0].options.map(({label}) => ({label, answer:label}))
+          : primaryNameReply
           ? [{label:'Yes—merge using the primary email’s name', answer:primaryNameReply}]
           : primaryEmailConfirmation
             ? [{label:`Yes—keep ${primaryEmailConfirmation}`, answer:`Yes, keep ${primaryEmailConfirmation} as the primary email.`}]
@@ -2534,15 +2631,18 @@
 
       function displayRunResult(data, elapsed) {
           data = restoreEscalationQuestion(data);
+          const noteCorrectionStatus = document.querySelector('#note-correction-status');
+          const legacyBlockedPost = data.route === 'xa-notes' && ['blocked','unverified'].includes(data.correction_save?.status)
+            && ['posted','already_posted'].includes(data.post_status);
+          noteCorrectionStatus.hidden = !data.note_correction && !legacyBlockedPost;
+          noteCorrectionStatus.textContent = data.note_correction?.state === 'ready'
+            ? 'Corrected note ready — not posted. “Post it” or “post the corrected note” submits this exact draft for this caller.'
+            : data.note_correction?.message || (legacyBlockedPost
+            ? 'An earlier version was reported posted. The requested correction/save is still unresolved; this is not confirmation of a corrected post.' : '');
           output.querySelector?.('[data-draft-pending]')?.remove();
           if (data.route === 'zendesk' && data.ticket_review && typeof TicketReview !== 'undefined') TicketReview.instance?.showIdentity(data.ticket_review);
           // Restore actionable questions in responses saved before native
           // questions were recognized by the backend; never infer a post.
-          if (data.route === 'xa-notes' && data.notes_chat && !data.needs_input && data.status === 'partial' && data.task_post_requested && !data.post_receipt && !['posted', 'already_posted'].includes(data.post_status)) {
-            const outside = (data.result || '').replace(/^```[^\r\n]*\r?\n[\s\S]*?\r?\n```[ \t]*/gm, '').trim();
-            if (outside.includes('?')) data = {...data, needs_input:true, input_question:outside,
-              message:'Posting pending — answer the question to continue this call.'};
-          }
           showElapsedTime(elapsed ?? (data.timing?.total_ms != null ? data.timing.total_ms / 1000 : null));
           status.className = 'status';
           renderCorrectionSave(data.correction_save);
@@ -2672,7 +2772,13 @@
             throw new Error(data.message || 'The workflow could not finish.');
           }
           output.className = 'output visible';
-          renderOutput(data.result || data.message || 'No output returned.', data.route, data.has_note !== false);
+          const pending = HistoryView.pendingOutcome(data);
+          renderOutput(data.result || data.message || 'No output returned.', data.route, data.has_note !== false, pending);
+          // Plain (unfenced) responses need the same visible posting outcome.
+          if (pending && !output.querySelector('[data-workflow-blocker]')) {
+            const notice = appendCurrentAnswer(pending.detail, pending.headline, 'workflowBlocker');
+            notice.setAttribute('role', 'alert');
+          }
           if (data.route === 'zendesk' && data.ticket_id && data.response_kind === 'maintenance'
               && (hasVerifiedSourceSave(data.correction_save) || data.correction_save?.evidence_verified === true)) {
             const refreshDrafts = document.createElement('button');
@@ -3020,6 +3126,7 @@
       }
       function renderRequestActivity(force = false) {
         if (typeof TicketReview !== 'undefined') TicketReview.instance?.refreshActions?.();
+        if (typeof TicketSubmit !== 'undefined') TicketSubmit.instance?.refreshActions?.();
         if (historyPointerActive) {
           historyRenderPending = true;
           historyRenderForce ||= force;
@@ -3052,7 +3159,7 @@
         document.querySelector('#history-search-clear').hidden = !historyQuery;
         list.dataset.searching = String(Boolean(historyQuery));
         const rowSignatures = rows.map(row => JSON.stringify([historyQuery, row.key, row.title, row.preview, row.category, row.updated,
-            row.status, row.state, row.unread, HistoryView.activity(row), HistoryView.attentionReason(row), HistoryView.ticketTone(row), row.pinned, HistoryView.dateGroup(row.updated), row.run?.id, row.match,
+            row.status, row.state, row.unread, HistoryView.activity(row), HistoryView.attentionReason(row), HistoryView.ticketTone(row), HistoryView.ticketTooltip(row), row.pinned, HistoryView.dateGroup(row.updated), row.run?.id, row.match,
             row.runs.some(run => run.state === 'running'),
             (requestRuns.tickets || []).some(ticket => ticket.ticket_id === row.ticketId && ticket.running)]));
         const signature = JSON.stringify([historyScope, historyQuery, all.length, rowSignatures]);
@@ -3108,12 +3215,10 @@
             state.dataset.ticketTone = HistoryView.ticketTone(row);
             const label = document.createElement('span'); label.textContent = state.textContent;
             const icon = document.createElement('span'); icon.className = 'ticket-status-icon'; icon.setAttribute('aria-hidden','true');
-            icon.textContent = {resolved:'✓',open:'○',waiting:'–',unknown:'?'}[state.dataset.ticketTone];
+            icon.textContent = {resolved:'✓',open:'○',elsewhere:'↗',unassigned:'!',waiting:'–',unknown:'?'}[state.dataset.ticketTone];
             state.replaceChildren(icon,label);
             state.setAttribute('aria-label', `Ticket status: ${label.textContent}`);
-            state.title = row.ticketStatus?.stale || row.ticketStatus?.unavailable
-              ? 'The current ticket status could not be confirmed. Check Zendesk.'
-              : 'Ticket status in Zendesk. Ready and Needs attention describe your work in this app.';
+            state.title = HistoryView.ticketTooltip(row);
           }
           meta.append(state);
           if (activity) {
@@ -3206,6 +3311,9 @@
         newChatPending = false;
         activeTicket = run.ticketId || null;
         run.viewVersion = outputVersion;
+        if (run.route === 'xa-notes' && selectedNotesCall(run)
+            && (run.data?.note_correction || run.data?.response_kind === 'maintenance'
+                || run.data?.needs_input || run.state === 'error')) notesAction = 'follow_up';
         selectedXaRoute = ['agent-verification','xa-admin-account-merge'].includes(run.route) ? run.route : null;
         workflowMode.value = selectedXaRoute ? 'auto' : ['auto','xa-notes','zendesk','xa-quick-slack'].includes(run.route) ? run.route : 'auto';
         if (run.ticketId) { activeTicket = run.ticketId; renderCleanSessionNotice((requestRuns.ticketHistory || []).find(ticket => ticket.ticket_id === run.ticketId)); }
@@ -3258,8 +3366,13 @@
         // A new caller's narration never inherits the displayed caller.
         if (!/\b(?:seller|buyer|customer|agent|caller)\s+(?:called|says|said|asked|wants)\b/i.test(text)
             && /(?:^|[.!?;:,\n]\s*|\b(?:please|and|also|can you|could you|would you|let's|let us|i (?:want|need) (?:you )?to)\s+)save\b/i.test(text)) return true;
-        return /^(?:re-?post|post)(?:\s+(?:it|this|that|(?:(?:the|this|that|my)\s+)?(?:(?:corrected|updated|revised|same|previous|last)\s+)?note))?(?:\s+again)?(?:\s+please)?[.!?\s]*$/i.test(text)
-          || /^(?:correct|fix|revise|rewrite|redraft|reword|update|change)\s+(?:(?:the|this|that|my)\s+)?(?:note|draft|wording|it|this|that)\b/i.test(text)
+        if (/\b(?:seller|buyer|customer|agent|caller)\s+(?:called|says|said|asked|wants)\b/i.test(text)) return false;
+        return /^(?:(?:ok(?:ay)?|thanks|thank you|hey|no|sorry)[,.!\s]+)*(?:i\s+)?(?:just\s+)?(?:want|need|wanted)\s+to\s+(?:make|add|offer)\s+(?:a|one|another)\s+correction\b/i.test(text)
+          || /^(?:(?:ok(?:ay)?|thanks|thank you)[,.!\s]+)*(?:(?:please|can you|could you|would you)\s+)?(?:show|give|return|display|post|repost)\s+(?:me\s+)?(?:(?:the|this|that|my)\s+)?(?:corrected|updated|revised)\s+note(?:\s+please)?[.!\s]*$/i.test(text)
+          || /^(?:(?:no|sorry)[,.!\s]+)*(?:that(?:'s|s| is)|this is|it(?:'s|s| is))\s+(?:still\s+)?(?:(?:the|an?)\s+)?(?:incorrect|wrong|not (?:correct|right|what happened))\b/i.test(text)
+          || /^(?:(?:the|this|that)\s+)?(?:website|link|url|email|number|contact|note|draft|answer)\s+(?:is|was|remains)\s+(?:still\s+)?(?:incorrect|wrong|not (?:correct|right))\b/i.test(text)
+          || /^(?:re-?post|post)(?:\s+(?:it|this|that|(?:(?:the|this|that|my)\s+)?(?:(?:corrected|updated|revised|same|previous|last)\s+)?note))?(?:\s+again)?(?:\s+please)?[.!?\s]*$/i.test(text)
+          || /^(?:correct|fix|revise|rewrite|redraft|reword|update|change)\s+(?:(?:the|this|that|my)\s+)?(?:(?:current|saved|original|previous)\s+)?(?:call\s+)?(?:note|draft|wording|it|this|that)\b/i.test(text)
           || /^(?:include|add|remove|omit|replace|don't forget|do not forget)\b/i.test(text)
           || /^make\s+(?:it|this|that|the (?:reply|draft|note|message))\s+(?:shorter|longer|clearer|more concise)\b/i.test(text)
           || /^(?:no need(?:\s+to)?\s+(?:say|ask|include|mention|write)|(?:don't|do not|never)\s+(?:say|write|call it|word it|add|include|mention|ask))\b/i.test(text)
@@ -3294,7 +3407,7 @@
         const notesFollowup = !newChatPending && !retryPayload && !action && !ticketContext.ticket_id
           && !selectedXaRoute && ['auto','xa-notes'].includes(workflowMode.value)
           && (!explicitRoute || explicitRoute === 'xa-notes')
-          && viewedRun?.route === 'xa-notes' && viewedRun.data?.notes_chat?.call_id
+          && viewedRun?.route === 'xa-notes' && selectedNotesCall(viewedRun)?.call_id
           && isNotesFollowupQuery(query);
         if (notesFollowup) notesAction = 'follow_up';
         if (!nativeProjectAvailable && (ticketContext.ticket_id || workflowMode.value === 'zendesk')) {
@@ -3334,6 +3447,7 @@
           ...(switchingNotes ? {workflow_switch:{request_id:viewedRun.id,
             chat_id:viewedRun.data.notes_chat.id, call_id:viewedRun.data.notes_chat.call_id}} : {}),
           ...(continuation && workflowId !== 'notes' ? (workflowId.startsWith('task:') ? {task_workflow_id:workflowId.slice(5)} : {workflow_id:workflowId, workflow_action:action}) : {})};
+        document.querySelector('#note-correction-status').hidden = true;
         const run = {id:crypto.randomUUID(), createdAt:Date.now(), workflowId, payload, viewVersion:version, ticketId:ticketContext.ticket_id || null,
           correctionBefore:reviewContext?.route === route && (!ticketContext.ticket_id || reviewContext.ticketId === ticketContext.ticket_id) ? reviewContext.data?.result : undefined,
           route, scope, query:submittedQuery, state:'running', stage:'Starting…', started:performance.now()};
@@ -3494,6 +3608,7 @@
           workState.hidden = true;
           showElapsedTime(run.elapsed);
           runInFlight = false;
+          if (typeof TicketSubmit !== 'undefined') TicketSubmit.instance?.refreshActions?.();
           // Notices were rendered while this request was still busy. Settle
           // their disabled state too, including needs-clean-session results.
           if (run.ticketId) {
@@ -3612,7 +3727,13 @@
         const next = ordered.find(row => row.ticketId && row.ticketId !== view.ticket && row.state !== 'running'
           && row.ticketStatus && !row.ticketStatus.stale && !row.ticketStatus.unavailable
           && ['open','new'].includes(row.ticketStatus.status));
-        if (next) await openHistoryRow(next);
+        if (next) {
+          const open = () => openHistoryRow(next);
+          if (window.ConversationNavigation?.handoff) {
+            await window.ConversationNavigation.handoff({from:`Ticket #${view.ticket}`,
+              key:next.key, label:`Ticket #${next.ticketId}`, canContinue:stillSelected, open});
+          } else if (stillSelected()) await open();
+        }
         else {
           const line = output.querySelector('[data-submit-status]');
           if (line && !line.textContent.includes('No other open tickets')) line.textContent += ' No other open tickets are available in your saved conversations.';
@@ -3626,8 +3747,14 @@
             if (['submit','verify'].includes(payload.action)) void refreshTicketStatuses(true);
           }
         },
-        current:() => ({ticket:activeTicket, renderedTicket, version:outputVersion, route:selectedXaRoute || workflowMode.value, busy:runInFlight,
-          ticketStatus:ticketStatusTracker.snapshot()[activeTicket]}),
+        current:() => {
+          // Only a completed draft checkpoint releases submission. A source-save
+          // routing label alone can still precede a draft rewrite.
+          const run=[...requestRuns().values()].find(item=>item.state==='running'&&isCurrentRun(item)&&item.ticketId===activeTicket);
+          const draftReady=Boolean(run?.earlyDraft || (run?.data?.draft_first&&run.data.reply_check_draft&&run.data.correction_save?.status==='pending'));
+          return {ticket:activeTicket, renderedTicket, version:outputVersion, route:selectedXaRoute || workflowMode.value,
+            busy:runInFlight&&!draftReady,sourceSaving:Boolean(run&&draftReady),ticketStatus:ticketStatusTracker.snapshot()[activeTicket]};
+        },
         nextOpen:openNextUnsolvedTicket,
         onConfirmed:async (result,view) => {
           if (!['solved','closed'].includes(result.plan?.status)) return;

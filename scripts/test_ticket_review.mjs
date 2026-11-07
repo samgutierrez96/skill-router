@@ -70,12 +70,17 @@ try {
     await page.locator('#ticket-inbox-open').click();
   };
   const assertDismissed = async label => {
-    assert.equal(await page.getAttribute('html','data-navigation'),'rail',`${label} dismisses history`);
+    const wide = await page.evaluate(()=>matchMedia('(min-width:1101px)').matches);
+    assert.equal(await page.getAttribute('html','data-navigation'),wide?'expanded':'rail',`${label} preserves wide history and dismisses compact drawers`);
     assert.equal(await page.locator('#ticket-inbox').evaluate(el=>el.open),false);
     assert.equal(await page.locator('.workspace').evaluate(el=>el.inert),false);
-    assert.equal(await page.locator('#workspace-sidebar').evaluate(el=>el.inert),true);
+    assert.equal(await page.locator('#workspace-sidebar').evaluate(el=>el.inert),!wide);
     assert.equal(await page.locator('#sidebar-backdrop').isVisible(),false);
-    assert.equal(await page.locator('#query').evaluate(el=>el===document.activeElement),true,'Focus leaves hidden history');
+    assert.equal(await page.locator('#query').evaluate(el=>el===document.activeElement),true,'Focus moves to the selected ticket composer');
+    if (wide) {
+      await page.waitForFunction(()=>document.querySelector('.conversation-row.selected'));
+      assert.match(await page.locator('.conversation-row.selected').textContent(),new RegExp(await page.evaluate(()=>activeTicket)),'The active ticket stays visible in history');
+    }
   };
   await page.addInitScript(()=>{
     const start=window.setInterval.bind(window),stop=window.clearInterval.bind(window);
@@ -264,8 +269,9 @@ try {
   await page.waitForFunction(()=>document.querySelector('#output').textContent.includes('Draft for synthetic ticket 5123456'));
   assert.equal(requests.filter(r=>r.path==='/api/run').length,beforeParallel+2,'Completed background drafts never start again through the inbox');
   const beforeResponsiveView=draftRequests();
-  for (const width of [980,390,1280]) {
+  for (const width of [1100,980,390,1101,1280]) {
     await page.setViewportSize({width,height:900});
+    await page.waitForFunction(expected=>document.documentElement.dataset.navigation===expected,width>1100?'expanded':'rail');
     await openInbox();
     await page.getByRole('button',{name:'View drafted response for ticket 5123456'}).click();
     await page.waitForFunction(()=>!ticketsLoading);
@@ -274,7 +280,7 @@ try {
   assert.equal(draftRequests(),beforeResponsiveView,'Responsive navigation never redrafts');
   await page.reload();
   await page.waitForFunction(()=>window.SidebarNavigation);
-  assert.equal(await page.getAttribute('html','data-navigation'),'rail','Desktop selection remembers collapse');
+  assert.equal(await page.getAttribute('html','data-navigation'),'expanded','Desktop ticket selection never persists an automatic collapse');
   assert.deepEqual(errors,[]);
   assert.ok(requests.filter(r=>r.path==='/api/zendesk-review').every(r=>['list','read'].includes(r.body.action)));
   console.log('PASS: completed drafts reopen without generation after completion, refresh, reload and stale clicks; failed verification stops drafting; parallel runs, isolation, inactive filtering, focus and narrow layout preserved.');
