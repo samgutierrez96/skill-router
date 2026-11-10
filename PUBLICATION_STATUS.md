@@ -1,3 +1,41 @@
+# End-of-day publication review — November 9, 2026
+
+Reviewed the combined local changes against current GitHub main in an isolated
+checkout, preserving the active codex/work branch and index. All 490 Python
+tests passed with authoritative local skill dependencies and the documented
+fixture-only configured-model override. All 43 JavaScript checks passed, including
+submission, grouped reply choices, composer retention and posting-outcome
+fixtures. The previously documented completion-fixture failure is superseded
+by its explicit synthetic note receipt and tonight's complete passing suite.
+Routing/helper checks passed (17 and 9 cases). Indexed publication and whitespace
+checks are required before commit. No live sends/posts, deployment or service
+restart occurred in this synchronization. Earlier local-save entries below are
+historical; the pull request records publication and integration results.
+
+# Local composer draft retention — November 9, 2026
+
+Saved in the canonical Skill Router workspace on codex/work after fetching
+origin/main (cd2f6f8). Existing unrelated work and the older branch/index layout
+were preserved. No commit, push, integration or publication validation was run.
+Include this change and scripts/test_composer_drafts.mjs in the scheduled 7 p.m.
+America/New_York synchronization; reconcile against main without dropping the
+already accepted local work.
+
+The main composer saves local browser drafts per New chat/workspace and stable
+conversation/ticket identity. Navigation/reload restores text without running it;
+submission consumes the submitted text only, and background identity resolution
+retains next-message drafts. Clear/Escape deletes the selected composer draft.
+No business sources, action receipts, live records or runtime stores were edited.
+No service restart is required. Copy any unsent text before refreshing an old tab.
+
+Passing checks: new synthetic draft browser regression; reply-navigation,
+ticket-navigation and composer-guide browser regressions; submission and New chat
+checks; all 483 Python tests using installed authoritative packages; 17 routing
+and nine fast-path fixtures; git diff --check. The broader composer-choice browser
+suite fails its final completion-controls assertion because its synthetic
+completed escalation supplies no posted_note receipt; existing receipt validation
+keeps verification available. Do not report that broader suite as passing.
+
 # End-of-day publication review — November 6, 2026
 
 Reviewed current local changes against GitHub main in an isolated checkout.
@@ -1568,3 +1606,14 @@ No live Zendesk send, post, status change or assignment was performed. The idle
 local 4178 service was reloaded and `ticket_live_ownership` verified. GitHub
 publication/integration checks remain for the scheduled sync; no commit or push
 was made for this change.
+
+November 9 escalation correction: saved locally; no commit/push. Completion and
+duplicate guards require a tool-derived note receipt, legacy UI/history labels
+stay unconfirmed, and explicitly delimited Slack text gets its own copy box.
+The owning Escalations source, agent-skills package and inventory now record
+`#xa-painpoints` as ticket-only with note-only continuation after filing.
+Exact form fields remain unverified; no invented selectors were saved. 482
+Python tests, submission/history/routing checks, synthetic browser regressions,
+skill validators, publication guard and whitespace checks passed. Idle local
+service reloaded and capability verified. Scheduled GitHub integration remains
+pending; no customer action was replayed.

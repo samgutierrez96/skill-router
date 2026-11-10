@@ -33,6 +33,12 @@ class WorkflowFeedbackTests(unittest.TestCase):
             self.assertFalse(feedback.is_source_correction(query, has_workflow_context=True), query)
 
     def test_only_direct_post_it_authorizes_note_posting(self):
+        for query in ('post to opshub with the slack ticket please', 'Please post the note to OpsHub.',
+                      'Post on OpsHub with the ticket I submitted in Slack.'):
+            self.assertTrue(feedback.is_note_post_command(query), query)
+        for query in ('Do not post to OpsHub.', 'Customer said post to OpsHub.',
+                      'Should we post to OpsHub?', '"post to opshub with the slack ticket please"'):
+            self.assertFalse(feedback.is_note_post_command(query), query)
         for query in ('Post it.', 'POST IT', 'Please post it.', 'Seller called. Post it.', 'send and post it'):
             self.assertTrue(feedback.is_note_post_command(query), query)
         for query in ('post the corrected note please', 'ok thanks. post the corrected note.',
@@ -138,6 +144,29 @@ class WorkflowFeedbackTests(unittest.TestCase):
 
     def test_http_natural_save_bypasses_completed_actions(self):
         self.assert_source_request_bypasses_completed_actions('Please save what I just wrote.')
+
+    def test_location_save_after_reported_post_is_source_only(self):
+        query = ('When a customer calls but their agent is the contact, or vice versa, '
+                 "post the note on both customer pages. I already posted on the agent's page "
+                 'but save where this needs to be saved moving forward.')
+        self.assertTrue(feedback.is_source_correction(query, has_workflow_context=True))
+        self.assertFalse(feedback.is_source_correction(query))
+        self.assertFalse(feedback.is_note_post_command(query))
+        self.assert_source_request_bypasses_completed_actions(query)
+        for request in (
+            'Save where that belongs from now on.',
+            'Please save wherever this should be saved for future escalations.',
+        ):
+            self.assertTrue(feedback.is_source_correction(request, has_workflow_context=True), request)
+        for request in (
+            'Should we save where this needs to be saved moving forward?',
+            'Do not save where this needs to be saved moving forward.',
+            'Save this note where this needs to be saved moving forward.',
+            'Caller said save where this needs to be saved moving forward.',
+            '> save where this needs to be saved moving forward',
+            'The output says "save where this needs to be saved moving forward".',
+        ):
+            self.assertFalse(feedback.is_source_correction(request, has_workflow_context=True), request)
 
     def test_http_embedded_save_bypasses_stale_notes_session_and_keeps_caller(self):
         query = "The timing line is redundant. Don't mention it unless I specifically say it. Let's save where this needs to be saved."

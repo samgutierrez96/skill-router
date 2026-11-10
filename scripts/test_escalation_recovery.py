@@ -36,6 +36,82 @@ class RecoveryTests(unittest.TestCase):
         return flows.execute('send and post it', lambda *args: native(),
             requested='send_and_post', request_id='original', **kwargs)
 
+    def test_reviewed_draft_posts_in_same_workflow_with_fresh_sources_and_no_send(self):
+        flows = escalations.Workflows()
+        first = flows.execute('Draft synthetic workflow fields.',lambda *args: {
+            'status':'finished','session_id':'old-session','result':'Original complete field pack.'},
+            request_id='draft',source_revision='old')
+        handle = first['workflow_id']
+        flows.retain_reviewed_draft(handle,'Corrected complete field pack.','new')
+        calls = []
+        def runner(*args):
+            calls.append(args)
+            return {'status':'finished','session_id':'fresh-session','result':'No verified matching Slack ticket yet.'}
+        response = flows.execute('',runner,workflow_id=handle,action='post_note',request_id='post',source_revision='new')
+        self.assertEqual(response['workflow_id'],handle)
+        self.assertEqual(calls[0][1:3],('post_note',None))
+        self.assertTrue(calls[0][0].startswith('post it\n'))
+        self.assertIn('Corrected complete field pack.',calls[0][0])
+        self.assertEqual(flows.items[handle]['source_revision'],'new')
+        self.assertNotIn('posted_note',response['workflow'])
+        flows.execute('',runner,workflow_id=handle,action='post_note',request_id='post',source_revision='new')
+        self.assertEqual(len(calls),1)
+
+    def test_explicit_post_with_changed_sources_checks_current_state_without_replaying_send(self):
+        flows = escalations.Workflows()
+        first = flows.execute('Draft.',lambda *args: {'status':'finished','session_id':'old','result':'Fields.'},
+            request_id='draft',source_revision='old')
+        calls = []
+        response = flows.execute('',lambda *args: calls.append(args) or {'status':'finished','session_id':'fresh','result':'Current records unavailable.'},workflow_id=first['workflow_id'],
+            action='post_note',request_id='post',source_revision='new')
+        self.assertEqual(calls[0][1:3],('post_note',None))
+        self.assertIn('Verify the current CONTACT notes',calls[0][0])
+        self.assertNotIn('posted_note',response['workflow'])
+
+    def test_old_completion_does_not_confirm_new_ticket_post_or_hide_source_blocker(self):
+        flows = escalations.Workflows()
+        first = self.complete(flows,source_revision='old')
+        handle = first['workflow_id']
+        blocked = flows.execute('More details.',lambda *args: self.fail('Stale action replayed'),
+            workflow_id=handle,action='reply',request_id='blocked',source_revision='new')
+        self.assertEqual(blocked['workflow']['stage'],'blocked')
+        self.assertNotIn('posted_note',blocked['workflow'])
+        self.assertIn('posted_note',blocked['historical_workflow'])
+        calls = []
+        requested = flows.execute('post to opshub with the slack ticket please',lambda *args: calls.append(args) or {
+            'status':'finished','session_id':'fresh','result':'Current record lookup unavailable.'},
+            workflow_id=handle,action='reply',request_id='post-new-ticket',source_revision='new')
+        self.assertEqual(calls[0][1:3],('post_note',None))
+        self.assertNotIn('posted_note',requested['workflow'])
+        self.assertEqual(flows.items[handle]['prior_outcome']['posted_note'],first['workflow']['posted_note'])
+        duplicate = flows.execute('post to opshub with the slack ticket please',lambda *args:self.fail('Duplicate run'),
+            workflow_id=handle,action='reply',request_id='post-new-ticket',source_revision='new')
+        self.assertEqual(duplicate,requested)
+
+    def test_revised_ticket_post_accepts_only_current_matching_note_and_then_skips_duplicate(self):
+        flows = escalations.Workflows()
+        first = self.complete(flows,source_revision='old')
+        handle = first['workflow_id']
+        existing = copy.deepcopy(first['workflow']['posted_note'])
+        new_url = URL.replace('1234567890123456','1234567890888888')
+        existing.update(note_id='current-ticket-note',body=existing['body'].replace(URL,new_url))
+        existing['body_sha256'] = server.note_receipts.body_hash(existing['body'])
+        text = '```\n' + existing['body'] + '\n```'
+        flows.retain_reviewed_draft(handle,text,'new')
+        calls=[]
+        response = flows.execute('',lambda *args: calls.append(args) or {
+            'status':'finished','session_id':'fresh','result':text,
+            'escalation_evidence':{'slack_urls':[new_url],'observed_notes':[existing]}},
+            workflow_id=handle,action='post_note',request_id='check-current',source_revision='new')
+        self.assertEqual(calls[0][1:3],('post_note',None))
+        self.assertEqual(response['workflow']['stage'],'complete')
+        self.assertEqual(response['workflow']['note_id'],'current-ticket-note')
+        self.assertEqual(response['workflow']['slack_url'],new_url)
+        self.assertEqual(flows.items[handle]['prior_outcome']['note_id'],first['workflow']['note_id'])
+        duplicate=flows.execute('',lambda *args:self.fail('Confirmed matching note must not be posted again'),
+            workflow_id=handle,action='post_note',request_id='duplicate',source_revision='new')
+        self.assertEqual(duplicate['status'],'error')
+
     def test_only_explicit_unquoted_operator_recovery_reopens_actions(self):
         for query in ('I deleted this by mistake!! repost it', 'Repost both.',
                       'Please restore the deleted note.', 'Can you recreate the note?',

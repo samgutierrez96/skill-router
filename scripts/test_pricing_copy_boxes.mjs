@@ -29,8 +29,8 @@ try{
   const combined='```\n'+labels.map((label,i)=>label+':\n'+values[i]).join('\n\n')+'\n```';
   const separate=labels.map((label,i)=>label+'\n```\n'+values[i]+'\n```').join('\n\n');
   const pair='```\nSynthetic customer reply.\n```\n\n```\nSynthetic internal note.\n```';
-  const render=async text=>{
-    await page.evaluate(text=>{activeTicket='5123456';workflowMode.value='zendesk';output.className='output visible';renderOutput(text,'zendesk');},text);
+  const render=async (text,route='zendesk')=>{
+    await page.evaluate(({text,route})=>{activeTicket=route==='zendesk'?'5123456':null;workflowMode.value=route;output.className='output visible';renderOutput(text,route);},{text,route});
     await page.waitForFunction(()=>document.querySelectorAll('#output .copy-card').length>0);
   };
   for(const text of [combined,separate]){
@@ -49,6 +49,19 @@ try{
   assert.equal(await page.locator('[data-deliverable="pricing-field"] .ticket-submit-panel').count(),0);
   await render('```\nFlip Token:\nThis is not a complete Pricing form.\n```');
   assert.equal(await page.locator('#output .copy-card').count(),1,'Partial/misleading field labels are not split');
+  const note='```\nProperty Address: 123 Example Ln, Example, SC 29000\n\nReason for Call: Synthetic denial question.\n\nCustomer Concerns: Reason unknown.\n\nSolution Offered: Prepared workflow fields only.\n\nFollow Up Link:\n```';
+  const formLabels=['Owner','Address','Escalation Type','Context','Inform (optional)'];
+  const formValues=['Example Owner','123 Example Ln, Example, SC 29000','Offer Submission','Please review the synthetic denial.\nCause is unverified.',''];
+  const form=note+'\n\n--- WORKFLOW TICKET ---\n\n'+formLabels.map((label,i)=>'**'+label+'**\n\n```text\n'+formValues[i]+'\n```').join('\n\n');
+  await render(form,'xa-quick-slack');
+  assert.deepEqual(await page.locator('#output .copy-card h2').allTextContents(),['OpsHub note',...formLabels]);
+  assert.deepEqual((await page.locator('#output .copy-card > pre').allTextContents()).slice(1),formValues);
+  await page.getByRole('button',{name:'Copy address',exact:true}).click();
+  assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),formValues[1]);
+  const serialized=await page.evaluate(()=>currentOutput());
+  await render(serialized,'xa-quick-slack');
+  assert.deepEqual(await page.locator('#output .copy-card h2').allTextContents(),['OpsHub note',...formLabels]);
+  assert.equal(await page.locator('.ticket-submit-panel,.private-note-panel').count(),0,'Workflow fields cannot expose customer action controls');
   assert.equal(requests.some(({path,action})=>/zendesk-(submit|notes)/.test(path)&&!['options','receipts'].includes(action)),false,'Rendering never sends or posts');
   assert.deepEqual(errors,[]);
   console.log('PASS: separate/legacy Pricing fields, exact copy, labeled serialization, ordinary draft pair and submission isolation.');

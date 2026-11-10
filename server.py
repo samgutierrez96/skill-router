@@ -1022,6 +1022,25 @@ def execute_source_correction(query, route, payload, on_progress=None, *, draft_
             _chat_history.checkpoint(payload.get('request_id'),{**result,'route':route})
             result = execute_corrected_notes_post(query,{**payload,
                 'notes_chat_id':note_context['id'],'notes_call_id':note_context['call_id']},gate)
+    if route == 'xa-quick-slack' and anchor:
+        key = _chat_history.conversation_key(anchor)
+        workflow_id = key.removeprefix('workflow:') if key.startswith('workflow:') else None
+        if workflow_id:
+            # Text-only maintenance retains the action controls and identity,
+            # but never resumes the old action session or fabricates receipts.
+            try:
+                saved = _escalation_workflows.public(workflow_id)
+            except ValueError:
+                # A historical draft can still receive source maintenance when
+                # its action session is gone. Never fabricate new action handles.
+                return result
+            result.update(workflow_id=workflow_id, workflow=saved['workflow'])
+            semantic_block = ('preview' in locals() and preview.get('classification') in {'conflict','needs_context'})
+            if result.get('draft_edit_draft') and result.get('status') == 'finished' and not semantic_block:
+                _escalation_workflows.retain_reviewed_draft(workflow_id,result['result'],workflow_source_revision(route))
+            elif early_drafts is not None:
+                result['workflow'] = {**saved['workflow'], 'stage':'blocked',
+                    'message':'The correction is unresolved. Review the correction before posting; no action was replayed.'}
     return result
 
 
@@ -2384,6 +2403,8 @@ class Handler(SimpleHTTPRequestHandler):
                             "ticket_parallelism": app_server.TICKET_PARALLELISM,
                             "notes_escalation_switch": True,
                             "escalation_typo_tolerance": True,
+                            "escalation_receipt_backed_completion": True,
+                            "escalation_same_chat_corrections": True,
                             "ticket_runtime_isolation": True,
                             "ticket_read_only_reply_checks": True,
                             "ticket_context_snapshot": True,
@@ -2439,6 +2460,7 @@ class Handler(SimpleHTTPRequestHandler):
                             "workflow_output_feedback": True,
                             "source_edit_recovery": True,
                             "source_contextual_save_requests": True,
+                            "source_location_save_after_post": True,
                             "natural_future_wording_corrections": True,
                             "xa_correction_responses": True,
                             "xa_pending_post_recovery": True,

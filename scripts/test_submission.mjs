@@ -10,6 +10,7 @@ const submitHandler = html.slice(html.indexOf('      function renderWorkflow'), 
 const commandRouting = html.slice(html.indexOf('      function operatorRoutingText('), html.indexOf('      function ticketPayload('));
 const notesSelection = html.slice(html.indexOf('      function selectedNotesCall('), html.indexOf('      function notesPayload('));
 const clearHandler = html.slice(html.indexOf('      function clearForm('), html.indexOf('      function resizeInput()'));
+const draftHelpers = html.slice(html.indexOf('      const composerDrafts ='), html.indexOf('      input.value = readComposerDraft(composerDraftKey);'));
 let submitRequest;
 let continueRequest;
 const payloads = [];
@@ -34,6 +35,7 @@ const rendered = [];
 const requestTime = element();
 const context = vm.createContext({
   HistoryView,
+  localStorage:{getItem() {return null;},setItem() {},removeItem() {}},
   form: { addEventListener: (_, handler) => { submitRequest = handler; } },
   input: { value: 'Ticket #5124277', focus() {} },
   submittedRequest: {}, submittedText: {}, workState: {}, workStage: {}, workDetail: {}, workTime: {},
@@ -63,7 +65,7 @@ const context = vm.createContext({
 });
 vm.runInContext(commandRouting, context);
 vm.runInContext(notesSelection, context);
-vm.runInContext(`let newChatPending = false; let runInFlight = false; let outputVersion = 0; let activeWorkflow = null; let selectedXaRoute = null; let correctionModeTicket = null; let renderedTicket = null; let outputHasEdits = false;\n${clearHandler}\n${submitHandler}`, context);
+vm.runInContext(`let newChatPending = false; let runInFlight = false; let outputVersion = 0; let activeWorkflow = null; let selectedXaRoute = null; let correctionModeTicket = null; let renderedTicket = null; let outputHasEdits = false;\n${draftHelpers}\n${clearHandler}\n${submitHandler}`, context);
 const event = { preventDefault() {} };
 const first = submitRequest(event);
 await submitRequest(event);
@@ -148,7 +150,7 @@ assert.equal(payloads.at(-1).workflow_id, 'workflow-one', 'Follow-up stays in or
 assert.equal(payloads.at(-1).workflow_action, 'reply');
 assert.equal(payloads.at(-1).query, 'post it');
 assert.notEqual(payloads.at(-1).request_id, payloads.at(-2).request_id);
-finish('Posted note', {route:'xa-quick-slack', workflow_id:'workflow-one', workflow:{stage:'complete',slack_url:'https://opendoor.slack.com/archives/CTEST/p1234567890',message:'Sent and posted.'}});
+finish('Posted note', {route:'xa-quick-slack', workflow_id:'workflow-one', workflow:{stage:'complete',posted_note:{note_id:'synthetic'},slack_url:'https://opendoor.slack.com/archives/CTEST/p1234567890',message:'Sent and posted.'}});
 await post;
 assert.equal(context.workflowForm.hidden, true, 'Completed escalation has no resend controls');
 assert.equal(context.workflowButtons.children.length, 0, 'Confirmed completion clears verification');
@@ -191,7 +193,7 @@ assert.equal(context.workflowButtons.children[0].textContent, 'Post it');
 const manualPost = context.workflowButtons.children[0].click();
 assert.equal(payloads.at(-1).workflow_action, 'post_note', 'Post it only posts the note after the manual Slack send');
 assert.equal(payloads.at(-1).workflow_id, 'manual-send-flow');
-finish('Posted note', {route:'xa-quick-slack',workflow_id:'manual-send-flow',workflow:{stage:'complete',slack_url:'https://opendoor.enterprise.slack.com/archives/CTEST/p1234567890123456',message:'Slack delivery and the OpsHub note are confirmed.'}});
+finish('Posted note', {route:'xa-quick-slack',workflow_id:'manual-send-flow',workflow:{stage:'complete',posted_note:{note_id:'synthetic'},slack_url:'https://opendoor.enterprise.slack.com/archives/CTEST/p1234567890123456',message:'Slack delivery and the OpsHub note are confirmed.'}});
 await manualPost;
 assert.equal(context.workflowButtons.children.length, 0, 'Manual-send completion has no verify or draft buttons');
 assert.equal(context.workflowForm.hidden, true);
@@ -223,7 +225,7 @@ assert.equal(payloads.at(-1).workflow_id, 'workflow-ticket-flow');
 assert.equal(payloads.at(-1).query, 'Slack sent — post OpsHub note', 'Use the existing note-only Post it command');
 await context.workflowButtons.children[0]?.click();
 assert.equal(requests, beforeTicketOpen + 1, 'Repeated clicks do not start a second post');
-finish('Confirmed posted note', {route:'xa-quick-slack', workflow_id:'workflow-ticket-flow', workflow:{stage:'complete'}});
+finish('Confirmed posted note', {route:'xa-quick-slack', workflow_id:'workflow-ticket-flow', workflow:{stage:'complete',posted_note:{note_id:'synthetic'}}});
 await ticketPost;
 assert.equal(context.workflowButtons.children.length, 0);
 for (const change of [
@@ -232,7 +234,7 @@ for (const change of [
   {workflow:{stage:'uncertain', note_id:'already-posted'}},
   {workflow:{stage:'needs_input', question:'Which email?'}},
   {workflow:{stage:'uncertain', blocker_code:'approval_rejected'}},
-  {needs_input:true}, {source_refresh_required:true}, {blockers:['approval_rejected']},
+  {needs_input:true}, {blockers:['approval_rejected']},
   {workflow:{stage:'complete'}}, {workflow:{stage:'blocked'}},
 ]) {
   context.savedWorkflowTicket = {...workflowTicket, ...change};
@@ -240,6 +242,12 @@ for (const change of [
   vm.runInContext('renderWorkflow(savedWorkflowTicket)', context);
   assert.equal(context.workflowButtons.children.some(button => button.textContent === 'Post it'), false);
 }
+context.savedWorkflowTicket = {...workflowTicket,status:'needs_input',source_refresh_required:true,
+  workflow:{stage:'complete',posted_note:{note_id:'historical'},slack_url:'https://opendoor.slack.com/archives/CTEST/p1234567890123456'}};
+vm.runInContext('renderWorkflow(savedWorkflowTicket)',context);
+assert.equal(context.workflowHeading.textContent,'Request blocked · No new post');
+assert.equal(context.workflowMessage.children.length,0,'A stale historical receipt must never produce current green checks');
+assert.deepEqual(Array.from(context.workflowButtons.children,b=>b.textContent),['Post it','Verify current state']);
 for (const change of [
   {result:'Urgent Escalation\n\nSynthetic assessment follow-up.', tool_receipts:null},
   {result:'A differently named workflow form.', tool_receipts:{...workflowTicket.tool_receipts, truncated:true}},
@@ -297,7 +305,7 @@ const chooserButtons = ['xa-admin-account-merge', 'agent-verification'].map(rout
 const help = {};
 const chooserMode = {value:'auto',addEventListener(type,handler) {this[type]=handler;}};
 const chooserContext = vm.createContext({
-  renderNotesChat() {}, clearForm() {},
+  renderNotesChat() {}, clearForm() {}, switchComposerDraft() {},
   workflowMode:chooserMode,input:{focus() {}},
   document:{querySelectorAll:selector=>selector === "[data-xa-route]" ? chooserButtons : [],querySelector:()=>help}
 });
@@ -409,6 +417,37 @@ finish('Synthetic escalation', {route:'xa-quick-slack',workflow_id:'switched-esc
 await switchedNote;
 assert.equal(context.workflowMode.value, 'xa-quick-slack');
 console.log('PASS: correction switches the selected Notes caller to Escalations with bound identity.');
+
+// Main-composer revisions must behave like replies to the selected escalation.
+const retainedId = 'switched-escalation';
+for (const query of ["lol dont say XA is asking. I'm posting the ticket, so use first person instead.",
+  'Correct the draft: keep the complete workflow field pack.', 'Save this correction moving forward.',
+  'Also, just for clarification, I would be the Owner for this workflow.']) {
+  context.input.value = query;
+  const revision = submitRequest(event);
+  assert.equal(payloads.at(-1).workflow_id,retainedId);
+  assert.equal(payloads.at(-1).workflow_action,'reply','A wording correction does not authorize posting');
+  assert.equal(payloads.at(-1).workflow_route,'xa-quick-slack');
+  assert.ok(payloads.at(-1).review_context_id,'Retain the selected draft as correction evidence');
+  finish('Corrected complete field pack.',{route:'xa-quick-slack',response_kind:'maintenance',
+    review_conversation_key:`workflow:${retainedId}`,workflow_id:retainedId,workflow:{stage:'prepared'}});
+  await revision;
+  assert.equal(vm.runInContext('conversationKey([...requestRuns().values()].find(isCurrentRun))',context),`workflow:${retainedId}`);
+  assert.deepEqual(Array.from(context.workflowButtons.children,b=>b.textContent),['Post it']);
+}
+const correctionPost = context.workflowButtons.children[0].click();
+assert.equal(payloads.at(-1).workflow_id,retainedId);
+assert.equal(payloads.at(-1).workflow_action,'post_note');
+finish('Note confirmed.',{route:'xa-quick-slack',workflow_id:retainedId,workflow:{stage:'complete',posted_note:{note_id:'synthetic'}}});
+await correctionPost;
+assert.equal(context.workflowButtons.children.length,0,'Confirmed posting never offers a duplicate');
+context.input.value = '+1 202-555-0199 100 Example St, Example, SC 29000 buyer called about a new issue';
+const differentCaller = submitRequest(event);
+assert.equal(payloads.at(-1).workflow_id,undefined,'A clearly different caller must not inherit this escalation');
+assert.equal(payloads.at(-1).review_context_id,undefined,'Different callers never inherit correction evidence');
+finish('Different caller draft.',{route:'xa-quick-slack',workflow_id:'different-caller',workflow:{stage:'prepared'}});
+await differentCaller;
+console.log('PASS: conversational escalation corrections, future-use saves and Post it retain the same chat and action identity.');
 
 // Resolve independent requests out of order using the real request/view handlers.
 const overlapping = [];
@@ -813,7 +852,7 @@ assert.deepEqual(context.workflowButtons.children.map(button => button.textConte
 const emailAnswerRun = context.workflowButtons.children[0].click();
 assert.equal(payloads.at(-1).workflow_id, 'email-choice-flow');
 assert.equal(payloads.at(-1).query, 'primary@example.invalid');
-finish('Completed', {route:'xa-quick-slack',workflow_id:'email-choice-flow',workflow:{stage:'complete'}});
+finish('Completed', {route:'xa-quick-slack',workflow_id:'email-choice-flow',workflow:{stage:'complete',posted_note:{note_id:'synthetic'}}});
 await emailAnswerRun;
 assert.equal(context.workflowForm.hidden, true);
 
@@ -829,6 +868,24 @@ assert.ok(details);
 assert.equal(Boolean(details.open), false, 'Escalation details expand only when the user opens them');
 console.log('PASS: escalation email choice buttons resume the retained workflow; details start collapsed.');
 
+// Explicit legacy Slack delimiters produce only a copyable message, never
+// merge the delivery error into that message or fabricate an OpsHub note.
+renderContext.slackText = '[123 Example Ln](https://example.invalid/property)\nBuyer reports a synthetic access issue.';
+renderContext.sampleOutput = '--- SLACK ---\n\n' + renderContext.slackText + '\n\n---\nSlack rejected the send (`restricted_action`). Nothing was sent or posted.';
+vm.runInContext("renderOutput(sampleOutput, 'xa-quick-slack')", renderContext);
+const slackCard = renderContext.output.children.find(child => child.className === 'copy-card');
+assert.equal(slackCard.children[0].children[0].textContent, 'Slack message');
+assert.equal(slackCard.children[1].textContent, renderContext.slackText);
+assert.match(renderContext.output.children.find(child => child.className === 'operator-context').children[1].textContent, /restricted_action/);
+context.legacyCompletion = {route:'xa-quick-slack', status:'finished',workflow_id:'legacy',workflow:{stage:'complete',note_id:'unsupported'}};
+context.workflowMessage.replaceChildren(); // mock textContent does not clear children
+vm.runInContext('renderWorkflow(legacyCompletion)', context);
+assert.equal(context.workflowHeading.textContent, 'Verify before retrying');
+assert.equal(context.workflowMessage.children.some(child => child.textContent === '✓ OpsHub note posted'), false);
+assert.deepEqual(context.workflowButtons.children.map(button=>button.textContent), ['Verify current state']);
+assert.match(HistoryView.status({run:{route:'xa-quick-slack',data:context.legacyCompletion}}), /Posting unconfirmed/);
+console.log('PASS: legacy completion is unconfirmed without a receipt; explicit Slack text copies separately from its blocker.');
+
 // Restore choices from older saved responses whose state omitted the list.
 const listedQuestion = 'Which email should remain primary for Example Caller?';
 const listedResponse = `${listedQuestion}\n\n- primary@example.invalid\n- alternate@example.invalid\n- third@example.invalid\n\nNothing sent yet.`;
@@ -838,7 +895,7 @@ assert.deepEqual(context.workflowButtons.children.map(button => button.textConte
 const savedChoiceRun = context.workflowButtons.children[1].click();
 assert.equal(payloads.at(-1).query, 'alternate@example.invalid');
 assert.equal(payloads.at(-1).workflow_id, 'saved-choice');
-finish('Done', {route:'xa-quick-slack',workflow_id:'saved-choice',workflow:{stage:'complete'}});
+finish('Done', {route:'xa-quick-slack',workflow_id:'saved-choice',workflow:{stage:'complete',posted_note:{note_id:'synthetic'}}});
 await savedChoiceRun;
 console.log('PASS: Saved multiline email lists recover clickable choices in the original escalation.');
 
@@ -872,7 +929,7 @@ for (const [question, expected] of [
   assert.equal(payloads.at(-1).workflow_id,'ordinary-question-flow');
   assert.equal(payloads.at(-1).workflow_action,'reply');
   assert.equal(payloads.at(-1).query,expected.length === 1 ? 'Yes, keep primary@example.invalid as the primary email.' : expected[0]);
-  finish('Done',{route:'xa-quick-slack',workflow_id:'ordinary-question-flow',workflow:{stage:'complete'}});
+  finish('Done',{route:'xa-quick-slack',workflow_id:'ordinary-question-flow',workflow:{stage:'complete',posted_note:{note_id:'synthetic'}}});
   await pending;
 }
 for (const stage of ['complete','integration_blocked','approval_blocked']) {

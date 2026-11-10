@@ -18,7 +18,9 @@ const server = createServer(async (req, res) => {
     res.setHeader('Content-Type', 'application/json');
     if (path === '/api/run') {
       calls.push(payload);
-      complete = () => res.end(JSON.stringify({status:'finished', route:'xa-quick-slack', result:'Synthetic completion', workflow_id:'synthetic-flow', workflow:{stage:'complete'}}));
+      // A completed posting fixture needs an explicit synthetic note receipt;
+      // stage alone deliberately leaves verification controls visible.
+      complete = () => res.end(JSON.stringify({status:'finished', route:'xa-quick-slack', result:'Synthetic completion', workflow_id:'synthetic-flow', workflow:{stage:'complete',posted_note:true,note_id:'synthetic-note'}}));
       return;
     }
     const data = path === '/api/notes-chat' ? {notes_chat:{id:'synthetic-notes',ready:true}}

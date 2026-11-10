@@ -1,3 +1,71 @@
+# Grouped first-pass answers — November 9, 2026
+
+Shared reply controls now recognize conditional listed questions such as “If
+they are the same person, which primary email should be kept?” Both identity
+and primary-email groups appear together immediately, with independent selected
+states, numbered questions, progress feedback and one explicit Submit answer.
+Choosing an email does not confirm identity or submit anything. Typed replies,
+retained caller/workflow context and stale/duplicate guards remain unchanged.
+
+Repeated question/list text is removed only when exact copies are already shown
+in the shared controls. Profile context, actual blockers and pending-posting
+wording stay visible; the complete original response remains expandable and
+copyable. Selected choices retain contrast when hovered in light and dark mode,
+and groups wrap on narrow screens. This is an application presentation/parser
+fix, not a new account-merge or workflow instruction.
+
+Validation: 490 Python tests, submission and explicit-decision checks, 17 routing
+and nine fast-path cases pass. Synthetic pending-outcome, composer-choice and
+reply-navigation browser suites pass. The completion fixture now supplies its
+synthetic posted-note receipt instead of treating a stage label as proof.
+No live sends, posts or account merges were performed. Saved locally on
+`codex/work`; publication remains pending the scheduled evening sync.
+
+# Workflow-ticket copy fields and correction routing — November 9, 2026
+
+Escalation responses explicitly marked `--- WORKFLOW TICKET ---` now retain
+each field's own heading and Copy button, including empty optional fields.
+The field values remain unchanged and labeled serialization survives reopening
+or editing the output. This applies to workflow field packs generally, not a
+Router-owned list of business forms. Workflow instructions remain in their
+registry-selected sources.
+
+Operator corrections such as “this is supposed to be a ticket” and “this
+channel has a workflow” now use the existing context-bound, isolated correction
+lane instead of resuming a completed escalation and hitting the duplicate-note
+guard. Quoted/reported statements and positive external-action commands retain
+their existing exclusions. Completion receipts are not changed by draft edits.
+
+Local validation: all 485 Python tests, submission checks, 17 routing and nine
+fast-path cases pass. The browser regression now includes generic workflow field
+titles, exact copying, blank optional fields and labeled round trips; that suite
+requires Playwright on NODE_PATH, unavailable in this shell. Live read-only UI
+inspection confirmed the corrected field pack in its original saved case.
+No live send/post was used for validation. Saved locally on codex/work, pending
+the scheduled evening publication sync.
+
+# Unsent chat drafts survive navigation — November 9, 2026
+
+The main message box now autosaves unsent text in this browser, separately for
+New chat, each saved caller/workflow, each ticket and each workspace. Switching
+chats, returning Home, leaving the page and refreshing restore the matching text
+without submitting it. Sending consumes only the submitted text; typing during
+processing survives background completion and resolved caller/workflow IDs.
+Clear/Escape explicitly discards the current composer draft. Drafts are local to
+this browser/device and are not a cross-device sync or a workflow instruction.
+If browser storage is unavailable, in-memory retention still covers navigation
+within the open page, but not reloads. Existing tabs need one refresh to load the
+change; copy any unsent text from the older page before refreshing.
+
+Validation: synthetic composer-draft, reply-navigation, ticket-navigation and
+message-guide browser suites, submission and New chat checks pass. All 483 Python
+tests and 17 routing/nine fast-path cases pass; whitespace checks pass. The broader
+composer-choice browser suite still fails its completion-controls expectation:
+its synthetic completed escalation lacks a posted-note receipt, so the separate
+receipt guard retains verification controls. That behavior was not changed here.
+No live sends/posts or service restart. Saved locally on codex/work; publication
+validation, commits, pushes and main integration await the scheduled evening sync.
+
 # Explicit corrected-note reposts — November 6, 2026
 
 After a confirmed corrected-note post, a direct “Post it again” or “repost the
@@ -93,6 +161,29 @@ The explicitly selected detached correction was linked locally without changing
 the posting journal. Live UI inspection confirms one recovered vendor conversation
 with the complete corrected draft and Follow-up selected. No live note was posted
 as a test, and no earlier posting command was automatically replayed.
+
+# Completed-escalation guidance saves — November 9, 2026
+
+Location-scoped requests such as “save where this needs to be saved moving
+forward” now enter the existing guarded source-maintenance path in a selected
+conversation, including after an operator reports a manual post. They no longer
+resume a completed escalation and hit its duplicate-note guard. Existing quoted,
+reported, prohibited, tentative and document/draft-save exclusions remain intact.
+Historical failures receive instruction-save recovery, not action verification.
+Synthetic HTTP tests retain prior output and prohibit operational execution.
+
+The inventory-owned Escalations runtime and agent-skills package now require
+the authorized note flow to cover both verified customer-side records when
+caller and requested contact differ, with separate receipts and no duplicate
+successful post. Internal escalation recipients are not additional destinations.
+This save itself performs no customer action. Changes are local, pending the
+scheduled 7 p.m. synchronization.
+
+Validation: all 483 Python tests, JavaScript submission checks, 17 routing and
+nine fast-path regressions, both affected skill validators, active/canonical
+inventory readback, indexed-file publication guard and whitespace checks passed.
+Tests use configured local authoritative packages and synthetic operations;
+no live sends or customer-note posts are used for validation.
 
 # Conversational correction continuity — November 6, 2026
 
@@ -1703,6 +1794,55 @@ Saved locally for the scheduled 7 p.m. GitHub synchronization. Earlier dated
 sections below are historical where they say New chat resets call notes.
 
 # Skill Router
+
+## November 9: keep escalation corrections and posting together
+
+Main-composer draft corrections and future-use saves retain the selected
+escalation's workflow and saved-draft evidence, including conversational wording
+such as “lol dont say…”. Maintenance results keep the workflow controls beside
+the complete revised draft. “Post it” remains a note-only request after the XA
+submits the Slack workflow ticket; the owning skill retrieves the verified
+ticket permalink for the OpsHub note. Opening history never posts anything.
+A validated reviewed draft can move to a fresh instruction context within the
+same workflow before an explicit post; receipts and duplicate guards survive.
+Non-post continuations with stale instructions remain blocked. An explicit
+note-only post instead refreshes the native context and checks current CONTACT
+notes before creating only a missing matching ticket note. Source guidance for first-person
+ticket wording and Homebuilder Owner/Inform selections is saved in the owning
+Escalations runtime and its inventory-backed distribution, not Router rules.
+Saved locally; publication is pending the scheduled evening synchronization.
+
+Validation for this change: all 488 Python tests, submission and history-view
+checks, 17 routing cases, nine fast-path cases, both affected skill validators,
+source/mirror/inventory verification and whitespace checks pass. The optional
+Playwright browser suites could not run because that dependency is unavailable
+in this shell. Read-only Chrome inspection verified the full corrected field
+pack in its original conversation after a tool-isolated, draft-only revision.
+Earlier receipts are labeled as earlier, never as a post of the corrected draft.
+The idle local service was reloaded and its same-chat capability verified.
+No Slack send, workflow submission or OpsHub post was performed.
+
+## November 9: current-ticket posting versus historical receipts
+
+Blocked instruction-refresh responses now expose the blocker without copying
+old note/Slack receipts into the current outcome. Legacy saved responses receive
+the same display repair. A revised workflow ticket keeps an explicit “Post it”
+button even when an earlier version has historical receipts. Natural requests
+such as “post to OpsHub with the Slack ticket please” are note-only commands.
+An explicit post with changed instructions or a revised note opens current
+instructions within the same workflow, verifies current CONTACT notes, and posts
+only a missing matching note. Historical receipts remain audit data, not proof
+that this ticket's note exists. Successful current matching receipts restore
+duplicate protection. No Slack send is authorized by this note-only path.
+The requested live note was posted separately through the OpsHub connector and
+its actual mutation receipt was retained in the original local conversation.
+Code checks are synthetic and never execute live sends/posts. Saved locally for
+the scheduled evening sync; no commit or push was performed.
+Validation: 490 Python tests run with an isolated runtime directory, submission
+and history-view checks, 17 routing cases, nine fast-path cases and whitespace
+checks pass. The idle local service was reloaded. Read-only app-state retrieval
+then confirmed the actual current note ID and submitted workflow-ticket link.
+Existing browser tabs need a refresh to load the repaired controls and labels.
 
 Pricing handoff display (November 3, 2026): each labeled form field is a separate
 copy card; complete legacy combined forms are split for display without changing
@@ -3531,3 +3671,28 @@ confirmation/list checks, 17 routing cases, nine fast-path cases and
 `git diff --check`. The local 4178 service serves the updated page. No live send
 or post was executed during validation.
 Saved locally for the scheduled 7 p.m. synchronization; not yet published.
+
+## November 9: escalation receipt and workflow-ticket correction
+
+Escalation completion markers and bare note IDs no longer establish that an
+OpsHub note was posted. Successful tool-derived note receipts govern completion
+and duplicate-post guards, including restored workflows and saved-result UI.
+Unsupported legacy completion remains unconfirmed and offers verification,
+not a posted badge or an automatic retry. Explicit legacy `--- SLACK ---`
+sections render as copyable Slack text, separate from delivery blockers.
+
+The inventory-selected Escalations runtime and its agent-skills distribution
+now classify `#xa-painpoints` as workflow-ticket-only, per Sam's clarification.
+Before filing, return copyable known facts/suggested text without inventing
+unverified form fields. Already-filed plus a note request looks up the submitted
+ticket and posts only the CONTACT note under existing gates; a separate regular
+Slack escalation is not required. No existing customer case was replayed.
+Source/mirror/inventory checks and skill validation pass locally. GitHub
+publication remains queued for the scheduled sync.
+Validation: 482 Python tests, submission/history checks, 17 routing and nine
+fast-path cases, synthetic Pricing-copy and pending-outcome browser tests, both
+skill validators, publication guard and whitespace checks passed. Browser tests
+use the locally bundled Playwright; Python tests use configured local skills.
+The idle port-4178 service was reloaded and its receipt-backed-completion
+capability verified. Refresh the browser for updated display handling. No live
+send/post or customer-record change was performed.
