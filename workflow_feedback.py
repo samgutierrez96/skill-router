@@ -5,9 +5,11 @@ import re
 def operator_text(query):
     """Quoted customer/output text is evidence, not an operator command."""
     text = str(query).lower().replace('’', "'")
+    text = re.sub(r'\bdont\b', "don't", text)
     text = re.sub(r'```.*?(?:```|\Z)', ' ', text, flags=re.S)
     text = re.sub(r'(?m)^[ \t]*>[^\n]*', ' ', text)
-    return re.sub(r'"[^"\n]*"|“[^”\n]*”|(?<!\w)\x27[^\x27\n]+\x27(?!\w)', ' quoted wording ', text)
+    text = re.sub(r'"[^"\n]*"|“[^”\n]*”|(?<!\w)\x27[^\x27\n]+\x27(?!\w)', ' quoted wording ', text)
+    return re.sub(r'^\s*(?:(?:lol|haha|hey|sorry)[,.!\s]+)+', '', text)
 
 
 def is_note_post_command(query):
@@ -19,7 +21,11 @@ def is_note_post_command(query):
                  r"(?:would|will|might|did|already)\s+post\b|"
                  r"\b(?:say|saying|said|phrase|command)\s+post it\b", text):
         return False
-    return bool(is_note_repost_command(query) or re.search(r'\bpost it\b', text) or re.fullmatch(
+    direct_opshub = re.match(
+        r'^(?:(?:please|can you|could you|would you)\s+)?post\s+'
+        r'(?:(?:(?:the|this|that|my)\s+)?(?:opshub\s+)?note\s+)?'
+        r'(?:to|in|on)\s+opshub\b', text)
+    return bool(direct_opshub or is_note_repost_command(query) or re.search(r'\bpost it\b', text) or re.fullmatch(
         r"(?:(?:ok(?:ay)?|thanks|thank you)[,.!\s]+)*"
         r"(?:(?:please|can you|could you|would you)\s+)?post\s+"
         r"(?:(?:the|this|that|my)\s+)?(?:corrected|updated|revised)\s+note"
@@ -97,10 +103,10 @@ def is_source_correction(query, *, has_saved_correction=False, has_workflow_cont
     # when the operator explicitly gives future/recurrence scope. The source
     # planner still decides ownership and whether the rule is already covered.
     if has_workflow_context and re.search(
-            r"(?:^|[.!?;:,\n]\s*|\b(?:please|and|also|can you|could you)\s+)"
+            r"(?:^|[.!?;:,\n]\s*|\b(?:please|and|but|also|can you|could you)\s+)"
             r"save\s+(?:(?:this|that|it)\s+)?"
-            r"(?:where(?:ver)?\s+(?:it\s+)?(?:needs to be saved|belongs|should be saved))\b"
-            r"[^.!?;\n]{0,180}\b(?:next time|going forward|future|"
+            r"(?:where(?:ver)?\s+(?:(?:it|this|that)\s+)?(?:needs to be saved|belongs|should be saved))\b"
+            r"[^.!?;\n]{0,180}\b(?:next time|going forward|moving forward|from now on|future|"
             r"(?:doesn't|does not|won't|will not)\s+happen\s+again)\b", text):
         return True
     # A future-scoped wording correction is save intent in a selected thread,
@@ -197,6 +203,18 @@ def is_corrected_note_request(query):
         r"(?:\s+please)?[.!\s]*$", text))
 
 
+def is_workflow_format_correction(query):
+    """Operator feedback on the selected deliverable, never form submission authority."""
+    text = operator_text(query).strip()
+    if re.search(r"\b(?:seller|buyer|customer|agent|caller)\s+(?:called|says|said|asked|wants)\b", text):
+        return False
+    return bool(re.search(
+        r"\b(?:this|that|it)\s+(?:is|was)\s+(?:supposed|meant)\s+to\s+"
+        r"(?:be\s+(?:an?\s+)?(?:workflow\s+)?ticket|(?:give|show|provide)\b.{0,70}\bcopy\s*box(?:es)?)\b|"
+        r"\b(?:this|that|the)\s+channel\s+(?:has|uses|requires)\s+(?:an?\s+)?workflow\b",
+        text))
+
+
 def is_automatic_draft_correction(query):
     """Recognize a completed operator correction, not its reusable meaning.
 
@@ -222,7 +240,7 @@ def is_automatic_draft_correction(query):
     # is_ticket_draft_edit also rejects positive execution/record-write commands.
     if not is_ticket_draft_edit(query, allow_source_save=True):
         return False
-    return bool(is_draft_fact_correction(query) or is_draft_revision(text) or re.search(
+    return bool(is_workflow_format_correction(query) or is_draft_fact_correction(query) or is_draft_revision(text) or re.search(
         r"(?:^|[.!?;\n]\s*|\b(?:please|can you|could you|would you)\s+)"
         r"(?:include|add|remove|omit|replace|don't forget|do not forget|"
         r"(?:edit|re-?edit|correct|fix|change|update)\s+(?:(?:the|this|that|my)\s+)?"
@@ -301,7 +319,7 @@ def is_ticket_draft_edit(query, *, allow_source_save=False):
         r"(?:^|[.!?;\n]\s*)(?:(?:no need(?:\s+to)?|you (?:don't|do not|didn't|did not) (?:have|need) to)\s+"
         r"(?:say|ask|include|mention|write)\b|just\s+(?:let (?:her|him|them|the customer) know|confirm|say|tell (?:her|him|them))\b)",
         operator_text(query))
-    return bool(is_draft_fact_correction(query) or natural_edit or is_ticket_completeness_check(query) or is_draft_revision(text) or re.search(
+    return bool(is_workflow_format_correction(query) or is_draft_fact_correction(query) or natural_edit or is_ticket_completeness_check(query) or is_draft_revision(text) or re.search(
         r"\b(?:give|provide|show)\s+me\s+(?:(?:an?|the|updated|revised)\s+)*"
         r"(?:(?:customer|internal|zendesk|sms|email)\s+)?(?:reply|draft|response|note|message)\b|"
         r"(?:^|[.!?;\n]\s*|\b(?:please|can you|could you|would you)\s+)"

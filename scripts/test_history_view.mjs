@@ -41,6 +41,12 @@ assert.equal(JSON.stringify(records),original,'History views never mutate source
 assert.equal(History.filter(rows,'all','Closing follow-up').length,1,'Display titles are searchable');
 assert.equal(History.status({state:'finished',run:{data:{status:'partial'}}}),'Needs attention');
 assert.equal(History.status({state:'finished',run:{data:{post_status:'posted'}}}),'Posted');
+const sourceBlocked={route:'xa-quick-slack',status:'needs_input',source_refresh_required:true,
+  result:'Instructions changed. No action was replayed.',workflow:{stage:'complete',posted_note:{note_id:'historical'}}};
+assert.equal(History.status({state:'finished',run:{data:sourceBlocked}}),'Request blocked · No new post');
+assert.doesNotMatch(History.pendingOutcome(sourceBlocked)?.headline || '',/Earlier note posted/);
+assert.equal(History.status({state:'finished',run:{data:{response_kind:'maintenance',draft_edit_draft:true,
+  workflow:{stage:'complete',posted_note:{note_id:'earlier'}}}}}),'Corrected draft · Earlier note posted');
 assert.equal(History.status({state:'finished',category:'other'}),'Completed');
 assert.equal(History.status({state:'finished',run:{data:{needs_clean_session:true}}}),'Action needs review');
 assert.equal(History.status({state:'finished',run:{data:{response_kind:'maintenance',source_save_draft:true,reply_check_draft:true}}}),'Saved locally · Draft ready');

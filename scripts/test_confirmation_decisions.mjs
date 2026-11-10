@@ -60,6 +60,16 @@ assert.deepEqual(listed(imperative).map(item=>item.options.map(option=>option.la
   ['primary@example.invalid','alternate@example.invalid'],['Same person','Separate customer'],
 ]);
 assert.doesNotMatch(listed(imperative)[0].options[0].answer,/Same person|merge/);
+const conditional = 'Two profiles appeared: Alex Example and A. Example. Are they the same person?\n\n- Yes—same person\n- No—not the same person\n- I’m not sure\n\nIf they are the same person, which primary email should be kept?\n\n- primary@example.invalid\n- alternate@example.invalid\n\nNothing sent or posted yet.';
+assert.deepEqual(listed(conditional).map(item => item.question), [
+  'Are they the same person?', 'If they are the same person, which primary email should be kept?',
+]);
+assert.deepEqual(listed(conditional)[1].options.map(option => option.label), ['primary@example.invalid','alternate@example.invalid']);
+assert.equal(listed(conditional)[1].options[0].answer,
+  'Regarding “If they are the same person, which primary email should be kept?”: primary@example.invalid');
+assert.doesNotMatch(listed(conditional)[1].options[0].answer,/Yes|merge them|belong to the same/);
+assert.equal(listed(conditional.replaceAll('\n\n', '\n')).length, 2);
+assert.equal(listed(conditional.replace('If they are the same person, which', 'If those records match, which')).length, 2);
 for (const question of [
   'Completed work\n\n- Same person\n- Separate customer',
   'Which answer?\n\n- Only one',

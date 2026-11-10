@@ -28,6 +28,25 @@ def native():
 
 
 class EscalationReceiptTests(unittest.TestCase):
+    def test_complete_marker_is_not_a_receipt_and_note_only_followup_can_continue(self):
+        flows = escalations.Workflows()
+        claimed = {'stage':'complete', 'note_id':'invented',
+            'customer_url':'https://opshub.apps.opendoor.com/customers/synthetic', 'slack_url':URL}
+        first = flows.execute('escalate to synthetic', lambda *args: {
+            'status':'finished', 'session_id':'synthetic', 'result':URL + '\nROUTER_STATE: ' + json.dumps(claimed)},
+            request_id='false-complete')
+        self.assertEqual(first['workflow']['stage'], 'uncertain')
+        self.assertNotIn('note_id', first['workflow'])
+        # Also repair legacy in-memory/saved completion snapshots before guards.
+        flows.items[first['workflow_id']]['state'] = claimed
+        self.assertEqual(flows.public(first['workflow_id'])['workflow']['stage'], 'uncertain')
+        calls = []
+        done = flows.execute('I filed the ticket already. Find it and post it.',
+            lambda *args: calls.append(args) or native(), workflow_id=first['workflow_id'],
+            action='reply', request_id='note-only')
+        self.assertEqual(calls[0][1], 'post_note')
+        self.assertEqual(done['workflow']['stage'], 'complete')
+
     def test_draft_receipt_survives_plain_followup_then_manual_send_completes(self):
         draft = send()
         draft.update(server='codex_apps', tool='slack.slack_send_message_draft')

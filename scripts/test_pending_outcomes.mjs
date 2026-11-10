@@ -104,6 +104,72 @@ try {
     assert.equal(calls.length,1,'Selecting a scoped answer must not submit or confirm identity');
     assert.doesNotMatch(await page.locator('#workflow-reply').inputValue(),/Same person|merge/);
   }
+  // Conditional email lists must appear alongside identity on the first pass,
+  // without turning an email choice into consent or starting external actions.
+  const conditional = 'Two profiles appeared: Alex Example and A. Example. Are they the same person?\n\n- Yes—same person\n- No—not the same person\n- I’m not sure\n\nIf they are the same person, which primary email should be kept?\n\n- primary@example.invalid\n- alternate@example.invalid\n\nNothing sent or posted yet; the request remains pending.';
+  for (const mode of ['notes','task','escalation']) {
+    const extra = mode === 'notes' ? {route:'xa-notes',notes_chat:call,task_post_requested:true}
+      : mode === 'task' ? {route:'xa-admin-account-merge',task_route:'xa-admin-account-merge',task_workflow_id:'conditional-task'}
+      : {route:'xa-quick-slack',workflow_id:'conditional-escalation',workflow:{stage:'needs_input',question:conditional}};
+    const data = {status:'partial',needs_input:true,input_question:conditional,result:conditional,...extra};
+    const before = calls.length;
+    const render = () => page.evaluate(data=>{
+      chooseWorkspace(data.route === 'xa-notes' ? 'xa-notes' : 'xa-quick-slack');
+      displayRunResult(data,1);
+    },data);
+    await render();
+    assert.equal(calls.length,before,'Rendering both groups is read-only');
+    assert.equal(await page.locator('#workflow-buttons fieldset').count(),2,mode);
+    assert.equal(await page.locator('#workflow-question').isVisible(),false,'Do not repeat the entire question above its groups');
+    assert.equal(await page.locator('.original-question-response').getAttribute('open'),null,'Original response is available but starts collapsed');
+    assert.equal(await alert.isVisible(),true,'Pending outcomes must stay visible');
+    assert.match(await alert.textContent(),/Nothing sent or posted yet/,'Do not collapse the actual pending outcome');
+    assert.match(await alert.textContent(),/Two profiles appeared/,'Keep the context for the decision visible');
+    assert.doesNotMatch(await alert.textContent(),/which primary email should be kept|Yes—same person/,'Do not repeat the questions and choices in the blocker');
+    const email = page.getByRole('button',{name:'primary@example.invalid',exact:true});
+    await email.click();
+    assert.equal(calls.length,before,'Choosing the email alone never submits');
+    assert.doesNotMatch(await page.locator('#workflow-reply').inputValue(),/Yes—same person/);
+    assert.equal(await page.getByRole('button',{name:'Yes—same person',exact:true}).getAttribute('aria-pressed'),'false');
+    await page.getByRole('button',{name:'Yes—same person',exact:true}).click();
+    const identity = page.getByRole('button',{name:'Yes—same person',exact:true});
+    await identity.hover();
+    await page.waitForFunction(()=>getComputedStyle([...document.querySelectorAll('.reply-decision button')]
+      .find(button=>button.textContent === 'Yes—same person')).backgroundColor === 'rgb(0, 64, 230)');
+    assert.match(await page.locator('.reply-decision-help').textContent(),/2 of 2 answered/);
+    assert.equal(calls.length,before,'Two selections still require an explicit submit');
+    await page.setViewportSize({width:390,height:844});
+    assert.equal(await page.locator('#workflow-panel').evaluate(panel=>panel.scrollWidth <= panel.clientWidth),true,'Choice groups fit narrow screens');
+    await page.evaluate(()=>document.documentElement.dataset.theme = 'dark');
+    await page.waitForFunction(()=>getComputedStyle([...document.querySelectorAll('.reply-decision button')]
+      .find(button=>button.textContent === 'Yes—same person')).backgroundColor === 'rgb(0, 64, 230)');
+    await page.evaluate(()=>document.documentElement.dataset.theme = 'light');
+    if (mode === 'escalation' && process.env.CHOICE_PREVIEW_PATH) {
+      await page.setViewportSize({width:950,height:1100});
+      await page.screenshot({path:process.env.CHOICE_PREVIEW_PATH,fullPage:true});
+    }
+    const detached = await email.elementHandle();
+    await page.getByRole('button',{name:'Submit answer',exact:true}).click();
+    await page.waitForFunction(()=>runInFlight);
+    await detached.evaluate(button=>button.click());
+    assert.equal(calls.length,before+1,'Duplicate clicks cannot submit again');
+    assert.match(calls.at(-1).query,/Regarding “Are they the same person\?”: Yes—same person/);
+    assert.match(calls.at(-1).query,/Regarding “If they are the same person, which primary email should be kept\?”: primary@example.invalid/);
+    if (mode === 'notes') assert.deepEqual(calls.at(-1).notes_chat_context,{id:call.id,call_id:call.call_id,action:'follow_up'});
+    else if (mode === 'task') assert.equal(calls.at(-1).task_workflow_id,'conditional-task');
+    else assert.equal(calls.at(-1).workflow_id,'conditional-escalation');
+    complete();
+    await page.waitForFunction(()=>!runInFlight);
+    await render();
+    const stale = await page.getByRole('button',{name:'primary@example.invalid',exact:true}).elementHandle();
+    await render();
+    await stale.evaluate(button=>button.click());
+    assert.equal(await page.locator('#workflow-reply').inputValue(),'','Detached choices cannot answer a rerendered question');
+    assert.equal(calls.length,before+1);
+    await page.locator('#workflow-reply').fill('Keep my typed clarification.');
+    await page.getByRole('button',{name:'primary@example.invalid',exact:true}).click();
+    assert.equal(await page.locator('#workflow-reply').inputValue(),'Keep my typed clarification.');
+  }
   await page.evaluate(data=>displayRunResult(data,1),unknown);
   assert.match(await alert.textContent(),/posting not confirmed/);
   assert.doesNotMatch(await alert.textContent(),/not posted \(reported\)/);

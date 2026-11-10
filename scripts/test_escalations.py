@@ -24,7 +24,13 @@ def result(stage="drafted", text=NOTE, **kwargs):
     state = {"stage": stage, "message": "Test workflow status", **kwargs}
     if stage == "drafted":
         state.setdefault("draft_id", "verified-draft")
-    return {"status": "finished", "thread_id": "native-session-one", "session_id": "native-session-one", "result": text + "\nROUTER_STATE: " + json.dumps(state)}
+    response = {"status": "finished", "thread_id": "native-session-one", "session_id": "native-session-one", "result": text + "\nROUTER_STATE: " + json.dumps(state)}
+    if stage == 'complete' and kwargs.get('note_id') and kwargs.get('customer_url') and kwargs.get('slack_url'):
+        body = NOTE.removeprefix('```\n').removesuffix('\n```')
+        response['escalation_evidence'] = {'slack_urls':[kwargs['slack_url']], 'posted_notes':[{
+            'note_id':kwargs['note_id'], 'customer_url':kwargs['customer_url'], 'body':body,
+            'body_sha256':escalations.note_receipts.body_hash(body)}]}
+    return response
 
 
 class EscalationTests(unittest.TestCase):
@@ -38,7 +44,7 @@ class EscalationTests(unittest.TestCase):
         httpd = server.ThreadingHTTPServer(('127.0.0.1',0),server.Handler)
         threading.Thread(target=httpd.serve_forever,daemon=True).start()
         try:
-            for name, text, valid in [('text',NOTE.replace('```\n','```text\n',1),True),('malformed','Confirmed posted note; '+SLACK,False)]:
+            for name, text, valid in [('text',NOTE.replace('```\n','```text\n',1),True),('malformed','Confirmed posted note; '+SLACK,True)]:
                 with patch.object(server,'run_project',return_value=result('complete',text=text,slack_url=SLACK,note_id='receipt',customer_url=CUSTOMER)):
                     conn=HTTPConnection('127.0.0.1',httpd.server_port)
                     conn.request('POST','/api/run',json.dumps({'query':'Escalate to owner','workflow_route':'xa-quick-slack','escalation_mode':'send_and_post','request_id':'format-'+name}))

@@ -17,6 +17,7 @@ const context = vm.createContext({
  historySelectionVersion:0,
  requestRuns:() => new Map(), isCurrentRun:() => false,
  clearForm() {clears++;context.input.value='';}, renderNotesChat() {},
+ switchComposerDraft() {},
  fetch() {modelCalls++;throw Error('Unexpected network request');},
  prepareNotes(reset, options) {preparations.push({reset, options});},
 });

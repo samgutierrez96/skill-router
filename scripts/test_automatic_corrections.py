@@ -25,6 +25,7 @@ class AutomaticCorrectionTests(unittest.TestCase):
                       'Please include the missing next action.', 'Use the concise wording instead.',
                       'No need to say that.', "Don't say we will call them.",
                       "Don't add an extra question.",
+                      "lol dont say XA is asking. I'm posting the ticket, so use first person instead.",
                       'thats incorrect I assigned the ticket to Taylor after you let me know to assign it to them',
                       "That's wrong. I assigned the email, not the underlying work.",
                       'Hey, that is incorrect. I assigned it already.',
@@ -43,6 +44,39 @@ class AutomaticCorrectionTests(unittest.TestCase):
                       'Customer said that is incorrect.', 'That is incorrect. Please assign the ticket.',
                       '> Remove that line.', '```\nRemove that line.\n```'):
             self.assertFalse(feedback.is_automatic_draft_correction(query), query)
+
+    def test_workflow_form_corrections_are_not_action_continuations(self):
+        for query in ('no this is supposed to be a ticket!!! this channel has a workflow!!!',
+                      'This was supposed to give me copy boxes for a workflow in the channel!',
+                      'That channel uses a workflow.'):
+            self.assertTrue(feedback.is_automatic_draft_correction(query), query)
+            self.assertTrue(feedback.is_ticket_draft_edit(query, allow_source_save=True), query)
+        for query in ('"This channel has a workflow."', '> This channel has a workflow.',
+                      'Customer said this channel has a workflow.',
+                      'This channel has a workflow. Submit it.',
+                      'This channel has a workflow. Do not save.'):
+            self.assertFalse(feedback.is_automatic_draft_correction(query), query)
+
+    def test_completed_escalation_form_correction_uses_isolated_lane(self):
+        payload = self.seed('xa-quick-slack')
+        server._chat_history.items['before']['workflowId'] = 'completed-fixture'
+        server._chat_history.items['before']['data']['workflow'] = {'stage':'complete'}
+        query = 'no this is supposed to be a ticket!!! this channel has a workflow!!!'
+        httpd = server.ThreadingHTTPServer(('127.0.0.1',0),server.Handler)
+        threading.Thread(target=httpd.serve_forever,daemon=True).start()
+        self.addCleanup(httpd.server_close); self.addCleanup(httpd.shutdown)
+        with patch.object(server,'execute_source_correction',return_value={
+                'status':'finished','response_kind':'maintenance','result':FRESH,
+                'correction_save':{'status':'already_covered','paths':[]}}) as review, \
+                patch.object(server,'execute_with_codex',side_effect=AssertionError('Action replay')):
+            conn=HTTPConnection('127.0.0.1',httpd.server_port,timeout=5)
+            conn.request('POST','/api/run',json.dumps({**payload,'query':query,
+                'workflow_route':'xa-quick-slack','workflow_id':'completed-fixture',
+                'workflow_action':'reply','escalation_mode':'send_and_post'}))
+            response=json.loads(conn.getresponse().read());conn.close()
+        self.assertEqual(response['response_kind'],'maintenance')
+        self.assertTrue(review.call_args.kwargs['draft_first'])
+        self.assertNotIn('workflow',response)
 
     def seed(self, route):
         server._chat_history.start('before','Synthetic draft request',{'workflow_route':route})
@@ -64,6 +98,31 @@ class AutomaticCorrectionTests(unittest.TestCase):
         payload = self.seed('xa-notes')
         with self.assertRaisesRegex(ValueError,'another workflow'):
             server.source_save_requested('Remove that question.','agent-verification',payload)
+
+    def test_escalation_correction_retains_workflow_controls_without_resuming_actions(self):
+        from test_escalations import NOTE
+        route = 'xa-quick-slack'
+        revised = NOTE.replace('Needs property information.','I am checking the guidance.')
+        first = server._escalation_workflows.execute('Draft synthetic workflow fields.',
+            lambda *args: {'status':'finished','session_id':'original','result':NOTE},
+            request_id='draft',source_revision='old')
+        server._chat_history.start('before','Draft synthetic workflow fields.',{'workflow_route':route})
+        server._chat_history.finish('before',{**first,'route':route})
+        source = server.resolve_source(next(x['source'] for x in server.load_registry() if x['id'] == route))
+        with patch.object(server,'owning_source_catalog') as catalog, \
+                patch.object(server,'execute_with_codex',return_value={'status':'finished','result':revised}), \
+                patch.object(server,'preview_source_correction',return_value={
+                    'edits':[],'classification':'case_only','save_status':'not_saved','summary':'Case wording.'}), \
+                patch.object(server,'workflow_source_revision',return_value='new'), \
+                patch.object(server,'run_project',side_effect=AssertionError('Operational action resumed')):
+            catalog.return_value.snapshot.return_value={str(source):{'text':source.read_text()}}
+            result = server.execute_source_correction('Remove that question.',route,
+                {'review_context_id':'before','request_id':'correction','workflow_id':first['workflow_id']},draft_first=True)
+        self.assertEqual(result['workflow_id'],first['workflow_id'])
+        self.assertEqual(result['review_conversation_key'],'workflow:' + first['workflow_id'])
+        self.assertEqual(result['workflow'],first['workflow'])
+        self.assertEqual(server._escalation_workflows.items[first['workflow_id']]['reviewed_draft'],revised)
+        self.assertNotIn('posted_note',result['workflow'])
 
     def test_http_implicit_correction_uses_source_lane_not_operational_actions(self):
         payload=self.seed('agent-verification')
