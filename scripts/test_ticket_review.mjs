@@ -8,10 +8,11 @@ const root = new URL('../', import.meta.url);
 const requests = [], chats = new Map();
 let signInRequired = false, mismatch = false, readDelay = 0, listDelay = 0, solved = false, readStatus = 'open';
 let holdRuns=false, failChatCheck=false;
+let receivedReply=false, activityFailure=false, chatDelay=0, activityDelay=0, listStamp=1, incomingId=70;
 const heldRuns=new Map();
 const ticket = number => ({ticket_id:String(number), subject:'Synthetic request <img src=x onerror="window.bad=true">',
-  requester_name:'Alex Example', requester_email:'alex@example.invalid', channel:'email', status:'open',
-  read_only:true, submission_enabled:false});
+  requester_id:42, requester_name:'Alex Example', requester_email:'alex@example.invalid', channel:'email', status:'open', incoming_id:receivedReply&&String(number)==='5123456'?incomingId:10,
+  read_only:true, submission_enabled:false, updated_at:String(listStamp)});
 const draftText = '```\nSynthetic customer reply.\n```\n\n```\nSynthetic private note.\n```';
 const server = createServer(async (req,res) => {
   const pathname = new URL(req.url,'http://localhost').pathname;
@@ -28,11 +29,19 @@ const server = createServer(async (req,res) => {
           res.end(JSON.stringify({status:'error',message:'Zendesk sign-in has expired. Reconnect, then refresh.'})); return;
         }
         data={...data,tickets:[{...ticket(5123456),status:solved?'solved':'open'},{...ticket(5123457),channel:'api'}],scope:'Connected synthetic account',has_more:body.page===1};
+      } else if (body.action==='activity') {
+        if(activityDelay)await new Promise(resolve=>setTimeout(resolve,activityDelay));
+        data={...data,tickets:body.ticket_ids.map(ticket_id=>({ticket_id,available:!activityFailure,
+          reply_received:ticket_id==='5123456'&&receivedReply,incoming_id:ticket_id==='5123456'&&receivedReply?incomingId:null}))};
       } else {
         if (readDelay) await new Promise(resolve=>setTimeout(resolve,readDelay));
-        data={...data,ticket:{...ticket(mismatch ? 5123457 : body.ticket_id),status:readStatus},review_id:'a'.repeat(32)};
+        const message={id:ticket(body.ticket_id).incoming_id,author_id:42,public:true,body:'Synthetic inbound message <script>not executable</script>',created_at:'2026-11-09T20:00:00Z'};
+        data={...data,ticket:{...ticket(mismatch ? 5123457 : body.ticket_id),status:readStatus,
+          latest_customer_message:message,
+          comments:[{id:1,author_id:43,public:true,body:'Older agent response.'},{id:2,author_id:43,public:false,body:'Older internal note.'},message],coverage:'Partial synthetic preview.'},review_id:'a'.repeat(32)};
       }
     } else if (pathname==='/api/ticket-chats') {
+      if(chatDelay)await new Promise(resolve=>setTimeout(resolve,chatDelay));
       if (body.ticket_id && failChatCheck) {
         res.writeHead(500,{'Content-Type':'application/json'});
         res.end(JSON.stringify({status:'error',message:'Synthetic saved-draft lookup failed.'})); return;
@@ -41,9 +50,9 @@ const server = createServer(async (req,res) => {
       data={...data,tickets:[...chats.values()],ticket_chat:chats.get(body.ticket_id)};
     } else if (pathname==='/api/run') {
       if(holdRuns)await new Promise(resolve=>heldRuns.set(body.ticket_id,resolve));
-      const responseText=holdRuns ? `\`\`\`\nDraft for synthetic ticket ${body.ticket_id}.\n\`\`\`\n\n\`\`\`\nInternal note for synthetic ticket ${body.ticket_id}.\n\`\`\`` : draftText;
+      const responseText=receivedReply ? `\`\`\`\nNew draft for incoming ${incomingId}.\n\`\`\`\n\n\`\`\`\nNew internal note for incoming ${incomingId}.\n\`\`\`` : holdRuns ? `\`\`\`\nDraft for synthetic ticket ${body.ticket_id}.\n\`\`\`\n\n\`\`\`\nInternal note for synthetic ticket ${body.ticket_id}.\n\`\`\`` : draftText;
       const chat=chats.get(body.ticket_id) || {ticket_id:body.ticket_id,turns:[],running:false};
-      chat.turns.push({role:'assistant',status:'finished',reply_check:true,reply_check_draft:true,text:responseText});
+      chat.turns.push({role:'assistant',status:'finished',reply_check:true,reply_check_draft:true,text:responseText,incoming_id:ticket(body.ticket_id).incoming_id});
       chats.set(body.ticket_id,chat);
       data={...data,route:'zendesk',ticket_id:body.ticket_id,result:responseText,ticket_chat:chat,
         reply_check:true,reply_check_draft:true,ticket_review:ticket(body.ticket_id)};
@@ -53,6 +62,7 @@ const server = createServer(async (req,res) => {
     res.setHeader('Content-Type','application/json'); res.end(JSON.stringify(data)); return;
   }
   const files={'/':'index.html','/ticket-review.js':'ticket-review.js','/ticket-review.css':'ticket-review.css',
+    '/theme.js':'theme.js','/theme.css':'theme.css',
     '/sidebar.js':'sidebar.js','/sidebar.css':'sidebar.css','/history-view.js':'history-view.js','/conversation-view.js':'conversation-view.js'};
   if (!files[pathname]) {res.writeHead(404);res.end();return;}
   res.setHeader('Content-Type',pathname.endsWith('.js')?'text/javascript':pathname.endsWith('.css')?'text/css':'text/html');
@@ -64,12 +74,22 @@ try {
   browser=await chromium.launch({channel:'chrome',headless:true});
   const page=await browser.newPage({viewport:{width:1280,height:900}});
   const openInbox = async () => {
+    if (await page.locator('#ticket-inbox').evaluate(el=>el.open)) return;
+    // Media-query change events settle after viewport changes. Wait for the
+    // actual navigation mode before choosing a control that a resize may hide.
+    await page.waitForFunction(() => {
+      const wide = matchMedia('(min-width:1101px)').matches;
+      const collapsed = localStorage.getItem('skill-router-sidebar-collapsed') === 'true';
+      const mode = document.documentElement.dataset.navigation;
+      return wide ? mode === (collapsed ? 'rail' : 'expanded') : mode !== 'expanded';
+    });
     if (await page.getAttribute('html','data-navigation') === 'rail') {
       await page.locator(await page.evaluate(()=>innerWidth<=640) ? '#mobile-toggle' : '#rail-toggle').click();
     }
     await page.locator('#ticket-inbox-open').click();
   };
   const assertDismissed = async label => {
+    await page.waitForFunction(()=>!document.querySelector('#ticket-inbox').open && !ticketsLoading);
     const wide = await page.evaluate(()=>matchMedia('(min-width:1101px)').matches);
     assert.equal(await page.getAttribute('html','data-navigation'),wide?'expanded':'rail',`${label} preserves wide history and dismisses compact drawers`);
     assert.equal(await page.locator('#ticket-inbox').evaluate(el=>el.open),false);
@@ -97,29 +117,45 @@ try {
   await page.waitForFunction(()=>window.TicketReview?.instance);
   assert.equal(requests.filter(r=>r.path==='/api/zendesk-review').length,0,'No queue fetch until the operator opens it');
   await openInbox();
-  await page.getByRole('button',{name:'Read and draft ticket 5123456'}).waitFor();
-  await page.getByRole('button',{name:'Read and draft ticket 5123457'}).waitFor();
+  await page.getByRole('button',{name:'Draft ticket 5123456'}).waitFor();
+  await page.getByRole('button',{name:'Draft ticket 5123457'}).waitFor();
   const number=page.locator('.ticket-inbox-number').first();
   assert.equal(await number.textContent(),'#5123456');
   assert.equal(await number.evaluate(node=>getComputedStyle(node).fontWeight),'500');
   assert.equal(await number.evaluate(node=>getComputedStyle(node).fontSize),'14px');
   await page.evaluate(()=>{
-    const button=document.querySelector('#ticket-inbox-list button');button.dataset.preserveFocus='yes';button.focus();
+    const button=document.querySelector('#ticket-inbox-list [data-ticket-action="draft"]');button.dataset.preserveFocus='yes';button.focus();
   });
   await page.evaluate(()=>window.inboxTimers.at(-1).callback());
-  assert.equal(await page.locator('#ticket-inbox-list button').first().getAttribute('data-preserve-focus'),'yes','Unchanged refreshes preserve existing rows');
-  assert.equal(await page.locator('#ticket-inbox-list button').first().evaluate(node=>document.activeElement===node),true,'Unchanged refreshes preserve keyboard focus');
+  assert.equal(await page.locator('#ticket-inbox-list [data-ticket-action="draft"]').first().getAttribute('data-preserve-focus'),'yes','Unchanged refreshes preserve existing rows');
+  assert.equal(await page.locator('#ticket-inbox-list [data-ticket-action="draft"]').first().evaluate(node=>document.activeElement===node),true,'Unchanged refreshes preserve keyboard focus');
   assert.equal(requests.filter(r=>r.path==='/api/run').length,0,'Listing does not draft');
   assert.equal(await page.locator('#ticket-inbox-list img').count(),0,'Ticket subjects are plain text, never HTML');
-  await page.evaluate(()=>{const b=document.querySelector('#ticket-inbox-list button');b.click();b.click();});
+  await page.getByRole('button',{name:'View ticket 5123456',exact:true}).click();
+  await assertDismissed('View undrafted ticket');
+  assert.equal(requests.filter(r=>r.path==='/api/run').length,0,'View never starts drafting');
+  assert.equal(await page.locator('#ticket-review-identity details').evaluate(el=>el.open),false,'Earlier messages stay collapsed instead of burying drafts');
+  assert.match(await page.locator('#ticket-review-identity').textContent(),/Synthetic inbound message <script>not executable<\/script>/);
+  assert.equal(await page.locator('#ticket-review-identity script').count(),0);
+  await openInbox();
+  await page.getByRole('button',{name:'Draft ticket 5123456',exact:true}).waitFor();
+  listDelay=700;
+  await page.evaluate(()=>{void TicketReview.instance.refreshIfVisible();});
+  assert.equal(await page.getByRole('button',{name:'Draft ticket 5123456',exact:true}).isEnabled(),true,'Background list refresh does not disable existing ticket actions');
+  chatDelay=400;
+  await page.evaluate(()=>{const b=document.querySelector('#ticket-inbox-list [data-ticket-action="draft"]');b.click();b.click();});
+  assert.equal(await page.getByRole('button',{name:'Checking draft… ticket 5123456',exact:true}).isDisabled(),true,'Draft clicks acknowledge the durable-state check immediately');
   await page.waitForFunction(()=>document.querySelector('#output').textContent.includes('Synthetic private note.'));
+  chatDelay=0;listDelay=0;
   const runs=requests.filter(r=>r.path==='/api/run');
   assert.equal(runs.length,1,'Double click creates exactly one draft');
   assert.equal(runs[0].body.ticket_id,'5123456');
   assert.equal(runs[0].body.zendesk_review_id,'a'.repeat(32));
   assert.match(runs[0].body.query,/Draft only: do not send, post, update records/);
   assert.equal(await page.locator('#output .copy-card').count(),2);
-  await assertDismissed('Read & draft');
+  assert.equal(await page.locator('#ticket-inbox').evaluate(el=>el.open),true,'Draft leaves the inbox open');
+  await page.getByRole('button',{name:'View ticket 5123456',exact:true}).click();
+  await assertDismissed('View completed draft');
   assert.match(await page.locator('#ticket-review-identity').textContent(),/alex@example.invalid/);
   assert.match(await page.locator('#ticket-review-identity').textContent(),/Not verified for sending/);
   assert.equal(await page.locator('#ticket-review-identity a').getAttribute('href'),'https://opendoor.zendesk.com/agent/tickets/5123456');
@@ -134,26 +170,29 @@ try {
   const draftRequests=()=>requests.filter(r=>r.path==='/api/run'||(r.path==='/api/zendesk-review'&&r.body.action==='read')).length;
   const beforeView=draftRequests();
   await openInbox();
-  await page.getByRole('button',{name:'View drafted response for ticket 5123456'}).click();
+  await page.getByRole('button',{name:'View ticket 5123456'}).click();
   await page.waitForFunction(()=>document.querySelector('#output').textContent.includes('Synthetic private note.'));
   assert.equal(draftRequests(),beforeView,'A completed inbox draft only opens the saved response');
   await assertDismissed('View drafted response');
   await page.reload();
   await page.waitForFunction(()=>requestRuns.ticketHistory?.some(chat=>savedTicketDraft(chat)));
   await openInbox();
-  await page.getByRole('button',{name:'View drafted response for ticket 5123456'}).waitFor();
+  await page.getByRole('button',{name:'View ticket 5123456'}).waitFor();
   await page.locator('#ticket-inbox-refresh').click();
-  await page.getByRole('button',{name:'View drafted response for ticket 5123456'}).click();
+  await page.getByRole('button',{name:'View ticket 5123456'}).click();
   assert.equal(draftRequests(),beforeView,'Reload and unchanged Zendesk list refresh preserve the completed-draft action');
   await page.waitForFunction(()=>!ticketsLoading);
   await openInbox();
-  await page.getByRole('button',{name:'Read and draft ticket 5123457'}).waitFor();
+  await page.getByRole('button',{name:'Draft ticket 5123457'}).waitFor();
   // Simulate a second tab finishing after the list was rendered, before local
   // history polling can update its button. The durable click guard must win.
   chats.set('5123457',{ticket_id:'5123457',running:false,turns:[{role:'assistant',status:'finished',text:draftText}]});
-  await page.getByRole('button',{name:'Read and draft ticket 5123457'}).click();
+  await page.getByRole('button',{name:'Draft ticket 5123457'}).click();
+  await page.locator('#ticket-inbox-list [data-ticket-id="5123457"] [data-ticket-reply-status]').filter({hasText:'Draft ready'}).waitFor();
+  assert.equal(await page.locator('#ticket-inbox').evaluate(el=>el.open),true,'Stale Draft clicks do not navigate');
+  await page.getByRole('button',{name:'View ticket 5123457',exact:true}).click();
   await page.waitForFunction(()=>activeTicket==='5123457'&&!ticketsLoading);
-  assert.equal(draftRequests(),beforeView,'A stale Read & draft button cannot regenerate a durable draft');
+  assert.equal(draftRequests(),beforeView,'A stale Draft button cannot regenerate a durable draft');
   assert.equal(await page.locator('#output .copy-card').count(),2);
 
   // Reset only synthetic fixture history for the independent read/failure cases.
@@ -161,7 +200,7 @@ try {
   await page.evaluate(()=>{requestRuns().clear();requestRuns.ticketHistory=[];requestRuns.tickets=[];clearForm();});
   failChatCheck=true;
   await openInbox();
-  await page.getByRole('button',{name:'Read and draft ticket 5123456'}).click();
+  await page.getByRole('button',{name:'Draft ticket 5123456'}).click();
   await page.waitForFunction(()=>document.querySelector('#ticket-inbox-status').textContent.includes('lookup failed'));
   assert.equal(await page.getAttribute('html','data-navigation'),'expanded','Failed verification leaves navigation available');
   assert.equal(draftRequests(),beforeView,'Failed saved-draft verification cannot fall through to drafting');
@@ -171,11 +210,11 @@ try {
   // A failed/mismatched read never silently falls back to a different ticket.
   mismatch=true;
   await openInbox();
-  await page.getByRole('button',{name:'Read and draft ticket 5123456'}).click();
+  await page.getByRole('button',{name:'Draft ticket 5123456'}).click();
   await page.waitForFunction(()=>document.querySelector('#ticket-inbox-status').textContent.includes('did not match'));
   assert.equal(requests.filter(r=>r.path==='/api/run').length,1);
   mismatch=false;readDelay=100;
-  await page.getByRole('button',{name:'Read and draft ticket 5123456'}).click();
+  await page.getByRole('button',{name:'Draft ticket 5123456'}).click();
   await page.evaluate(()=>{clearForm();activeTicket='5123457';workflowMode.value='zendesk';});
   await page.waitForFunction(()=>document.querySelector('#ticket-inbox-status').textContent.includes('changed conversations'));
   assert.equal(requests.filter(r=>r.path==='/api/run').length,1,'Switching ticket during a read must not start a draft');
@@ -186,7 +225,7 @@ try {
   assert.equal(await page.locator('#ticket-inbox-list article').count(),0,'An expired session clears the old choices');
   signInRequired=false;
   await page.locator('#ticket-inbox-refresh').click();
-  await page.getByRole('button',{name:'Read and draft ticket 5123456'}).waitFor();
+  await page.getByRole('button',{name:'Draft ticket 5123456'}).waitFor();
   const reads=()=>requests.filter(r=>r.path==='/api/zendesk-review'&&r.body.action==='list').length;
   const beforeReopen=reads();
   await page.locator('#ticket-inbox-close').click();
@@ -197,13 +236,13 @@ try {
   assert.equal(reads(),beforeClosedPoll,'Closed inboxes do not poll');
   solved=true;
   await openInbox();
-  await page.getByRole('button',{name:'Read and draft ticket 5123457'}).waitFor();
+  await page.getByRole('button',{name:'Draft ticket 5123457'}).waitFor();
   assert.ok(reads()>beforeReopen,'Reopening always fetches current membership');
-  assert.equal(await page.getByRole('button',{name:'Read and draft ticket 5123456'}).count(),0,'Solved tickets disappear on reopen even if returned by a stale view');
+  assert.equal(await page.getByRole('button',{name:'Draft ticket 5123456'}).count(),0,'Solved tickets disappear on reopen even if returned by a stale view');
   assert.match(await page.locator('#ticket-inbox-status').textContent(),/Checked.*Updates every 15 seconds/);
   solved=false;
   await page.evaluate(()=>window.inboxTimers.at(-1).callback());
-  await page.getByRole('button',{name:'Read and draft ticket 5123456'}).waitFor();
+  await page.getByRole('button',{name:'Draft ticket 5123456'}).waitFor();
   assert.equal(requests.filter(r=>r.path==='/api/run').length,1,'Automatic refresh never drafts');
   solved=true;
   await Promise.all([
@@ -213,12 +252,12 @@ try {
   await page.waitForFunction(()=>!document.querySelector('[data-ticket-id="5123456"]'));
   solved=false;
   await page.evaluate(()=>TicketReview.instance.refreshIfVisible());
-  await page.getByRole('button',{name:'Read and draft ticket 5123456'}).waitFor();
+  await page.getByRole('button',{name:'Draft ticket 5123456'}).waitFor();
   readStatus='solved';
-  await page.getByRole('button',{name:'Read and draft ticket 5123456'}).click();
+  await page.getByRole('button',{name:'Draft ticket 5123456'}).click();
   await page.waitForFunction(()=>document.querySelector('#ticket-inbox-status').textContent.includes('no longer active'));
   assert.equal(requests.filter(r=>r.path==='/api/run').length,1,'A ticket solved after listing is not drafted');
-  assert.equal(await page.getByRole('button',{name:'Read and draft ticket 5123456'}).count(),0);
+  assert.equal(await page.getByRole('button',{name:'Draft ticket 5123456'}).count(),0);
   readStatus='open';
   // A late response after close cannot resurrect cached actionable rows.
   listDelay=100;
@@ -227,7 +266,7 @@ try {
   await page.waitForTimeout(150);
   listDelay=0;
   await openInbox();
-  await page.getByRole('button',{name:'Read and draft ticket 5123456'}).waitFor();
+  await page.getByRole('button',{name:'Draft ticket 5123456'}).waitFor();
   await page.setViewportSize({width:390,height:844});
   assert.equal(await page.evaluate(()=>document.querySelector('#ticket-inbox').scrollWidth>document.querySelector('#ticket-inbox').clientWidth),false,'Narrow inbox has no horizontal overflow');
   await page.setViewportSize({width:1280,height:900});
@@ -240,15 +279,18 @@ try {
     throw Error('Synthetic draft did not start for '+number);
   };
   await openInbox();
-  await page.getByRole('button',{name:'Read and draft ticket 5123456'}).click();
+  await page.getByRole('button',{name:'Draft ticket 5123456'}).click();
   await held('5123456');
-  await openInbox();
-  await page.getByRole('button',{name:'View running draft for ticket 5123456'}).waitFor();
-  await page.getByRole('button',{name:'Read and draft ticket 5123457'}).click();
+  assert.equal(await page.locator('#ticket-inbox').evaluate(el=>el.open),true,'Starting A keeps the inbox open');
+  assert.equal(await page.getByRole('button',{name:'Drafting ticket 5123456',exact:true}).isDisabled(),true,'A cannot be drafted twice');
+  assert.equal(await page.getByRole('button',{name:'View ticket 5123456',exact:true}).isEnabled(),true,'View remains usable while drafting');
+  assert.equal(await page.getByRole('button',{name:'Draft ticket 5123457',exact:true}).isEnabled(),true,'Another ticket remains available');
+  await page.getByRole('button',{name:'View ticket 5123456'}).waitFor();
+  await page.getByRole('button',{name:'Draft ticket 5123457'}).click();
   await held('5123457');
   assert.equal(requests.filter(r=>r.path==='/api/run').length,beforeParallel+2,'Ticket B starts while A is still working');
   await openInbox();
-  await page.getByRole('button',{name:'View running draft for ticket 5123456'}).click();
+  await page.getByRole('button',{name:'View ticket 5123456'}).click();
   await assertDismissed('View running draft');
   assert.equal(await page.evaluate(()=>activeTicket),'5123456');
   assert.equal(requests.filter(r=>r.path==='/api/run').length,beforeParallel+2,'Choosing an already-running ticket only reopens its existing run');
@@ -257,15 +299,15 @@ try {
   assert.equal(await page.evaluate(()=>activeTicket),'5123456','Background completion never switches the active ticket');
   assert.doesNotMatch(await page.locator('#output').textContent(),/Draft for synthetic ticket 5123457/);
   await openInbox();
-  await page.getByRole('button',{name:'View drafted response for ticket 5123457'}).waitFor();
-  await page.getByRole('button',{name:'View running draft for ticket 5123456'}).waitFor();
+  await page.locator('#ticket-inbox-list [data-ticket-id="5123457"] [data-ticket-reply-status]').filter({hasText:'Draft ready'}).waitFor();
+  await page.getByRole('button',{name:'Drafting ticket 5123456',exact:true}).waitFor();
   heldRuns.get('5123456')();
-  await page.getByRole('button',{name:'View drafted response for ticket 5123456'}).waitFor();
-  await page.getByRole('button',{name:'View drafted response for ticket 5123457'}).click();
+  await page.locator('#ticket-inbox-list [data-ticket-id="5123456"] [data-ticket-reply-status]').filter({hasText:'Draft ready'}).waitFor();
+  await page.getByRole('button',{name:'View ticket 5123457'}).click();
   await page.waitForFunction(()=>document.querySelector('#output').textContent.includes('Draft for synthetic ticket 5123457'));
   await page.waitForFunction(()=>!ticketsLoading);
   await openInbox();
-  await page.getByRole('button',{name:'View drafted response for ticket 5123456'}).click();
+  await page.getByRole('button',{name:'View ticket 5123456'}).click();
   await page.waitForFunction(()=>document.querySelector('#output').textContent.includes('Draft for synthetic ticket 5123456'));
   assert.equal(requests.filter(r=>r.path==='/api/run').length,beforeParallel+2,'Completed background drafts never start again through the inbox');
   const beforeResponsiveView=draftRequests();
@@ -273,7 +315,7 @@ try {
     await page.setViewportSize({width,height:900});
     await page.waitForFunction(expected=>document.documentElement.dataset.navigation===expected,width>1100?'expanded':'rail');
     await openInbox();
-    await page.getByRole('button',{name:'View drafted response for ticket 5123456'}).click();
+    await page.getByRole('button',{name:'View ticket 5123456'}).click();
     await page.waitForFunction(()=>!ticketsLoading);
     await assertDismissed(`Saved response at ${width}px`);
   }
@@ -281,9 +323,107 @@ try {
   await page.reload();
   await page.waitForFunction(()=>window.SidebarNavigation);
   assert.equal(await page.getAttribute('html','data-navigation'),'expanded','Desktop ticket selection never persists an automatic collapse');
+  // A received reply is independent of the saved-draft flag. Opening it must
+  // read current Zendesk messages, never just redisplay the old cached draft.
+  receivedReply=true;
+  await openInbox();
+  await page.getByRole('button',{name:'View reply for ticket 5123456',exact:true}).waitFor();
+  const replyRow=page.locator('#ticket-inbox-list [data-ticket-id="5123456"]');
+  assert.match(await replyRow.textContent(),/Reply received/);
+  assert.doesNotMatch(await replyRow.textContent(),/Draft ready/);
+  assert.equal((await replyRow.textContent()).match(/Reply received/g).length,1,'Received reply is labeled once, never as a disabled action');
+  assert.equal(await replyRow.getByRole('button',{name:'Draft reply for ticket 5123456',exact:true}).isEnabled(),true,'An older draft cannot hide Draft reply for a new incoming message');
+  assert.equal(await replyRow.evaluate(el=>el.classList.contains('ticket-has-reply')),true);
+  assert.equal(await replyRow.locator('[data-ticket-action="view"]').evaluate(el=>el.classList.contains('secondary')),false,'View reply is the clear primary action');
+  const draftRow=page.locator('#ticket-inbox-list [data-ticket-id="5123457"]');
+  assert.notEqual(await replyRow.evaluate(el=>getComputedStyle(el).backgroundColor),await draftRow.evaluate(el=>getComputedStyle(el).backgroundColor),'Reply and saved-draft cards have distinct surfaces');
+  activityDelay=500;listStamp++;
+  await page.evaluate(()=>TicketReview.instance.refreshIfVisible());
+  assert.equal(await replyRow.evaluate(el=>el.classList.contains('ticket-has-reply')),true,'A rebuilt row retains the reply highlight during its slower activity check');
+  assert.equal((await replyRow.textContent()).match(/Reply received/g).length,1);
+  assert.equal(await replyRow.locator('[data-ticket-reply-updating]').isVisible(),true,'Reply checking has visible feedback without removing its last status');
+  await page.waitForFunction(()=>document.querySelector('#ticket-inbox-list [data-ticket-id="5123456"]')?.dataset.replyChecking==='false');
+  activityDelay=0;
+  if(process.env.ROUTER_TEST_SCREENSHOT)await page.locator('#ticket-inbox').screenshot({path:process.env.ROUTER_TEST_SCREENSHOT});
+  for(const theme of ['light','dark']) {
+    await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);
+    assert.notEqual(await replyRow.evaluate(el=>getComputedStyle(el).backgroundColor),await draftRow.evaluate(el=>getComputedStyle(el).backgroundColor),`${theme}: reply highlight differs from a saved draft`);
+    if(process.env.ROUTER_TEST_SCREENSHOT)await page.locator('#ticket-inbox').screenshot({path:process.env.ROUTER_TEST_SCREENSHOT.replace('.png',`-${theme}.png`)});
+  }
+  await page.setViewportSize({width:390,height:844});
+  assert.equal(await page.locator('#ticket-inbox').evaluate(el=>el.scrollWidth>el.clientWidth),false,'Reply cards fit a narrow inbox');
+  if(process.env.ROUTER_TEST_SCREENSHOT)await page.locator('#ticket-inbox').screenshot({path:process.env.ROUTER_TEST_SCREENSHOT.replace('.png','-mobile.png')});
+  await page.setViewportSize({width:1280,height:900});
+  const beforeReplyRuns=requests.filter(r=>r.path==='/api/run').length;
+  readDelay=700;chatDelay=700;
+  listDelay=700;
+  await page.evaluate(()=>{void TicketReview.instance.refreshIfVisible();});
+  await page.getByRole('button',{name:'View reply for ticket 5123456',exact:true}).click();
+  assert.equal(await page.locator('#ticket-inbox').evaluate(el=>el.open),false,'Reply view dismisses immediately, before delayed reads finish');
+  assert.equal(await page.locator('#ticket-reply').evaluate(el=>el.open),true,'View reply opens a dedicated incoming-message view');
+  assert.match(await page.locator('#ticket-reply-body').textContent(),/Loading the latest customer reply/);
+  await page.waitForFunction(()=>document.querySelector('#ticket-reply-body').textContent.includes('Synthetic inbound message'));
+  assert.doesNotMatch(await page.locator('#ticket-reply-body').textContent(),/Older agent|Older internal|New draft|Synthetic customer reply/,'Only the incoming customer message appears, not the thread or prior draft');
+  assert.equal(await page.locator('#ticket-reply-body script').count(),0);
+  assert.equal(requests.filter(r=>r.path==='/api/run').length,beforeReplyRuns,'View reply never generates or sends');
+  if(process.env.ROUTER_TEST_SCREENSHOT)await page.locator('#ticket-reply').screenshot({path:process.env.ROUTER_TEST_SCREENSHOT.replace('.png','-incoming.png')});
+  await page.setViewportSize({width:390,height:844});
+  assert.equal(await page.locator('#ticket-reply').evaluate(el=>el.scrollWidth>el.clientWidth),false,'Focused incoming-message view fits mobile');
+  assert.equal(await page.locator('#ticket-reply-draft').isVisible(),true,'Draft reply remains reachable in a narrow preview');
+  if(process.env.ROUTER_TEST_SCREENSHOT)await page.locator('#ticket-reply').screenshot({path:process.env.ROUTER_TEST_SCREENSHOT.replace('.png','-incoming-mobile.png')});
+  await page.setViewportSize({width:1280,height:900});
+  holdRuns=false;readDelay=0;chatDelay=0;listDelay=0;
+  await page.locator('#ticket-reply-draft').click();
+  await page.waitForFunction(()=>document.querySelector('#output').textContent.includes('New internal note for incoming 70'));
+  assert.equal(await page.locator('#ticket-reply').evaluate(el=>el.open),false,'Draft reply moves straight to the new drafts');
+  assert.equal(requests.filter(r=>r.path==='/api/run').length,beforeReplyRuns+1,'Explicit Draft reply generates once despite an older saved draft');
+  assert.equal(await page.locator('#ticket-review-identity details').evaluate(el=>el.open),false);
+  const draftCards=await page.locator('#output .copy-card').evaluateAll(cards=>cards.map(card=>({top:card.getBoundingClientRect().top,left:card.getBoundingClientRect().left})));
+  assert.equal(Math.abs(draftCards[0].top-draftCards[1].top)<2,true,'Both drafts are side by side on desktop');
+  assert.equal(await page.locator('#output .draft-pair-nav button').count(),2,'Both drafts have direct navigation controls');
+  await page.setViewportSize({width:390,height:844});
+  assert.equal(await page.locator('#output .draft-pair-nav button').first().isVisible(),true,'Narrow layouts offer quick jumps rather than requiring a long scroll');
+  await page.locator('#output .draft-pair-nav button').last().click();
+  assert.equal(await page.locator('#output').evaluate(el=>el.scrollWidth>el.clientWidth),false,'Drafts fit the narrow workspace');
+  await page.setViewportSize({width:1280,height:900});
+  if(process.env.ROUTER_TEST_SCREENSHOT)await page.screenshot({path:process.env.ROUTER_TEST_SCREENSHOT.replace('.png','-drafts.png')});
+  await openInbox();
+  await page.getByRole('button',{name:'View draft for ticket 5123456',exact:true}).waitFor();
+  await page.getByRole('button',{name:'View draft for ticket 5123456',exact:true}).click();
+  await page.waitForFunction(()=>!ticketsLoading);
+  assert.equal(requests.filter(r=>r.path==='/api/run').length,beforeReplyRuns+1,'The same incoming message opens its saved draft, without regeneration');
+  incomingId=71;listStamp++;
+  await openInbox();
+  await page.getByRole('button',{name:'Draft reply for ticket 5123456',exact:true}).waitFor();
+  await page.evaluate(()=>{const b=document.querySelector('#ticket-inbox-list [data-ticket-id="5123456"] [data-ticket-action="draft"]');b.click();b.click();});
+  await page.waitForFunction(()=>document.querySelector('#output').textContent.includes('New internal note for incoming 71'));
+  assert.equal(requests.filter(r=>r.path==='/api/run').length,beforeReplyRuns+2,'Inbox Draft reply handles a newer message once, including double clicks');
+  incomingId=72;listStamp++;
+  await openInbox();
+  await page.getByRole('button',{name:'Draft reply for ticket 5123456',exact:true}).waitFor();
+  chats.get('5123456').turns.push({role:'assistant',status:'finished',reply_check:true,reply_check_draft:true,incoming_id:72,
+    text:'```\nOther-tab draft for message 72.\n```\n\n```\nOther-tab internal note.\n```'});
+  await page.getByRole('button',{name:'Draft reply for ticket 5123456',exact:true}).click();
+  await page.waitForFunction(()=>document.querySelector('#output').textContent.includes('Other-tab internal note.'));
+  assert.equal(requests.filter(r=>r.path==='/api/run').length,beforeReplyRuns+2,'Durable matching-message checks prevent regeneration after another tab completes');
+  readDelay=0;chatDelay=0;listDelay=0;activityFailure=true;
+  await openInbox();
+  await page.waitForFunction(()=>document.querySelector('#ticket-inbox-list [data-ticket-id="5123456"]')?.textContent.includes('Reply check unavailable'));
+  assert.equal(await page.getByRole('button',{name:'View reply for ticket 5123456',exact:true}).count(),0,'A failed reply check cannot retain an authoritative reply label');
+  assert.equal(await page.getByRole('button',{name:'View ticket 5123456',exact:true}).isEnabled(),true,'Reply-check failure never blocks viewing');
+  activityFailure=false;
+  await page.locator('#ticket-inbox-refresh').click();
+  await page.getByRole('button',{name:'View reply for ticket 5123456',exact:true}).waitFor();
+  readDelay=300;
+  await page.getByRole('button',{name:'View reply for ticket 5123456',exact:true}).click();
+  await page.evaluate(()=>openTicket('5123457'));
+  await page.waitForTimeout(400);
+  assert.equal(await page.evaluate(()=>activeTicket),'5123457','Late reply reads cannot change the current ticket');
+  assert.notEqual(await page.locator('#ticket-review-identity').getAttribute('data-ticket-id'),'5123456','Late reply reads cannot restore another ticket preview');
+  assert.equal(await page.locator('#ticket-reply-draft').isDisabled(),true,'A stale reply view cannot enable generation for another ticket');
   assert.deepEqual(errors,[]);
-  assert.ok(requests.filter(r=>r.path==='/api/zendesk-review').every(r=>['list','read'].includes(r.body.action)));
-  console.log('PASS: completed drafts reopen without generation after completion, refresh, reload and stale clicks; failed verification stops drafting; parallel runs, isolation, inactive filtering, focus and narrow layout preserved.');
+  assert.ok(requests.filter(r=>r.path==='/api/zendesk-review').every(r=>['list','read','activity'].includes(r.body.action)));
+  console.log('PASS: focused incoming-message preview, Draft reply in preview/inbox despite older drafts, matching-message View draft and other-tab/double-click guards; collapsed history, desktop draft pair/mobile jumps, delayed/stale reads, parallel runs, inactive filtering and responsive cards.');
 } finally {
   for (const resolve of heldRuns.values()) resolve();
   await browser?.close();

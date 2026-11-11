@@ -6,6 +6,9 @@ import {createRequire} from 'node:module';
 const {chromium} = createRequire(import.meta.url)('playwright');
 const root = new URL('../', import.meta.url), requests = [];
 let label = 'Open', ownership = 'yours', assigneeName = 'Taylor Example', offline = false, unavailable = false;
+let holdStatuses=false;
+const statusWaiters=[];
+const releaseStatuses=()=>{holdStatuses=false;for(const resolve of statusWaiters.splice(0))resolve();};
 const run = {id:'synthetic-zendesk',route:'zendesk',ticketId:'5123456',state:'finished',
   query:'Ticket #5123456',createdAt:Date.now(),updatedAt:Date.now(),seenAt:1,
   data:{status:'finished',route:'zendesk',result:'```\nSynthetic customer reply.\n```\n\n```\nSynthetic internal note.\n```'}};
@@ -23,6 +26,7 @@ const server = createServer(async (req,res) => {
     else if (path === '/api/run') data = {...data,route:'zendesk',ticket_id:body.ticket_id,
       result:'```\nSynthetic reply.\n```\n\n```\nSynthetic note.\n```'};
     else if (path === '/api/zendesk-status') {
+      if(holdStatuses)await new Promise(resolve=>statusWaiters.push(resolve));
       if (offline) { res.writeHead(400,{'Content-Type':'application/json'});res.end(JSON.stringify({status:'error',message:'Synthetic connection failure'}));return; }
       data = {...data,read_only:true,tickets:body.ticket_ids.map(ticket_id => ({ticket_id,
         status:ticket_id === '5123457' ? 'open' : label === 'Solved' ? 'solved' : label === 'Closed' ? 'closed' : 'open',
@@ -49,6 +53,27 @@ try {
   const row = page.locator('.conversation-row').filter({hasText:'Ticket #5123456'});
   await row.getByText('Open · Yours',{exact:true}).waitFor();
   assert.doesNotMatch(await row.textContent(),/Draft ready/);
+  const focus = () => page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  holdStatuses=true;label='Solved';
+  await row.evaluate(el=>el.dataset.retained='yes');
+  await focus();
+  await row.getByText('Updating…',{exact:true}).waitFor();
+  assert.match(await row.textContent(),/Open · Yours/,'Live refresh keeps its known label while the read is held');
+  assert.equal(await row.getAttribute('data-retained'),'yes','Refreshing retains the mounted conversation');
+  assert.equal(await row.locator('.conversation-open').isEnabled(),true);
+  releaseStatuses();
+  await row.getByText('Solved',{exact:true}).waitFor();
+  label='Open';await focus();await row.getByText('Open · Yours',{exact:true}).waitFor();
+  holdStatuses=true;
+  await page.reload();
+  await row.getByText('Open · Yours · Last checked',{exact:true}).waitFor();
+  await row.getByText('Updating…',{exact:true}).waitFor();
+  assert.doesNotMatch(await row.textContent(),/Checking status/,'Reload does not wipe the last known status');
+  assert.equal(await page.evaluate(()=>HistoryView.ticketResolved(conversationRows().find(row=>row.ticketId==='5123456'))),false,'Reloaded display hints cannot establish completion');
+  if(process.env.ATTENTION_SCREENSHOT)await page.screenshot({path:`${process.env.ATTENTION_SCREENSHOT}-updating.png`,animations:'disabled'});
+  releaseStatuses();
+  await row.getByText('Open · Yours',{exact:true}).waitFor();
+  await row.getByText('Updating…',{exact:true}).waitFor({state:'hidden'});
   await page.evaluate(() => {
     const run = requestRuns().get('synthetic-zendesk');
     Object.assign(run.data,{status:'needs_input',needs_input:true,needs_clean_session:true});
@@ -56,7 +81,6 @@ try {
   });
   assert.equal(await row.locator('.conversation-activity').textContent(),'Needs attention');
   assert.match(await row.locator('.conversation-activity').getAttribute('aria-label'),/saved work/);
-  const focus = () => page.evaluate(() => window.dispatchEvent(new Event('focus')));
   label = 'Solved'; await focus(); await row.getByText('Solved',{exact:true}).waitFor();
   assert.equal(await row.locator('.conversation-activity').count(),0,'A live solve clears only the old-chat safeguard');
   assert.equal(await row.locator('.ticket-status-icon').textContent(),'✓');
@@ -171,6 +195,7 @@ try {
   assert.deepEqual(errors,[]);
   console.log('PASS: solved/closed tickets clear stale attention and collapse optional retries; original errors/blocked receipts retained; reopen/offline/working handling and themes/mobile; no model calls, sends, posts or UI errors.');
 } finally {
+  releaseStatuses();
   await browser?.close();
   await new Promise(resolve => server.close(resolve));
 }

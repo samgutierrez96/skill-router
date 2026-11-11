@@ -20,6 +20,16 @@ def events(*items):
 
 
 class NativeProjectTests(unittest.TestCase):
+    def test_opshub_nested_auth_error_is_a_blocker_not_a_success(self):
+        item = {'type':'mcp_tool_call', 'server':'opshub', 'tool':'whoami', 'status':'completed',
+                'result':{'content':[{'type':'text', 'text':json.dumps({'session':{
+                    '_error':'Auth redirect (302) from athena — your _rbac_oauth2 cookie is expired or invalid'}})}]}}
+        parsed = codex_runner.parse_events(events({'type':'item.completed', 'item':item}))
+        self.assertIn('opshub_auth_expired', parsed['blockers'])
+        item['server'] = 'other'
+        self.assertNotIn('opshub_auth_expired', codex_runner.parse_events(events(
+            {'type':'item.completed', 'item':item}))['blockers'])
+
     def setUp(self):
         isolate_app_state(self)
 

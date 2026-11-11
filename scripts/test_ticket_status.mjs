@@ -14,7 +14,7 @@ const row = () => History.build([run], [], {}, [], tracker.snapshot())[0];
 assert.equal(row().status, 'Checking status…');
 await tracker.refresh(['5123456']);
 assert.equal(row().status, 'Open · Yours');
-assert.equal(changes, 1);
+assert.equal(changes, 2, 'Notify at refresh start and publish the completed batch immediately');
 state = 'solved';
 await tracker.refresh(['5123456']);
 assert.equal(calls.length, 1, 'History polling reuses the status check for 30 seconds');
@@ -82,8 +82,52 @@ const serial = History.createStatusTracker({changed:() => {}, request:async () =
 }});
 const first = serial.refresh(['5123456']);
 const second = serial.refresh(['5123456'], true);
+await Promise.resolve();
 release();
 await Promise.all([first,second]);
 assert.equal(count, 2);
 assert.equal(serial.snapshot()['5123456'].label, 'Solved', 'A post-submit refresh waits out an older read');
+
+// Reload keeps a clearly stale display hint, never fresh completion evidence.
+const memory = new Map();
+const storage = {getItem:key=>memory.get(key),setItem:(key,value)=>memory.set(key,value)};
+let finishRead;
+const persisted = History.createStatusTracker({storage,now:()=>now,changed:()=>{},request:async()=>({status:'finished',tickets:[{
+  ticket_id:'5123456',available:true,status:'solved',label:'Solved',ownership:'yours',assignee_name:'Do not cache names'}]})});
+await persisted.refresh(['5123456']);
+assert.doesNotMatch([...memory.values()].join(''),/Do not cache names|body|result/);
+const restored = History.createStatusTracker({storage,now:()=>now,changed:()=>{},request:()=>new Promise(resolve=>{finishRead=resolve;})});
+const restoredRow = () => History.build([run],[],{},[],restored.snapshot())[0];
+assert.equal(restoredRow().status,'Solved · Last checked');
+assert.equal(History.ticketResolved(restoredRow()),false,'Reloaded hints cannot establish a live solve');
+const pending = restored.refresh(['5123456']);
+assert.equal(restored.snapshot()['5123456'].checking,true);
+assert.equal(restoredRow().status,'Solved · Last checked','Starting a read never erases the previous label');
+await Promise.resolve();
+finishRead({status:'finished',tickets:[{ticket_id:'5123456',available:true,status:'open',label:'Open',ownership:'yours'}]});
+await pending;
+assert.equal(restoredRow().status,'Open · Yours');
+assert.equal(restored.snapshot()['5123456'].checking,false);
+assert.equal(History.ticketTone(restoredRow()),'open');
+
+let releaseLast, firstReported;
+const reported = new Promise(resolve=>{firstReported=resolve;});
+const progressive = History.createStatusTracker({changed:()=>{
+  if(progressive.snapshot()['5200000']?.label) firstReported();
+},request:async payload=>{
+  if(payload.ticket_ids.includes('5200100'))await new Promise(resolve=>{releaseLast=resolve;});
+  return {status:'finished',tickets:payload.ticket_ids.map(ticket_id=>({ticket_id,available:true,status:'open',label:'Open'}))};
+}});
+const bulk = progressive.refresh(Array.from({length:101},(_,i)=>String(5200000+i)));
+await reported;
+assert.equal(progressive.snapshot()['5200000'].label,'Open','Completed batches display before the last batch returns');
+assert.equal(progressive.snapshot()['5200000'].checking,false);
+assert.equal(progressive.snapshot()['5200100'].checking,true);
+releaseLast();await bulk;
+assert.equal(progressive.snapshot()['5200100'].checking,false);
+
+const brokenStorage = {getItem:()=>{throw Error('Disabled');},setItem:()=>{throw Error('Disabled');}};
+const noStorage = History.createStatusTracker({storage:brokenStorage,changed:()=>{},request:async()=>({status:'finished',tickets:[]})});
+await noStorage.refresh(['5123456']);
+assert.equal(noStorage.snapshot()['5123456'].unavailable,true);
 console.log('PASS: live ticket categories/custom labels, solve/reopen, freshness, offline/missing recovery, batching and read races.');

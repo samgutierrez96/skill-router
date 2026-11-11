@@ -240,7 +240,7 @@ def is_automatic_draft_correction(query):
     # is_ticket_draft_edit also rejects positive execution/record-write commands.
     if not is_ticket_draft_edit(query, allow_source_save=True):
         return False
-    return bool(is_workflow_format_correction(query) or is_draft_fact_correction(query) or is_draft_revision(text) or re.search(
+    return bool(is_declared_draft_change(query) or is_workflow_format_correction(query) or is_draft_fact_correction(query) or is_draft_revision(text) or re.search(
         r"(?:^|[.!?;\n]\s*|\b(?:please|can you|could you|would you)\s+)"
         r"(?:include|add|remove|omit|replace|don't forget|do not forget|"
         r"(?:edit|re-?edit|correct|fix|change|update)\s+(?:(?:the|this|that|my)\s+)?"
@@ -291,6 +291,18 @@ def is_ticket_completeness_check(query, *, allow_explanation_only=False):
         r"(?:please\s+)?(?:check|review)\s+(?:the\s+)?(?:draft|reply|note)\s+for\s+(?:completeness|missing))\b", text))
 
 
+def is_declared_draft_change(query):
+    """Recognize feedback about draft content, not instructions to act on it."""
+    text = operator_text(query)
+    if re.search(r'\b(?:seller|buyer|customer|agent|caller)\s+(?:called|says|said|asked|wants)\b', text):
+        return False
+    return bool(re.search(
+        r"\b(?:the|this|that|my)\s+(?:(?:internal|customer|public|email|sms)\s+)?"
+        r"(?:note|reply|draft|response|message)\s+"
+        r"(?:should|needs? to|ought to|must)\s+"
+        r"(?:also\s+)?(?:say|mention|include|explain|show|reflect|tell|let|remind|state)\b", text))
+
+
 def is_ticket_draft_edit(query, *, allow_source_save=False):
     """Recognize draft edits, never use them to unlock stale action sessions."""
     if is_tool_process_question(query):
@@ -319,7 +331,7 @@ def is_ticket_draft_edit(query, *, allow_source_save=False):
         r"(?:^|[.!?;\n]\s*)(?:(?:no need(?:\s+to)?|you (?:don't|do not|didn't|did not) (?:have|need) to)\s+"
         r"(?:say|ask|include|mention|write)\b|just\s+(?:let (?:her|him|them|the customer) know|confirm|say|tell (?:her|him|them))\b)",
         operator_text(query))
-    return bool(is_workflow_format_correction(query) or is_draft_fact_correction(query) or natural_edit or is_ticket_completeness_check(query) or is_draft_revision(text) or re.search(
+    return bool(is_declared_draft_change(query) or is_workflow_format_correction(query) or is_draft_fact_correction(query) or natural_edit or is_ticket_completeness_check(query) or is_draft_revision(text) or re.search(
         r"\b(?:give|provide|show)\s+me\s+(?:(?:an?|the|updated|revised)\s+)*"
         r"(?:(?:customer|internal|zendesk|sms|email)\s+)?(?:reply|draft|response|note|message)\b|"
         r"(?:^|[.!?;\n]\s*|\b(?:please|can you|could you|would you)\s+)"
@@ -334,10 +346,10 @@ def is_ticket_draft_edit(query, *, allow_source_save=False):
         r"\breplace\b.{0,160}\bwith\b", intent))
 
 
-def is_internal_note_only_edit(query):
+def is_internal_note_only_edit(query, *, allow_source_save=False):
     """A partial draft change, not permission to post the note."""
     text = operator_text(query)
-    return bool(is_ticket_draft_edit(query)
+    return bool(is_ticket_draft_edit(query, allow_source_save=allow_source_save)
         and re.search(r'\b(?:internal|zendesk)\s+note\b', text)
         and not re.search(r'\b(?:reply|response|both|all drafts)\b', text))
 

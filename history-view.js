@@ -49,6 +49,11 @@
     }
     return questions.join('\n\n');
   }
+  function reportedBlocker(data = {}) {
+    const outside = String(data.result || '').replace(/```[\s\S]*?(?:```|$)/g, '').replace(/^[ \t]*>[^\n]*/gm, '').trim();
+    if (!/^[ \t]*(?:\*\*)?Blocked\s*:/im.test(outside)) return null;
+    return {message:outside, auth:/\bOpsHub\b[^.!?\n]{0,100}\b(?:expired|invalid)\b/i.test(outside)};
+  }
   function pendingOutcome(data = {}) {
     if (data.source_refresh_required) data = {...data, workflow:{stage:'blocked',
       message:data.message || data.workflow?.message || 'The current request did not post.'}};
@@ -60,14 +65,15 @@
       || state.posted_note);
     const unverifiedCompletion = state.stage === 'complete' && !posted;
     const reportedNotPosted = !posted && /(?:^|\n|[.!]\s+)(?:NOT POSTED\b|(?:the (?:OpsHub )?note (?:was |is ))?not posted\b)/i.test(outside);
-    const blocked = data.needs_input || ['partial','needs_input','error','timeout','contract_error'].includes(data.status)
+    const reported = reportedBlocker(data);
+    const blocked = reported || data.needs_input || ['partial','needs_input','error','timeout','contract_error'].includes(data.status)
       || ['needs_input','blocked','uncertain','integration_blocked','approval_blocked','slack_sent'].includes(state.stage);
     const reportedPending = /\b(?:posting|OpsHub note)\b[^.!?\n]{0,45}\b(?:pending|blocked|unconfirmed|not confirmed)\b/i.test(outside);
     const pendingPost = !posted && (unverifiedCompletion || data.task_post_requested || reportedNotPosted || reportedPending || state.stage === 'slack_sent');
     const question = data.input_question || state.question || (!posted && !state.blocker_code
       && !['integration_blocked','approval_blocked','drafted'].includes(state.stage) ? inputQuestion(outside) : '');
     if (!blocked && !question && !pendingPost) return null;
-    const headline = pendingPost
+    const headline = reported?.auth ? 'Blocked — OpsHub connection expired (reported)' : pendingPost
       ? reportedNotPosted ? 'OpsHub note not posted (reported)' : 'OpsHub note posting not confirmed'
       : posted ? 'Action required · Earlier note posted' : 'Action required';
     return {headline, question, pendingPost, reportedNotPosted,
@@ -93,6 +99,7 @@
     if (pending?.pendingPost) return (pending.reportedNotPosted ? 'Not posted (reported)' : 'Posting unconfirmed')
       + (pending.question ? ' · Reply needed' : ' · Review blocker');
     if (pending?.question) return 'Reply needed';
+    if (pending) return 'Needs attention';
     if (row.state === 'error') return 'Needs attention';
     if (row.run?.data?.needs_clean_session) return 'Action needs review';
     if (row.run?.data?.status === 'needs_input' || row.run?.data?.needs_input) return 'Needs input';
@@ -211,19 +218,46 @@
       return {...row, match:part || null, preview:part ? excerpt(part.value, query) : row.preview};
     });
   }
-  function createStatusTracker({request, changed, now = Date.now}) {
+  function createStatusTracker({request, changed, now = Date.now, storage = null}) {
     const items = new Map();
+    const checking = new Set();
+    const storageKey = 'skill-router-ticket-status-display-v1';
+    // Tab-scoped display hints only. Restored values are always stale and must
+    // never establish completion, ownership or authorization until reread.
+    try {
+      const saved = JSON.parse(storage?.getItem(storageKey) || 'null');
+      if (saved?.version === 1 && Array.isArray(saved.items)) for (const [id, item] of saved.items.slice(0,1000)) {
+        if (/^[1-9][0-9]{4,14}$/.test(id) && typeof item?.label === 'string' && item.label.length <= 100
+            && item.label.trim() && ['new','open','pending','hold','solved','closed','deleted'].includes(item.status)
+            && Number.isFinite(item.checkedAt) && item.checkedAt <= now() && now() - item.checkedAt < 86400000) {
+          items.set(id, {label:item.label, status:item.status, ownership:['yours','elsewhere','unassigned'].includes(item.ownership) ? item.ownership : 'unknown',
+            checkedAt:item.checkedAt, stale:true, restored:true});
+        }
+      }
+    } catch {} // Unavailable/corrupt browser storage cannot block live reads.
+    function remember() {
+      try {
+        const saved = [...items].filter(([,item]) => item.label)
+          .sort((a,b) => b[1].checkedAt - a[1].checkedAt).slice(0,1000)
+          .map(([id,item]) => [id,{label:item.label,status:item.status,ownership:item.ownership,checkedAt:item.checkedAt}]);
+        storage?.setItem(storageKey,JSON.stringify({version:1,items:saved}));
+      } catch {}
+    }
     let inflight = null;
     function snapshot() {
-      return Object.fromEntries([...items].map(([id, item]) => [id, {...item,
-        stale:item.stale || now() - item.checkedAt >= 60000}]));
+      return Object.fromEntries([...new Set([...items.keys(),...checking])].map(id => {
+        const item = items.get(id);
+        return [id, {...item, checking:checking.has(id), stale:Boolean(item?.stale || item && now() - item.checkedAt >= 60000)}];
+      }));
     }
     function refresh(ids, force = false) {
       const numbers = [...new Set(ids.map(String))].filter(id => /^[1-9][0-9]{4,14}$/.test(id));
       if (inflight) return force ? inflight.then(() => refresh(numbers, true)) : inflight;
-      const due = numbers.filter(id => force || !items.has(id) || now() - items.get(id).checkedAt >= 30000);
+      const due = numbers.filter(id => force || !items.has(id) || items.get(id).restored || now() - items.get(id).checkedAt >= 30000);
       if (!due.length) return Promise.resolve();
-      inflight = (async () => {
+      for (const id of due) checking.add(id);
+      inflight = Promise.resolve().then(async () => {
+        changed();
         for (let start = 0; start < due.length; start += 100) {
           const batch = due.slice(start, start + 100);
           try {
@@ -243,15 +277,18 @@
                 unavailable:!available, stale:false, checkedAt:now()});
             }
           } catch (_) {
-            for (const id of batch) items.set(id, {...items.get(id), unavailable:true, stale:true, checkedAt:now()});
+            for (const id of batch) items.set(id, {...items.get(id), restored:false, unavailable:true, stale:true, checkedAt:now()});
           }
+          for (const id of batch) checking.delete(id);
+          remember();
+          changed(); // Deliver this batch without waiting for every saved ticket.
         }
-      })().finally(() => { inflight = null; changed(); });
+      }).finally(() => { for (const id of due) checking.delete(id); inflight = null; });
       return inflight;
     }
     return {snapshot, refresh};
   }
-  const api = {labels, category, key, matches, excerpt, inputQuestion, pendingOutcome, status, activity, attentionReason, ticketResolved, ticketTone, ticketOwnership, ticketTooltip, dateGroup, build, filter, createStatusTracker};
+  const api = {labels, category, key, matches, excerpt, inputQuestion, reportedBlocker, pendingOutcome, status, activity, attentionReason, ticketResolved, ticketTone, ticketOwnership, ticketTooltip, dateGroup, build, filter, createStatusTracker};
   if (typeof module !== 'undefined') module.exports = api;
   root.HistoryView = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

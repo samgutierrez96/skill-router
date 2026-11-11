@@ -19,6 +19,18 @@ class WorkflowFeedbackTests(unittest.TestCase):
     def setUp(self):
         isolate_app_state(self)
 
+    def test_conversational_content_feedback_is_a_draft_edit_even_with_save(self):
+        query = ('The public draft is correct but maybe the internal note should let us know '
+                 'to include the next step. Save this where it belongs.')
+        self.assertTrue(feedback.is_ticket_draft_edit(query, allow_source_save=True))
+        self.assertTrue(feedback.is_internal_note_only_edit(query, allow_source_save=True))
+        self.assertFalse(feedback.is_ticket_draft_edit(query))
+        for text in ('The internal note should mention the next step. Post it.',
+                     'The internal note should include context. Update the record in OpsHub.',
+                     '> The internal note should mention the next step.',
+                     'The customer wrote "the internal note should mention the next step".'):
+            self.assertFalse(feedback.is_ticket_draft_edit(text, allow_source_save=True), text)
+
     def test_natural_selected_correction_saves_are_not_note_posts(self):
         for query in ('Save this, please.', 'Save this.', 'Please save what I just wrote.',
                       'I want you to save that.', 'Can you save the correction?',

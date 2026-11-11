@@ -1,0 +1,123 @@
+// Synthetic browser-only layout and action checks. No real records or connectors.
+import assert from 'node:assert/strict';
+import {createServer} from 'node:http';
+import {readFile} from 'node:fs/promises';
+import {createRequire} from 'node:module';
+const {chromium} = createRequire(import.meta.url)('playwright');
+const files = new Set(['index.html','sidebar.js','sidebar.css','history-view.js',
+  'conversation-view.js','theme.js','theme.css','ticket-review.js','ticket-review.css',
+  'ticket-submit.js','ticket-submit.css','ticket-note-submit.js','automatic-corrections.js']);
+const call = {id:'synthetic-session',call_id:'synthetic-call',ready:true};
+const longNote = '```\nProperty Address: 123 Example Lane\n\nReason for Call: Synthetic appointment question.\n\nCustomer Concerns: Review access.\n\nSolution Offered: '
+  + Array.from({length:45},(_,i)=>`Synthetic review detail ${i+1}.`).join('\n') + '\n\nFollow Up Link: N/A\n```';
+const escalation = {status:'finished',route:'xa-quick-slack',workflow_id:'synthetic-flow',result:longNote,
+  workflow:{stage:'drafted',draft_id:'synthetic-draft',message:'Slack draft ready. Send it manually before posting the note.',
+    draft_url:'https://example.invalid/slack',customer_url:'https://opshub.apps.opendoor.com/customers/synthetic'}};
+const saved = {id:'synthetic-saved',route:'xa-quick-slack',query:'Synthetic escalation',state:'finished',
+  createdAt:Date.now(),updatedAt:Date.now(),data:escalation};
+const calls=[];
+let finish;
+const server=createServer(async(req,res)=>{
+  const path=new URL(req.url,'http://localhost').pathname;
+  if(path.startsWith('/api/')) {
+    let raw='';for await(const chunk of req)raw+=chunk;
+    const payload=raw?JSON.parse(raw):{};
+    res.setHeader('Content-Type','application/json');
+    if(path==='/api/run') {
+      calls.push(payload);
+      finish=()=>res.end(JSON.stringify({...escalation,workflow:{stage:'complete',posted_note:true,
+        note_id:'synthetic-note',slack_url:'https://example.invalid/slack'}}));
+      return;
+    }
+    res.end(JSON.stringify({status:'finished',...(path==='/api/chat-history'?{runs:[saved],preferences:{},ticket_history:[]}
+      :path==='/api/notes-chat'?{notes_chat:call}:{tickets:[],zendesk_project_native:true})}));return;
+  }
+  const file=path==='/'?'index.html':path.slice(1);
+  if(!files.has(file)){res.writeHead(404);res.end();return;}
+  res.setHeader('Content-Type',file.endsWith('.js')?'text/javascript':file.endsWith('.css')?'text/css':'text/html');
+  res.end(await readFile(new URL('../'+file,import.meta.url)));
+});
+await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+const browser=await chromium.launch({headless:true});
+try {
+  const page=await browser.newPage();const errors=[];page.on('pageerror',error=>errors.push(error.message));
+  await page.goto(`http://127.0.0.1:${server.address().port}/`);
+  await page.waitForFunction(()=>requestRuns().has('synthetic-saved'));
+  const visible = async selector => page.locator(selector).evaluateAll(elements=>elements.length>0 && elements.every(el=>{
+    const r=el.getBoundingClientRect();
+    return r.width>0 && r.height>0 && r.top>=0 && r.bottom<=innerHeight
+      && el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+  }));
+  for(const theme of ['light','dark']) {
+    await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);
+    for(const [width,height] of [[1440,900],[900,720],[390,700],[640,500]]) {
+      await page.setViewportSize({width,height});
+      await page.evaluate(()=>showRequest('synthetic-saved'));
+      assert.equal(await page.locator('#workflow-panel').evaluate(el=>el.parentElement.classList.contains('composer-area')),true);
+      assert.equal(await page.locator('#workflow-context').getAttribute('open'),null,'Extra status starts collapsed, not the posting controls');
+      assert.equal(await page.locator('#workflow-form').isVisible(),false,'One message box for ordinary follow-ups');
+      assert.equal(await page.locator('.conversation-body').evaluate(el=>el.scrollHeight>el.clientHeight),true,'Fixture really requires scrolling');
+      for(const position of [0,.5,1]) {
+        await page.locator('.conversation-body').evaluate((el,p)=>el.scrollTop=(el.scrollHeight-el.clientHeight)*p,position);
+        assert.equal(await visible('#workflow-buttons button'),true,`${theme} ${width}×${height}: Post stays reachable at ${position}`);
+        assert.equal(await visible('#query'),true,'Message box remains reachable');
+      }
+      assert.equal(await page.locator('.conversation-body').evaluate(el=>el.clientHeight>80),true,`${theme} ${width}×${height}: Dock leaves room to read: ` + JSON.stringify(await page.evaluate(()=>Object.fromEntries(['.workspace-header','.conversation-context','.conversation-body','.composer-area','#workflow-panel'].map(s=>[s,document.querySelector(s).getBoundingClientRect().height])))));
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false,'No horizontal overflow');
+      if(process.env.DOCK_SCREENSHOT && width===900) {
+        await page.locator('.conversation-body').evaluate(el=>el.scrollTop=0);
+        await page.screenshot({path:process.env.DOCK_SCREENSHOT.replace('.png',`-${theme}.png`)});
+      }
+    }
+  }
+  assert.equal(calls.length,0,'Viewing, resizing, scrolling and changing theme never post');
+  // All question-bearing workflows share the dock and retain separate decisions.
+  const question='Which caller should be retained?\n\n- Alex Example\n- Separate customer';
+  for(const context of [
+    {route:'xa-notes',notes_chat:call},
+    {route:'xa-notes',task_route:'xa-notes',task_workflow_id:'synthetic-task'},
+    {route:'xa-quick-slack',workflow_id:'synthetic-question',workflow:{stage:'needs_input',question}},
+  ]) {
+    await page.setViewportSize({width:900,height:720});
+    await page.evaluate(({context,question,longNote})=>{
+      chooseWorkspace(context.route);
+      displayRunResult({status:'finished',result:longNote,needs_input:true,input_question:question,...context},1);
+    },{context,question,longNote});
+    assert.equal(await page.locator('#workflow-panel').getAttribute('data-layout'),'reply');
+    assert.deepEqual(await page.locator('#workflow-buttons button').allTextContents(),['Alex Example','Separate customer']);
+    assert.equal(await visible('#workflow-buttons button'),true,'Reply choices stay beside the composer above long notes');
+    assert.equal(await page.locator('#workflow-reply').isVisible(),true,'Unknown/custom answers remain available');
+    assert.equal(calls.length,0,'Opening any pending question remains read-only');
+  }
+  await page.setViewportSize({width:390,height:640});
+  await page.evaluate(({call,longNote})=>{
+    const question=Array.from({length:4},(_,i)=>`Is synthetic decision ${i+1} confirmed?\n\n- Yes\n- No`).join('\n\n');
+    chooseWorkspace('xa-notes');
+    displayRunResult({status:'finished',route:'xa-notes',result:longNote,notes_chat:call,
+      needs_input:true,input_question:question},1);
+  },{call,longNote});
+  assert.equal(await page.locator('#workflow-buttons fieldset').count(),4,'Long questionnaires keep independent decisions');
+  assert.equal(await page.locator('#workflow-panel').evaluate(el=>el.scrollHeight>el.clientHeight),true,'Only the long question area scrolls');
+  assert.equal(await visible('#query'),true,'Long decisions cannot displace the main composer');
+  assert.equal(await page.locator('.conversation-body').evaluate(el=>el.clientHeight>80),true,'Long choices still leave reading room: '+JSON.stringify(await page.evaluate(()=>Object.fromEntries(['.workspace-header','.conversation-context','.conversation-body','.composer-area','#workflow-panel'].map(s=>[s,document.querySelector(s).getBoundingClientRect().height])))));
+  await page.locator('#workflow-reply').fill('Synthetic typed clarification only.');
+  assert.equal(await visible('#workflow-continue'),true,'The typed-answer submit control can be reached within the dock');
+  assert.equal(calls.length,0,'Typing or scrolling long questions never submits');
+  // The original guarded Post it handler remains the only action, even after reload.
+  await page.reload();await page.waitForFunction(()=>requestRuns().has('synthetic-saved'));
+  await page.evaluate(()=>showRequest('synthetic-saved'));
+  const stale=await page.locator('#workflow-buttons button').elementHandle();
+  await page.evaluate(()=>chooseWorkspace('xa-notes'));
+  await stale.evaluate(button=>button.click());
+  assert.equal(calls.length,0,'A detached previous workflow action cannot post');
+  await page.evaluate(()=>showRequest('synthetic-saved'));
+  await page.locator('#workflow-buttons button').click();
+  await page.waitForFunction(()=>runInFlight);
+  await page.locator('#workflow-buttons button').evaluate(button=>button.click());
+  assert.equal(calls.length,1,'Repeated clicks remain blocked');
+  assert.equal(calls[0].workflow_id,'synthetic-flow');assert.equal(calls[0].workflow_action,'post_note');
+  finish();await page.waitForFunction(()=>!runInFlight);
+  assert.equal(await page.locator('#workflow-buttons button').count(),0,'Verified completion removes the post action');
+  assert.deepEqual(errors,[]);
+  console.log('PASS: docked posting/replies across long notes, saved chats, Notes/tasks/Escalations, light/dark, narrow/short windows, stale/duplicate guards and receipt completion; fixture-only requests.');
+} finally {finish?.();await browser.close();server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}

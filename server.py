@@ -329,7 +329,9 @@ def _execute_ticket_chat_locked(query, number, request_id, on_progress=None, *, 
     reply_check = (draft_change is not None or query == ticket_chats.reply_check_query(number)) and not correction_requested and not edited_example
     draft_edit = (not reply_check and not correction_requested and not edited_example
                   and workflow_feedback.is_ticket_draft_edit(query))
-    note_only = draft_edit and workflow_feedback.is_internal_note_only_edit(query)
+    note_only = ((draft_edit and workflow_feedback.is_internal_note_only_edit(query))
+        or (draft_change is not None and workflow_feedback.is_internal_note_only_edit(
+            draft_change, allow_source_save=True)))
     prior_draft = ticket_chats.latest_draft(_ticket_chats.open(number).get('turns', [])) if note_only else None
     context_only = (not reply_check and not draft_edit and not correction_requested
                     and ticket_chats.conversation_snapshot.context_question(query))
@@ -390,12 +392,13 @@ def _execute_ticket_chat_locked(query, number, request_id, on_progress=None, *, 
             result.update(correction_save=source_receipt, source_save_draft=True, response_kind='maintenance')
         result['session_id'] = result.pop('thread_id', None)
         if review_snapshot is not None:
-            result['ticket_review'] = {key:value for key,value in review_snapshot.items() if key not in {'comments', 'tags'}}
+            result['ticket_review'] = {key:value for key,value in review_snapshot.items() if key not in {'comments', 'tags', 'latest_customer_message'}}
         return result
     return _ticket_chats.execute(number, query, run, request_id=request_id,
         metadata={'correction_requested':correction_requested,
                   'example_hash':hashlib.sha256(edited_example.encode()).hexdigest(),
-                  **({'review_checked_at':review_snapshot['checked_at']} if review_snapshot is not None else {})}
+                  **({'review_checked_at':review_snapshot['checked_at'],
+                      'review_incoming_id':review_snapshot.get('incoming_id')} if review_snapshot is not None else {})}
                   if correction_requested or edited_example or review_snapshot is not None else None,
         instruction_mode=PROJECT_NATIVE_MODE,
         source_revision=expected_revision, reply_check=reply_check, draft_change=draft_change, draft_edit=draft_edit,
@@ -530,6 +533,7 @@ def saved_workflow_evidence(skill_id, payload):
         answer = data.get('result') or data.get('message', '')
         receipt = data.get('correction_save') or {}
         context.append({'request': row['query'][:4000], 'answer': answer[:10000],
+                        'needs_input':bool(data.get('needs_input') or (data.get('notes_chat') or {}).get('needs_input')),
                         'correction_save':{key:receipt[key] for key in ('status','source_verified','evidence_verified','paths','canonical_paths','message') if key in receipt},
                         'request_truncated':len(row['query']) > 4000, 'answer_truncated':len(answer) > 10000,
                         'status': data.get('status'), 'timing': data.get('timing'),
@@ -793,9 +797,14 @@ def execute_source_correction(query, route, payload, on_progress=None, *, draft_
     note_gate = notes_corrections.Gate(STATE_ROOT / 'note-corrections.json')
     pending_note = (notes_correction_state(note_context['call_id']) if route == 'xa-notes'
                     and note_context.get('call_id') and note_context.get('action') == 'follow_up' else {})
+    pending_question = next((row for row in reversed(context)
+        if row.get('needs_input') and row.get('answer') and not row.get('answer_truncated')
+        and not row.get('request_truncated') and row.get('status') in {'finished','partial','needs_input'}), None)
     note_change = bool(route == 'xa-notes' and note_context.get('call_id') and (
         workflow_feedback.is_notes_correction(query) or workflow_feedback.is_automatic_draft_correction(query)
         or pending_note.get('state') == 'unresolved'
+        or (note_context.get('action') == 'follow_up' and pending_question
+            and workflow_feedback.is_source_correction(query, has_workflow_context=True))
         or re.search(r'\b(?:correct|corrected|updated|revised)\s+(?:note|draft)\b', query, re.I)))
     if note_change:
         note_gate.begin(note_context['call_id'], payload.get('request_id'))
@@ -841,7 +850,7 @@ def execute_source_correction(query, route, payload, on_progress=None, *, draft_
             'draft_ready_ms':round((time.perf_counter()-started)*1000)}
         if early_drafts.get('status') == 'finished':
             early_drafts['result'] = sanitize_result(route,query,early_drafts.get('result',''))
-            if workflow_feedback.is_internal_note_only_edit(query):
+            if workflow_feedback.is_internal_note_only_edit(query, allow_source_save=True):
                 merged = merge_internal_note_edit(selected_draft['text'],early_drafts.get('result',''))
                 if merged is not None:
                     early_drafts.update(result=merged,internal_note_only=True,customer_reply_preserved=True)
@@ -863,6 +872,11 @@ def execute_source_correction(query, route, payload, on_progress=None, *, draft_
         selected = next((row for row in reversed(context) if row.get('status') == 'finished'
             and row.get('answer') and not row.get('answer_truncated')
             and output_contract_ok(route,row['answer'])), None)
+        # A mistaken clarification can prevent the first note from existing.
+        # Reuse only this explicitly bound caller's retained request/question;
+        # the owning skill supplies the solution, never a Router rule overlay.
+        if not selected and note_change:
+            selected = pending_question
         if not selected:
             if note_change:
                 raise ValueError('This correction chat has no saved note attached. Open the original saved call from history; its note and caller details do not need to be entered again. Nothing was saved or posted.')
@@ -875,6 +889,11 @@ def execute_source_correction(query, route, payload, on_progress=None, *, draft_
             rules.update({path:item['text'] for path,item in sources.items()
                           if item.get('route') in source_catalog.SHARED_KNOWLEDGE})
         prompt = ('Revise the selected draft using the operator correction and current owning instructions. '
+            'If the selected output is a pending question rather than a note, produce the complete note '
+            'from the retained caller request, the correction and the owning skill. Do not repeat a '
+            'question whose answer the owning instructions already supply. Ask only for genuinely missing facts. '
+            'A complete note does not resolve missing caller identity, record selection or required '
+            'authorization. If a required decision remains unknown, retain needs_input and its question. '
             'Return the complete corrected draft in its existing copy-box format. This is text-only drafting. '
             'Do not execute, repeat or claim any send, post, reassignment, merge, closure or source edit. '
             'Preserve verified case facts and actual action status; do not invent a fact, contact, link or action. '
@@ -1018,6 +1037,16 @@ def execute_source_correction(query, route, payload, on_progress=None, *, draft_
         # Draft checkpoint metadata must not replace the selected caller.
         result['notes_chat'] = {**result.get('notes_chat',{}),
             'id':note_context['id'],'call_id':note_context['call_id']}
+        if gate['state'] == 'ready':
+            # The obsolete drafting question is settled, not the historical
+            # posting request. Preserve attention/receipts and never resume it.
+            with _notes_chat.lock:
+                if (_notes_chat.state.get('id') == note_context['id']
+                        and _notes_chat.state.get('call_id') == note_context['call_id']
+                        and not _notes_chat.state.get('running')):
+                    _notes_chat.state['needs_input'] = False
+                    _notes_chat._save()
+            result['notes_chat']['needs_input'] = False
         if gate['state'] == 'ready' and is_explicit_xa_post(query):
             _chat_history.checkpoint(payload.get('request_id'),{**result,'route':route})
             result = execute_corrected_notes_post(query,{**payload,
@@ -1228,10 +1257,19 @@ def execute_notes_chat(query, payload, on_progress=None):
     verification_only = payload.get('notes_recovery') == 'verify'
     def run(text, thread_id, action, post, call_id):
         project = workflow_workspace('xa-notes')
+        refresh = bool(thread_id and
+            _notes_chat.state.get('loaded_instruction_revision', _notes_chat.state.get('revision')) != revision)
+        refresh_sources = ()
+        if refresh:
+            merge = next(row for row in load_registry() if row['id'] == 'xa-admin-account-merge')
+            refresh_sources = (*corrections.instruction_files({'xa-notes': project}), resolve_source(merge['source']))
         result = dict(run_owned_project(text, project, resolve_source(item['source']), owner_route='xa-notes',
             project_native=True, timeout=900 if post else 240, on_progress=on_progress,
             retain_session=True, resume_thread=thread_id,
-            **({'attach_source':True} if not thread_id else {})))
+            **({'attach_source':True} if not thread_id or refresh else {}),
+            **({'native_refresh_sources':refresh_sources} if refresh else {})))
+        if refresh and result.get('status') == 'finished' and result.get('source_attachment_sha256') and notes_revision() == revision:
+            result['loaded_instruction_revision'] = revision
         clean = result.get('result', '')
         saved = result.get('correction_save') or {'status':'not_applicable', 'paths':[], 'changes':[]}
         result['result'] = clean
@@ -1291,7 +1329,8 @@ def execute_notes_chat(query, payload, on_progress=None):
         post = None
     return _notes_chat.execute(query, revision, run, chat_id=payload.get('notes_chat_id'),
         call_id=payload.get('notes_call_id'), action=payload.get('notes_action'),
-        request_id=payload.get('request_id'), post_requested=post, verification_only=verification_only)
+        request_id=payload.get('request_id'), post_requested=post, verification_only=verification_only,
+        refresh_instructions=True)
 
 
 def verify_recorded_notes_post(chat_id, call_id):
@@ -2396,6 +2435,7 @@ class Handler(SimpleHTTPRequestHandler):
                             "notes_body_only_post_and_preflight_status": True,
                             "notes_durable_identity_and_natural_post": True,
                             "notes_conversational_correction_continuity": True,
+                            "notes_pending_question_correction_drafts": True,
                             "notes_correction_caller_binding": True,
                             "notes_correction_exact_post_gate": True,
                             "registered_reference_expansion": True,
@@ -2411,8 +2451,11 @@ class Handler(SimpleHTTPRequestHandler):
                             "ticket_review_read_only": True,
                             "ticket_live_ownership": True,
                             "ticket_inbox_parallel_selection": True,
+                            "ticket_inbox_reply_activity": True,
+                            "ticket_inbox_message_bound_drafts": True,
                             "natural_ticket_wording_edits": True,
                             "internal_note_partial_edits": True,
+                            "conversational_saved_internal_note_edits": True,
                             "compact_draft_review": True,
                             "ticket_completeness_reviews": True,
                             "ticket_review_submission": True,
@@ -2464,12 +2507,14 @@ class Handler(SimpleHTTPRequestHandler):
                             "natural_future_wording_corrections": True,
                             "xa_correction_responses": True,
                             "xa_pending_post_recovery": True,
+                            "xa_retained_instruction_refresh": True,
                             "workflow_efficiency_reviews": True,
                             "workflow_tool_choice_reviews": True,
                             "saved_outcome_receipt_reviews": True,
                             "privacy_safe_tool_receipts": True,
                             "saved_answer_recovery": True,
                             "visible_pending_workflow_blockers": True,
+                            "escalation_reported_blocker_state": True,
                             "direct_source_corrections": True,
                             "company_knowledge_corrections": True,
                             "company_conflict_draft_reviews": True,
@@ -2620,6 +2665,9 @@ class Handler(SimpleHTTPRequestHandler):
                     result = zendesk_review.list_tickets(payload.get('page', 1))
                 elif action == 'read' and set(payload) == {'action', 'ticket_id'}:
                     result = zendesk_review.read_ticket(payload['ticket_id'])
+                elif action == 'activity' and set(payload) == {'action', 'ticket_ids'}:
+                    import ticket_activity
+                    result = ticket_activity.read_activity(payload['ticket_ids'])
                 else:
                     raise ValueError('Ticket review is read-only. No send, post or status update is enabled.')
                 self.send_json(result)

@@ -85,6 +85,78 @@ class CorrectionTests(unittest.TestCase):
         transport.assert_not_called()
         self.assertNotIn('post_status',checked)
 
+    def test_save_from_pending_question_also_produces_current_note(self):
+        question = 'What guidance did you give the caller?'
+        original = '+1 202-555-0112 Caller requested help with an account request. Post it.'
+        server._notes_chat.state['needs_input'] = True
+        server._chat_history.items['before']['query'] = original
+        server._chat_history.finish('before', {'status':'finished','route':'xa-notes',
+            'result':question,'needs_input':True,
+            'notes_chat':{**self.chat,'needs_input':True}})
+        query = 'You should know the solution. Use the standing guidance and save where this belongs.'
+        result = self.corrected(query=query, preview={'edits':[],
+            'classification':'already_covered','save_status':'already_covered',
+            'summary':'Already in the owning skill.', 'evidence':[]})
+        self.assertEqual(result['result'],NEW)
+        self.assertEqual(result['note_correction']['state'],'ready')
+        self.assertFalse(result['notes_chat']['needs_input'])
+        self.assertFalse(server._notes_chat.state['needs_input'])
+        self.assertEqual(result['notes_chat']['call_id'],'call')
+        self.assertEqual(result['correction_save']['status'],'already_covered')
+        self.assertNotIn('post_status',result,'Historical Post it must never resume during a save')
+        self.assertEqual([call.kwargs['mode'] for call in self.transport_calls],['correction-plan'])
+        prompt = self.transport_calls[0].args[0]
+        self.assertIn(original,prompt)
+        self.assertIn(question,prompt)
+
+    def test_pending_question_correction_preserves_attention_and_other_caller(self):
+        server._chat_history.finish('before', {'status':'finished','route':'xa-notes',
+            'result':'Which guidance applies?','needs_input':True,
+            'notes_chat':{**self.chat,'needs_input':True}})
+        server._notes_chat.state.update(id='other-chat',call_id='other-call',needs_input=True,attention=True)
+        result = self.corrected(query='Use the standing guidance and save where it belongs.')
+        self.assertEqual(result['result'],NEW)
+        self.assertFalse(result['notes_chat']['needs_input'])
+        self.assertEqual(server._notes_chat.state['call_id'],'other-call')
+        self.assertTrue(server._notes_chat.state['needs_input'])
+        self.assertTrue(server._notes_chat.state['attention'])
+
+    def test_unresolved_question_correction_does_not_clear_pending_input(self):
+        server._notes_chat.state['needs_input'] = True
+        server._chat_history.finish('before', {'status':'finished','route':'xa-notes',
+            'result':'Which guidance applies?','needs_input':True,
+            'notes_chat':{**self.chat,'needs_input':True}})
+        result = self.corrected(text='Still missing evidence.',
+            query='Use the standing guidance and save where it belongs.')
+        self.assertEqual(result['status'],'contract_error')
+        self.assertEqual(result['note_correction']['state'],'unresolved')
+        self.assertTrue(server._notes_chat.state['needs_input'])
+
+    def test_pending_question_draft_and_actual_source_save_finish_together(self):
+        server._notes_chat.state.update(needs_input=True,attention=True)
+        server._chat_history.finish('before', {'status':'finished','route':'xa-notes',
+            'result':'What guidance did you give?','needs_input':True,
+            'notes_chat':{**self.chat,'needs_input':True,'attention':True}})
+        saved = {'status':'saved','source_verified':True,'paths':['/synthetic/owner/SKILL.md'],
+                 'message':'Saved locally and verified.'}
+        with patch.object(server,'apply_source_correction',return_value=saved) as apply:
+            result = self.corrected(query='Use the standing guidance and save where this belongs.',
+                preview={'edits':[{'path':'/synthetic/owner/SKILL.md'}],'proposal_id':'reviewed'})
+        apply.assert_called_once_with('reviewed')
+        self.assertEqual(result['result'],NEW)
+        self.assertEqual(result['correction_save'],saved)
+        self.assertEqual(result['note_correction']['state'],'ready')
+        self.assertFalse(result['notes_chat']['needs_input'])
+        self.assertTrue(server._notes_chat.state['attention'],'Do not erase an outstanding action-verification flag')
+        self.assertNotIn('post_status',result)
+
+    def test_pending_question_cannot_be_borrowed_from_another_call(self):
+        payload = {**self.payload,'review_context_id':None,
+            'notes_chat_context':{'id':'other-chat','call_id':'other-call','action':'follow_up'}}
+        with patch.object(server,'execute_with_codex',side_effect=AssertionError('Unbound caller drafted')):
+            with self.assertRaisesRegex(ValueError,'no saved note'):
+                server.execute_source_correction('Correct the note.','xa-notes',payload,draft_first=True)
+
     def test_combined_explicit_correction_and_post_runs_exact_transport_once(self):
         receipt={'note_id':'corrected-note','customer_url':TARGET,
                  'body_sha256':note_receipts.body_hash(notes_corrections.body(NEW))}

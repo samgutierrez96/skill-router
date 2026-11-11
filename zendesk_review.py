@@ -264,6 +264,19 @@ def read_ticket(number, reader=None):
             'author_id':row.get('author_id'), 'truncated':len(str(row.get('body') or '')) > len(body)})
         remaining -= len(body)
     comments.reverse()
+    public = [row for row in rows if isinstance(row, dict) and row.get('public') is True]
+    requester = item.get('requester_id')
+    customer = next((row for row in reversed(public) if type(requester) is int and row.get('author_id') == requester), None)
+    latest_customer = None
+    if customer is not None:
+        body = _text(customer.get('body'), 6000)
+        latest_customer = {'id':customer.get('id'), 'author_id':customer.get('author_id'),
+            'body':body, 'created_at':_text(customer.get('created_at'), 60),
+            'truncated':len(str(customer.get('body') or '')) > len(body)}
+    incoming = public[-1] if public else {}
+    incoming_id = incoming.get('id') if type(requester) is int and incoming.get('author_id') == requester else None
+    item.update(latest_customer_message=latest_customer,
+        incoming_id=incoming_id if type(incoming_id) is int and incoming_id > 0 else None)
     item.update(comments=comments, tags=[_text(tag, 80) for tag in ticket.get('tags', [])[:40]] if isinstance(ticket.get('tags'), list) else [],
         omitted_comments=len(rows)-len(comments),
         coverage='Partial preview: at most 12 recent comments and 24,000 body characters. Truncation is marked. Other channels and property context are not included.',

@@ -179,7 +179,7 @@ class NotesChat:
             self._save()
             return self.public()
 
-    def execute(self, query, revision, runner, *, chat_id, call_id, action, request_id, post_requested, verification_only=False):
+    def execute(self, query, revision, runner, *, chat_id, call_id, action, request_id, post_requested, verification_only=False, refresh_instructions=False):
         if not self.lock.acquire(blocking=False):
             return self.error('The XA notes chat is working. No second turn started.')
         try:
@@ -196,7 +196,8 @@ class NotesChat:
             deferred = bool(s.get('deferred_start') and action == 'new_call')
             if (not s.get('thread_id') and not deferred) or chat_id != s.get('id'):
                 return self.error('Reconnect to the current XA notes chat before submitting this call.')
-            if s.get('revision') != revision:
+            retained_follow_up = (action == 'follow_up' and call_id and call_id == s.get('call_id'))
+            if s.get('revision') != revision and not (retained_follow_up and refresh_instructions):
                 return {**self.error('This notes session uses older instructions. Verify previous action outcomes, then reset it before continuing.'),
                         'request_started': False, 'recovery_action': action,
                         'notes_chat': self.public(revision)}
@@ -255,6 +256,10 @@ class NotesChat:
                     self.verified = True
                     if result.get('source_attachment_sha256'):
                         s['source_attachment_sha256'] = result['source_attachment_sha256']
+                    if result.get('loaded_instruction_revision') == revision:
+                        # Keep the session's original revision so the next new
+                        # caller rotates, but reuse a checked same-call refresh.
+                        s['loaded_instruction_revision'] = revision
             except Exception:
                 result = self.error('The XA call was interrupted. Verify its outcome before continuing.')
             self.remember_usage(result)
