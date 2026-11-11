@@ -29,6 +29,32 @@ class TicketChatTests(unittest.TestCase):
         self.calls.append((text, session))
         return {'status':'finished', 'result':'Synthetic reply', 'session_id':session or f'session-{len(self.calls)}'}
 
+    def test_review_incoming_deduplicates_current_draft_but_allows_next_message(self):
+        calls=[]
+        def draft(text, session):
+            calls.append(text)
+            return {'status':'finished','reply_check':True,'reply_check_draft':True,
+                'result':'```\nSynthetic reply.\n```\n\n```\nSynthetic internal note.\n```'}
+        def execute(incoming, request):
+            return self.chats.execute('5123456',reply_check_query('5123456'),draft,request_id=request,
+                reply_check=True,metadata={'review_incoming_id':incoming})
+        first=execute(70,'incoming-70')
+        self.assertEqual(first['ticket_chat']['turns'][-1]['incoming_id'],70)
+        reused=execute(70,'another-tab-70')
+        self.assertTrue(reused['draft_reused'])
+        self.assertFalse(reused['turn_submitted'])
+        self.assertEqual(len(calls),1)
+        self.assertEqual(len(reused['ticket_chat']['turns']),2)
+        newer=execute(71,'incoming-71')
+        self.assertEqual(len(calls),2)
+        self.assertEqual(newer['ticket_chat']['turns'][-1]['incoming_id'],71)
+        restored=TicketChats(self.path)
+        no_call=lambda *_:self.fail('A restored matching draft must not call the agent')
+        result=restored.execute('5123456',reply_check_query('5123456'),no_call,request_id='reload-71',
+            reply_check=True,metadata={'review_incoming_id':71})
+        self.assertTrue(result['draft_reused'])
+        self.assertEqual(result['ticket_chat']['turns'][-1]['incoming_id'],71)
+
     def submit(self, number='5123456', text='Draft the reply', request='first'):
         return self.chats.execute(number, text, self.runner, request_id=request)
 

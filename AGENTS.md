@@ -39,6 +39,10 @@ the note, not only inside collapsed context or a generic attention badge.
 Operator input requests such as “Please provide…” do not require a question mark
 to open the shared reply controls. Reported non-posting and unconfirmed outcomes
 must stay distinct; neither prose nor a missing receipt proves a successful post.
+When reply controls present a pending question, keep the full original response
+collapsed instead of expanding a duplicate question above the reply box. Preserve
+copyable notes and a visible, concise posting outcome/blocker; do not repeat listed
+questions and choices inside that blocker, including single-decision follow-ups.
 
 ## Daytime work and end-of-day integration
 

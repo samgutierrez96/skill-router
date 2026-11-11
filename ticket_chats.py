@@ -214,6 +214,14 @@ class TicketChats:
                 raise ValueError('Open the existing ticket draft before correcting it.')
             if item['running']:
                 raise ValueError('This ticket is still working. No second request started.')
+            incoming_id = (metadata or {}).get('review_incoming_id')
+            prior_draft = latest_draft(item['turns'])
+            if (reply_check and draft_change is None and type(incoming_id) is int and incoming_id > 0
+                    and prior_draft and prior_draft.get('incoming_id') == incoming_id):
+                saved = item['requests'].get(prior_draft.get('request_id'), {}).get('response')
+                if saved and saved.get('status') == 'finished':
+                    return {**copy.deepcopy(saved), 'draft_reused':True, 'turn_submitted':False,
+                            'ticket_chat':self._public(item)}
             draft_edit = bool(draft_edit and item['turns'] and is_ticket_draft_edit(query)
                               and not (metadata or {}).get('correction_requested'))
             context_only = bool(context_only and conversation_snapshot.context_question(query)
@@ -294,6 +302,8 @@ class TicketChats:
                                   'draft_edit_draft':bool(result.get('draft_edit_draft')),
                                   'reply_check_draft':bool(result.get('reply_check_draft')), 'at':time.time(),
                                   'request_id':request_id, 'context_only':context_only,
+                                  'incoming_id':incoming_id if reply_check and type(incoming_id) is int and incoming_id > 0
+                                      else (prior_draft or {}).get('incoming_id') if draft_edit or draft_change is not None else None,
                                   'conversation_snapshot':copy.deepcopy(snapshot)})
             if isolated and not context_only and session_id and result.get('status') == 'finished':
                 item.setdefault('draft_context_checkpoints', {})[check_key] = {

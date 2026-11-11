@@ -561,6 +561,73 @@ class NotesChatTests(unittest.TestCase):
         refreshed = self.chat.prepare('revision-two', self.warm, reset=True, expected_id=original['id'])
         self.assertNotEqual(refreshed['notes_chat']['id'], original['id'])
 
+    def test_current_sources_can_refresh_retained_pending_call_without_reset(self):
+        self.submit_note(post=True, result={'needs_input':True})
+        original = self.chat.public()
+        calls = []
+        def runner(text, thread, action, intent, call_id):
+            calls.append((thread, call_id, intent))
+            return {'status':'finished', 'result':NOTE, 'thread_id':thread,
+                    'loaded_instruction_revision':'revision-two'}
+        kwargs = dict(chat_id=original['id'], call_id=original['call_id'],
+            action='follow_up', request_id='refreshed-followup', post_requested=None,
+            refresh_instructions=True)
+        stale = self.chat.execute('Yes', 'revision-two', runner, **{**kwargs, 'call_id':'other-call'})
+        self.assertEqual(stale['status'], 'error')
+        stale_new = self.chat.execute('Other caller', 'revision-two', runner,
+            **{**kwargs, 'action':'new_call', 'request_id':'stale-new'})
+        self.assertEqual(stale_new['status'], 'error')
+        self.assertEqual(calls, [])
+        response = self.chat.execute('Yes', 'revision-two', runner, **kwargs)
+        self.assertEqual(response['status'], 'finished')
+        self.assertEqual(calls, [('native-one', original['call_id'], True)])
+        self.assertEqual(self.chat.state['loaded_instruction_revision'], 'revision-two')
+        self.assertEqual(self.chat.state['revision'], 'revision-one')
+        self.assertEqual(self.chat.public()['id'], original['id'])
+        self.assertEqual(self.chat.execute('Yes', 'revision-two', runner, **kwargs), response)
+        self.assertEqual(len(calls), 1)
+        refreshed = self.chat.prepare('revision-two', self.warm, new_call=True)
+        self.assertNotEqual(refreshed['notes_chat']['id'], original['id'])
+
+    def test_failed_same_call_refresh_keeps_pending_intent_and_blocks_new_caller(self):
+        self.submit_note(post=True, result={'needs_input':True})
+        original = self.chat.public()
+        response = self.chat.execute('Yes', 'revision-two',
+            lambda *args: {'status':'error', 'message':'Current source unavailable.',
+                           'thread_id':'native-one', 'turn_submitted':False},
+            chat_id=original['id'], call_id=original['call_id'], action='follow_up',
+            request_id='failed-refresh', post_requested=None, refresh_instructions=True)
+        self.assertEqual(response['status'], 'error')
+        self.assertTrue(self.chat.state['attention'])
+        self.assertTrue(self.chat.state['post_requested'])
+        self.assertNotIn('loaded_instruction_revision', self.chat.state)
+        self.assertEqual(self.chat.state['call_id'], original['call_id'])
+        self.assertEqual(self.chat.prepare('revision-two', self.warm, new_call=True)['status'], 'error')
+        self.assertEqual(self.chat.state['revision'], 'revision-one')
+        self.assertEqual(self.chat.public()['id'], original['id'])
+
+    def test_server_refreshes_current_sources_on_same_call_and_keeps_post_intent(self):
+        self.submit_note(post=True, result={'needs_input':True})
+        original = self.chat.public()
+        result = {'status':'finished', 'result':NOTE, 'thread_id':'native-one',
+                  'source_attachment_sha256':'checked-current-source'}
+        payload = {'notes_chat_id':original['id'], 'notes_call_id':original['call_id'],
+                   'notes_action':'follow_up', 'request_id':'server-refresh'}
+        with patch.object(server, '_notes_chat', self.chat), \
+             patch.object(server, 'notes_revision', return_value='revision-two'), \
+             patch.object(server, 'run_owned_project', return_value=result) as native:
+            response = server.execute_notes_chat('Yes, same person', payload)
+        self.assertEqual(native.call_count, 1)
+        self.assertEqual(native.call_args.args[0], 'Yes, same person')
+        self.assertEqual(native.call_args.kwargs['resume_thread'], 'native-one')
+        self.assertTrue(native.call_args.kwargs['attach_source'])
+        sources = [str(path) for path in native.call_args.kwargs['native_refresh_sources']]
+        self.assertTrue(any(path.endswith('AGENTS.md') for path in sources))
+        self.assertTrue(any('xa-admin-account-merge' in path for path in sources))
+        self.assertTrue(response['task_post_requested'])
+        self.assertEqual(response['notes_chat']['call_id'], original['call_id'])
+        self.assertEqual(self.chat.state['loaded_instruction_revision'], 'revision-two')
+
     def test_new_call_rotates_settled_stale_session_without_replaying(self):
         self.submit_note(request='completed-request')
         original = self.chat.public()

@@ -1330,8 +1330,34 @@ class SourceSaveTests(unittest.TestCase):
         self.assertTrue(chat['turns'][-1]['correction_save']['source_verified'])
         self.assertTrue(chat['requests']['draft-first']['response']['correction_save']['source_verified'])
 
+    def test_conversational_internal_note_save_updates_and_retains_corrected_pair(self):
+        fresh = self.seed_draft_first_ticket()
+        expected = fresh.replace('Corrected supported reply.', 'Original synthetic reply.')
+        query = ('The public draft is correct but maybe the internal note should let us know '
+                 'to include the next step. Save this where it belongs.')
+        events = []
+        with patch.object(server, 'ROOT', self.root), \
+             patch.object(server, 'owning_source_catalog', side_effect=self.catalog), \
+             patch.object(server, 'project_revision', return_value='current'), \
+             patch.object(server, 'run_owned_project', return_value={
+                 'status':'finished', 'result':fresh, 'thread_id':'isolated-draft'}) as draft, \
+             patch.object(server, 'execute_with_codex', return_value={
+                 'status':'finished', 'result':json.dumps(self.plan())}):
+            result = server.execute_source_correction(query, 'zendesk',
+                {'ticket_id':'5123456', 'request_id':'conversational-edit'}, events.append, draft_first=True)
+        self.assertEqual(draft.call_count, 1)
+        self.assertEqual(result['result'], expected)
+        self.assertTrue(result['customer_reply_preserved'])
+        self.assertTrue(result['correction_save']['source_verified'])
+        self.assertEqual(next(e['data']['result'] for e in events if e.get('type') == 'draft_ready'), expected)
+        chat = server._ticket_chats.open('5123456')
+        self.assertEqual(chat['turns'][-1]['text'], expected)
+        self.assertEqual(server._ticket_chats.items['5123456']['requests']['conversational-edit']['response']['result'], expected)
+        self.assertEqual(server._ticket_chats.items['5123456']['session_id'], 'retained-actions')
+
     def test_draft_first_keeps_pair_when_policy_save_is_conflicted_or_unconfirmed(self):
         fresh=self.seed_draft_first_ticket()
+        expected=fresh.replace('Corrected supported reply.', 'Original synthetic reply.')
         for ident, outcome in [('conflict',{'status':'finished','result':json.dumps({
                 'classification':'conflict','summary':'The effective policy is unresolved.','edits':[]})}),
                 ('failure',RuntimeError('Synthetic save transport failure'))]:
@@ -1340,7 +1366,7 @@ class SourceSaveTests(unittest.TestCase):
                  patch.object(server,'execute_with_codex',side_effect=[outcome]):
                 result=server.execute_source_correction('Correct the internal note and save this correction.',
                     'zendesk',{'ticket_id':'5123456','request_id':ident},draft_first=True)
-            self.assertEqual(result['result'],fresh)
+            self.assertEqual(result['result'],expected)
             self.assertEqual(result['status'],'finished')
             self.assertIn(result['correction_save']['status'],{'blocked','unverified'})
             self.assertFalse(server.verified_correction_save(result['correction_save']))
@@ -1362,6 +1388,7 @@ class SourceSaveTests(unittest.TestCase):
 
     def test_stopping_after_draft_does_not_start_save_review_or_hide_pair(self):
         fresh=self.seed_draft_first_ticket();cancel=threading.Event()
+        expected=fresh.replace('Corrected supported reply.', 'Original synthetic reply.')
         def progress(event):
             if event.get('type')=='draft_ready':cancel.set()
         with patch.object(server.request_context,'cancel_event',cancel,create=True), \
@@ -1370,7 +1397,7 @@ class SourceSaveTests(unittest.TestCase):
              patch.object(server,'execute_with_codex',side_effect=AssertionError('Stopped before review')):
             result=server.execute_source_correction('Correct the internal note and save this correction.',
                 'zendesk',{'ticket_id':'5123456','request_id':'stop-save'},progress,draft_first=True)
-        self.assertEqual(result['result'],fresh)
+        self.assertEqual(result['result'],expected)
         self.assertEqual(result['correction_save']['status'],'cancelled')
         self.assertIn('Keep current evidence',self.sources['zendesk'].read_text())
 

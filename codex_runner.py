@@ -1,5 +1,6 @@
 """Run the real Codex CLI in the authoritative project, without a second agent SDK."""
 import json
+import re
 import hashlib
 import os
 import shutil
@@ -164,6 +165,9 @@ def parse_events(stdout):
                     blockers.append("slack_channel_restricted")
                 if "This action was rejected due to unacceptable risk." in tool_result:
                     blockers.append("approval_rejected")
+                if item.get('server') == 'opshub' and re.search(
+                        r'Auth redirect \(302\)|_rbac_oauth2.{0,80}(?:expired|invalid)', tool_result, re.I):
+                    blockers.append('opshub_auth_expired')
                 calls.append({"server": item.get("server"), "tool": item.get("tool"),
                               "status": item.get("status"), "error": bool(item.get("error"))})
             elif item.get("type") == "command_execution":
@@ -344,7 +348,7 @@ def stream_process(args, prompt, timeout, on_event):
 
 
 def run_project(query, workspace, source, *, post=False, timeout=240, on_progress=None, preload_source=False,
-                retain_session=False, resume_thread=None, adapter_context="", cancel_event=None, shared_sources=(), entry_source=None, runtime_scope=None, ready_mcp=None, project_native=False, attach_source=False):
+                retain_session=False, resume_thread=None, adapter_context="", cancel_event=None, shared_sources=(), entry_source=None, runtime_scope=None, ready_mcp=None, project_native=False, attach_source=False, native_refresh_sources=()):
     cancel_event = cancel_event or getattr(request_context, "cancel_event", None)
     binary = os.environ.get("SKILL_ROUTER_CODEX_BIN") or shutil.which("codex")
     if not binary:
@@ -396,6 +400,10 @@ def run_project(query, workspace, source, *, post=False, timeout=240, on_progres
     if attach_source and (not project_native or transport != 'app-server' or not source_text.strip()):
         raise ValueError('Source attachments require the native app-server and a complete authoritative skill.')
     source_digest = hashlib.sha256(source_text.encode()).hexdigest() if attach_source else None
+    if native_refresh_sources and (not project_native or transport != 'app-server' or not attach_source):
+        raise ValueError('Instruction refresh requires a native source attachment.')
+    refreshed = {str(Path(path).resolve()): Path(path).read_text(encoding='utf-8')
+                 for path in native_refresh_sources if Path(path).resolve() != Path(source).resolve()}
     if transport == "app-server":
         started = time.perf_counter()
         activity = []
@@ -429,6 +437,9 @@ def run_project(query, workspace, source, *, post=False, timeout=240, on_progres
                 # alternate skill, shortened guidance, or model changes.
                 native_options['extra_inputs'] = [{'type':'text', 'text':
                     f'<skill>\n<path>{Path(source).resolve()}</path>\n{source_text}\n</skill>', 'text_elements':[]}]
+                native_options['extra_inputs'].extend({'type':'text', 'text':
+                    f'<current_project_source path="{path}">\n{content}\n</current_project_source>',
+                    'text_elements':[]} for path, content in refreshed.items())
             outcome = client.run(prompt, resume_thread=resume_thread,
                 retain_session=retain_session, timeout=timeout, on_event=report_event, cancel_event=cancel_event, ready_mcp=ready_mcp, **native_options)
             outcome.setdefault('runtime_timing', {})['pool_queue_ms'] = pool_wait_ms
@@ -456,6 +467,8 @@ def run_project(query, workspace, source, *, post=False, timeout=240, on_progres
                     del _instruction_versions[next(iter(_instruction_versions))]
         if attach_source and hashlib.sha256(Path(source).read_bytes()).hexdigest() != source_digest:
             return {**common, 'status':'error', 'message':'The authoritative skill changed during loading. Prepare the updated instructions before continuing.'}
+        if any(Path(path).read_text(encoding='utf-8') != content for path, content in refreshed.items()):
+            return {**common, 'status':'error', 'message':'Project instructions changed during this continuation. Verify existing action outcomes before continuing.'}
         return {**common, "status": "finished", "result": parsed["result"], "usage": parsed["usage"], "trace": parsed["trace"],
                 **({'source_attachment_sha256':source_digest} if attach_source else {})}
     # Standard Codex automatic approval review; never bypass sandbox/approval.

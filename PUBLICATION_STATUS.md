@@ -1,3 +1,137 @@
+# End-of-day publication review — November 10, 2026
+
+Reviewed against fetched main (6feaf78) in an isolated checkout, preserving the
+active codex/work branch and index. Includes reachable workflow controls and
+quieter pending-question presentation, retained-caller instruction refresh,
+pending-question correction drafts, explicit escalation blockers, and Zendesk
+reply activity, focused preview and incoming-message-bound drafts.
+
+Validation: all 510 Python tests passed with the configured authoritative skills
+repository and fixture-only configured-model override; all 44 JavaScript/browser
+suites passed (the reply-preview fixture now waits for responsive navigation to
+settle after resizing). All 17 routing and nine helper cases, reviewed indexed
+publication guard and whitespace checks passed. Added files are synthetic tests
+and read-only activity code; no credentials, customer records or generated output
+are included. No live sends/posts, deployment or service restart. This reviewed
+batch is prepared for the authorized end-of-day PR and main integration; remote
+commit and content verification is reported separately after integration.
+
+# Local workflow action dock and chat readability — November 10, 2026
+
+Saved in the canonical active workspace on codex/work, reconciled with fetched
+origin/main (6feaf78) and the accepted working changes. No commit, push, main
+integration or publication-validation workflow was run. Awaiting the existing
+7 p.m. America/New_York synchronization task; GitHub is not yet synchronized.
+
+Original workflow controls are docked above the composer, outside the scrolling
+draft/history area. Compact action states collapse extra status/links and reuse
+the main message box; pending questions preserve their shared finite choices,
+independent answers, custom entry and original caller/workflow guards. Posting
+outcomes/blockers remain above the note. Shared visual cleanup retains Opendoor
+colors, readable draft text, light/dark modes, copy/edit and submission approvals.
+Notes session detail text is available on expansion, with status and caller-mode
+controls still visible. Long question sets have bounded independent scrolling.
+
+Validation: synthetic dock geometry/actions, pending outcomes, finite choices,
+navigation, sidebar, theme, readability, saved-note continuity and Zendesk
+submission checks; all 510 Python tests; 17 routing/nine helper cases. No live
+sends/posts or customer fixtures. Synthetic screenshots remain outside the repo.
+The running 4178 service serves the new static HTML; refresh an idle browser tab.
+No backend reload, source-skill change or runtime-state migration is required.
+
+# Local focused reply preview and message-bound drafts — November 9, 2026
+
+Saved in the canonical active workspace on codex/work after fetching/comparing
+origin/main (6feaf78) with the accepted working copy. Preserved unrelated work.
+No commit, push, integration or publication-validation workflow was run; this
+change awaits the next scheduled synchronization.
+
+View reply uses a compact read-only dialog for the latest verified customer
+message, not an expanded ticket transcript. Draft reply is available from the
+preview and inbox even when an older draft exists. Durable incoming-message IDs
+distinguish old drafts from a response to the current message. A matching current
+draft opens through View draft; a server-side check independently reuses it
+without another model call/turn. Future incoming messages can receive a fresh
+explicit draft. Existing authorization, final approval, busy/duplicate, stale
+selection, inactive-ticket and edited-output guards remain. Activity metadata
+and persisted ticket_review summaries exclude the incoming message body.
+
+Earlier messages stay collapsed, wide screens show the customer/internal-note
+draft pair together, and narrow screens provide direct draft-navigation buttons.
+Opendoor styling and existing copy/edit/submission semantics are retained.
+
+Validation: all 497 Python tests passed; synthetic inbox/preview/drafting,
+submission, existing draft, navigation, draft-intent/status checks, 17 routing/
+nine helper cases and whitespace checks passed. Coverage includes new replies
+despite old drafts, matching-source reload reuse, other-tab completion, double
+clicks, stale preview reads, plain-text rendering and responsive layout. Synthetic
+screenshots were inspected outside the repository. No live sends/posts or real
+case fixtures. The idle 4178 service was safely reloaded after checking request,
+ticket and Notes activity; ticket_inbox_message_bound_drafts confirms the backend.
+Refresh the app for the new UI; existing local runtime stores were preserved.
+
+# Local stable statuses and inbox card styling — November 9, 2026
+
+Saved in the canonical active workspace on codex/work after fetching origin/main
+(6feaf78) and preserving the accepted reply/navigation changes and unrelated work.
+No commit, push, integration or publication-validation workflow was run. This
+update awaits the next scheduled GitHub synchronization.
+
+The display-only status tracker retains known labels with a separate Updating…
+cue, restores bounded tab-session display hints as stale Last checked values and
+publishes completed batches immediately. Restored values never establish live
+completion or ownership; original freshness, missing-ticket, offline and
+submission-read guards remain. Browser storage contains only ticket IDs,
+category/custom label, ownership category and timestamps, not message bodies,
+assignee names, customer identity or credentials. Unknown first loads are not
+fabricated into current statuses.
+
+The inbox uses distinct rounded cards: blue-highlighted replies with one badge
+and primary View reply, versus neutral draft-ready badges and View. Disabled
+duplicate status buttons were removed, not the existing durable draft guards.
+Known reply highlights survive list rebuilds while activity checks display their
+progress. Failures still show Reply check unavailable rather than a confirmed
+reply. Existing theme tokens and Opendoor typography cover light/dark/mobile.
+
+Validation: status/history unit checks, held-read/reload status browser checks,
+inbox/browser duplicate/stale/delayed guards, submission, sidebar, ticket
+navigation, 17 routing/nine helper checks and whitespace checks passed. Synthetic
+light/dark/narrow screenshots were inspected outside the repository. No live
+sends/posts or customer fixture changes. The running 4178 service was verified
+to serve the new static files; refresh the page, without restarting the service.
+
+# Local inbox reply indicators and responsiveness — November 9, 2026
+
+Saved after tonight's synchronization in the canonical active workspace on
+codex/work. Fetched and compared origin/main (6feaf78); preserved the accepted
+local separate View/Draft work and all unrelated changes. No commit, push, merge
+or publication-validation workflow was run. Include these changes in the next
+scheduled synchronization; GitHub is not yet synchronized with this update.
+
+Reply activity is now display-only evidence from bounded read-only Zendesk
+requests, distinct from saved drafts and unread state. Verified requester
+follow-ups show Reply received / View reply. Failed activity checks stay unknown;
+initial messages, internal notes and agent/status changes cannot establish a
+received reply. Activity checks do not block inbox rendering. The metadata-only
+cache is session/requester/update-stamp-bound and expires after 30 seconds.
+
+View navigates immediately and reads current reply previews alongside saved
+history. Draft immediately acknowledges its existing durable preflight. Existing
+rows remain clickable during automatic list refreshes, and stale list/message
+responses cannot replace the selected action or another ticket. No generation
+through View, duplicate draft bypass, live sends/posts, source-skill changes or
+customer fixtures were introduced. The shared NoteAPI allowlist adds only the
+bounded GET comments endpoint; write authorization is unchanged.
+
+Validation: all 493 Python tests passed, plus the updated review HTTP checks,
+submission checks, 17 routing/nine fast-path cases, inbox browser regression,
+ticket navigation, existing-draft and draft-intent checks, and whitespace checks.
+Browser tests use bundled Playwright/local Chrome with synthetic HTTP fixtures.
+The idle 4178 service was safely reloaded after checking request/ticket/Notes
+activity. ticket_inbox_reply_activity confirms the backend; refresh the app for
+the controls. Existing runtime stores were preserved. A synthetic screenshot
+was inspected outside the repository; no customer screenshots were saved here.
+
 # End-of-day publication review — November 9, 2026
 
 Reviewed the combined local changes against current GitHub main in an isolated
@@ -1617,3 +1751,19 @@ Python tests, submission/history/routing checks, synthetic browser regressions,
 skill validators, publication guard and whitespace checks passed. Idle local
 service reloaded and capability verified. Scheduled GitHub integration remains
 pending; no customer action was replayed.
+# Local conversational internal-note correction — November 9, 2026
+
+Saved in the canonical Skill Router workspace on codex/work, preserving all
+unrelated work. No publication workflow, commit, push or main integration was
+performed; include in the next scheduled synchronization.
+
+Declarative feedback about what a note should say now triggers draft-first
+correction alongside a requested guidance save. Internal-note-only corrections
+preserve the existing public reply in durable ticket turns and request responses,
+not just the streamed display. Workflow policy stays in the owning source.
+
+Validation: 495 Python tests; synthetic draft-first and inline-save browser tests;
+submission checks; 17 routing/nine fast-path cases; git diff --check. The idle
+4178 service was reloaded, the capability confirmed and workflow-store hashes
+verified unchanged. No live generation, sends/posts, customer fixtures or skill
+source changes.

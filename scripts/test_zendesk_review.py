@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import server
 import ticket_chats
 import zendesk_review as review
+import ticket_activity
 from test_support import isolate_app_state
 
 
@@ -126,6 +127,25 @@ class ReviewTests(unittest.TestCase):
         with patch.object(review.time,'monotonic',return_value=review.time.monotonic()+301):
             with self.assertRaises(review.ReviewUnavailable):review.snapshots.get(data['review_id'],'5123456')
 
+    def test_latest_customer_message_ignores_notes_and_does_not_expose_history_as_reply(self):
+        def read(name,args):
+            if name=='get_ticket':return fixture()
+            return {'ticket_id':5123456,'comments':[
+                {'id':1,'author_id':42,'public':True,'body':'Initial synthetic question.'},
+                {'id':2,'author_id':43,'public':True,'body':'Earlier synthetic agent reply.'},
+                {'id':70,'author_id':42,'public':True,'body':'Newest synthetic incoming reply.'},
+                {'id':71,'author_id':42,'public':False,'body':'Private note is not an incoming reply.'}]}
+        ticket=review.read_ticket('5123456',read)['ticket']
+        self.assertEqual(ticket['incoming_id'],70)
+        self.assertEqual(ticket['latest_customer_message']['body'],'Newest synthetic incoming reply.')
+        def answered(name,args):
+            value=read(name,args)
+            if name=='get_ticket_comments':value['comments'].append({'id':72,'author_id':43,'public':True,'body':'Agent answered.'})
+            return value
+        ticket=review.read_ticket('5123456',answered)['ticket']
+        self.assertIsNone(ticket['incoming_id'])
+        self.assertEqual(ticket['latest_customer_message']['id'],70)
+
     def test_ticket_or_comment_mismatch_never_mints_a_review_handle(self):
         for tool in ('get_ticket','get_ticket_comments'):
             def read(name,args):
@@ -179,6 +199,13 @@ class ReviewTests(unittest.TestCase):
             for action in ('send','post','update','close','solve'):
                 self.assertEqual(request({'action':action,'ticket_id':'5123456'})[0],400)
             self.assertEqual(request({'action':'list','public_reply':'Unauthorized'})[0],400)
+            with patch.object(ticket_activity, 'read_activity', return_value={'status':'finished', 'tickets':[]}) as activity:
+                self.assertEqual(request({'action':'activity','ticket_ids':['5123456']})[0],200)
+                activity.assert_called_once_with(['5123456'])
+                activity.reset_mock()
+                self.assertEqual(request({'action':'activity','ticket_ids':['5123456'],'send':True})[0],400)
+                self.assertEqual(request({'action':'activity','ticket_ids':['5123456']},{'Origin':'https://attacker.invalid'})[0],403)
+                activity.assert_not_called()
             self.assertEqual(request({'action':'list'},{'Origin':'https://attacker.invalid'})[0],403)
             self.assertEqual(request({'action':'list'},{'Host':'attacker.invalid'})[0],403)
             self.assertEqual(request({'action':'list'},{'Sec-Fetch-Site':'cross-site'})[0],403)

@@ -84,6 +84,13 @@ def receipt_backed_state(state):
     return state
 
 
+def reported_blocker(text):
+    """Presentation-only failure report; never evidence of a send or a post."""
+    outside = re.sub(r'```.*?(?:```|\Z)', '', text, flags=re.S)
+    outside = re.sub(r'(?m)^[ \t]*>[^\n]*', '', outside).strip()
+    return outside if re.search(r'(?im)^\s*(?:\*\*)?Blocked\s*:', outside) else ''
+
+
 def parse_result(text):
     matches = list(re.finditer(r"^ROUTER_STATE:\s*(\{[^\r\n]*\})\s*$", text, re.MULTILINE))
     public = re.sub(r"^ROUTER_STATE:.*(?:\n|$)", "", text, flags=re.MULTILINE).strip()
@@ -308,7 +315,8 @@ class Workflows:
                 item["session_id"] = result["session_id"]
             if mode != "verify": item["mode"] = mode
             question = input_question(result) if result.get('status') in {'finished', 'partial', 'needs_input'} else ''
-            if result.get("status") == "finished" or question:
+            if result.get("status") == "finished" or question or (
+                    result.get('status') == 'partial' and reported_blocker(result.get('result', ''))):
                 public, state = parse_result(result.get("result", ""))
                 if project_native and not re.search(r'^ROUTER_STATE:', result.get('result', ''), re.M):
                     state = {"stage": "prepared" if mode == "draft" else "uncertain",
@@ -316,6 +324,10 @@ class Workflows:
                 if question and state['stage'] in {'prepared', 'uncertain', 'blocked'}:
                     state.update(stage='needs_input', question=question,
                                  message='Choose an answer to continue the original request.')
+                reported = reported_blocker(public)
+                if reported and state['stage'] in {'prepared', 'uncertain', 'blocked', 'needs_input'}:
+                    state.update(stage='needs_input' if question else 'blocked',
+                                 blocker_code='reported_blocker', message=reported)
                 blockers = result.get("blockers", [])
                 if "slack_channel_restricted" in blockers or state.get("blocker_code") == "mcp_externally_shared_channel_restricted":
                     state.update(stage="integration_blocked", blocker_code="mcp_externally_shared_channel_restricted",
@@ -323,6 +335,9 @@ class Workflows:
                 elif "approval_rejected" in blockers or state.get("blocker_code") == "approval_rejected" or state.get("stage") == "approval_blocked":
                     state.update(stage="approval_blocked", blocker_code="approval_rejected",
                         message="Automatic approval review rejected the Slack send. It was not bypassed. Review the stated reason below; use the supported draft path while sending is blocked.", question="")
+                elif 'opshub_auth_expired' in blockers:
+                    state.update(stage='blocked', blocker_code='opshub_auth_expired', question='',
+                                 message='The OpsHub connection has expired. Reconnect OpsHub before continuing; existing action receipts remain unchanged.')
                 for key in (() if mode == 'verify' else ('slack_url','note_id','customer_url','draft_id')):
                     if not state.get(key) and item.get('state',{}).get(key): state[key] = item['state'][key]
                 evidence = result.pop('escalation_evidence', {})

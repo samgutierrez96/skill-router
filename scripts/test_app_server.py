@@ -78,6 +78,28 @@ class PersistentTransportTests(unittest.TestCase):
         self.assertTrue(first['source_attachment_sha256'])
         self.assertGreater(first['input_prompt_chars'], len(self.source.read_text()))
 
+    def test_native_refresh_attaches_exact_current_sources_to_same_thread(self):
+        first = codex_runner.run_project('ready', self.workspace, self.source,
+            project_native=True, attach_source=True, retain_session=True)
+        merge = self.workspace / 'merge.md'
+        merge.write_text('Current shared identity guards')
+        agents = self.workspace / 'AGENTS.md'
+        agents.write_text('Updated project rules')
+        with app_server.client_lease('/fixture/codex', self.workspace) as client:
+            with patch.object(client, 'call', wraps=client.call) as calls:
+                response = codex_runner.run_project('Yes, same person', self.workspace, self.source,
+                    project_native=True, attach_source=True, retain_session=True,
+                    resume_thread=first['thread_id'], native_refresh_sources=(agents, merge, self.source))
+        turn = next(call.args[1] for call in calls.call_args_list if call.args[0] == 'turn/start')
+        self.assertEqual(response['thread_id'], first['thread_id'])
+        self.assertEqual(turn['input'][0]['text'], 'Yes, same person')
+        self.assertEqual(len(turn['input']), 4)
+        for path in (agents, merge, self.source):
+            self.assertTrue(any(path.read_text() in item['text'] for item in turn['input'][1:]))
+        with self.assertRaises(ValueError):
+            codex_runner.run_project('No implicit refresh', self.workspace, self.source,
+                project_native=True, native_refresh_sources=(merge,))
+
     def test_ticket_pool_is_bounded_and_queued_stop_does_not_submit(self):
         stop = threading.Event()
         waited = threading.Event()

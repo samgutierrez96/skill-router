@@ -115,7 +115,10 @@ try {
     assert.equal(await page.locator('#workflow-reply').isVisible(),true,'Prepared escalation must not hide its reply field');
     await page.locator('#workflow-reply').fill('Synthetic unsent clarification');
     assert.equal(await page.locator('#workflow-reply').inputValue(),'Synthetic unsent clarification');
-    assert.equal(await page.getByRole('button',{name:'Copy response',exact:true}).count(),1,'Plain responses have a copy control');
+    const original = page.locator('.original-question-response');
+    assert.equal(await original.getAttribute('open'),null,'The reply box replaces the expanded duplicate response');
+    await original.locator('summary').click();
+    assert.equal(await page.getByRole('button',{name:'Copy response',exact:true}).count(),1,'Original responses retain their copy control when expanded');
     await page.evaluate(() => Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>{window.syntheticCopied=text;}}}));
     await page.getByRole('button',{name:'Copy response',exact:true}).click();
     assert.equal(await page.evaluate(()=>window.syntheticCopied),'Please provide the ongoing discussion link. Nothing sent or posted.');

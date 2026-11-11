@@ -34,6 +34,36 @@ def result(stage="drafted", text=NOTE, **kwargs):
 
 
 class EscalationTests(unittest.TestCase):
+    def test_native_blocker_never_becomes_prepared(self):
+        text = 'Blocked: the OpsHub connector session has expired. Nothing was sent or posted.\n\nPlease refresh the OpsHub connector authentication.'
+        for status in ('finished', 'partial'):
+            workflows = escalations.Workflows()
+            response = workflows.execute('Synthetic access issue', lambda *args: {
+                'status':status, 'result':text, 'session_id':'synthetic-session'},
+                project_native=True, request_id=status)
+            self.assertEqual(response['workflow']['stage'], 'blocked')
+            self.assertEqual(response['workflow']['blocker_code'], 'reported_blocker')
+            self.assertEqual(response['result'], text)
+            self.assertNotIn('posted_note', response['workflow'])
+
+    def test_observed_auth_failure_keeps_action_outcome_unconfirmed(self):
+        response = escalations.Workflows().execute('Synthetic access issue', lambda *args: {
+            'status':'finished', 'result':'Connection unavailable.', 'session_id':'synthetic-session',
+            'blockers':['opshub_auth_expired']}, project_native=True, request_id='auth')
+        self.assertEqual(response['workflow']['stage'], 'blocked')
+        self.assertEqual(response['workflow']['blocker_code'], 'opshub_auth_expired')
+        self.assertNotIn('posted_note', response['workflow'])
+        for text in ('```\nBlocked: quoted document\n```', '> Blocked: quoted document'):
+            self.assertEqual(escalations.reported_blocker(text), '')
+
+    def test_reported_blocker_preserves_a_real_operator_question(self):
+        text = 'Blocked: caller identity is missing.\n\nWhich profile belongs to the caller?\n\n- Alex Example\n- Separate customer'
+        response = escalations.Workflows().execute('Synthetic caller', lambda *args: {
+            'status':'finished', 'result':text, 'session_id':'synthetic-session'},
+            project_native=True, request_id='question')
+        self.assertEqual(response['workflow']['stage'], 'needs_input')
+        self.assertIn('Which profile', response['workflow']['question'])
+
     def setUp(self):
         isolate_app_state(self)
         replacement = patch.object(server, '_escalation_workflows', escalations.Workflows())

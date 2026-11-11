@@ -60,7 +60,7 @@ try {
   assert.equal(await alert.isVisible(),true);
   assert.match(await alert.textContent(),/OpsHub note not posted \(reported\).*Customer-detail lookup failed/s);
   assert.equal(await page.locator('#output').evaluate(el=>el.firstElementChild.hasAttribute('data-workflow-blocker')),true);
-  assert.equal(await page.locator('details.operator-context').getAttribute('open'),'');
+  assert.equal(await page.locator('details.operator-context').getAttribute('open'),null,'Full response stays collapsed when the reply box is available');
   assert.equal(await page.locator('#workflow-panel').isVisible(),true);
   assert.equal(await page.locator('#notes-badge').textContent(),'Reply needed');
   assert.equal(await page.locator('#notes-preparation-status').isVisible(),false,'An unrelated ready session cannot hide a saved-call blocker');
@@ -78,6 +78,31 @@ try {
   complete();await page.waitForFunction(()=>!runInFlight);
   assert.equal(await page.locator('[data-workflow-blocker]').count(),0,'Verified receipt clears the old blocker');
   const merge='Not posted. Merge needs identity confirmation. Which email should remain primary?\n\n- primary@example.invalid\n- alternate@example.invalid';
+  const authText='Blocked: the OpsHub connector session has expired, so I could not verify the synthetic caller or property URL. Nothing was sent or posted.\n\nPlease refresh the OpsHub connector authentication.';
+  for (const extra of [
+    {route:'xa-notes',notes_chat:call},
+    {route:'xa-notes',task_route:'xa-notes',task_workflow_id:'blocked-task'},
+    {route:'xa-quick-slack',workflow_id:'blocked-escalation',workflow:{stage:'prepared'}},
+  ]) {
+    const before=calls.length;
+    const data={status:'finished',result:authText,...extra};
+    assert.match(History.pendingOutcome(data).headline,/Blocked.*OpsHub connection expired/);
+    await page.evaluate(data=>displayRunResult(data,1),data);
+    assert.equal(await alert.isVisible(),true);
+    assert.match(await alert.textContent(),/session has expired/);
+    assert.equal(await page.locator('.original-question-response').getAttribute('open'),null);
+    assert.equal(await page.locator('.plain-response-text').isVisible(),false,'Do not expand a duplicate blocker');
+    if(extra.workflow_id) {
+      assert.match(await page.locator('#workflow-heading').textContent(),/needs attention/i);
+      assert.doesNotMatch(await page.locator('#workflow-panel').textContent(),/Escalation prepared|Post it/);
+    }
+    assert.equal(calls.length,before,'Restoring a blocked result never retries actions');
+  }
+  await page.evaluate(()=>displayRunResult({status:'finished',route:'xa-quick-slack',
+    workflow_id:'blocked-choice',workflow:{stage:'prepared'},
+    result:'Blocked: caller identity is missing.\n\nWhich profile belongs to the caller?\n\n- Alex Example\n- Separate customer'},1));
+  assert.deepEqual(await page.locator('#workflow-buttons button').allTextContents(),['Alex Example','Separate customer']);
+  assert.equal(await page.locator('.original-question-response').getAttribute('open'),null);
   for (const extra of [
     {route:'xa-notes',notes_chat:call,task_post_requested:true},
     {route:'xa-notes',task_route:'xa-notes',task_workflow_id:'retained-notes',task_post_requested:true},
@@ -90,6 +115,31 @@ try {
     assert.equal(await page.locator('#workflow-panel').isVisible(),true);
     assert.deepEqual(await page.locator('#workflow-buttons button').allTextContents(),['primary@example.invalid','alternate@example.invalid']);
     assert.equal(calls.length,1,'Rendering choices never grants merge/post authorization');
+  }
+  // Single-decision follow-ups need the same deduplication as grouped prompts,
+  // both with a note and as plain responses, across every continuation transport.
+  const followUp = 'Primary account selected. Posting remains pending.\n\nFor the remaining profiles, which applies to each?\n- Same person\n- Different person\n- Shared number\n- I’m not sure';
+  for (const extra of [
+    {route:'xa-notes',notes_chat:call,task_post_requested:true},
+    {route:'xa-admin-account-merge',task_route:'xa-admin-account-merge',task_workflow_id:'single-decision'},
+    {route:'xa-quick-slack',workflow_id:'single-escalation',workflow:{stage:'needs_input',question:followUp}},
+  ]) {
+    for (const withNote of [false,true]) {
+      const data = {status:'partial',needs_input:true,input_question:followUp,
+        result:(withNote ? note+'\n\n' : '')+followUp,...extra};
+      await page.evaluate(data=>displayRunResult(data,1),data);
+      const original = page.locator(withNote ? 'details.operator-context' : '.original-question-response');
+      assert.equal(await original.getAttribute('open'),null,'Do not expand a duplicate prompt above the reply box');
+      assert.equal(await original.locator('pre').isVisible(),false);
+      assert.match(await alert.textContent(),/Primary account selected\. Posting remains pending/,'Keep the outcome and context visible');
+      assert.doesNotMatch(await alert.textContent(),/which applies to each|Same person|Shared number/,'Only the reply box presents the decision');
+      assert.equal(await page.locator('#workflow-panel').isVisible(),true);
+      assert.deepEqual(await page.locator('#workflow-buttons button').allTextContents(),['Same person','Different person','Shared number','I’m not sure']);
+      if (withNote) assert.equal(await page.locator('.copy-card pre').textContent(),note.split('```')[1].trim(),'Copyable note stays unchanged');
+      await original.locator('summary').click();
+      assert.match(await original.locator('pre').textContent(),/which applies to each/,'Full original remains available on demand');
+      assert.equal(calls.length,1,'Expanding context never continues the workflow');
+    }
   }
   const imperative='Not posted. Please choose the primary email.\n\n- primary@example.invalid\n- alternate@example.invalid\n\nPlease confirm profile identity.\n\n- Same person\n- Separate customer';
   for (const extra of [
