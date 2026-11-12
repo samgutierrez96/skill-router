@@ -34,6 +34,50 @@ def result(stage="drafted", text=NOTE, **kwargs):
 
 
 class EscalationTests(unittest.TestCase):
+    def test_background_search_failure_stays_blocked_without_magic_prefix(self):
+        reports = (
+            'The merge is blocked because Admin search will not submit. The note remains pending.',
+            'The retry hit the same blocker: Admin search still won’t accept Enter in the background window. No merge or OpsHub note was posted.',
+            'Admin search cannot submit in the background window. Repair the browser connection first.')
+        for text in reports:
+            for status in ('finished', 'partial'):
+                with self.subTest(text=text, status=status):
+                    response = escalations.Workflows().execute('Synthetic task', lambda *args: {
+                        'status':status, 'result':text, 'session_id':'synthetic-session'},
+                        requested='send_and_post', project_native=True, request_id='blocked')
+                    self.assertEqual(response['workflow']['stage'], 'blocked')
+                    self.assertEqual(response['workflow']['message'], text)
+                    self.assertNotIn('posted_note', response['workflow'])
+        for text in ('```\nThe merge is blocked.\n```', '> The retry hit the same blocker.',
+                     'The merge was blocked earlier; it is now verified.', 'The draft is ready. Nothing was posted.'):
+            self.assertEqual(escalations.reported_blocker(text), '')
+
+    def test_short_retry_retains_scope_session_and_receipts_after_restart(self):
+        for requested in ('draft', 'post_note', 'send_and_post'):
+            with self.subTest(requested=requested), tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / 'workflow.json'
+                flows = escalations.Workflows(path)
+                initial = {'draft':'Draft it', 'post_note':'post it', 'send_and_post':'send and post it'}[requested]
+                first = flows.execute(initial, lambda *args: {
+                    'status':'finished', 'session_id':'retained-session',
+                    'result':'The merge is blocked because Admin search cannot submit.',
+                    'escalation_evidence':{'slack_urls':[SLACK]}},
+                    requested=requested, request_id='first')
+                handle = first['workflow_id']
+                for index, query in enumerate(('continue', 'try again', 'Please resume.')):
+                    flows = escalations.Workflows(path)
+                    calls = []
+                    response = flows.execute(query, lambda *args: calls.append(args) or {
+                        'status':'finished', 'session_id':'retained-session',
+                        'result':'The retry hit the same blocker: Admin search cannot submit.'},
+                        workflow_id=handle, action='reply', request_id=str(index))
+                    self.assertEqual(calls[0][:3], (query, requested, 'retained-session'))
+                    self.assertEqual(flows.items[handle]['slack_urls'], [SLACK])
+                    self.assertEqual(response['workflow']['stage'], 'blocked')
+                    self.assertNotIn('posted_note', response['workflow'])
+                    flows.execute(query, lambda *args:self.fail('Duplicate retry'),
+                        workflow_id=handle, action='reply', request_id=str(index))
+
     def test_native_blocker_never_becomes_prepared(self):
         text = 'Blocked: the OpsHub connector session has expired. Nothing was sent or posted.\n\nPlease refresh the OpsHub connector authentication.'
         for status in ('finished', 'partial'):

@@ -205,6 +205,8 @@ try {
   assert.equal(await page.locator('#query').inputValue(),'','Navigation clears its composer normally');
 
   // Reopened ticket drafts recover their correction from the selected saved turn.
+  // Isolate durable metadata from the separate session-only local-edit recovery.
+  await page.evaluate(()=>ticketDraftViews.clear());
   await page.evaluate(ticket=>openTicket(ticket),ticket);
   assert.equal(await action.innerText(),'Use this correction going forward','Saved corrected drafts retain their edit metadata when reopened');
   const restoredPreviewCount=count('/api/preview-correction');

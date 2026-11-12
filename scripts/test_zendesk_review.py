@@ -33,7 +33,7 @@ class ReviewTests(unittest.TestCase):
         if name == 'get_ticket':
             return {'ticket':fixture(args['ticket_id'])}
         if name == 'get_ticket_comments':
-            return {'ticket_id':args['ticket_id'], 'comments':[{'id':7, 'body':'Synthetic inbound',
+            return {'ticket_id':args['ticket_id'], 'comments':[{'id':7, 'author_id':42, 'body':'Synthetic inbound',
                 'public':True, 'created_at':'2026-11-03T15:00:00Z'}]}
         raise AssertionError('Unexpected tool: '+name)
 
@@ -73,6 +73,10 @@ class ReviewTests(unittest.TestCase):
         self.assertIsNone(run.call_args.kwargs['resume_thread'])
         self.assertEqual(result['ticket_review']['ticket_id'],'5123456')
         self.assertNotIn('comments',result['ticket_review'])
+        self.assertEqual(result['ticket_review']['latest_customer_message']['body'], 'Synthetic inbound')
+        self.assertEqual(result['ticket_chat']['ticket_review'], result['ticket_review'])
+        restored = ticket_chats.TicketChats(server._ticket_chats.path).open('5123456')
+        self.assertEqual(restored['ticket_review']['latest_customer_message']['author_id'], 42)
 
     def test_decoder_hides_connector_secrets_and_detects_expired_signin(self):
         with self.assertRaises(review.ReviewSignInRequired) as exc:

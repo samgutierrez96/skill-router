@@ -34,7 +34,8 @@ class PersistentTransportTests(unittest.TestCase):
         self.popen = self.spawn.start()
         self.addCleanup(self.spawn.stop)
         self.addCleanup(app_server.close_all)
-        self.env = patch.dict(os.environ, {'SKILL_ROUTER_CODEX_TRANSPORT': 'app-server'})
+        self.env = patch.dict(os.environ, {'SKILL_ROUTER_CODEX_TRANSPORT': 'app-server',
+            'FAKE_APP_SERVER_HISTORY':str(self.workspace / 'native-history')})
         self.env.start()
         self.addCleanup(self.env.stop)
         self.binary = patch('codex_runner.shutil.which', return_value='/fixture/codex')
@@ -135,18 +136,46 @@ class PersistentTransportTests(unittest.TestCase):
         self.assertGreaterEqual(call['duration_ms'], 0)
         self.assertNotIn('payload', json.dumps(result['tool_receipts']))
 
-    def test_sequential_tickets_reuse_process_without_reusing_case_context(self):
+    def test_sequential_ticket_handoff_reaps_writer_without_losing_case_history(self):
         with app_server.client_lease('/fixture/codex', self.workspace, 'a') as client:
             first = client.run('Private case A', retain_session=True)
         with app_server.client_lease('/fixture/codex', self.workspace, 'b') as client:
             self.assertNotIn(first['thread_id'], client._loaded)
             second = client.run('Private case B', retain_session=True)
-            self.assertTrue(second['runtime_details']['runtime_reused'])
+            self.assertFalse(second['runtime_details']['runtime_reused'])
             self.assertEqual(json.loads(codex_runner.parse_events(second['stdout'])['result'])['history'], [])
         with app_server.client_lease('/fixture/codex', self.workspace, 'a') as client:
             resumed = client.run('Continue A', retain_session=True, resume_thread=first['thread_id'])
             self.assertEqual(json.loads(codex_runner.parse_events(resumed['stdout'])['result'])['history'], ['Private case A'])
+        self.assertEqual(self.popen.call_count, 3)
+
+    def test_loaded_continuation_does_not_resume_its_own_active_writer(self):
+        client = app_server.get_client('/fixture/codex', self.workspace)
+        first = client.run('First message', retain_session=True)
+        real_call = client.call
+        def guarded(method, params, **kwargs):
+            if method == 'thread/resume':
+                raise app_server.ActiveWriterError(method)
+            return real_call(method, params, **kwargs)
+        with patch.object(client, 'call', side_effect=guarded):
+            second = client.run('Follow-up', retain_session=True, resume_thread=first['thread_id'])
+        self.assertTrue(second['turn_submitted'])
+        self.assertEqual(second['thread_id'], first['thread_id'])
+        self.assertEqual(json.loads(codex_runner.parse_events(second['stdout'])['result'])['history'], ['First message'])
         self.assertEqual(self.popen.call_count, 1)
+
+    def test_handoff_closes_and_reaps_idle_owner_before_reassignment(self):
+        with app_server.client_lease('/fixture/codex', self.workspace, 'a') as client:
+            first = client.run('Private case A', retain_session=True)
+            process = client._process
+        with app_server.client_lease('/fixture/codex', self.workspace, 'b') as client:
+            self.assertIsNotNone(process.poll(), 'Old native writer must exit before a new scope can use this slot')
+            self.assertNotIn(first['thread_id'], client._loaded)
+            self.assertNotIn(first['thread_id'], client._thread_details)
+            self.assertIsNone(client._process)
+            result = client.run('Continue A', retain_session=True, resume_thread=first['thread_id'])
+        self.assertTrue(result['turn_submitted'])
+        self.assertEqual(json.loads(codex_runner.parse_events(result['stdout'])['result'])['history'], ['Private case A'])
 
     def test_shared_merge_dependency_refreshes_without_reloading_unchanged_project(self):
         merge = self.workspace / 'MERGE.md'

@@ -1,3 +1,87 @@
+# Less-scrolling workspace pass 2 — November 11, 2026
+
+Implemented locally. Zendesk draft pairs use full-width Customer reply / Internal
+note tabs at all window sizes. Tabs stay reachable within long drafts, support
+keyboard navigation and keep independent reading positions. Both existing card
+elements, Copy/Edit controls, source serialization and submission handlers remain
+in place. Viewing a different draft does not change the selected delivery mode
+or complete an edit. Shared no-reply detection defaults placeholders to the note
+with a small notice; the reply tab stays available for inspection/editing.
+
+Verified customer context is expandable. Matching drafted messages start compact;
+new/undrafted messages stay open with their drafting action visible. Manual
+expansion follows only the same verified message. Newer local read-only polling,
+freshness guards and unavailable-refresh feedback are preserved, not replaced.
+
+Up to 50 tickets retain draft selection, independent reading positions and
+unfinished/completed local edits in session memory only. Restoration requires
+the same ticket AND exact original draft source; new source versions cannot be
+overwritten by stale view state. Reopening/restoring does not send, post, prepare
+approval or save an instruction. Done retains its existing explicit correction
+review behavior, including completed-only evidence and case-only scope.
+
+Reconciled fetched origin/main (8083ec0), prior pass 1, accepted empty-state and
+message-preview changes and newer concurrent live-message work on codex/work.
+Owning workflow instructions/backends are unchanged. New synthetic draft-tabs
+checks cover exact copy/edit/serialization, keyboard/contrast, per-tab position,
+same-source ticket isolation, new-source reset, compact/new-message context and
+four sizes in both themes. Submission/recovery, exact-note fallback, live-message,
+ticket review/empty-state, automatic/inline corrections, draft-first/inline save,
+composer, shared workflow/pending-outcome, theme/readability and Pricing-field
+checks pass, plus 540 Python tests, submission checks, 17 routing/nine helper
+cases and whitespace/syntax checks. No live customer/source/model actions.
+
+Saved locally. Static service files match source; existing tabs are not refreshed
+automatically. Refresh only after saving any browser-only edits: session view
+state survives navigation, not a page reload. Publication remains with the
+scheduled evening sync; no commit, push or main integration performed.
+
+# Less-scrolling workspace pass 1 — November 11, 2026
+
+Implemented locally after layout review. Zendesk submission now has one compact
+surface above the composer: delivery/proposed-status summary, Disposition,
+Review submission, visible outcome/blocker and the existing Next open ticket.
+The retained form opens in a focused dialog; the same guarded Review button
+moves into its fixed footer and returns to the dock on close. Exact-payload
+approval remains separate; Back to edit restores the form and its selections.
+Unconfirmed attempts expose the existing verification path rather than another
+submission. Closing/opening the form does not reload, reset, prepare or submit.
+
+This pass does not add draft tabs, collapse customer messages, change workflow
+instructions, or alter existing next-ticket handoff behavior. Stale controls are
+bound to their originating panel/ticket; replacing output removes the old form.
+Source ownership/history was reconciled against fetched origin/main (8083ec0)
+on codex/work. The existing submission JavaScript/CSS matched main byte-for-byte
+before editing; unrelated local index.html changes remain preserved.
+
+Validation: isolated ticket-dock, submission, completion, sent-reply recovery,
+ticket-review, draft-first-save, shared workflow-dock, pending-outcome,
+reply-navigation, Pricing-field and theme browser checks; all 536 Python tests;
+submission checks, 17 routing/nine helper cases and whitespace/syntax checks.
+Long-form/light/dark/short/narrow screenshots were inspected outside the repo.
+No live customer reads, sends/posts, model calls or server restart were needed.
+Static local service files match the edited source; refresh when there are no
+unsaved edits. Publication validation, commit/push/main integration remain with
+the scheduled evening sync. Saved locally, not GitHub-synchronized.
+
+# Less-scrolling workspace concept — November 11, 2026
+
+Phase one: isolated, fictional-data layout concept saved in
+`design/workspace-layout.html`, with the proposal and implementation acceptance
+checks in `design/WORKSPACE_LAYOUT.md`. Full-width draft tabs, compact customer
+context, fixed review/disposition controls, focused exact-review dialog and
+verified-completion placement are demonstrated without changing the live app.
+Missing-input and unconfirmed states retain visible blockers. All displayed
+receipts/actions are explicitly simulated; no operational endpoints are used.
+
+Reviewed against fetched origin/main (8083ec0) on codex/work; this PLAN baseline
+matches main and unrelated existing edits are preserved. Opendoor brand guidance
+informs colors, typography and restrained surfaces. Fixture-only browser checks
+cover five states, long/no-reply variants, both themes, four window sizes,
+keyboard/focus, draft retention and no network actions. Prototype validation is
+separate from live-app integration validation. Layout review comes before live
+implementation. Local save only; publication awaits scheduled evening sync.
+
 # Shared merge-choice output and continuation controls — November 6, 2026
 
 Implemented locally. The registry-owned shared merge skill now emits explicit

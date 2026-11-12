@@ -23,6 +23,29 @@
   }
   const text = value => String(value || '').replace(/```(?:\w+)?\s*/g, '').replace(/\s+/g, ' ').trim();
   const normalize = value => text(value).normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  function sourceSavePresentation(data = {}) {
+    const receipt = data.correction_save;
+    if (!receipt || receipt.status === 'not_applicable') return null;
+    const verified = (receipt.status === 'saved' && receipt.source_verified === true)
+      || (receipt.status === 'already_covered' && receipt.evidence_verified === true);
+    const unconfirmed = ['blocked','unverified'].includes(receipt.status)
+      || (['saved','already_covered'].includes(receipt.status) && !verified);
+    const sourceOnly = data.route === 'zendesk' && Boolean(data.ticket_id)
+      && !data.source_save_draft && !data.reply_check && !data.draft_edit && !data.context_only
+      && (String(data.result || '').match(/```[^\n]*\n[\s\S]*?```/g) || []).length < 2;
+    return {verified, unconfirmed, sourceOnly, blocked:receipt.status === 'blocked'};
+  }
+  function latestTicketSourceReview(chat, runs = []) {
+    const last = [...(chat?.turns || [])].reverse().find(turn=>turn.role==='assistant');
+    const at = Number(last?.at || 0) * 1000;
+    return runs.filter(run=>{
+      if (String(run.ticketId) !== String(chat?.ticket_id) || run.state !== 'finished') return false;
+      const data = {route:run.route,ticket_id:run.ticketId,...run.data};
+      if (!sourceSavePresentation(data)?.sourceOnly) return false;
+      return run.id === last?.request_id || (at > 0 && Number(run.updatedAt || run.createdAt) >= at)
+        || (chat.context_version && data.ticket_chat?.context_version === chat.context_version);
+    }).sort((a,b)=>(b.updatedAt || b.createdAt || 0)-(a.updatedAt || a.createdAt || 0))[0] || null;
+  }
   function matches(value, query) {
     const haystack = normalize(value), words = normalize(query).split(/\s+/).filter(Boolean);
     return words.every(word => haystack.includes(word) ||
@@ -288,7 +311,7 @@
     }
     return {snapshot, refresh};
   }
-  const api = {labels, category, key, matches, excerpt, inputQuestion, reportedBlocker, pendingOutcome, status, activity, attentionReason, ticketResolved, ticketTone, ticketOwnership, ticketTooltip, dateGroup, build, filter, createStatusTracker};
+  const api = {labels, category, key, matches, excerpt, inputQuestion, reportedBlocker, pendingOutcome, sourceSavePresentation, latestTicketSourceReview, status, activity, attentionReason, ticketResolved, ticketTone, ticketOwnership, ticketTooltip, dateGroup, build, filter, createStatusTracker};
   if (typeof module !== 'undefined') module.exports = api;
   root.HistoryView = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

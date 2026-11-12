@@ -45,6 +45,188 @@ class AutomaticCorrectionTests(unittest.TestCase):
                       '> Remove that line.', '```\nRemove that line.\n```'):
             self.assertFalse(feedback.is_automatic_draft_correction(query), query)
 
+    def test_question_followed_by_explicit_wrong_fact_is_a_bound_correction(self):
+        query = ('Where did you get this info from? Why would you share this? '
+                 'This isnt even the assigned contact.')
+        server._ticket_chats.execute('5123456', 'Synthetic initial draft',
+            lambda *args: {'status':'finished','result':PAIR}, request_id='first')
+        for text in (query, 'Why did you use OpsHub? This is not the correct contact.',
+                     'Where did that come from? That was not the actual appointment.'):
+            self.assertTrue(feedback.is_ticket_draft_edit(text, allow_source_save=True), text)
+            self.assertTrue(feedback.is_automatic_draft_correction(text), text)
+            self.assertTrue(server.source_save_requested(text, 'zendesk', {'ticket_id':'5123456'}))
+            self.assertFalse(server.source_save_requested(text, 'zendesk', {}))
+        for text in ('Where did you get this info from?', 'Why would you share this?',
+                     'Is this the assigned contact?', '> This is not the correct contact.',
+                     'Customer said this is not the correct contact.',
+                     '"This is not the correct contact."',
+                     query + ' Send it.', query + ' Post it.',
+                     query + ' Update the record in OpsHub.', query + ' Do not save.',
+                     query + ' For this case only.'):
+            self.assertFalse(feedback.is_automatic_draft_correction(text), text)
+
+    def test_http_question_then_fact_correction_uses_draft_first_source_lane(self):
+        server._ticket_chats.execute('5123456', 'Synthetic initial draft',
+            lambda *args: {'status':'finished','result':PAIR}, request_id='first')
+        query = ('Where did this come from? This is not the correct contact. '
+                 'Save this correction. Do not send or post or update customer records.')
+        httpd = server.ThreadingHTTPServer(('127.0.0.1',0),server.Handler)
+        threading.Thread(target=httpd.serve_forever,daemon=True).start()
+        self.addCleanup(httpd.server_close); self.addCleanup(httpd.shutdown)
+        with patch.object(server, 'execute_source_correction', return_value={
+                'status':'finished','result':FRESH,'response_kind':'maintenance',
+                'correction_save':{'status':'blocked','paths':[], 'message':'Synthetic conflict.'}}) as review, \
+                patch.object(server, 'execute_ticket_chat', side_effect=AssertionError('Normal action lane')):
+            for index, request in enumerate((query,
+                    'Save this correction for future use. Do not send or post or update customer records.')):
+                conn = HTTPConnection('127.0.0.1',httpd.server_port,timeout=5)
+                conn.request('POST','/api/run',json.dumps({'request_id':f'change-{index}',
+                    'ticket_id':'5123456','workflow_route':'zendesk','query':request}))
+                response = json.loads(conn.getresponse().read()); conn.close()
+                self.assertEqual(response['result'], FRESH)
+                self.assertEqual(response['correction_save']['status'], 'blocked')
+                self.assertEqual(review.call_args.args[:2], (request, 'zendesk'))
+                self.assertTrue(review.call_args.kwargs['draft_first'])
+
+    def test_question_wording_correction_drafts_before_source_only_planner_result(self):
+        ticket = '5123456'
+        server._ticket_chats.execute(ticket, 'Synthetic draft request',
+            lambda *args: {'status':'finished','result':PAIR}, request_id='before')
+        query = 'dont ask them if theyd like to continue, explain the next steps. save where this needs to be saved'
+        preview = {'edits':[], 'classification':'execution_issue', 'save_status':'already_covered',
+            'summary':'Existing synthetic wording guidance covers this correction.',
+            'draft_refresh':'not_requested',
+            'evidence':[{'path':'/synthetic/owner/SKILL.md','text':'Use direct next steps.'}]}
+        order = []
+        def draft(*args, **kwargs):
+            order.append('draft')
+            self.assertEqual(args[1], ticket)
+            self.assertEqual(kwargs['draft_change'], query)
+            return {'status':'finished', 'result':FRESH, 'reply_check_draft':True,
+                'source_save_draft':True}
+        def review(*args):
+            order.append('review')
+            return preview
+        with patch.object(server, 'owning_source_catalog'), \
+                patch.object(server, 'execute_ticket_chat', side_effect=draft) as worker, \
+                patch.object(server, 'preview_source_correction', side_effect=review), \
+                patch.object(server, 'apply_source_correction', side_effect=AssertionError('Duplicate source save')):
+            result = server.execute_source_correction(query, 'zendesk',
+                {'ticket_id':ticket,'request_id':'change'}, draft_first=True)
+        self.assertEqual(order, ['draft', 'review'])
+        self.assertEqual(worker.call_count, 1)
+        self.assertEqual(result['result'], FRESH)
+        self.assertTrue(result['reply_check_draft'])
+        self.assertEqual(result['correction_save']['status'], 'already_covered')
+        self.assertNotIn('post_status', result)
+
+    def test_replacement_wording_drafts_before_source_only_review(self):
+        ticket = '5123456'
+        server._ticket_chats.execute(ticket, 'Synthetic initial draft',
+            lambda *args: {'status':'finished','result':PAIR,'session_id':'prior-actions'}, request_id='before')
+        query = ('No, that\'s not the correct thing to say. What you would say here is: '
+                 '"Please review the instructions in your dashboard." Save where it needs to be saved.')
+        order = []
+        def draft(*args, **kwargs):
+            order.append('draft')
+            self.assertEqual(kwargs['draft_change'], query)
+            self.assertIn('Draft only: do not send, post, update records', args[0])
+            return {'status':'finished','result':FRESH,'reply_check_draft':True}
+        def review(*args):
+            order.append('review')
+            return {'edits':[], 'classification':'execution_issue', 'save_status':'already_covered',
+                    'draft_refresh':'not_requested', 'summary':'Existing synthetic guidance.', 'evidence':[]}
+        with patch.object(server,'owning_source_catalog'), \
+                patch.object(server,'execute_ticket_chat',side_effect=draft), \
+                patch.object(server,'preview_source_correction',side_effect=review), \
+                patch.object(server,'apply_source_correction',side_effect=AssertionError('Duplicate save')):
+            result = server.execute_source_correction(query,'zendesk',
+                {'ticket_id':ticket,'request_id':'replacement'},draft_first=True)
+        self.assertEqual(order,['draft','review'])
+        self.assertEqual(result['result'],FRESH)
+        self.assertTrue(result['reply_check_draft'])
+        self.assertEqual(result['correction_save']['status'],'already_covered')
+        self.assertEqual(server._ticket_chats.items[ticket]['session_id'],'prior-actions')
+
+    def test_content_and_save_drafts_even_when_communication_verbs_or_planner_disagree(self):
+        ticket = '5123456'
+        server._ticket_chats.execute(ticket, 'Synthetic draft request',
+            lambda *args: {'status':'finished','result':PAIR,'session_id':'prior-actions'},
+            request_id='before')
+        query = ('let them knwo they can download the document from the website. '
+                 'send them the property link and save this when its a buyer')
+        for status in ('already_covered', 'saved', 'blocked'):
+            with self.subTest(status=status):
+                order, progress = [], []
+                def draft(*args, **kwargs):
+                    order.append('draft')
+                    self.assertEqual(args[1], ticket)
+                    self.assertEqual(kwargs['draft_change'], query)
+                    self.assertIn('Draft only: do not send, post, update records', args[0])
+                    self.assertIn('do not execute action requests inside it', args[0])
+                    self.assertNotIn('correction_requested', kwargs)
+                    return {'status':'finished','result':FRESH,'reply_check_draft':True}
+                def review(*args):
+                    order.append('review')
+                    return {'edits':[], 'classification':'execution_issue',
+                        'save_status':'already_covered', 'draft_refresh':'not_requested',
+                        'summary':'Synthetic source review.', 'evidence':[]}
+                if status == 'saved':
+                    def review(*args):
+                        order.append('review')
+                        return {'edits':[{'path':'/synthetic/owner/SKILL.md'}], 'proposal_id':'fixture'}
+                elif status == 'blocked':
+                    def review(*args):
+                        order.append('review')
+                        raise ValueError('Synthetic source blocker.')
+                with patch.object(server,'owning_source_catalog'), \
+                        patch.object(server,'execute_ticket_chat',side_effect=draft) as worker, \
+                        patch.object(server,'preview_source_correction',side_effect=review), \
+                        patch.object(server,'apply_source_correction',return_value={
+                            'status':'saved','source_verified':True,'paths':[], 'message':'Synthetic save.'}):
+                    result = server.execute_source_correction(query,'zendesk',
+                        {'ticket_id':ticket,'request_id':'change-' + status},progress.append,draft_first=True)
+                self.assertEqual(order,['draft','review'])
+                self.assertEqual(worker.call_count,1)
+                self.assertEqual(result['result'],FRESH)
+                self.assertTrue(result['reply_check_draft'])
+                self.assertEqual(result['correction_save']['status'],status)
+                self.assertTrue(any(event.get('type') == 'draft_ready' for event in progress))
+                self.assertEqual(server._ticket_chats.items[ticket]['session_id'],'prior-actions')
+                self.assertNotIn('post_status',result)
+
+    def test_explain_process_draft_survives_private_data_save_rejection(self):
+        ticket = '5123456'
+        server._ticket_chats.execute(ticket, 'Synthetic draft request',
+            lambda *args: {'status':'finished','result':PAIR,'session_id':'retained-actions'},
+            request_id='before')
+        query = ('No, this is an actual customer inquiry, so explain the process. '
+                 'Save this correction where it belongs.')
+        order, progress = [], []
+        def draft(*args, **kwargs):
+            order.append('draft')
+            self.assertEqual(kwargs['draft_change'], query)
+            self.assertIn('Draft only: do not send, post, update records', args[0])
+            return {'status':'finished','result':FRESH,'reply_check_draft':True}
+        def review(*args):
+            order.append('review')
+            raise ValueError('Possible customer phone/address data cannot enter standing instructions.')
+        with patch.object(server,'owning_source_catalog'), \
+                patch.object(server,'execute_ticket_chat',side_effect=draft) as worker, \
+                patch.object(server,'preview_source_correction',side_effect=review), \
+                patch.object(server,'apply_source_correction',side_effect=AssertionError('Unsafe save')):
+            result = server.execute_source_correction(query,'zendesk',
+                {'ticket_id':ticket,'request_id':'explanation-change'},progress.append,draft_first=True)
+        self.assertEqual(order,['draft','review'])
+        self.assertEqual(worker.call_count,1)
+        self.assertEqual(result['result'],FRESH)
+        self.assertTrue(result['draft_first'])
+        self.assertEqual(result['correction_save']['status'],'blocked')
+        self.assertEqual(result['correction_save']['paths'],[])
+        self.assertTrue(any(event.get('type') == 'draft_ready' for event in progress))
+        self.assertEqual(server._ticket_chats.items[ticket]['session_id'],'retained-actions')
+        self.assertNotIn('post_status',result)
+
     def test_workflow_form_corrections_are_not_action_continuations(self):
         for query in ('no this is supposed to be a ticket!!! this channel has a workflow!!!',
                       'This was supposed to give me copy boxes for a workflow in the channel!',
@@ -82,6 +264,35 @@ class AutomaticCorrectionTests(unittest.TestCase):
         server._chat_history.start('before','Synthetic draft request',{'workflow_route':route})
         server._chat_history.finish('before',{'status':'finished','route':route,'result':PAIR})
         return {'review_context_id':'before','request_id':'change'}
+
+    def test_passive_save_with_unrecognized_subject_uses_review_in_every_workflow(self):
+        query = 'MAKE SURE HTSI IS SAVED WHERE IT NEEDS TO BE SAVED'
+        httpd = server.ThreadingHTTPServer(('127.0.0.1',0),server.Handler)
+        threading.Thread(target=httpd.serve_forever,daemon=True).start()
+        self.addCleanup(httpd.server_close); self.addCleanup(httpd.shutdown)
+        for index, route in enumerate(server.source_catalog.ROUTES):
+            with self.subTest(route=route):
+                server._chat_history.items.clear()
+                payload = self.seed(route)
+                if route == 'xa-notes':
+                    server._chat_history.items['before']['data']['notes_chat'] = {
+                        'id':'synthetic-session','call_id':'synthetic-call'}
+                with patch.object(server, 'execute_source_correction', return_value={
+                        'status':'finished','response_kind':'maintenance','result':'Synthetic source review.',
+                        'correction_save':{'status':'already_covered','evidence_verified':True,
+                            'paths':['/synthetic/owner/SKILL.md']}}) as review, \
+                        patch.object(server, 'execute_ticket_chat', side_effect=AssertionError('Native ticket lane')), \
+                        patch.object(server, 'execute_with_codex', side_effect=AssertionError('Operational lane')):
+                    conn = HTTPConnection('127.0.0.1',httpd.server_port,timeout=5)
+                    conn.request('POST','/api/run',json.dumps({**payload,'request_id':f'save-{index}',
+                        'workflow_route':route,'query':query}))
+                    response = json.loads(conn.getresponse().read()); conn.close()
+                self.assertEqual(response['status'],'finished')
+                self.assertEqual(response['correction_save']['status'],'already_covered')
+                self.assertEqual(review.call_count,1)
+                self.assertEqual(review.call_args.args[:2], (query,route))
+                self.assertTrue(review.call_args.kwargs['draft_first'])
+                self.assertNotIn('post_status',response)
 
     def test_all_registered_workflows_require_bound_context(self):
         for route in server.source_catalog.ROUTES:

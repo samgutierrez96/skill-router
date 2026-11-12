@@ -36,6 +36,16 @@ assert.equal(History.dateGroup(now,now),'Today');
 assert.equal(History.dateGroup(new Date(2026,9,27,1).getTime(),now),'Yesterday');
 assert.equal(History.dateGroup(new Date(2026,8,27).getTime(),now),'Earlier');
 const original=JSON.stringify(records);
+const reviewChat={ticket_id:'5123456',turns:[{role:'assistant',at:(now-1000)/1000,request_id:'native'}]};
+const sourceReview={id:'source-review',ticketId:'5123456',route:'zendesk',state:'finished',updatedAt:now,
+  data:{status:'finished',response_kind:'maintenance',result:'Exact source coverage verified.',
+    correction_save:{status:'already_covered',evidence_verified:true}}};
+assert.equal(History.latestTicketSourceReview(reviewChat,[sourceReview])?.id,'source-review');
+assert.equal(History.latestTicketSourceReview(reviewChat,[{...sourceReview,ticketId:'5123457'}]),null);
+assert.equal(History.latestTicketSourceReview({...reviewChat,turns:[{role:'assistant',at:(now+1000)/1000}]},[sourceReview]),null,
+  'An older source review cannot displace a newer draft');
+assert.equal(History.latestTicketSourceReview({ticket_id:'5123456',turns:[]},[sourceReview]),null,
+  'Missing timestamps and source versions do not prove that a review is current');
 History.filter(rows,'all','<script>alert(1)</script>');
 assert.equal(JSON.stringify(records),original,'History views never mutate source requests or model context');
 assert.equal(History.filter(rows,'all','Closing follow-up').length,1,'Display titles are searchable');

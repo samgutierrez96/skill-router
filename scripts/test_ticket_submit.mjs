@@ -12,6 +12,7 @@ const schema={form_id:10,form_name:'Synthetic support form',fields:[{...field(10
   conditions:[{parent_field_id:101,value:'agent',child_fields:[{id:102,is_required:true,required_on_statuses:{type:'SOME_STATUSES',statuses:['solved']}}]}],
   statuses:[{id:600,agent_label:'Open',status_category:'open',active:true},{id:700,agent_label:'Solved',status_category:'solved',active:true},{id:800,agent_label:'Pending',status_category:'pending',active:true}]};
 const context=()=>({subject:'Synthetic support request',ticket_status:'open',actor:{id:42,name:'Alex Agent',email:'agent@example.invalid'},requester:{id:43,name:'Jordan Example',email:'requester@example.invalid'},schema:editableFields?schema:{...schema,fields:[],conditions:[]},
+  assignment:{available:true,current:{group_id:10,assignee_id:42},groups:[{id:10,name:'Support'}],users:[{id:42,name:'Alex Agent',email:'agent@example.invalid',group_ids:[10]}]},
   email:{allowed:emailAllowed,reason:'Email delivery thread is not verified.',to:[{id:43,name:'Jordan Example',email:'requester@example.invalid'}],cc:[{id:44,name:'CC Example',email:'cc@example.invalid'}],followers:[]}});
 const server=createServer(async(req,res)=>{
   const path=new URL(req.url,'http://localhost').pathname;
@@ -51,10 +52,24 @@ try{
   const countAction=action=>requests.filter(r=>r.path==='/api/zendesk-submit'&&r.body.action===action).length;
   const load=async()=>{
     await page.waitForFunction(()=>document.querySelector('[data-submit-status]')?.textContent.startsWith('Ticket details loaded')&&!document.querySelector('[data-submit-load]').disabled);
+    if(await page.locator('[data-ticket-disposition]').isVisible())await page.locator('[data-ticket-disposition]').click();
   };
   const disposition=async()=>{await page.getByLabel('Disposition contact',{exact:true}).selectOption('agent');await page.getByLabel('Agent disposition',{exact:true}).selectOption('resolved');};
   await render();assert.equal(countAction('options'),1,'Ticket details load automatically without an extra click');assert.equal(await page.getByRole('button',{name:'Load ticket options',exact:true}).count(),0);assert.equal(await page.getByRole('button',{name:'Check saved submission',exact:true}).isVisible(),false,'Recovery lives under More options');
   await load();assert.equal(await page.getByLabel('What to submit',{exact:true}).inputValue(),'email_reply','A usable reply with verified email is the default');
+  await page.locator('[data-submit-assignment] > summary').click();
+  const assignee=page.getByRole('combobox',{name:'Assignee',exact:true});
+  await assignee.fill('alex');assert.equal(await page.getByRole('listbox',{name:'Assignee choices',exact:true}).getByRole('option').count(),1);
+  if(process.env.TICKET_ASSIGNMENT_FULL_SCREENSHOT){
+    for(const [width,height,theme] of [[1280,900,'light'],[390,640,'dark']]){
+      await page.setViewportSize({width,height});await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);
+      await assignee.fill('alex');await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+      await page.screenshot({path:process.env.TICKET_ASSIGNMENT_FULL_SCREENSHOT.replace('.png',`-${width}-${theme}.png`),animations:'disabled'});
+      await page.keyboard.press('Escape');
+    }
+    await page.setViewportSize({width:1280,height:900});await page.evaluate(()=>document.documentElement.dataset.theme='light');
+  }else await page.keyboard.press('Escape');
+  assert.equal(await page.locator('#ticket-disposition').evaluate(n=>n.open),true);
   assert.equal(await page.getByLabel('Ticket status',{exact:true}).inputValue(),'unchanged','Solved is never silently selected');
   assert.equal(await page.locator('[data-submit-prepare]').isDisabled(),true,'Missing contact blocks review even when keeping the current status');
   assert.equal(await page.getByLabel('Disposition contact',{exact:true}).getAttribute('aria-required'),'true');
@@ -119,6 +134,7 @@ try{
   emailAllowed=false;await render();await load();
   assert.equal(await page.locator('.ticket-submit-panel').isVisible(),false,'A public SMS/unavailable reply is copy-only, not an internal-note fallback');
   assert.equal(await page.getByRole('button',{name:'Copy customer reply',exact:true}).isVisible(),true);
+  await page.getByRole('tab',{name:'Internal note',exact:true}).click();
   assert.equal(await page.getByRole('button',{name:'Copy internal note',exact:true}).isVisible(),true);
   const beforeHidden=requests.length;
   await page.locator('[data-submit-prepare]').evaluate(button=>button.click());
@@ -153,6 +169,7 @@ try{
     editor.dispatchEvent(new Event('input',{bubbles:true}));
   });
   await page.getByRole('button',{name:'Review submission',exact:true}).waitFor();
+  await page.getByRole('tab',{name:'Customer reply',exact:true}).click();
   await page.locator('#output .copy-card textarea').first().fill('Hi Jordan, please send the details by text.');
   await page.waitForFunction(()=>document.querySelector('.ticket-submit-panel').hidden);
   emailAllowed=true;
@@ -186,11 +203,11 @@ try{
   const pinned=()=>page.locator('[data-submit-approve]').evaluate(node=>{const r=node.getBoundingClientRect();return r.top>=0&&r.bottom<=innerHeight&&r.left>=0&&r.right<=innerWidth;});
   assert.equal(await pinned(),true,'Send is within the viewport as soon as review opens');
   assert.equal(await page.locator('[data-submit-approve]').evaluate(node=>node.parentElement.className),'ticket-submit-modal-footer');
-  assert.equal(await page.locator('.ticket-submit-modal-scroll').evaluate(node=>node.scrollHeight>node.clientHeight),true,'Only review details scroll');
+  assert.equal(await page.locator('#ticket-submit-review .ticket-submit-modal-scroll').evaluate(node=>node.scrollHeight>node.clientHeight),true,'Only review details scroll');
   assert.equal(await page.locator('.ticket-submit-modal-message pre').textContent(),longReply,'Exact message is not truncated');
   assert.doesNotMatch(await page.locator('[data-submit-review]').textContent(),/Synthetic review line 90/,'No second long message is appended below the form');
   const initialBottom=await page.locator('[data-submit-approve]').evaluate(node=>node.getBoundingClientRect().bottom);
-  await page.locator('.ticket-submit-modal-scroll').evaluate(node=>{node.scrollTop=node.scrollHeight;});
+  await page.locator('#ticket-submit-review .ticket-submit-modal-scroll').evaluate(node=>{node.scrollTop=node.scrollHeight;});
   assert.equal(await pinned(),true,'The action stays visible at the end of a long message');
   assert.ok(Math.abs(await page.locator('[data-submit-approve]').evaluate(node=>node.getBoundingClientRect().bottom)-initialBottom)<1);
   if(process.env.SKILL_ROUTER_TEST_REVIEW_SCREENSHOT)await page.locator('#ticket-submit-review').screenshot({path:process.env.SKILL_ROUTER_TEST_REVIEW_SCREENSHOT});
@@ -220,7 +237,7 @@ try{
     await render(reply);await load();await disposition();
     const beforeReview=countAction('prepare'),beforeSubmit=countAction('submit');
     assert.equal(await page.locator('.ticket-submit-attachments').evaluate(n=>n.open),false,'Attachment wording never opens the optional picker');
-    assert.equal(await page.locator('[data-submit-prepare]').evaluate(n=>Boolean(n.compareDocumentPosition(document.querySelector('[data-submit-attachments]'))&Node.DOCUMENT_POSITION_FOLLOWING)),true,'Review precedes optional attachment controls');
+    assert.equal(await page.locator('[data-submit-prepare]').evaluate(n=>n.closest('.ticket-disposition-footer')!==null),true,'Review stays in the fixed footer outside optional attachment controls');
     await page.getByRole('button',{name:'Review submission',exact:true}).click();
     await page.locator('[data-submit-approve]').waitFor();
     assert.equal(countAction('prepare'),beforeReview+1,'Review opens immediately without an upload or extra confirmation');

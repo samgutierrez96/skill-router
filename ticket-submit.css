@@ -26,6 +26,30 @@
 .ticket-submit-review-action { display:flex; align-items:center; flex-wrap:wrap; gap:8px 14px; padding-top:6px; }.ticket-submit-review-action button { margin:0; min-height:42px; padding:9px 17px; font-size:14px; }.ticket-submit-review-action span { color:var(--text-muted,#736D68); font-size:12px; }
 .ticket-submit-panel select[multiple] { min-height:100px; }.ticket-submit-panel input[type=checkbox] { width:18px; height:18px; min-height:18px; accent-color:#0040E6; }
 .ticket-submit-panel [data-submit-review] { margin-top:12px; }.ticket-submit-panel [data-submit-review] > details { padding:12px 14px; border:1px solid var(--border-strong,#DEDAD7); border-radius:8px; background:var(--surface-warm,#FAF8F7); }
+.ticket-assignment { margin:18px 0; padding-top:16px; border-top:1px solid var(--border-soft,#ECE9E7); }
+.ticket-assignment h4 { margin:0; font-size:14px; font-weight:500; color:var(--text-strong,#21201F); }
+.ticket-assignment > summary { cursor:pointer; font-size:13px; font-weight:500; color:var(--text-strong,#21201F); overflow-wrap:anywhere; }
+.ticket-assignment > summary:focus-visible { outline:2px solid var(--focus-accent,#0040E6); outline-offset:2px; }
+.ticket-assignment p { margin:6px 0; font-size:12px; overflow-wrap:anywhere; }
+.ticket-assignee-fields { grid-template-columns:minmax(0,1fr); }.ticket-assignment-team { margin:12px 0; font-size:12px; }.ticket-assignment-team summary { cursor:pointer; color:var(--text-muted,#736D68); }.ticket-assignment-team label { margin-top:10px; }
+.ticket-assignment-guidance { margin:12px 0; font-size:12px; }.ticket-assignment-guidance summary { cursor:pointer; color:var(--link-color,#0040E6); }
+.ticket-search-choice { position:relative; min-width:0; }.ticket-search-choice > select[hidden] { display:none; }
+.ticket-choice-popup { position:fixed; z-index:5; box-sizing:border-box; padding:4px; border:1px solid var(--border-strong,#DEDAD7); border-radius:8px; background:var(--surface,#FFFFFF); box-shadow:0 8px 24px #21201F24; }
+.ticket-choice-popup .ticket-choice-list { position:relative; margin:0; border:0; border-radius:5px; }
+.ticket-choice-popup .ticket-choice-count,.ticket-choice-popup .ticket-submit-status-hint { display:block; padding:2px 6px; font-size:11px; }
+.ticket-choice-saved { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+.ticket-disposition-modal .ticket-submit-choices,.ticket-disposition-modal .ticket-submit-fields { gap:10px 16px; margin:10px 0; }
+.ticket-disposition-modal .ticket-assignment { margin:12px 0; padding-top:10px; }
+.ticket-disposition-modal .ticket-assignment-team { margin:8px 0; }
+.ticket-disposition-modal .ticket-submit-mode-hint { margin:6px 0 12px; }
+.ticket-disposition-modal .ticket-submit-field-heading { padding-top:10px; }
+.ticket-disposition-scroll { overflow-anchor:none; }
+.ticket-choice-list { list-style:none; padding:4px; margin:6px 0; max-height:min(240px,35dvh); overflow-y:auto; overscroll-behavior:contain; border:1px solid var(--border-strong,#DEDAD7); border-radius:8px; background:var(--surface,#FFFFFF); }
+.ticket-choice-list [role=option] { padding:10px; min-height:44px; border-radius:5px; cursor:pointer; overflow-wrap:anywhere; font-weight:400; }
+.ticket-choice-list [role=option]:hover,.ticket-choice-list [role=option].active { background:var(--surface-selected,#DFEAF8); color:var(--text-strong,#21201F); outline:2px solid var(--focus-accent,#0040E6); outline-offset:-2px; }
+.ticket-choice-list [aria-selected=true] { font-weight:500; }.ticket-choice-list [aria-selected=true]::before { content:'✓ '; }
+.ticket-choice-count { display:block; color:var(--text-muted,#736D68); font-size:12px; font-weight:400; }.ticket-choice-count:empty { display:none; }
+.ticket-choice-chips { display:flex; flex-wrap:wrap; gap:6px; margin-top:5px; }.ticket-choice-chips:empty { display:none; }.ticket-choice-chips button { white-space:normal; text-align:left; }
 .ticket-submit-panel [data-submit-review] summary { cursor:pointer; font-weight:500; color:var(--text-strong,#21201F); }
 .ticket-submit-panel dl { display:grid; grid-template-columns:minmax(110px,150px) minmax(0,1fr); gap:5px 12px; }.ticket-submit-panel dt { color:var(--text-muted,#736D68); }.ticket-submit-panel dd { margin:0; overflow-wrap:anywhere; }
 .ticket-submit-panel pre { max-height:280px; overflow:auto; margin:12px 0; white-space:pre-wrap; font:13px/1.6 Graphik,Inter,system-ui,sans-serif; }
@@ -64,3 +88,40 @@
 .ticket-submit-attachment-list span { min-width:0; overflow-wrap:anywhere; }
 .ticket-submit-attachment-list button { flex:none; margin:0; }
 @media(max-width:600px) { .ticket-submit-modal { width:calc(100% - 20px); max-height:calc(100dvh - 24px); border-radius:10px; }.ticket-submit-modal-header { padding:16px; gap:12px; }.ticket-submit-modal h2 { font-size:18px; }.ticket-submit-modal-scroll { padding:16px; }.ticket-submit-modal-summary { grid-template-columns:minmax(0,1fr); gap:3px; }.ticket-submit-modal-summary dd { margin-bottom:8px; }.ticket-submit-modal-footer { padding:12px 16px; gap:8px; flex-wrap:wrap; }.ticket-submit-modal-footer button { flex:1; min-width:130px; }.ticket-submit-modal-header button { min-height:36px; padding:6px 10px; font-size:12px; } }
+
+/* One ticket action surface, stationary above the existing composer. The same
+   guarded Review button moves into the disposition footer while it is open. */
+.ticket-submit-dock { margin:0 0 10px; padding:10px 0; border:0; border-bottom:1px solid var(--border-soft,#ECE9E7); border-radius:0; background:transparent; font-size:12px; }
+.ticket-submit-dock .ticket-submit-header { align-items:center; gap:8px 16px; }
+.ticket-submit-dock .ticket-submit-header h3 { margin:0; font-size:13px; }
+.ticket-submit-dock .ticket-submit-header p { font-size:11px; line-height:1.5; }
+.ticket-dock-actions { display:flex; flex:none; align-items:center; flex-wrap:wrap; justify-content:flex-end; gap:6px; }
+.ticket-submit-dock button { margin:0; min-height:34px; padding:6px 11px; font-size:12px; }
+.ticket-submit-dock .ticket-submit-review-action { display:flex; flex-wrap:wrap; gap:4px 8px; padding:0; }
+.ticket-submit-dock .ticket-dock-actions .ticket-submit-review-action { display:contents; }
+.ticket-submit-dock .ticket-dock-actions [data-submit-prepare] { width:auto; }
+.ticket-submit-dock [data-submit-review-hint] { flex-basis:100%; text-align:right; font-size:11px; max-width:430px; line-height:1.5; }
+.ticket-submit-dock [data-submit-status] { margin:6px 0 0; font-size:11px; line-height:1.5; overflow-wrap:anywhere; }
+.ticket-disposition-modal .ticket-submit-toolbar { justify-content:flex-start; margin-bottom:14px; }
+.ticket-disposition-modal [data-submit-status] { margin:0 0 12px; }
+.ticket-disposition-modal .ticket-submit-choices { margin-top:0; }
+.ticket-disposition-modal .ticket-submit-review-action { flex:1; justify-content:space-between; align-items:center; }
+.ticket-disposition-modal [data-submit-review-hint] { flex:1; order:-1; text-align:left; }
+.ticket-disposition-modal .ticket-submit-modal-footer button { min-height:40px; }
+@media(max-width:800px) {
+  .ticket-submit-dock .ticket-submit-header { flex-direction:row; flex-wrap:wrap; }
+  .ticket-dock-actions { flex:1; }
+}
+@media(max-width:640px) {
+  .ticket-submit-dock { padding:6px 0 8px; margin-bottom:8px; }
+  .ticket-submit-dock .ticket-submit-header { gap:6px; }
+  .ticket-submit-dock .ticket-submit-header { display:block; }
+  .ticket-dock-actions { justify-content:flex-start; margin-top:6px; }
+  .ticket-submit-dock [data-submit-review-hint] { text-align:left; max-width:none; }
+  .ticket-disposition-modal .ticket-submit-review-action { flex-direction:column; align-items:stretch; }
+  .ticket-disposition-modal [data-submit-review-hint] { flex:auto; }
+}
+@media(max-width:640px) and (max-height:550px) {
+  .ticket-submit-dock .ticket-submit-header { display:flex; }
+  .ticket-dock-actions { margin-top:0; }
+}

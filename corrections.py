@@ -222,7 +222,8 @@ def prepare_prompt(projects, route, correction, example="", *, files=None, guard
     chunks = []
     for p in sorted(selected):
         text = files[p]["text"]
-        excerpt = text if p in linked or expanded else source_excerpt(text,terms)
+        shared_skill = company_scope and files[p]['route'] in {'company-knowledge-update', 'kb-answer-for-callers'} and Path(p).name == 'SKILL.md'
+        excerpt = text if p in linked or expanded or shared_skill else source_excerpt(text,terms)
         chunks.append(f"FILE: {p}\n{excerpt}")
     prompt = f"""Prepare a maintenance proposal for a user correction. You have no tools and cannot write files.
 This is instruction maintenance, not a live customer request. Existing project rules below
@@ -331,8 +332,21 @@ distinction between accepted operator direction and independently read policy.
 Existing saved knowledge is not automatically current policy. Never resolve a
 conflict by timestamp alone. This planner has no tools. If current business evidence
 is needed, return research_queries:[one or two short discriminative policy keyword
-queries], classification:needs_context or conflict, edits:[]; the server can perform
-one bounded read-only Glean search and return observed evidence. Queries must never
+queries], classification:needs_context or conflict, edits:[]; the server will use
+the connected apps for bounded read-only Glean search and return observed evidence.
+An explicit operator request to use kb-answer-for-callers requires that research
+before a company-policy save; do not treat existing instructions as a fresh search.
+The complete current inventory-selected kb-answer-for-callers skill above governs
+evidence retrieval, not a Router-owned substitute. After searching, follow its
+required evidence using research_requests:[{tool:exact discovered tool name,
+arguments:object matching its live input schema}]. Choose only from the returned
+available_read_tools. Request one or two reads at a time, up to eight total;
+searches, linked documents, linked Slack threads and official source pages are
+read-only. Never request customer lookups, private Slack search, public web search,
+raw downloads, shell commands or writes. If a required read is unavailable, name
+the access gap rather than pretending the source was checked. All prior evidence
+is retained across research rounds. Stop when the skill's evidence gates are met.
+Queries must never
 contain customer names, phone/email, addresses, ticket IDs, or quoted customer content.
 Do not request tools, writes, customer-record lookups or unrelated research.
 If evidence needed to resolve a material policy conflict is still absent, return conflict with no edits,

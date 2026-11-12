@@ -44,6 +44,7 @@ try {
   const render=async(number='5123456')=>{
     await page.evaluate(number=>{clearForm();activeTicket=number;workflowMode.value='zendesk';selectedXaRoute=null;syncXaTools();
       output.className='output visible';renderOutput('```\nSynthetic customer reply.\n```\n\n```\nSynthetic internal note.\n```','zendesk');},number);
+    await page.getByRole('tab',{name:'Internal note',exact:true}).click();
     await page.getByRole('button',{name:'Review internal note',exact:true}).waitFor();
   };
   const count=action=>requests.filter(r=>r.path==='/api/zendesk-notes'&&r.body.action===action).length;

@@ -50,11 +50,11 @@ let browser;
 try{
   browser=await chromium.launch({channel:'chrome',headless:true});
   const page=await browser.newPage({viewport:{width:1050,height:850}}),errors=[];page.on('pageerror',error=>errors.push(error.message));
-  const open=async()=>{await page.goto(`http://127.0.0.1:${server.address().port}/`);await page.waitForFunction(()=>document.querySelector('[data-submit-prepare]')&&!document.querySelector('[data-submit-load]').disabled);};
+  const open=async()=>{await page.goto(`http://127.0.0.1:${server.address().port}/`);await page.waitForFunction(()=>document.querySelector('[data-submit-prepare]')&&!document.querySelector('[data-submit-load]').disabled);if(await page.locator('[data-ticket-disposition]').isVisible())await page.locator('[data-ticket-disposition]').click();};
   const count=action=>calls.filter(row=>row.action===action).length;
   const review=async()=>{await page.locator('[data-submit-prepare]').click();await page.locator('[data-submit-approve]').waitFor();};
   await open();await review();await page.locator('[data-submit-approve]').click();
-  await page.getByText('Submission details',{exact:true}).waitFor();
+  await page.getByText('Submission details',{exact:true}).waitFor({state:'attached'});
   assert.equal(state,'open');assert.equal(count('submit'),1);
   assert.match(await page.locator('[data-submit-status]').textContent(),/status was left unchanged/);
   assert.equal(await page.locator('.ticket-submit-completed').count(),0);

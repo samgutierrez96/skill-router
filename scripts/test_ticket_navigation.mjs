@@ -10,12 +10,12 @@ const runs = ids.map((ticketId, i) => {
   const result = '```\nHi Alex,\n\n' + (i ? 'Short synthetic reply.' : 'Synthetic paragraph for a long draft.\n\n'.repeat(55))
     + '\n```\n\n```\nSynthetic internal note. Nothing posted.\n```';
   return {id:`fixture-${i}`,ticketId,route:'zendesk',state:'finished',createdAt:now-i,updatedAt:now-i,seenAt:now,
-    query:`Ticket #${ticketId}`,elapsed:3,data:{status:'finished',route:'zendesk',ticket_id:ticketId,result,
+    query:`Ticket #${ticketId}`,elapsed:3+i,data:{status:'finished',route:'zendesk',ticket_id:ticketId,result,
       reply_check:true,reply_check_draft:true,ticket_review:{ticket_id:ticketId,subject:'Synthetic subject',
         requester_name:'Alex Example',requester_email:'alex@example.invalid',channel:'email',status:'open'}}};
 });
 const chats = runs.map(run => ({ticket_id:run.ticketId,instruction_mode:'project-native-v1',
-  turns:[{role:'assistant',status:'finished',reply_check:true,reply_check_draft:true,text:run.data.result}]}));
+  turns:[{role:'assistant',status:'finished',reply_check:true,reply_check_draft:true,text:run.data.result,request_id:run.id}]}));
 for (let i = 0; i < Number(process.env.NAVIGATION_EXTRA_CHATS || 0); i++) {
   runs.push({...runs[1], id:`extra-${i}`, ticketId:String(6000000+i), createdAt:now-i-2, updatedAt:now-i-2});
 }
@@ -50,6 +50,8 @@ try {
   const errors=[]; page.on('pageerror',error=>errors.push(error.message));
   await page.goto(`http://127.0.0.1:${server.address().port}/`);
   await page.waitForFunction(count => document.querySelectorAll('.conversation-open').length === count, runs.length);
+  const ticketLink = page.locator('#ticket-header-link');
+  assert.equal(await ticketLink.isVisible(),false,'No ticket link before a ticket is selected');
   const timings = await page.evaluate(() => Array.from({length:5}, (_, i) => {
     const start = performance.now(); showRequest(`fixture-${i % 2}`); return performance.now() - start;
   }));
@@ -59,22 +61,39 @@ try {
   await row(ids[0]).click();
   await page.waitForFunction(() => document.querySelector('#output .copy-card'));
   assert.match(await page.locator('.conversation-switch-status').textContent(),/Viewing Ticket #5123456/);
-  assert.equal(await page.locator('#ticket-review-identity details').evaluate(el=>el.open),false,'Identity starts collapsed');
-  assert.ok((await page.locator('#ticket-review-identity').boundingBox()).height < 60,'Ticket identity is a compact line');
+  assert.equal(await ticketLink.isVisible(),true);
+  assert.equal(await ticketLink.getAttribute('href'),'https://opendoor.zendesk.com/agent/tickets/5123456');
+  assert.equal(await ticketLink.getAttribute('target'),'_blank');
+  assert.match(await ticketLink.getAttribute('rel'),/noopener/);
+  assert.match(await ticketLink.getAttribute('aria-label'),/5123456.*new tab/);
+  const linkTop = (await ticketLink.boundingBox()).y;
+  // Intercept external navigation: verify one-click access without touching Zendesk.
+  await page.context().route('https://opendoor.zendesk.com/**',route=>route.fulfill({body:'Synthetic ticket destination'}));
+  const popupEvent = page.waitForEvent('popup');
+  await ticketLink.click();
+  const popup = await popupEvent;
+  await popup.waitForLoadState();
+  assert.equal(popup.url(),'https://opendoor.zendesk.com/agent/tickets/5123456');
+  await popup.close();
+  assert.equal(await page.locator('#ticket-review-identity').isVisible(),false,'Saved drafts have no redundant ticket-details panel');
   assert.ok((await page.locator('#output .copy-card').first().boundingBox()).y < 300,'Draft is above the fold');
   assert.match(await page.locator('.draft-update-status').textContent(),/Not sent or posted/);
   assert.ok((await page.locator('.draft-update-status').boundingBox()).height < 40,'Draft-ready cue stays small');
-  // Inspecting identity remains one click away and survives same-ticket refresh.
-  await page.locator('.ticket-review-summary').click();
-  assert.equal(await page.locator('#ticket-review-identity dd').first().isVisible(),true);
+  // Same-ticket restoration must not bring the removed panel back.
   await page.evaluate(ticket => TicketReview.instance.showIdentity(ticket),runs[0].data.ticket_review);
-  assert.equal(await page.locator('#ticket-review-identity details').evaluate(el=>el.open),true);
-  await page.locator('.ticket-review-summary').click();
+  assert.equal(await page.locator('#ticket-review-identity').isVisible(),false);
+  // Transient read failures still have a visible, accessible status area.
+  await page.evaluate(ticket => TicketReview.instance.showIdentity(ticket,'Synthetic message read failed. No draft was started.'),runs[0].data.ticket_review);
+  assert.equal(await page.locator('#ticket-review-identity').isVisible(),true);
+  assert.match(await page.locator('#ticket-review-identity').textContent(),/Synthetic message read failed/);
+  await page.evaluate(ticket => TicketReview.instance.showIdentity(ticket),runs[0].data.ticket_review);
+  assert.equal(await page.locator('#ticket-review-identity').isVisible(),false,'Successful restoration clears transient feedback');
   await page.evaluate(() => document.querySelector('.conversation-body').scrollTop = 650);
   const before = await page.evaluate(() => ({scroll:document.querySelector('.conversation-body').scrollTop,
     composer:document.querySelector('.composer-area').getBoundingClientRect().top,
     header:document.querySelector('.workspace-header').getBoundingClientRect().height}));
   assert.equal(before.scroll,650);
+  assert.equal((await ticketLink.boundingBox()).y,linkTop,'Ticket link stays at the top while the draft scrolls');
   await row(ids[1]).click();
   const after = await page.evaluate(() => ({scroll:document.querySelector('.conversation-body').scrollTop,
     composer:document.querySelector('.composer-area').getBoundingClientRect().top,
@@ -83,6 +102,7 @@ try {
   assert.equal(after.window,0,'Whole page never jumps');
   assert.equal(after.composer,before.composer,'Composer stays anchored across long/short drafts');
   assert.equal(after.header,before.header,'Header stays the same height');
+  assert.equal(await ticketLink.getAttribute('href'),'https://opendoor.zendesk.com/agent/tickets/5123457');
   await row(ids[0]).click();
   assert.equal(await page.locator('.conversation-body').evaluate(el=>el.scrollTop),650,'Returning restores this ticket’s reading position');
   // Rapid switches must never leave a stale ticket title or visual cue.
@@ -91,6 +111,7 @@ try {
     await Promise.all([openHistoryRow(rows.find(r=>r.ticketId==='5123457')),openHistoryRow(rows.find(r=>r.ticketId==='5123456'))]);
   });
   assert.equal(await page.locator('#workspace-title').textContent(),'Ticket #5123456');
+  assert.equal(await ticketLink.getAttribute('href'),'https://opendoor.zendesk.com/agent/tickets/5123456','Rapid switches cannot retain another ticket’s URL');
   assert.equal(await page.locator('.conversation-switch-status').textContent(),'Viewing Ticket #5123456');
   assert.equal(await page.locator('.conversation-body').getAttribute('aria-busy'),null);
   assert.equal(await page.evaluate(() => {
@@ -107,6 +128,30 @@ try {
   assert.ok(cachedSwitch.elapsed < 150, 'Cached ticket navigation must not wait for the delayed history response');
   assert.match(cachedSwitch.text,/Synthetic paragraph/);
   assert.equal(cachedSwitch.busy,null);
+  assert.equal(await page.locator('#request-time').textContent(),'Processing time: 3.0s','Cached draft restores its original request timing');
+  assert.equal(await page.locator('#request-time').isVisible(),true);
+  await page.evaluate(() => openTicket('5123457'));
+  assert.equal(await page.locator('#request-time').textContent(),'Processing time: 4.0s','Switching drafts must not retain another ticket’s timing');
+  await page.evaluate(() => {
+    const chat = requestRuns.ticketHistory.find(chat => chat.ticket_id === '5123457');
+    const draft = savedTicketDraft(chat);
+    const original = requestRuns().get(draft.request_id);
+    original.data.timing = {total_ms:4250};
+    requestRuns().set('later-check', {...original,id:'later-check',elapsed:99,
+      data:{...original.data,result:'No new draft generated.',timing:{total_ms:99000}}});
+    return openTicket(chat.ticket_id);
+  });
+  assert.equal(await page.locator('#request-time').textContent(),'Processing time: 4.3s','Prefer saved request telemetry and ignore later non-draft responses');
+  await page.evaluate(() => {
+    const chat = requestRuns.ticketHistory.find(chat => chat.ticket_id === '5123457');
+    const draft = {...savedTicketDraft(chat)};
+    delete draft.request_id;
+    restoreTicketDraftTime(chat,draft);
+  });
+  assert.equal(await page.locator('#request-time').textContent(),'Processing time: 4.3s','Legacy drafts can match the same ticket’s exact saved result');
+  await page.evaluate(() => restoreTicketDraftTime({ticket_id:'5999999'},
+    {request_id:'missing',text:'No recorded timing'}));
+  assert.equal(await page.locator('#request-time').textContent(),'Processing time unavailable for this saved draft.','Missing timing must not be guessed or carried over');
   const retainedRows = await page.evaluate(() => {
     const first = document.querySelector('.conversation-row');
     showRequest('fixture-1');
@@ -124,6 +169,7 @@ try {
   delayTicket = null;
   assert.equal(await page.locator('#workspace-title').textContent(),'Ticket #5123457','A late transcript response cannot overwrite the latest selection');
   assert.equal(await page.locator('.conversation-switch-status').textContent(),'Viewing Ticket #5123457');
+  assert.equal(await page.locator('#request-time').textContent(),'Processing time: 4.3s','Uncached transcript restoration also restores draft timing');
   // Reduced motion must skip the content animation entirely.
   await page.emulateMedia({reducedMotion:'reduce'});
   await row(ids[0]).click();
@@ -134,9 +180,21 @@ try {
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     assert.ok(await page.locator('.conversation-body').evaluate(el=>el.scrollHeight > el.clientHeight));
     assert.ok((await page.locator('#submit').boundingBox()).y < 844,'Run remains visible');
+    for (const theme of ['light','dark']) {
+      await page.evaluate(value=>document.documentElement.dataset.theme=value,theme);
+      assert.equal(await ticketLink.isVisible(),true);
+      const box=await ticketLink.boundingBox();
+      assert.ok(box.x>=0 && box.x+box.width<=width && box.y>=0 && box.y+box.height<150,'Ticket link remains inside narrow headers in both themes');
+    }
   }
   await page.locator('#mobile-new').click();
   assert.equal(await page.locator('.conversation-switch-status').textContent(),'','New chat clears the previous ticket cue');
+  assert.equal(await ticketLink.isVisible(),false,'New chat clears the ticket link');
+  assert.equal(await ticketLink.getAttribute('href'),null,'Hidden links retain no stale ticket destination');
+  await page.evaluate(()=>{activeTicket='5123456'; workflowMode.value='xa-notes'; syncWorkspace();});
+  assert.equal(await ticketLink.isVisible(),false,'Other workflows never expose a retained Zendesk ticket');
+  await page.evaluate(()=>{activeTicket='5123456/unsafe'; workflowMode.value='zendesk'; syncWorkspace();});
+  assert.equal(await ticketLink.getAttribute('href'),null,'Malformed ticket IDs cannot become links');
   assert.equal(paths.includes('/api/run'),false,'Reviewing tickets never starts drafting or external actions');
   assert.deepEqual(errors,[]);
   if (process.env.NAVIGATION_SCREENSHOT) {

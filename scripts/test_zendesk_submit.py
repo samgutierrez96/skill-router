@@ -66,7 +66,7 @@ class FakeAPI:
         existing={v['id']:v['value'] for v in self.ticket['custom_fields']}
         for item in update.get('custom_fields',[]):existing[item['id']]=item['value']
         self.ticket['custom_fields']=[{'id':key,'value':value} for key,value in existing.items()]
-        for key in ('status','custom_status_id'):
+        for key in ('status','custom_status_id','group_id','assignee_id'):
             if key in update:self.ticket[key]=update[key]
         events=[]
         if 'comment' in update:events.append({'id':88,'type':'Comment',**update['comment']})

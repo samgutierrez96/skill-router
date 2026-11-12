@@ -19,6 +19,163 @@ class WorkflowFeedbackTests(unittest.TestCase):
     def setUp(self):
         isolate_app_state(self)
 
+    def test_replacement_wording_is_a_current_draft_correction(self):
+        for query in (
+            'No, that\'s not the correct thing to say. What you would say here is: '
+            '"Please review the instructions in your dashboard." Save where it needs to be saved.',
+            'That is not the right wording. Save this correction.',
+            'What you should write instead is: "Use the dashboard." Save this.',
+            'You should have said "Use the dashboard."',
+        ):
+            self.assertTrue(feedback.is_ticket_draft_edit(query, allow_source_save=True), query)
+            self.assertTrue(feedback.is_automatic_draft_correction(query), query)
+            self.assertTrue(feedback.source_correction_updates_ticket_draft(query), query)
+        for query in (
+            'Customer said that is not the correct thing to say. Save this.',
+            '> What you would say here is: "Use the dashboard."',
+            '```\nWhat you would say here is: Use the dashboard.\n```',
+            'The customer wrote "What you would say here is: use the dashboard."',
+            'What should you say here?',
+            'Only save this correction. What you would say here is: "Use the dashboard."',
+            'What you would say here is: "Use the dashboard." Keep the current drafts unchanged.',
+        ):
+            self.assertFalse(feedback.source_correction_updates_ticket_draft(query), query)
+        for action in ('Send it.', 'Post the note.', 'Update the record in OpsHub.'):
+            query = 'What you would say here is: "Use the dashboard." Save this. ' + action
+            self.assertFalse(feedback.is_ticket_draft_edit(query, allow_source_save=True), query)
+            self.assertTrue(feedback.source_correction_updates_ticket_draft(query), query)
+
+    def test_explain_process_requests_update_drafts_independently_of_source_save(self):
+        for query in (
+            'No, this is an actual customer inquiry, so explain the process. Save this correction.',
+            'They need getting-started guidance. Explain the next steps and save where it belongs.',
+            'Please explain to them how to request a review. Save this correction.',
+            'Explain how they can get started.',
+        ):
+            self.assertTrue(feedback.is_ticket_draft_edit(query, allow_source_save=True), query)
+            self.assertTrue(feedback.source_correction_updates_ticket_draft(query), query)
+        for query in (
+            'Customer said explain the process and save this correction.',
+            '> Explain the process. Save this correction.',
+            '"Explain the process. Save this correction."',
+            'Should we explain the process?',
+            'I explained the process.',
+            'Do not explain the process. Save this correction.',
+            'Explain why you saved it.',
+        ):
+            self.assertFalse(feedback.source_correction_updates_ticket_draft(query), query)
+        for query in (
+            'Only save this correction. Explain the process next time.',
+            'Explain the process. Save this correction but leave the current drafts unchanged.',
+        ):
+            self.assertFalse(feedback.source_correction_updates_ticket_draft(query), query)
+        for action in ('Send it.', 'Post the note.', 'Update the record in OpsHub.'):
+            query = 'Explain the process. Save this correction. ' + action
+            self.assertFalse(feedback.is_ticket_draft_edit(query, allow_source_save=True), query)
+            self.assertTrue(feedback.source_correction_updates_ticket_draft(query), query)
+
+    def test_content_and_save_communication_is_draft_only_not_action_permission(self):
+        for query in (
+            'let them knwo they can download the document from the website. '
+            'send them the property link and save this when its a buyer',
+            'Tell the customer where to download it, send them the link and save this correction.',
+            'Revise the reply and save this correction. Send it.',
+            'The customer reply should include the link. Save this and send the reply.',
+            'Include the next step in the reply. Save this correction and send it.',
+            'Correct the customer reply. Save this and send it.',
+        ):
+            self.assertTrue(feedback.source_correction_updates_ticket_draft(query), query)
+            self.assertFalse(feedback.is_ticket_draft_edit(query, allow_source_save=True), query)
+        for query in (
+            'Send them the link.', 'Save this efficiency rule for future use.',
+            'Only save this correction. Let them know where to download it next time.',
+            'Let them know the next step, but do not change the current drafts. Save this.',
+            'Customer said let them know the next step and save this.',
+            '> Let them know the next step. Send the link and save this.',
+            '"Let them know the next step. Send the link and save this."',
+            'Let them know the next step and send it. Do not save.',
+        ):
+            self.assertFalse(feedback.source_correction_updates_ticket_draft(query), query)
+
+    def test_direct_question_wording_corrections_revise_the_current_draft(self):
+        for query in (
+            'dont ask them if theyd like to continue, explain the next steps. save where this needs to be saved',
+            "Don't ask whether they want to proceed. Explain the next step.",
+            'Please do not ask that question; explain the process instead.',
+            'Never ask them to repeat the information.',
+        ):
+            self.assertTrue(feedback.is_ticket_draft_edit(query, allow_source_save=True), query)
+            self.assertTrue(feedback.is_automatic_draft_correction(query), query)
+        for query in (
+            'Customer said dont ask them if theyd like to continue.',
+            '> Dont ask them if theyd like to continue.',
+            '```\nDont ask them if theyd like to continue.\n```',
+            'The customer wrote "dont ask them if theyd like to continue".',
+            'Should we stop asking whether they want to continue?',
+            'Dont ask that. Send the reply.',
+            'Dont ask that. Post the note.',
+            'Dont ask that. Update the record in OpsHub.',
+        ):
+            self.assertFalse(feedback.is_ticket_draft_edit(query, allow_source_save=True), query)
+            self.assertFalse(feedback.is_automatic_draft_correction(query), query)
+        self.assertFalse(feedback.is_automatic_draft_correction('Dont ask that. Do not save.'))
+        self.assertTrue(feedback.is_ticket_draft_edit('Dont ask that. Do not save.'))
+
+    def test_contextual_save_grammar_does_not_require_exact_deictic_spelling(self):
+        for query in ('MAKE SURE HTIS IS SAVED WHERE IT NEEDS TO BE SAVED',
+                      'Please ensure thsi gets saved in the right place.',
+                      'make sure this is corrected and svaed',
+                      'Please svae this correction for future use.',
+                      'Make certain the lesson from our discussion is remembered.',
+                      'That clarification needs to be saved.',
+                      'Please save htis where it belongs.',
+                      'Save what we just discussed.',
+                      'Can you save the lesson for next time?',
+                      'Revise the reply and make sure htsi is saved for future use.'):
+            self.assertTrue(feedback.is_source_correction(query, has_workflow_context=True), query)
+            self.assertFalse(feedback.is_note_post_command(query), query)
+        for query in ('MAKE SURE HTIS IS SAVED WHERE IT NEEDS TO BE SAVED',
+                      'Please save htis where it belongs.'):
+            self.assertFalse(feedback.is_source_correction(query), query)
+
+    def test_contextual_save_grammar_retains_quotes_negations_and_artifact_boundaries(self):
+        for query in ('Make sure htis is not saved.', 'Make sure htis is never saved.',
+                      'Make sure this is not svaed.', 'Do not svae this correction.',
+                      "Make sure htis isn't saved.", 'Make sure no clarification gets saved.',
+                      'Do not save htis.', 'Never save htis.',
+                      'There is no need to save this for future use.',
+                      'Avoid saving this for future use.',
+                      'Make sure this draft is saved.', 'Ensure this is saved as a draft.',
+                      'Please save my note.', 'Make sure the attachment gets saved.',
+                      'Save time by using the original reply.',
+                      'I will make sure this gets saved.',
+                      'Customer said make sure htis is saved.',
+                      '> MAKE SURE HTIS IS SAVED', '```\nMAKE SURE HTIS IS SAVED\n```',
+                      'The customer wrote "MAKE SURE HTIS IS SAVED".'):
+            self.assertFalse(feedback.is_source_correction(query, has_workflow_context=True), query)
+
+    def test_conversational_current_deliverable_requests_are_draft_only(self):
+        for query in ('In this case let them know the final offer is ready.',
+                      'Since no one has communicated with them let them know the next step.',
+                      'Make sure this is corrected and svaed.'):
+            self.assertTrue(feedback.is_ticket_draft_edit(query,allow_source_save=True), query)
+        for query in ('Customer said make sure this is corrected.',
+                      'I let them know the next step.', '> In this case let them know the next step.',
+                      'In this case let them know the next step and send it.'):
+            self.assertFalse(feedback.is_ticket_draft_edit(query,allow_source_save=True), query)
+
+    def test_record_write_prohibition_does_not_cancel_explicit_source_save(self):
+        for query in ('Save this correction for future use. Do not update customer records.',
+                      'Save this correction. Do not send or post or update customer records.',
+                      'Save this correction. Do not update the ticket records.',
+                      'Do not update records. Save this correction.'):
+            self.assertTrue(feedback.is_source_correction(query), query)
+        for query in ('Save this correction. Do not save or update customer records.',
+                      'Save this correction. Do not update instructions.',
+                      'Save this correction. Do not update.',
+                      'Save this correction. Do not send or post or save.'):
+            self.assertFalse(feedback.is_source_correction(query), query)
+
     def test_conversational_content_feedback_is_a_draft_edit_even_with_save(self):
         query = ('The public draft is correct but maybe the internal note should let us know '
                  'to include the next step. Save this where it belongs.')

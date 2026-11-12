@@ -2,8 +2,13 @@
 import json
 import os
 import sys
+from pathlib import Path
+import uuid
 
 threads = {}
+history_root = os.environ.get('FAKE_APP_SERVER_HISTORY')
+if history_root:
+    Path(history_root).mkdir(parents=True, exist_ok=True)
 
 
 def send(message):
@@ -19,7 +24,11 @@ for line in sys.stdin:
     if method == 'initialize':
         result = {'userAgent': 'fixture'}
     elif method in {'thread/start', 'thread/resume'}:
-        thread_id = params.get('threadId') or f'case-{len(threads) + 1}'
+        thread_id = params.get('threadId') or f'case-{uuid.uuid4().hex}'
+        if history_root and method == 'thread/resume':
+            saved = Path(history_root) / (thread_id + '.json')
+            if saved.exists():
+                threads[thread_id] = json.loads(saved.read_text())
         threads.setdefault(thread_id, [])
         result = {'thread': {'id': thread_id}, 'model': params.get('model', 'configured-model'),
                   'reasoningEffort': 'medium', 'approvalPolicy': params['approvalPolicy'],
@@ -32,6 +41,8 @@ for line in sys.stdin:
         turn_id = f'turn-{len(threads[thread_id]) + 1}'
         history = list(threads[thread_id])
         threads[thread_id].append(prompt)
+        if history_root:
+            (Path(history_root) / (thread_id + '.json')).write_text(json.dumps(threads[thread_id]))
         result = {'turn': {'id': turn_id, 'status': 'inProgress', 'items': []}}
         send({'id': request_id, 'result': result})
         if prompt == 'CRASH':

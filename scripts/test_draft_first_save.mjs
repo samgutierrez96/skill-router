@@ -71,7 +71,7 @@ try{
     await page.evaluate(ticket=>{requestRuns.ticketHistory=[];return openTicket(ticket);},ticket);
   }
   async function start(){
-    await select();await page.locator('#query').fill('Correct the internal note and save this wording correction.');
+    await select();await page.locator('#query').fill('Let them knwo they can download the document from the website. Send them the property link and save this when it is a buyer.');
     await page.locator('#submit').click();
     await page.waitForFunction(()=>runInFlight&&[...requestRuns().values()].some(run=>run.sourceEdit));
     await page.getByRole('button',{name:'Review submission',exact:true}).waitFor();
@@ -95,7 +95,7 @@ try{
     const run=[...requestRuns().values()].find(item=>item.state==='running');
     run.data=run.earlyDraft;run.earlyDraft=null;showRequest(run.id);
   });
-  assert.match(await page.locator('#output').innerText(),/Corrected supported note/,'A pending checkpoint restores usable drafts');
+  assert.match(await page.locator('#output').textContent(),/Corrected supported note/,'A pending checkpoint retains both tabbed drafts');
   await page.locator('#output .card-menu > summary').first().click();
   await page.getByRole('button',{name:'Edit',exact:true}).first().click();
   await page.locator('#output .output-editor').first().fill('Operator edit made while save was pending.');
@@ -114,11 +114,11 @@ try{
   await page.getByRole('button',{name:'Back to edit',exact:true}).click();
   assert.equal(await page.getByRole('button',{name:'Review submission',exact:true}).isEnabled(),true);
   assert.match(await page.locator('#output').innerText(),/Corrected supported reply/);
-  assert.match(await page.locator('#output').innerText(),/Corrected supported note/);
+  assert.match(await page.locator('#output').textContent(),/Corrected supported note/);
   assert.match(await page.locator('#correction-receipt').innerText(),/Correction save blocked/);
 
   disconnect=true;await start();release();await page.waitForFunction(()=>!runInFlight);
-  assert.match(await page.locator('#output').innerText(),/Corrected supported note/);
+  assert.match(await page.locator('#output').textContent(),/Corrected supported note/);
   assert.match(await page.locator('#correction-receipt').innerText(),/verification|unconfirmed|confirmation/i);
   disconnect=false;saveStatus='saved';
 

@@ -88,6 +88,28 @@ try {
     assert.equal(await visible('#workflow-buttons button'),true,'Reply choices stay beside the composer above long notes');
     assert.equal(await page.locator('#workflow-reply').isVisible(),true,'Unknown/custom answers remain available');
     assert.equal(calls.length,0,'Opening any pending question remains read-only');
+    const questionnaire='Which profile belongs to the caller?\n\n- Alex Example: alex.example@example.com\n- Another Example: another.example@example.com\n\nIs the caller’s number incorrectly attached to the profile?\n\n- Yes, incorrectly attached\n- No, legitimately shared\n- I’m not sure';
+    for(const theme of ['light','dark']) {
+      await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);
+      for(const [width,height] of [[1463,697],[900,720],[390,640],[640,500]]) {
+        await page.setViewportSize({width,height});
+        await page.evaluate(({context,questionnaire,longNote})=>displayRunResult({status:'finished',result:longNote,
+          needs_input:true,input_question:questionnaire,...context,
+          ...(context.workflow?{workflow:{...context.workflow,question:questionnaire}}:{})},1),{context,questionnaire,longNote});
+        assert.equal(await page.locator('#workflow-buttons fieldset').count(),2);
+        assert.equal(await visible('#workflow-heading'),true,'Reply title stays visible across workflows and window sizes');
+        assert.equal(await visible('#query'),true,'Main composer stays visible');
+        assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+        assert.equal(await visible('#workflow-continue'),true,'Multi-choice submit is visible without any scrolling');
+        await page.locator('#workflow-panel-body').evaluate(el=>el.scrollTop=el.scrollHeight);
+        assert.equal(await visible('#workflow-continue'),true,'Submit stays fixed while the questions scroll');
+        assert.equal(await visible('#workflow-heading'),true,'Reply title stays put after scrolling');
+        await page.locator('#workflow-panel-body').evaluate(el=>el.scrollTop=0);
+        if(process.env.REPLY_SCREENSHOT && context.notes_chat && width===1463) {
+          await page.screenshot({path:process.env.REPLY_SCREENSHOT.replace('.png',`-${theme}.png`)});
+        }
+      }
+    }
   }
   await page.setViewportSize({width:390,height:640});
   await page.evaluate(({call,longNote})=>{
@@ -97,11 +119,24 @@ try {
       needs_input:true,input_question:question},1);
   },{call,longNote});
   assert.equal(await page.locator('#workflow-buttons fieldset').count(),4,'Long questionnaires keep independent decisions');
-  assert.equal(await page.locator('#workflow-panel').evaluate(el=>el.scrollHeight>el.clientHeight),true,'Only the long question area scrolls');
+  assert.equal(await page.locator('#workflow-panel-body').evaluate(el=>el.scrollHeight>el.clientHeight),true,'Only the inset question area scrolls');
+  assert.equal(await page.locator('#workflow-panel').evaluate(el=>el.scrollHeight<=el.clientHeight),true,'Outer card does not clip its heading or scroll hint');
+  await page.waitForFunction(()=>!document.querySelector('#workflow-scroll-hint').hidden);
+  assert.equal(await visible('#workflow-heading'),true,'Heading stays outside the scroll area');
+  assert.equal(await visible('#workflow-scroll-hint'),true,'More-below hint stays visible');
+  assert.equal(await page.locator('.reply-decision').evaluateAll(groups=>groups.every(group=>{
+    const card=group.getBoundingClientRect(),label=group.querySelector('legend').getBoundingClientRect();
+    return label.top>=card.top+8 && label.left>=card.left+8 && label.right<=card.right-8;
+  })),true,'Question labels sit inside cards, never across their borders');
   assert.equal(await visible('#query'),true,'Long decisions cannot displace the main composer');
   assert.equal(await page.locator('.conversation-body').evaluate(el=>el.clientHeight>80),true,'Long choices still leave reading room: '+JSON.stringify(await page.evaluate(()=>Object.fromEntries(['.workspace-header','.conversation-context','.conversation-body','.composer-area','#workflow-panel'].map(s=>[s,document.querySelector(s).getBoundingClientRect().height])))));
+  assert.equal(await visible('#workflow-continue'),true,'Submit is pinned before opening optional details');
+  await page.locator('#workflow-answer-details > summary').click();
   await page.locator('#workflow-reply').fill('Synthetic typed clarification only.');
+  await page.locator('#workflow-continue').scrollIntoViewIfNeeded();
   assert.equal(await visible('#workflow-continue'),true,'The typed-answer submit control can be reached within the dock');
+  assert.equal(await visible('#workflow-heading'),true,'Scrolling to the answer preserves the panel title');
+  assert.equal(await visible('#workflow-scroll-hint'),true,'Scrolling to the answer preserves the panel boundary');
   assert.equal(calls.length,0,'Typing or scrolling long questions never submits');
   // The original guarded Post it handler remains the only action, even after reload.
   await page.reload();await page.waitForFunction(()=>requestRuns().has('synthetic-saved'));

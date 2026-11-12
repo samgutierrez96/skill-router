@@ -28,16 +28,16 @@ html[data-sidebar-resizing],html[data-sidebar-resizing] * { cursor:col-resize !i
 #request-list .conversation-open { padding:10px; min-width:0; width:0; }
 .conversation-title { font-size:12px; }
 .conversation-preview { margin:4px 0 5px; font-size:11px; }
-.conversation-meta { flex-wrap:wrap; gap:4px 6px; margin:0; font-size:9px; }
+.conversation-meta { align-items:center; flex-wrap:wrap; gap:5px 6px; margin:0; font-size:9px; }
 #request-list .conversation-meta small { display:inline; font-size:9px; margin:0; }
 .conversation-meta small::before { content:'·'; margin-right:5px; }
-/* Ticket lifecycle is a pill; app activity keeps its separate dot badge. */
-#request-list .conversation-meta small.ticket-status { display:inline-flex; align-items:center; gap:4px; border:1px solid currentColor; border-radius:999px; padding:1px 6px; font-weight:500; color:var(--text-muted,#736D68); }
+/* Lifecycle stays a quiet outlined pill; unread ready work is a filled tile. */
+#request-list .conversation-meta small.ticket-status { display:inline-flex; align-items:center; gap:4px; min-height:19px; border:1px solid currentColor; border-radius:999px; padding:1px 7px; line-height:14px; white-space:nowrap; font-weight:500; color:var(--text-muted,#736D68); }
 .conversation-meta .ticket-status::before { content:none; }
 #request-list .conversation-meta .ticket-status[data-ticket-tone="open"] { background:var(--surface-selected,#DFEAF8); color:var(--text-accent,#002F93); }
 #request-list .conversation-meta .ticket-status[data-ticket-tone="elsewhere"] { background:var(--surface-raised,#ECE9E7); color:var(--text-body,#403E3C); }
 #request-list .conversation-meta .ticket-status[data-ticket-tone="unassigned"] { background:var(--warning-surface,#FFF4D6); color:var(--warning-text,#805600); }
-#request-list .conversation-meta .ticket-status[data-ticket-tone="resolved"] { background:var(--success-surface,#EBF5EE); color:var(--success-text,#007F5E); }
+#request-list .conversation-meta .ticket-status[data-ticket-tone="resolved"] { background:var(--success-surface,#EBF5EE); color:var(--success-text,#006E51); }
 .ticket-status-icon { font-size:11px; line-height:1; }
 .workflow-tag { font-size:9px; padding:1px 4px; }
 .history-actions { margin:8px 0 0; }
@@ -52,6 +52,12 @@ html[data-sidebar-resizing],html[data-sidebar-resizing] * { cursor:col-resize !i
 .sidebar-backdrop:hover { background:#21201F38; }
 .workspace-heading { display:flex; align-items:center; gap:10px; min-width:0; }
 .workspace-heading > div { min-width:0; }
+.workspace-title-row { display:flex; flex-wrap:wrap; align-items:center; gap:0 14px; }
+.workspace-title-row .conversation-switch-status { flex-basis:100%; }
+#ticket-header-link { display:inline-flex; align-items:center; gap:5px; min-height:28px; color:var(--link-color,#0040E6); font-size:12px; font-weight:500; white-space:nowrap; text-decoration:none; }
+#ticket-header-link[hidden] { display:none; }
+#ticket-header-link:hover { text-decoration:underline; }
+#ticket-header-link:focus-visible { outline:2px solid var(--focus-accent,#0040E6); outline-offset:3px; border-radius:3px; }
 #workspace-title { overflow-wrap:anywhere; }
 .workspace { min-height:100dvh; }
 /* Keep the page frame stationary while ticket contents change height. */
@@ -75,9 +81,11 @@ html { scrollbar-gutter:stable; }
 #request-list .conversation-row.selected > .conversation-open { background:transparent; }
 #request-list .conversation-open[data-unread="true"] { box-shadow:none; }
 #request-list .conversation-open:focus-visible { outline:2px solid var(--focus-accent,#0040E6); outline-offset:-2px; }
-.conversation-activity { display:inline-flex; align-items:center; gap:4px; padding:1px 5px; border-radius:4px; font-weight:500; background:var(--surface-selected,#DFEAF8); color:var(--text-accent,#002F93); }
-.conversation-activity::before { content:''; width:5px; height:5px; border-radius:50%; background:currentColor; }
-.conversation-row[data-activity="ready"] .conversation-activity { background:var(--success-surface,#EBF5EE); color:var(--success-text,#007F5E); }
+.conversation-activity { display:inline-flex; align-items:center; gap:5px; min-height:19px; padding:2px 7px; border-radius:5px; line-height:15px; white-space:nowrap; font-weight:500; background:var(--surface-selected,#DFEAF8); color:var(--text-accent,#002F93); }
+.conversation-activity::before { content:''; flex:none; width:5px; height:5px; border-radius:50%; background:currentColor; }
+.conversation-row[data-activity="ready"] .conversation-activity { background:var(--activity-ready-fill,#0040E6); color:var(--activity-ready-ink,#FFFFFF); }
+/* A small document outline, not a completion check or another status dot. */
+.conversation-row[data-activity="ready"] .conversation-activity::before { width:7px; height:9px; border:1px solid currentColor; border-radius:1px; background:linear-gradient(currentColor,currentColor) 1px 3px / 3px 1px no-repeat,linear-gradient(currentColor,currentColor) 1px 5px / 3px 1px no-repeat; }
 .conversation-row[data-activity="attention"] .conversation-activity { background:var(--error-surface,#FAE4E4); color:var(--error-text,#C34143); }
 .workspace-header { padding:18px 28px; }
 .mobile-navigation { display:none; }

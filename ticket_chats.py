@@ -113,6 +113,8 @@ class TicketChats:
         result['instruction_mode'] = item.get('instruction_mode')
         result['has_session'] = bool(item.get('session_id'))
         if history:
+            if item.get('ticket_review'):
+                result['ticket_review'] = copy.deepcopy(item['ticket_review'])
             result['turns'] = copy.deepcopy(item['turns'])
             requests = iter(item.get('requests', {}).values())
             for turn in result['turns']:
@@ -288,6 +290,8 @@ class TicketChats:
             if not isolated:
                 item['interrupted'] = result.get('status') not in {'finished', 'cancelled', 'needs_input'}
             item['updated'] = time.time()
+            if (result.get('ticket_review') or {}).get('ticket_id') == number:
+                item['ticket_review'] = copy.deepcopy(result['ticket_review'])
             evidence = result.pop('conversation_evidence', [])
             snapshot = conversation_snapshot.merge(number, evidence, item.get('conversation_snapshot'))
             if snapshot:

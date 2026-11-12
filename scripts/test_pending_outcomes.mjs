@@ -216,7 +216,8 @@ try {
     await stale.evaluate(button=>button.click());
     assert.equal(await page.locator('#workflow-reply').inputValue(),'','Detached choices cannot answer a rerendered question');
     assert.equal(calls.length,before+1);
-    await page.locator('#workflow-reply').fill('Keep my typed clarification.');
+  await page.locator('#workflow-answer-details > summary').click();
+  await page.locator('#workflow-reply').fill('Keep my typed clarification.');
     await page.getByRole('button',{name:'primary@example.invalid',exact:true}).click();
     assert.equal(await page.locator('#workflow-reply').inputValue(),'Keep my typed clarification.');
   }

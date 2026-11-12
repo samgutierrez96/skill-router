@@ -17,6 +17,8 @@ html[data-theme="dark"] {
   --surface-hover:#403E3C;
   --surface-selected:#263B62;
   --surface-selected-active:#314B78;
+  --activity-ready-fill:#A8C4EF;
+  --activity-ready-ink:#051A44;
   --surface-clear:#21201F00;
   --border-strong:#736D68;
   --border-soft:#57524E;

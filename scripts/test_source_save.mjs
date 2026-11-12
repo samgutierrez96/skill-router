@@ -114,6 +114,7 @@ try {
     correction_save:{status:'saved',source_verified:true,paths:['/synthetic/owner/SKILL.md'],message:'Saved and verified.'}},'3.0'));
   assert.equal(await page.locator('#output .copy-card').count(),2,'An output correction must show fresh drafts and the verified save together');
   assert.match(await page.locator('#output').innerText(),/New customer reply after correction/);
+  await page.getByRole('tab',{name:'Internal note',exact:true}).click();
   assert.match(await page.locator('#output').innerText(),/New internal note after correction/);
   assert.match(await page.locator('#correction-receipt').innerText(),/Saved locally and verified/);
   await page.evaluate(()=>displayRunResult({status:'finished',route:'zendesk',response_kind:'maintenance',result:'Efficiency correction saved.',

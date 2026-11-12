@@ -1,3 +1,167 @@
+# End-of-day publication review — November 11, 2026
+
+Reviewed against fetched main (8083ec0) in an isolated checkout, preserving the
+active codex/work branch and index. Includes full-width draft tabs and retained
+view edits, stationary ticket/workflow controls, live read-only customer-message
+previews, verified assignment choices, source-save recovery, connected knowledge
+research, and native thread lease handling. Design sources use fictional content.
+
+Validation: all 551 Python tests passed with the configured authoritative skills
+repository and fixture-only configured-model override. All 51 JavaScript/browser
+suites passed; two older fixtures were updated to select the Internal note tab
+and distinguish correction evidence from read-only reply checks. The read-only
+check still verifies draft-edit evidence is excluded. All 17 routing and nine
+helper cases, reviewed indexed publication guard and whitespace checks passed.
+Added files are source/design and synthetic tests; no customer records,
+credentials, runtime state or generated output. No live sends/posts, deployment
+or service restart. This batch is prepared for the authorized evening PR and main
+integration; remote commit/content verification is reported after integration.
+
+# Local stationary picker follow-up — November 11, 2026
+
+Saved in the canonical Router workspace on codex/work after fetching and
+comparing origin/main (8083ec0), preserving accepted local work. Application-only
+changes in ticket-submit.js; no owning workflow instructions or mirrors changed.
+Unchanged disposition controls remain mounted during conditional updates.
+Assignment rerenders retain scroll and open team controls, focus the visible
+chosen field without launching a search, and preserve the person after the
+separate team decision. Exact-payload approval and all write guards remain.
+
+The synthetic assignment regression failed on the old hidden-team-focus path
+and passes after the fix. Click/keyboard team choice, membership search, selected
+person retention, closed lists, stationary scroll and native/searchable parent
+identity are covered. Assignment and dock browser suites pass; 551 Python tests,
+submission checks and 17 routing/nine helper cases pass with locally configured
+dependencies. No live sends, assignments, model calls or source saves were used.
+Existing Opendoor tokens are retained. The 4178 static script matches source;
+no service restart or forced tab refresh is required. Local save only: commits,
+pushes, publication checks and main integration await the existing 7 p.m. sync.
+
+# Local less-scrolling workspace pass 2 — November 11, 2026
+
+Saved in the canonical Router workspace on codex/work after fetching origin/main
+(8083ec0), comparing content/history and preserving prior accepted work, including
+concurrent read-only customer-message refresh changes. No skill/business-rule or
+backend source changed. Existing submission/no-reply interpretation is shared;
+tab selection itself cannot change delivery, prepare approval or post anything.
+
+Full-width draft tabs preserve Copy/Edit and per-tab reading position. Compact
+customer previews expand on demand; new undrafted messages stay visible. Session
+memory retains local editor state only for the same ticket and exact source
+draft pair, with a bounded 50-ticket cache and no new persistent browser storage.
+New source versions cannot inherit stale edits. Reload is not a durable edit save.
+
+Synthetic draft-tab checks cover four sizes, both themes, active-tab contrast,
+keyboard, copy/serialization, unfinished/completed edit retention, source/ticket
+isolation and message-context state. Ticket submission/dock/completion, sent-reply
+recovery, exact-note fallback, ticket-review/empty-state/live-message, automatic
+and inline corrections, draft-first/inline-save, composer, workflow/pending,
+theme/readability and Pricing-field checks pass. All 540 Python tests, submission
+checks, 17 routing/nine helper cases and whitespace/syntax checks pass against
+configured local dependencies. Screenshots remain outside the repository.
+
+The local static service matches source. No live model, customer read/write,
+instruction-save request, service restart or forced browser refresh was performed
+for this pass. Saved locally only; publication validation, commit, push and main
+integration remain with the existing 7 p.m. America/New_York synchronization.
+
+# Local automatic ticket customer-message refresh — November 11, 2026
+
+Saved in the canonical Router workspace on codex/work after fetching origin/main
+(8083ec0), comparing source/history and preserving accepted working changes.
+The shared 15-second check now refreshes the selected ticket's verified customer
+message with the inbox closed; opening/reopening a saved ticket and returning
+to a visible/focused page also read current messages. No extra Draft reply or
+View reply click is needed for incoming-message display. Polling preserves
+unsent edits/composer text, does not regenerate drafts, and performs no external
+writes. Stale-ticket/newer-preview guards, unchanged-DOM preservation and a
+visible check/failure state are covered by synthetic browser fixtures.
+
+All 540 Python tests, submission checks, 17 routing/nine fast-path cases and six
+targeted browser suites passed with local dependencies. Two separate browser
+checks remain failing with the feature disabled in an isolated copy: the
+ticket-navigation above-fold assertion and existing-ticket-draft correction-
+example assertion. These were not silently altered or claimed passing.
+Syntax/whitespace checks passed; desktop/mobile and light/dark layouts were
+inspected. The local 4178 HTML/script hashes match source. No service restart,
+live customer read/write, model generation, workflow-source edit or state-store
+change was required. Refresh an idle page once to load the static update.
+
+Local save only. No publication workflow, commit, push or main integration;
+awaiting the existing scheduled 7 p.m. America/New_York GitHub synchronization.
+
+# Local replacement-wording correction fix — November 11, 2026
+
+Saved in the canonical Router workspace on codex/work after fetching origin/main
+(8083ec0) and reconciling existing accepted changes. Replacement-wording feedback
+now runs draft correction before source review. Saved-only Zendesk outcomes offer
+explicit, request-bound draft recovery without re-saving guidance or sending or
+posting anything. No business-rule source or installed skill was changed.
+
+All 540 Python tests, submission checks, 17 routing/nine helper cases, three
+targeted browser suites and whitespace checks pass against local dependencies.
+The idle service was reloaded; its capability is verified and the five saved
+workflow/history JSON hashes are unchanged. Existing tabs were not refreshed.
+No live model generation or customer mutations. Local save only; publication
+validation, commits/pushes/main integration remain for the existing 7 p.m. sync.
+
+# Local stationary ticket controls, pass 1 — November 11, 2026
+
+Saved in the canonical Router workspace on codex/work after fetching origin/main
+(8083ec0), comparing source content and history, and preserving unrelated work.
+Before editing, ticket-submit.js and ticket-submit.css matched fetched main
+byte-for-byte. No owning workflow/skill, runtime state or backend was changed.
+
+One compact Zendesk action surface now stays above the composer. The retained
+ticket form opens in a focused dialog and shares the same Review button with
+the dock. Exact approval, required fields, delivery, attachment, duplicate/stale,
+uncertain-result and confirmed next-ticket guards remain. Outcomes/blockers and
+read-only verification stay visible; no draft-tab or customer-context redesign.
+
+Fixture-only ticket-dock, submission, completion, sent-reply recovery, ticket
+review, draft-first-save, workflow-dock, pending-outcome, reply-navigation,
+Pricing-field and theme checks pass, alongside all 536 Python tests, submission
+checks, 17 routing/nine helper cases and syntax/whitespace checks. Both themes
+and four viewport sizes were checked; screenshots remain outside the repository.
+The local service's static HTML/JavaScript/CSS hashes match source. No live
+customer reads/writes, source saves, model calls or service restart. Existing
+browser tabs are not refreshed automatically, preserving unsaved operator work.
+
+Local save only: no publication validation, commit, push or main integration.
+Awaiting the existing scheduled 7 p.m. America/New_York GitHub synchronization.
+
+# Local reply-panel polish — November 11, 2026
+
+Saved in the canonical Router workspace on codex/work after fetching origin
+and reviewing branch history; existing unrelated working changes are preserved.
+Question headings sit within cards. Multi-question replies have a pinned Submit
+answer/selection count, optional typed edits and a two-column layout for exactly
+two decisions on wide windows. Only the question interior scrolls; the shared
+panel heading stays visible. Workflow/skill instructions are unchanged.
+
+Fixture-only workflow-dock, pending-outcome, reply-navigation, submission and
+confirmation-decision checks pass, along with 17 routing/nine helper cases.
+Light/dark screenshots were visually inspected; the served HTML hash matches
+the local source. Browser checks use bundled Playwright through NODE_PATH.
+No live sends/posts, customer updates, publication validation, commit, push or
+main integration. Awaiting the existing scheduled GitHub synchronization.
+
+# Local ticket empty-state correction — November 10, 2026
+
+Post-review local change on `codex/work`: undrafted tickets show Opened rather
+than Ready, expose guarded Draft reply, retain customer-message previews outside
+collapsed history, and show loading/failure/retry states without erasing drafts.
+Workspace failures remain visible when the inbox is closed. History retries are
+read-only. No workflow skill or action-authorization rules were changed.
+
+Validated with synthetic empty-state, review, existing-draft and navigation
+browser suites, 40 ticket/review Python tests, submission checks, 17 routing/nine
+helper cases and whitespace checks. Bundled Playwright is available through
+`NODE_PATH`. No live draft generation, send/post, commit, push, main integration
+or publication-validation workflow. The idle browser tab was refreshed to load
+the static update. Saved locally; awaiting the next scheduled GitHub sync. This
+addition is not covered by the earlier publication-review entry below.
+
 # End-of-day publication review — November 10, 2026
 
 Reviewed against fetched main (6feaf78) in an isolated checkout, preserving the

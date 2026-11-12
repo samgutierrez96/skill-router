@@ -88,7 +88,18 @@ def reported_blocker(text):
     """Presentation-only failure report; never evidence of a send or a post."""
     outside = re.sub(r'```.*?(?:```|\Z)', '', text, flags=re.S)
     outside = re.sub(r'(?m)^[ \t]*>[^\n]*', '', outside).strip()
-    return outside if re.search(r'(?im)^\s*(?:\*\*)?Blocked\s*:', outside) else ''
+    current_failure = (
+        r'(?im)^\s*(?:\*\*)?Blocked\s*:|'
+        r'\bretry hit (?:the )?same blocker\b|'
+        r'\b(?:merge|search|contact cleanup|posting)\b[^\n.!?]{0,160}'
+        r'\b(?:(?:is|remains)\s+blocked|(?:still\s+)?won[\x27’]t|cannot|can[\x27’]t)\b')
+    return outside if re.search(current_failure, outside, re.I) else ''
+
+
+def is_continuation(query):
+    """A short retry retains existing scope; it never supplies new authority."""
+    return bool(re.fullmatch(r'(?:please\s+)?(?:continue|resume|retry|try again)(?:\s+please)?[.!\s]*',
+                             operator_text(query).strip(), re.I))
 
 
 def parse_result(text):
@@ -271,7 +282,9 @@ class Workflows:
                 if post_check:
                     item.update(state={'stage':'uncertain', 'message':'Checking the submitted ticket and current CONTACT notes before posting.'},
                                 slack_urls=[], slack_message_keys=[])
-                mode = "post_note" if requested_note else "verify" if action == "verify" else "draft" if action == "draft" else "send_and_post" if action == "send_and_post" else "restore" if item.get('recovery_pending') else choose_mode(query, item["mode"], answering_pending=item.get('state', {}).get('stage') == 'needs_input')
+                pending_stage = item.get('state', {}).get('stage')
+                continuing = is_continuation(query) and pending_stage in {'blocked', 'uncertain', 'prepared', 'slack_sent'}
+                mode = "post_note" if requested_note else "verify" if action == "verify" else "draft" if action == "draft" else "send_and_post" if action == "send_and_post" else "restore" if item.get('recovery_pending') else choose_mode(query, item["mode"], answering_pending=pending_stage == 'needs_input' or continuing)
                 if fresh_check and source_revision:
                     item['source_revision'] = source_revision
                 if action == 'draft' and item.get('state', {}).get('draft_id'):
