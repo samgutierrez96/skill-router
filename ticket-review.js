@@ -6,6 +6,10 @@
     const list = document.querySelector('#ticket-inbox-list');
     const status = document.querySelector('#ticket-inbox-status');
     const preview = document.querySelector('#ticket-review-identity');
+    const incoming = document.querySelector('#ticket-incoming');
+    const workspaceDraft = document.querySelector('#ticket-empty-draft');
+    const workspaceStatus = document.querySelector('#ticket-draft-status');
+    const liveStatus = document.querySelector('#ticket-live-status');
     const refresh = document.querySelector('#ticket-inbox-refresh');
     const next = document.querySelector('#ticket-inbox-next');
     const previous = document.querySelector('#ticket-inbox-previous');
@@ -15,10 +19,12 @@
     const replyDraft = document.querySelector('#ticket-reply-draft');
     let replyVersion = 0, replyTicket = null;
     let listVersion = 0, selectionVersion = 0, page = 1, loading = false, selecting = false;
-    let refreshTimer = null, queuedPage = null, signature = null, hasMore = false;
+    let queuedPage = null, signature = null, hasMore = false;
     let selectingTicket = null, selectionLabel = '';
     const previews = new Map();
+    const messageViews = new Map();
     const activities = new Map();
+    let incomingSignature = null, lastRefresh = null, pendingRefresh = null;
     const activeStatus = value => ['new','open','pending','hold'].includes(value);
     const visible = () => dialog.open && !document.hidden;
     function flushQueued() {
@@ -49,46 +55,118 @@
       preview.hidden = true;
       preview.replaceChildren();
       delete preview.dataset.ticketId;
+      if (incoming) { incoming.hidden = true; incoming.replaceChildren(); delete incoming.dataset.ticketId; }
+      if (workspaceStatus) { workspaceStatus.hidden = true; workspaceStatus.textContent = ''; }
+      incomingSignature = null;
+      if (liveStatus) { liveStatus.hidden = true; liveStatus.textContent = ''; }
     }
-    function showIdentity(ticket) {
+    function showIncoming(ticket) {
+      if (!incoming) return;
+      const signature = JSON.stringify([ticket.ticket_id, ticket.latest_customer_message,
+        ticket.requester_id, ticket.requester_name, ticket.incoming_id, ticket.status]);
+      // An unchanged poll must preserve focus, text selection and scroll.
+      if (signature === incomingSignature) { refreshActions(); return; }
+      incomingSignature = signature;
+      incoming.hidden = true; incoming.replaceChildren(); delete incoming.dataset.ticketId;
+      const message = ticket.latest_customer_message;
+      if (!message || typeof message.body !== 'string' || !Number.isSafeInteger(ticket.requester_id)
+          || message.author_id !== ticket.requester_id) return;
+      incoming.dataset.ticketId = ticket.ticket_id;
+      const remembered = messageViews.get(ticket.ticket_id);
+      const messageId = message.id ?? ticket.incoming_id;
+      const sameMessage = remembered && remembered.id === messageId && remembered.body === message.body;
+      const state = sameMessage ? remembered : {id:messageId,body:message.body,manual:false};
+      messageViews.set(ticket.ticket_id,state);
+      while(messageViews.size>50)messageViews.delete(messageViews.keys().next().value);
+      const details = make('details',undefined,'ticket-incoming-context');
+      const summary = make('summary',undefined,'ticket-incoming-summary');
+      summary.append(make('span',`Customer message · ${ticket.requester_name || 'Customer'}`,'ticket-incoming-summary-title'),
+        make('span',message.body.replace(/\s+/g,' ').trim().slice(0,130) || 'Message has no text','ticket-incoming-excerpt'));
+      summary.addEventListener('click',()=>{state.manual=true;queueMicrotask(()=>{state.open=details.open;});});
+      details.addEventListener('toggle',()=>{state.open=details.open;});
+      details.append(summary);
+      const header = make('div', undefined, 'ticket-incoming-heading');
+      const identity = make('div');
+      const isIncoming = Boolean(ticket.incoming_id && ticket.incoming_id === message.id);
+      identity.append(make('p', isIncoming ? 'CUSTOMER REPLY' : 'LATEST CUSTOMER MESSAGE', 'ticket-incoming-eyebrow'),
+        make('h2', ticket.requester_name || 'Customer'));
+      const date = message.created_at && new Date(message.created_at);
+      identity.append(make('p', [`Ticket #${ticket.ticket_id}`, date && Number.isFinite(date.getTime())
+        ? date.toLocaleString([], {month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}) : 'Saved message preview'].filter(Boolean).join(' · '), 'ticket-incoming-meta'));
+      const view = make('button', 'View full message', 'secondary'); view.type = 'button';
+      view.addEventListener('click', () => { void viewReply(ticket); });
+      header.append(identity, view);
+      details.append(header, make('p', message.body || 'This message has no text. Open the full ticket to view attachments.', 'ticket-incoming-message'));
+      if (message.truncated) details.append(make('p', 'Message shortened. View the full ticket in Zendesk for the rest.', 'ticket-review-help'));
+      incoming.append(details);
+      const footer = make('div', undefined, 'ticket-incoming-footer');
+      const help=make('span', (isIncoming ? !replyDrafted(ticket.ticket_id, ticket.incoming_id) : !ticketDrafted(ticket.ticket_id))
+        ? 'No draft for this message yet. Drafting never sends or posts.'
+        : 'Saved customer message · Drafts are below. Nothing is sent by drafting.', 'ticket-review-help');
+      help.dataset.incomingHelp='';footer.append(help);
+      details.open=state.manual?Boolean(state.open):!(isIncoming?replyDrafted(ticket.ticket_id,ticket.incoming_id):ticketDrafted(ticket.ticket_id));
+      if (activeStatus(ticket.status) && (isIncoming || !ticketDrafted(ticket.ticket_id))) {
+        const button = make('button', 'Draft reply'); button.type = 'button'; button.dataset.incomingDraft = '';
+        button.addEventListener('click', () => { void choose(ticket, isIncoming ? 'reply-draft' : 'draft', false, true); });
+        footer.append(button);
+      }
+      incoming.append(footer); incoming.hidden = false;
+      refreshActions();
+    }
+    function showIdentity(ticket, notice = '') {
       if (!validId(ticket?.ticket_id) || current().ticket !== ticket.ticket_id || current().route !== 'zendesk') return;
       const cached = previews.get(ticket.ticket_id);
+      // Saved draft/history refreshes may still carry an older message preview.
+      if (cached?.checked_at > (ticket.checked_at || 0)) ticket = cached;
       if (!Array.isArray(ticket.comments) && cached && cached.incoming_id === ticket.incoming_id && cached.updated_at === ticket.updated_at) ticket = {...cached,...ticket};
       previews.set(ticket.ticket_id, ticket);
-      const expanded = preview.dataset.ticketId === ticket.ticket_id && Boolean(preview.querySelector('details')?.open);
+      showIncoming(ticket);
       preview.replaceChildren();
       preview.dataset.ticketId = ticket.ticket_id;
-      const details = make('details');
-      details.open = expanded;
-      const summary = make('summary', undefined, 'ticket-review-summary');
-      summary.append(make('span', `Ticket details & earlier messages · #${ticket.ticket_id}`),
-        make('span', ticket.subject || 'Subject unavailable', 'ticket-review-summary-subject'));
-      details.append(summary);
-      const heading = make('div', undefined, 'ticket-review-heading');
-      const link = make('a', `Ticket #${ticket.ticket_id}`);
-      link.href = `https://opendoor.zendesk.com/agent/tickets/${ticket.ticket_id}`;
-      link.target = '_blank'; link.rel = 'noopener noreferrer';
-      heading.append(link, make('span', 'Ticket preview · action review required', 'ticket-review-label'));
-      details.append(heading, make('p', ticket.subject || 'Subject unavailable', 'ticket-review-subject'));
-      const identity = make('dl');
-      for (const [label, value] of [
-        ['Requester', ticket.requester_name || 'Not returned by Zendesk'],
-        ['Requester email', ticket.requester_email || 'Not returned by Zendesk'],
-        ['Channel / status', `${ticket.channel || 'Unknown'} / ${ticket.status || 'Unknown'}`],
-        ['CCs / outbound recipients', 'Not verified for sending'],
-      ]) identity.append(make('dt', label), make('dd', value));
-      details.append(identity, make('p', 'This identifies the source ticket, not an approved delivery address. Disposition & submit verifies recipients and the requested status before final approval.', 'ticket-review-help'));
-      // Put the latest message first so View reply does not bury it below history.
-      for (const comment of [...(ticket.comments || [])].reverse()) {
-        const block = make('section', undefined, 'ticket-preview-comment');
-        const label = !comment.public ? 'Internal note' : comment.author_id && comment.author_id === ticket.requester_id ? 'Customer message' : 'Public message';
-        block.append(make('strong', label), make('p', comment.body || ''));
-        details.append(block);
-      }
-      if (ticket.coverage) details.append(make('p', ticket.coverage, 'ticket-review-help'));
-      preview.append(details);
-      if (ticket.coverage && !Array.isArray(ticket.comments)) preview.append(make('p',ticket.coverage,'ticket-review-help'));
-      preview.hidden = false;
+      // Keep transient read feedback, not a second copy of the customer message
+      // and ticket history. Full-ticket access remains in the message dialog.
+      if (notice) preview.append(make('p', notice, 'ticket-review-help'));
+      preview.hidden = !notice;
+    }
+    async function refreshCurrent(force = false) {
+      if (document.hidden || selecting) return;
+      const view = current();
+      if (view.route !== 'zendesk' || !validId(view.ticket)) return;
+      const key = `${view.ticket}:${view.version}`;
+      if (pendingRefresh?.key === key) return pendingRefresh.promise;
+      if (!force && lastRefresh?.key === key && Date.now() - lastRefresh.at < 15000) return;
+      const cached = previews.get(view.ticket);
+      lastRefresh = {key, at:Date.now()};
+      const pending = {key};
+      pendingRefresh = pending;
+      pending.promise = (async () => {
+        try {
+          const data = await request({action:'read',ticket_id:view.ticket});
+          if (pendingRefresh !== pending || !sameView(view) || document.hidden) return;
+          // Do not overwrite a newer explicit read/draft that finished meanwhile.
+          if (previews.get(view.ticket) !== cached) return;
+          const message = data.ticket?.latest_customer_message;
+          if (data.status !== 'finished' || data.ticket?.ticket_id !== view.ticket
+              || (message != null && (typeof message.body !== 'string'
+                || !Number.isSafeInteger(data.ticket.requester_id) || message.author_id !== data.ticket.requester_id))) {
+            throw Error('The latest customer message could not be verified.');
+          }
+          showIdentity(data.ticket);
+          if (liveStatus) {
+            liveStatus.hidden = false;
+            liveStatus.textContent = `Customer messages checked ${new Date().toLocaleTimeString([], {hour:'numeric',minute:'2-digit',second:'2-digit'})} · Updates every 15 seconds. Drafts are unchanged.`;
+          }
+        } catch {
+          if (pendingRefresh !== pending || !sameView(view) || document.hidden || previews.get(view.ticket) !== cached) return;
+          if (liveStatus) {
+            liveStatus.hidden = false;
+            liveStatus.textContent = 'Customer-message refresh unavailable. Showing the last verified preview, if available; retrying every 15 seconds. Drafts are unchanged.';
+          }
+        } finally {
+          if (pendingRefresh === pending) pendingRefresh = null;
+        }
+      })();
+      return pending.promise;
     }
     async function openView(ticket, expanded = false, fresh = false) {
       closeForSelection();
@@ -96,8 +174,8 @@
       const view = current();
       // Switch first; saved history and live Zendesk reads must not hold the
       // operator in the inbox without feedback. Neither path generates a draft.
-      showIdentity(fresh ? {...ticket, coverage:'Loading the latest ticket messages… Nothing will be sent.'}
-        : previews.get(ticket.ticket_id) || ticket);
+      showIdentity(previews.get(ticket.ticket_id) || ticket,
+        fresh ? 'Loading the latest ticket messages… Nothing will be sent.' : '');
       try {
         const [data] = await Promise.all([fresh ? request({action:'read', ticket_id:ticket.ticket_id}) : null, opened]);
         if (!sameView(view)) return;
@@ -109,8 +187,7 @@
         } else showIdentity(previews.get(ticket.ticket_id) || ticket);
       } catch (error) {
         if (!sameView(view)) return;
-        showIdentity({...ticket, coverage:error.message || 'The latest messages could not load. No draft was started.'});
-        if (preview.querySelector('details')) preview.querySelector('details').open = true;
+        showIdentity(ticket, error.message || 'The latest messages could not load. No draft was started.');
       }
     }
     async function viewReply(ticket) {
@@ -130,6 +207,7 @@
         replyTicket = data.ticket; previews.set(ticket.ticket_id,data.ticket);
         const message = data.ticket.latest_customer_message;
         if (!message || typeof message.body !== 'string' || message.author_id !== data.ticket.requester_id) throw Error('A customer reply could not be verified. Open the ticket in Zendesk to check it.');
+        if (current().ticket === ticket.ticket_id) showIdentity(data.ticket);
         const date = message.created_at && new Date(message.created_at);
         document.querySelector('#ticket-reply-meta').textContent = [`Ticket #${ticket.ticket_id}`,data.ticket.requester_name,
           date && Number.isFinite(date.getTime()) ? date.toLocaleString() : ''].filter(Boolean).join(' · ');
@@ -152,6 +230,24 @@
       }
     }
     function refreshActions() {
+      if (workspaceDraft) workspaceDraft.disabled = selecting || ticketBusy(current().ticket);
+      const messageTicket=previews.get(incoming?.dataset.ticketId),context=incoming?.querySelector('.ticket-incoming-context');
+      if(messageTicket&&context){
+        const state=messageViews.get(messageTicket.ticket_id);
+        const matched=messageTicket.incoming_id&&messageTicket.incoming_id===messageTicket.latest_customer_message?.id;
+        const ready=matched?replyDrafted(messageTicket.ticket_id,messageTicket.incoming_id):ticketDrafted(messageTicket.ticket_id);
+        incoming.dataset.draftReady=String(ready);
+        if(state&&!state.manual)context.open=!ready;
+        const help=incoming.querySelector('[data-incoming-help]');
+        if(help){const text=ready?'Saved customer message · Drafts are below. Nothing is sent by drafting.':matched&&ticketDrafted(messageTicket.ticket_id)?'New customer reply · Existing drafts have not been updated. Drafting never sends or posts.':'No draft for this message yet. Drafting never sends or posts.';if(help.textContent!==text)help.textContent=text;}
+      }
+      const inlineDraft = incoming?.querySelector('[data-incoming-draft]');
+      if (inlineDraft) {
+        const id = incoming.dataset.ticketId, ticket = previews.get(id);
+        const saved = ticket && replyDrafted(id, ticket.incoming_id);
+        inlineDraft.textContent = ticketBusy(id) ? 'Drafting…' : saved ? 'View draft' : 'Draft reply';
+        inlineDraft.disabled = selecting || ticketBusy(id);
+      }
       for (const row of list.querySelectorAll('[data-ticket-id]')) {
         const id = row.dataset.ticketId;
         const button = row.querySelector('[data-ticket-action="draft"]');
@@ -207,7 +303,7 @@
       }
       refreshActions();
     }
-    async function choose(ticket, action = 'draft', fromReply = false) {
+    async function choose(ticket, action = 'draft', fromReply = false, fromTicket = false) {
       if (selecting || !validId(ticket.ticket_id)) return;
       const row = list.querySelector(`[data-ticket-id="${ticket.ticket_id}"]`);
       const reply = action === 'reply-draft' || row?.dataset.replyState === 'received';
@@ -234,8 +330,10 @@
       for (const button of list.querySelectorAll('button')) button.disabled = true;
       refreshActions();
       const before = current();
+      let currentView = before;
       let version = ++selectionVersion;
-      const targetVisible = () => fromReply ? replyDialog.open : visible();
+      const targetVisible = () => fromTicket ? current().ticket === ticket.ticket_id
+        && current().route === 'zendesk' : fromReply ? replyDialog.open : visible();
       status.textContent = `Checking for an existing draft for ticket #${ticket.ticket_id}…`;
       try {
         // Check durable state too: another tab or a just-finished run may have
@@ -249,9 +347,13 @@
         }
         if (existing || ticketBusy(ticket.ticket_id) || (!reply && ticketDrafted(ticket.ticket_id))) {
           status.textContent = `Ticket #${ticket.ticket_id} already has a draft or is drafting. Use View to open it.`;
+          if (fromTicket) return openView(previews.get(ticket.ticket_id) || ticket);
           return;
         }
         const view = select(ticket.ticket_id);
+        currentView = view;
+        // Selection clears the preceding conversation, including this card.
+        if (fromTicket) showIdentity(ticket);
         version = ++selectionVersion;
         selectionLabel = 'Reading…'; refreshActions();
         status.textContent = `Reading ticket #${ticket.ticket_id}… Nothing will be sent.`;
@@ -265,9 +367,11 @@
           throw Error('The preview did not match this ticket. Nothing was drafted.');
         }
         if (!activeStatus(data.ticket.status)) {
+          if (fromTicket) showIdentity(data.ticket);
           list.querySelector(`[data-ticket-id="${ticket.ticket_id}"]`)?.remove();
           signature = null;
           status.textContent = `Ticket #${ticket.ticket_id} is no longer active. Removed from this inbox; no draft was started.`;
+          if (fromTicket && workspaceStatus) { workspaceStatus.textContent = status.textContent; workspaceStatus.hidden = false; }
           return;
         }
         if (reply) {
@@ -282,13 +386,21 @@
         // One explicit click prepares only this ticket. No queue auto-drafting.
         // Keep the inbox open and release its controls before drafting finishes.
         const pendingDraft = Promise.resolve(draft(ticket.ticket_id, data.review_id));
-        if (reply) { closeForSelection(); const body = document.querySelector('.conversation-body'); if (body) body.scrollTop = 0; }
+        // Only drafting from the message preview or ticket workspace moves to
+        // the draft. Inbox Draft reply stays in the picker, just like Draft.
+        if (reply && (fromReply || fromTicket)) { closeForSelection(); const body = document.querySelector('.conversation-body'); if (body) body.scrollTop = 0; }
         void pendingDraft.catch(() => {
           if (visible() || sameView(view)) status.textContent = `Drafting ticket #${ticket.ticket_id} could not finish. Use View to check its saved result before retrying.`;
         });
       } catch (error) {
         status.textContent = error.message || 'The ticket could not load. Nothing was sent.';
         if (fromReply && replyDialog.open) replyStatus.textContent = status.textContent;
+        if (fromTicket && incoming?.dataset.ticketId === ticket.ticket_id) {
+          incoming.querySelector('[data-incoming-help]').textContent = status.textContent;
+        }
+        if (fromTicket && sameView(currentView) && workspaceStatus) {
+          workspaceStatus.textContent = status.textContent; workspaceStatus.hidden = false;
+        }
       } finally {
         selecting = false;
         selectingTicket = null;
@@ -367,8 +479,11 @@
         flushQueued();
       }
     }
-    function refreshIfVisible() {
-      if (visible() && !loading && !selecting) return load(page);
+    async function refreshIfVisible() {
+      await Promise.all([
+        visible() && !loading && !selecting ? load(page) : null,
+        refreshCurrent(true),
+      ]);
     }
     document.querySelector('#ticket-inbox-open').addEventListener('click', () => {
       if (!dialog.open) dialog.showModal();
@@ -376,24 +491,37 @@
       list.replaceChildren(); signature = null;
       status.textContent = 'Refreshing the current Zendesk inbox…';
       void load(1);
-      if (refreshTimer === null) refreshTimer = root.setInterval(refreshIfVisible, 15000);
     });
     document.querySelector('#ticket-inbox-close').addEventListener('click', () => dialog.close());
+    workspaceDraft?.addEventListener('click', () => {
+      const view = current();
+      if (view.route !== 'zendesk' || !validId(view.ticket)) return;
+      if (workspaceStatus) workspaceStatus.hidden = true;
+      const ticket = previews.get(view.ticket) || {ticket_id:view.ticket};
+      void choose(ticket, ticket.incoming_id ? 'reply-draft' : 'draft', false, true);
+    });
     document.querySelector('#ticket-reply-close').addEventListener('click', () => replyDialog.close());
+    document.querySelector('#ticket-view-message')?.addEventListener('click', () => {
+      const view = current();
+      if (view.route === 'zendesk' && validId(view.ticket)) void viewReply({ticket_id:view.ticket});
+    });
     replyDialog.addEventListener('close', () => { if (!replyDialog.open) ++replyVersion; });
     replyDraft.addEventListener('click', () => { if (replyTicket) void choose(replyTicket,'reply-draft',true); });
     dialog.addEventListener('close', () => {
       if (dialog.open) return; // Ignore an older close event after a rapid reopen.
       ++selectionVersion; ++listVersion; queuedPage = null;
       loading = false;
-      if (refreshTimer !== null) { root.clearInterval(refreshTimer); refreshTimer = null; }
+      // The selected ticket keeps refreshing after the inbox closes.
     });
+    root.setInterval(refreshIfVisible, 15000);
     root.addEventListener('focus', refreshIfVisible);
     document.addEventListener('visibilitychange', refreshIfVisible);
     refresh.addEventListener('click', () => load(page));
     next.addEventListener('click', () => load(page + 1));
     previous.addEventListener('click', () => load(Math.max(1, page - 1)));
-    return {clear, showIdentity, load, choose, refreshIfVisible, refreshActions};
+    return {clear, showIdentity, restoreIdentity:number => {
+      if (previews.has(number)) showIdentity(previews.get(number));
+    }, load, choose, refreshIfVisible, refreshCurrent, refreshActions};
   }
   root.TicketReview = {create};
 })(typeof window === 'undefined' ? globalThis : window);

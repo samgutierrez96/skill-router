@@ -114,13 +114,13 @@ try {
   assert.match(await page.locator('#correction-receipt').innerText(),/Saved locally and verified/,'The verified source save stays visible while drafting');
   assert.match(await page.locator('#output').innerText(),/Updating draft/);
   assert.match(await page.locator('#output').innerText(),/Original synthetic reply/);
-  assert.match(await page.locator('#output').innerText(),/Original synthetic internal note/);
+  assert.match(await page.locator('#output').textContent(),/Original synthetic internal note/);
   assert.equal(await page.locator('#query').inputValue(),'Unsent next request stays here.');
   release();await settle();
   assert.equal(count('/api/run'),1);
   assert.equal(await page.locator('#output .copy-card').count(),2);
   assert.match(await page.locator('#output').innerText(),/Corrected synthetic reply after saving/);
-  assert.match(await page.locator('#output').innerText(),/Corrected synthetic internal note after saving/);
+  assert.match(await page.locator('#output').textContent(),/Corrected synthetic internal note after saving/);
   assert.doesNotMatch(await page.locator('#output').innerText(),/Original synthetic reply/);
   assert.match(await page.locator('#output').innerText(),/Updated drafts, not sent/);
   assert.equal(await page.locator('#query').inputValue(),'Unsent next request stays here.');
@@ -150,7 +150,7 @@ try {
   failed=true;
   await page.locator('#apply-correction').click();await settle();
   assert.match(await page.locator('#output').innerText(),/Locally edited synthetic reply to preserve/);
-  assert.match(await page.locator('#output').innerText(),/Original synthetic internal note/);
+  assert.match(await page.locator('#output').textContent(),/Original synthetic internal note/);
   assert.match(await page.locator('#output').innerText(),/draft update did not finish/);
   assert.doesNotMatch(await page.locator('#output').innerText(),/Updated drafts, not sent/);
   assert.match(await page.locator('#correction-receipt').innerText(),/Saved locally and verified/);
@@ -207,7 +207,7 @@ try {
   assert.equal(calls.filter(call=>call.path==='/api/run').at(-1).payload.saved_correction_id,undefined);
   assert.equal(calls.filter(call=>call.path==='/api/run').at(-1).payload.reviewed_correction_id,'fixture-proposal');
   assert.match(await page.locator('#output').innerText(),/Corrected synthetic reply after saving/);
-  assert.match(await page.locator('#output').innerText(),/Corrected synthetic internal note after saving/);
+  assert.match(await page.locator('#output').textContent(),/Corrected synthetic internal note after saving/);
   assert.match(await page.locator('#output').innerText(),/Existing instructions applied · Updated drafts, not sent/);
   assert.doesNotMatch(await page.locator('#output').innerText(),/Saved for future replies/);
   assert.match(await page.locator('#correction-receipt').innerText(),/Already covered by existing source — verified/);

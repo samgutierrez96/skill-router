@@ -322,6 +322,28 @@ class SourceSaveTests(unittest.TestCase):
         self.assertEqual(result['planning']['reported_usage_by_call'],[{'tokens':10},{'tokens':12}])
         self.assertEqual(self.sources['zendesk'].read_text(),before)
 
+    def test_source_review_reconciles_matching_integrity_without_running_workflow(self):
+        source = self.sources['zendesk']
+        server.source_integrity('zendesk', changed=[str(source)], before={}, reason='Prior attribution failed.')
+        plan = {'classification':'execution_issue','edits':[],'summary':'Exact existing rule verified.',
+                'evidence':[{'path':str(source),'text':'Keep current evidence focused.'}]}
+        with patch.object(server,'owning_source_catalog',side_effect=self.catalog), \
+                patch.object(server,'execute_with_codex',return_value={'status':'finished','result':json.dumps(plan)}), \
+                patch.object(server,'run_project',side_effect=AssertionError('Operational workflow ran')):
+            result = server.preview_source_correction('zendesk','Save the verified reconciled source correction.')
+        self.assertTrue(result['evidence_verified'])
+        self.assertNotIn('zendesk',json.loads((server.STATE_ROOT/'source-integrity.json').read_text()))
+
+    def test_source_review_cannot_clear_unregistered_integrity_blocker(self):
+        unknown = self.home/'unregistered.md'
+        unknown.write_text('Unregistered instructions.\n')
+        server.source_integrity('zendesk', changed=[str(unknown)], before={}, reason='Unknown owner.')
+        with patch.object(server,'owning_source_catalog',side_effect=self.catalog), \
+                patch.object(server,'execute_with_codex',side_effect=AssertionError('Review must stop')):
+            with self.assertRaisesRegex(ValueError,'ownership/canonical reconciliation'):
+                server.preview_source_correction('zendesk','Save the verified reconciled source correction.')
+        self.assertIn('zendesk',json.loads((server.STATE_ROOT/'source-integrity.json').read_text()))
+
     def test_missing_evidence_can_repair_to_a_real_refinement_and_verified_save(self):
         invalid={'classification':'execution_issue','edits':[],'summary':'Same topic.'}
         refinement=self.plan()
@@ -1124,11 +1146,12 @@ class SourceSaveTests(unittest.TestCase):
         initial={'knowledge_scope':'company','classification':'needs_context','edits':[],'summary':'Load shared owners.'}
         research={**initial,'research_queries':['Synthetic policy portal']}
         with patch.object(server,'owning_source_catalog',side_effect=self.catalog), \
-             patch.object(server.knowledge_research,'research',return_value=[{'read_only':True,'content':'Synthetic observed policy evidence.'}]) as reader, \
+             patch.object(server.knowledge_research,'research',return_value={'reads':[{'read_only':True,'content':'Synthetic observed policy evidence.'}], 'available_read_tools':{}}) as reader, \
              patch.object(server,'execute_with_codex',side_effect=[{'status':'finished','result':json.dumps(plan)}
                  for plan in (initial,research,self.company_plan())]) as model:
             preview=server.preview_source_correction('zendesk','Save this accepted business correction.')
-        reader.assert_called_once_with(['Synthetic policy portal'])
+        reader.assert_called_once_with(['Synthetic policy portal'], workspace=server.workflow_workspace('zendesk'),
+            requests=None, evidence=unittest.mock.ANY, cancel_event=unittest.mock.ANY)
         self.assertIn('Synthetic observed policy evidence.',model.call_args.args[0])
         self.assertEqual(preview['planning']['knowledge_research_calls'],1)
         self.assertIn('Keep current evidence focused.',self.sources['zendesk'].read_text(),'Research is not a source write')
@@ -1146,6 +1169,96 @@ class SourceSaveTests(unittest.TestCase):
             'new_text':'Honor an appointment confirmed before the synthetic status transition.',
             'reason':'Shared business knowledge.'})
         return plan
+
+    def test_named_kb_research_follows_sources_then_saves_verified_local_owners(self):
+        self.register_company_sources()
+        initial={'knowledge_scope':'company','classification':'needs_context','edits':[]}
+        search={**initial,'research_queries':['Synthetic policy']}
+        follow={**initial,'research_requests':[{'tool':'google_drive.fetch',
+            'arguments':{'url':'https://docs.google.com/document/d/synthetic-policy/edit'}}]}
+        responses=[{'reads':[{'tool':'glean_glean_opendoor.search','read_only':True,'content':'Search evidence.'}],
+                    'available_read_tools':{}},
+                   {'reads':[{'tool':'google_drive.fetch','read_only':True,'content':'Full observed policy evidence.'}],
+                    'available_read_tools':{}}]
+        with patch.object(server,'owning_source_catalog',side_effect=self.catalog), \
+             patch.object(server.knowledge_research,'research',side_effect=responses) as reader, \
+             patch.object(server,'execute_with_codex',side_effect=[{'status':'finished','result':json.dumps(plan)}
+                 for plan in (initial,search,follow,self.company_plan())]) as model:
+            preview=server.preview_source_correction('zendesk','Save this accepted correction using kb-answer-for-callers search.')
+        self.assertEqual(reader.call_count,2)
+        self.assertEqual(reader.call_args.kwargs['requests'],follow['research_requests'])
+        final_prompt=model.call_args.args[0]
+        self.assertIn('Search evidence.',final_prompt)
+        self.assertIn('Full observed policy evidence.',final_prompt)
+        self.assertIn('name: kb-answer-for-callers',final_prompt)
+        self.assertEqual(preview['planning']['knowledge_research_calls'],2)
+        self.assertEqual(preview['planning']['knowledge_read_calls'],2)
+        self.assertIn('Shared evidence.',self.company.read_text(),'Research itself cannot write sources')
+        with patch.object(server,'ROOT',self.root):
+            saved=server.apply_source_correction(preview['proposal_id'])
+        self.assertTrue(saved['source_verified'])
+        self.assertIn('Honor an appointment',self.company.read_text())
+        self.catalog().company_snapshot('zendesk')
+
+    def test_named_kb_request_cannot_save_without_observed_research(self):
+        self.register_company_sources()
+        initial={'knowledge_scope':'company','classification':'needs_context','edits':[]}
+        before=self.company.read_text()
+        with patch.object(server,'owning_source_catalog',side_effect=self.catalog), \
+             patch.object(server,'execute_with_codex',side_effect=[{'status':'finished','result':json.dumps(plan)}
+                 for plan in (initial,self.company_plan())]), \
+             self.assertRaisesRegex(ValueError,'research was not completed'):
+            server.preview_source_correction('zendesk','Save this accepted correction and use kb-answer-for-callers.')
+        self.assertEqual(before,self.company.read_text())
+
+    def test_knowledge_evidence_survives_context_expansion_and_format_repair(self):
+        for repair in ('context', 'format'):
+            with self.subTest(repair=repair):
+                if not hasattr(self,'company'): self.register_company_sources()
+                initial={'knowledge_scope':'company','classification':'needs_context','edits':[]}
+                search={**initial,'research_queries':['Synthetic policy']}
+                middle=json.dumps(initial) if repair=='context' else 'Invalid review JSON.'
+                results=[json.dumps(initial),json.dumps(search),middle,json.dumps(self.company_plan())]
+                with patch.object(server,'owning_source_catalog',side_effect=self.catalog), \
+                     patch.object(server.knowledge_research,'research',return_value={'reads':[{'read_only':True,
+                         'content':'Retained synthetic observed evidence.'}], 'available_read_tools':{}}), \
+                     patch.object(server,'execute_with_codex',side_effect=[{'status':'finished','result':value}
+                         for value in results]) as model:
+                    server.preview_source_correction('zendesk','Save using kb-answer-for-callers with ' + repair + ' repair.')
+                self.assertIn('Retained synthetic observed evidence.',model.call_args.args[0])
+
+    def test_named_kb_cannot_skip_research_by_omitting_scope_after_expansion(self):
+        self.register_company_sources()
+        initial={'knowledge_scope':'company','classification':'needs_context','edits':[]}
+        final=self.company_plan();final.pop('knowledge_scope')
+        with patch.object(server,'owning_source_catalog',side_effect=self.catalog), \
+             patch.object(server,'execute_with_codex',side_effect=[{'status':'finished','result':json.dumps(plan)}
+                 for plan in (initial,final)]), self.assertRaisesRegex(ValueError,'research was not completed'):
+            server.preview_source_correction('zendesk','Use kb-answer-for-callers and save this correction.')
+        self.assertIn('Shared evidence.',self.company.read_text())
+
+    def test_connected_research_failure_never_writes_or_claims_saved(self):
+        self.register_company_sources()
+        initial={'knowledge_scope':'company','classification':'needs_context','edits':[]}
+        search={**initial,'research_queries':['Synthetic policy']}
+        before=self.inventory.read_bytes()
+        with patch.object(server,'owning_source_catalog',side_effect=self.catalog), \
+             patch.object(server,'execute_with_codex',side_effect=[{'status':'finished','result':json.dumps(plan)}
+                 for plan in (initial,search)]), \
+             patch.object(server.knowledge_research,'research',side_effect=ValueError('Connect Glean in Codex. Nothing was saved.')), \
+             self.assertRaisesRegex(ValueError,'Connect Glean in Codex'):
+            server.preview_source_correction('zendesk','Save this correction using kb-answer-for-callers.')
+        self.assertEqual(before,self.inventory.read_bytes())
+        self.assertIn('Shared evidence.',self.company.read_text())
+
+    def test_kb_skill_is_loaded_in_full_not_as_selected_excerpts(self):
+        self.register_company_sources()
+        snapshots=self.catalog().company_snapshot('zendesk')
+        key=next(path for path,item in snapshots.items() if item['route']=='kb-answer-for-callers')
+        snapshots[key]['text']='Start of complete knowledge skill.\n' + 'Unrelated middle passage.\n'*1000 + 'End evidence gates.\n'
+        prompt,_=corrections.prepare_prompt({'zendesk':self.sources['zendesk'].parent},'zendesk',
+            'Save this correction.',files=snapshots,guarded=True)
+        self.assertIn(snapshots[key]['text'],prompt)
 
     def test_company_scope_expands_once_and_saves_local_shared_and_canonical_owners(self):
         self.register_company_sources()

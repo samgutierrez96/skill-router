@@ -130,6 +130,7 @@ class AppServer:
         self._next_id = 0
         self._revision = None
         self._loaded = set()
+        self._thread_details = {}
         self._events = queue.Queue()
 
     def close(self):
@@ -148,6 +149,7 @@ class AppServer:
                 if stream:
                     stream.close()
         self._loaded.clear()
+        self._thread_details.clear()
 
     def _read(self, process, events):
         try:
@@ -252,12 +254,11 @@ class AppServer:
 
     def release_threads(self):
         """Release idle writer leases while retaining saved case history."""
-        try:
-            for thread_id in tuple(self._loaded):
-                self.call('thread/unsubscribe', {'threadId':thread_id}, timeout=2)
-                self._loaded.discard(thread_id)
-        except (TransportError, RpcError, TimeoutError):
-            # Closing is the safe fallback before another runtime resumes a case.
+        if self._loaded:
+            # An unsubscribe acknowledgement is not proof that the native writer
+            # has closed. A reassigned worker can otherwise leave its old case
+            # locked when another slot resumes it. Reap this idle process before
+            # handing off; persisted native threads retain their full history.
             self.close()
 
     def run(self, prompt, *, resume_thread=None, retain_session=False, timeout=240, on_event=None, cancel_event=None, ready_mcp=None, project_native=False, extra_inputs=()):
@@ -301,7 +302,11 @@ class AppServer:
                 model = os.environ.get("SKILL_ROUTER_CODEX_MODEL")
                 if model:
                     settings["model"] = model
-                if resume_thread:
+                if resume_thread in self._loaded and resume_thread in self._thread_details:
+                    # This process already owns the native writer. Re-resuming
+                    # the same loaded thread can conflict with that very lease.
+                    details = self._thread_details[resume_thread]
+                elif resume_thread:
                     details = self.call("thread/resume", {**settings, "threadId": resume_thread, "excludeTurns": True})
                 else:
                     details = self.call("thread/start", {**settings, "ephemeral": not retain_session,
@@ -327,6 +332,7 @@ class AppServer:
                              "approval_policy": details.get('approvalPolicy'),
                              "sandbox": details.get('sandbox', {}).get('type')})
                 self._loaded.add(thread_id)
+                self._thread_details[thread_id] = details
                 emit({"type": "thread.started", "thread_id": thread_id})
                 timing["thread_ready_ms"] = milliseconds()
                 if ready_mcp:
@@ -445,6 +451,7 @@ class AppServer:
                     except (TransportError, RpcError, TimeoutError):
                         self.close()
                     self._loaded.discard(thread_id)
+                    self._thread_details.pop(thread_id, None)
 
         finally:
             self.lock.release()

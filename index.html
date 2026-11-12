@@ -35,6 +35,23 @@
       .output pre,#workflow-question { -webkit-user-select:text; user-select:text; }
       .plain-output-tools { display:flex; justify-content:flex-end; margin-bottom:12px; white-space:normal; }
       .output.multi { padding:0; border:0; background:transparent; white-space:normal; }
+      .workflow-ticket { margin-bottom:14px; }
+      .workflow-ticket > h2 { margin:0 0 6px; font-size:16px; font-weight:500; }
+      .workflow-ticket-destination { margin:0 0 14px; color:var(--ink); font-size:14px; line-height:1.6; overflow-wrap:anywhere; }
+      .workflow-ticket-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
+      #output .workflow-ticket-fields .copy-card { margin:0; padding:12px 14px; min-width:0; }
+      #output .workflow-ticket-fields .copy-card-header { margin:0 0 6px; padding:0; border:0; border-radius:0; background:transparent; }
+      #output .workflow-ticket-fields .copy-card-header h2 { font-size:12px; color:var(--muted); }
+      #output .workflow-ticket-fields pre { font-size:14px; line-height:1.6; }
+      .workflow-ticket-note { margin:14px 0; }
+      .workflow-ticket-note > summary { cursor:pointer; padding:8px 0; color:var(--muted); font-size:13px; }
+      #output:has(.workflow-ticket) [data-workflow-blocker] { padding:10px 14px; margin:0 0 12px; }
+      #output:has(.workflow-ticket) [data-workflow-blocker] pre { margin:4px 0 0; font-size:13px; line-height:1.5; }
+      @media(max-width:700px) { .workflow-ticket-fields { grid-template-columns:minmax(0,1fr); } }
+      #workflow-ticket-dialog .workflow-ticket-fields { padding:2px; }
+      #workflow-ticket-dialog .copy-card { margin:0; padding:12px 14px; min-width:0; }
+      #workflow-ticket-dialog .copy-card-header { margin:0 0 8px; padding:0; background:transparent; border:0; }
+      #workflow-ticket-dialog .copy-card pre { white-space:pre-wrap; overflow-wrap:anywhere; font:14px/1.6 Graphik,Inter,system-ui,sans-serif; }
       .copy-card { margin-bottom:16px; padding:22px 24px; background:var(--panel); border:1px solid var(--line); border-radius:15px; }
       .copy-card-header { display:flex; justify-content:space-between; align-items:center; gap:12px; margin-bottom:16px; }
       .copy-card-header h2 { margin:0; font-size:13px; font-weight:500; color:var(--muted); }
@@ -513,7 +530,33 @@
       .composer-area > .hint { grid-column:1 / 3; margin:0 4px; align-self:center; }
       .composer-area > .photo-panel { grid-column:3; margin:0; }
       .composer-area > .photo-panel[open] { grid-column:1 / -1; }
-      .composer-area > .workflow-panel { display:grid; grid-template-columns:minmax(0,1fr); gap:8px; margin:0 0 10px; padding:12px 14px; max-height:34dvh; overflow:auto; overscroll-behavior:contain; scrollbar-width:thin; background:var(--panel); border-radius:8px; }
+      .composer-area > .workflow-panel { display:grid; grid-template-columns:minmax(0,1fr); grid-template-rows:auto minmax(0,1fr) auto; gap:10px; margin:0 0 10px; padding:14px; max-height:34dvh; overflow:hidden; background:var(--panel); border-radius:10px; }
+      .workflow-panel-body { display:grid; gap:10px; min-height:0; overflow:auto; overscroll-behavior:contain; scrollbar-gutter:stable; scrollbar-width:thin; padding:2px 6px 4px 0; }
+      .workflow-scroll-hint { padding-top:8px; border-top:1px solid var(--line); color:var(--muted); }
+      .composer-area .workflow-panel[data-decisions="true"] { max-height:46dvh; grid-template-rows:auto minmax(0,1fr) auto auto; }
+      .composer-area .workflow-panel[data-layout="reply"] > #workflow-form { border-top:1px solid var(--line); padding-top:10px; }
+      .workflow-answer-details > summary { cursor:pointer; width:fit-content; color:var(--text-accent,#002F93); font-size:12px; padding:6px 0; }
+      .workflow-submit-row { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+      .workflow-submit-row > p { flex:1; min-width:0; color:var(--muted); }
+      .workflow-submit-row > button { flex:none; }
+      .workflow-panel:not([data-decisions="true"]) .workflow-answer-details > summary { display:none; }
+      .workflow-panel:not([data-decisions="true"]) #workflow-selection-status { display:none; }
+      .workflow-panel[data-decisions="true"] #workflow-continue { min-width:112px; }
+      .workflow-panel[data-decisions="true"] > #workflow-form { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:2px 12px; align-items:center; }
+      .workflow-panel[data-decisions="true"] .workflow-answer-details { grid-area:1 / 1; min-width:0; }
+      .workflow-panel[data-decisions="true"] .workflow-answer-details > summary { padding:2px 0; }
+      .workflow-panel[data-decisions="true"] .workflow-submit-row { display:contents; }
+      .workflow-panel[data-decisions="true"] #workflow-selection-status { grid-area:2 / 1; font-size:11px; }
+      .workflow-panel[data-decisions="true"] #workflow-continue { grid-area:1 / 2 / 3 / 3; }
+      .workflow-panel[data-decisions="true"] .workflow-answer-details[open] { grid-column:1 / -1; }
+      .workflow-panel[data-decisions="true"]:has(#workflow-answer-details[open]) #workflow-continue { grid-area:2 / 2; }
+      @media (min-width:1100px) {
+        .workflow-panel[data-decision-count="2"] .reply-decision { flex-basis:calc(50% - 5px); }
+      }
+      @media (max-width:700px), (max-height:600px) {
+        .composer-area .workflow-panel[data-decisions="true"] { max-height:34dvh; }
+      }
+      .composer-area .workflow-panel[data-decisions="true"]:has(#workflow-answer-details[open]) { max-height:52dvh; }
       .composer-area .workflow-panel h2 { margin:0; font-size:13px; line-height:1.5; }
       .composer-area .workflow-panel p { margin:0; font-size:12px; line-height:1.5; }
       .composer-area .workflow-panel button { min-height:36px; padding:7px 12px; font-size:13px; border-radius:6px; }
@@ -526,14 +569,16 @@
       #workflow-context .workflow-links:not(:empty) { margin-top:6px; }
       .composer-area #workflow-form label { margin:0 0 4px; font-size:12px; }
       .composer-area #workflow-reply { min-height:54px; max-height:120px; margin:0 0 8px; font-size:14px; }
-      .composer-area .workflow-panel[data-layout="actions"] { grid-template-columns:minmax(0,1fr) auto; align-items:center; }
+      .composer-area .workflow-panel[data-layout="actions"] { grid-template-columns:minmax(0,1fr) auto; grid-template-rows:auto; align-items:center; overflow:auto; }
+      .workflow-panel[data-layout="actions"] > .workflow-panel-body { display:contents; }
       .workflow-panel[data-layout="actions"] > h2 { grid-area:1 / 1; }
-      .workflow-panel[data-layout="actions"] > #workflow-buttons { grid-area:1 / 2; justify-content:flex-end; }
-      .workflow-panel[data-layout="actions"] > #workflow-question { grid-area:2 / 1 / auto / -1; color:var(--muted); font-weight:400; }
-      .workflow-panel[data-layout="actions"] > #workflow-context { grid-area:3 / 1 / auto / -1; }
-      .workflow-panel[data-layout="actions"] > #workflow-form { display:none; }
-      .composer-area .reply-decision { padding:8px 10px 10px; background:var(--surface,#fff); }
-      .composer-area .reply-decision legend { font-size:13px; }
+      .workflow-panel[data-layout="actions"] #workflow-buttons { grid-area:1 / 2; justify-content:flex-end; }
+      .workflow-panel[data-layout="actions"] #workflow-question { grid-area:2 / 1 / auto / -1; color:var(--muted); font-weight:400; }
+      .workflow-panel[data-layout="actions"] #workflow-context { grid-area:3 / 1 / auto / -1; }
+      .workflow-panel[data-layout="actions"] #workflow-form { display:none; }
+      .composer-area .reply-decision { padding:12px; background:var(--surface,#fff); }
+      .composer-area .reply-decision legend { float:left; width:100%; max-width:100%; padding:0; margin:0 0 8px; font-size:13px; line-height:1.5; }
+      .composer-area .reply-decision button.secondary { margin-top:0; margin-bottom:6px; white-space:normal; }
       .composer-area .workflow-buttons:has(.reply-decision) { gap:10px; }
       @media (max-width:640px) {
         .copy-card { padding:14px 16px; }
@@ -591,7 +636,7 @@
         <div class="sidebar-resizer" id="sidebar-resizer" role="separator" tabindex="0" aria-label="Resize conversation sidebar" aria-orientation="vertical" aria-controls="workspace-sidebar" title="Drag to resize · Double-click to reset · Arrow keys to adjust"></div>
       </aside>
       <section class="workspace" aria-label="Current conversation">
-        <header class="workspace-header"><div class="workspace-heading"><button type="button" class="icon-button mobile-navigation" id="mobile-toggle" aria-label="Open conversation history" title="Open conversation history" aria-controls="workspace-sidebar" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button><div><span class="eyebrow">SKILL ROUTER</span><h1 id="workspace-title">Your workspace</h1><span id="history-conversation-caption"></span></div></div><button type="button" class="icon-button mobile-navigation" id="mobile-new" aria-label="New chat" title="New chat (⌘O)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+        <header class="workspace-header"><div class="workspace-heading"><button type="button" class="icon-button mobile-navigation" id="mobile-toggle" aria-label="Open conversation history" title="Open conversation history" aria-controls="workspace-sidebar" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button><div><span class="eyebrow">SKILL ROUTER</span><div class="workspace-title-row"><h1 id="workspace-title">Your workspace</h1><a id="ticket-header-link" target="_blank" rel="noopener noreferrer" hidden>Open in Zendesk <span aria-hidden="true">↗</span></a></div><span id="history-conversation-caption"></span></div></div><button type="button" class="icon-button mobile-navigation" id="mobile-new" aria-label="New chat" title="New chat (⌘O)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
       <label class="escalation-mode workflow-picker">Workflow
         <select id="workflow-mode" aria-label="Workflow">
           <option value="auto">Auto detect</option>
@@ -644,7 +689,7 @@
             <div class="saved-work-actions"><button type="button" id="clean-session-open">View saved draft</button><button type="button" id="clean-session-draft">Update draft</button><a id="clean-session-ticket" target="_blank" rel="noopener noreferrer">Open in Zendesk</a></div>
             <details><summary>Why am I seeing this?</summary><p>The app has been updated since this conversation was saved. Your draft and past actions are kept. Before sending or posting anything from this conversation, we’ll ask you to review it. This notice does not mean the ticket is still open.</p></details>
           </section>
-          <div id="ticket-context" class="ticket-context" hidden><span class="notes-badge" id="ticket-badge" role="status">Choose a ticket</span>          <button type="button" class="secondary" id="ticket-check" disabled>Check for new replies</button></div>
+          <div id="ticket-context" class="ticket-context" hidden><span class="notes-badge" id="ticket-badge" role="status">Choose a ticket</span><button type="button" class="secondary" id="ticket-view-message">View customer message</button><button type="button" class="secondary" id="ticket-check" disabled>Check for new replies</button></div>
       <label class="escalation-mode" id="escalation-controls">Escalation action
         <select id="escalation-mode" aria-label="Escalation action">
           <option value="send_and_post">Send Slack, then post OpsHub note</option>
@@ -654,12 +699,20 @@
       </label>
         </div>
         <div class="conversation-body">
-          <section id="ticket-review-identity" class="ticket-review-identity" aria-label="Selected Zendesk ticket identity" hidden></section>
+          <section id="ticket-incoming" class="ticket-incoming" aria-label="Latest customer message" hidden></section>
+          <section id="ticket-review-identity" class="ticket-review-identity" aria-label="Ticket message loading status" role="status" hidden></section>
+          <p id="ticket-live-status" class="save-help" role="status" hidden></p>
+          <section id="ticket-load-state" class="history-notice" aria-label="Ticket loading status" hidden>
+            <p id="ticket-load-message" role="status"></p>
+            <button type="button" id="ticket-load-retry" class="secondary" hidden>Retry loading ticket</button>
+          </section>
+          <p id="ticket-draft-status" class="save-help" role="status" hidden></p>
           <p id="notes-preparation-status" class="save-help" role="status" aria-live="polite" hidden></p>
           <section class="workspace-empty" id="workspace-empty">
             <div class="welcome-symbol" aria-hidden="true">✦</div>
             <h2 id="welcome-title">What’s next?</h2>
             <p id="welcome-description">A ticket, a call, a question.<br>Start here. We’ll find the right workflow.</p>
+            <button type="button" id="ticket-empty-draft" hidden>Draft reply</button>
             <div class="starter-actions"><button type="button" data-start="zendesk">Open a ticket <span aria-hidden="true">↗</span></button><button type="button" data-start="xa-notes">Take call notes <span aria-hidden="true">↗</span></button></div>
           </section>
       <section class="work-state" id="work-state" hidden aria-label="Request progress" aria-busy="true">
@@ -703,6 +756,7 @@
         <footer class="composer-area">
       <section class="workflow-panel" id="workflow-panel" hidden aria-label="Current workflow actions">
         <h2 id="workflow-heading">Escalation</h2>
+        <div class="workflow-panel-body" id="workflow-panel-body" tabindex="0" role="region" aria-label="Workflow questions and reply options">
         <details id="workflow-context" open>
         <summary>Status & links</summary>
         <p id="workflow-message" role="status"></p>
@@ -710,11 +764,18 @@
         </details>
         <p id="workflow-question">Continue this conversation</p>
         <div class="workflow-buttons" id="workflow-buttons"></div>
+        </div>
+        <p class="workflow-scroll-hint" id="workflow-scroll-hint" hidden></p>
         <form id="workflow-form">
-
+          <details class="workflow-answer-details" id="workflow-answer-details" open>
+          <summary>Add details or edit your reply</summary>
           <label for="workflow-reply">Your answer</label>
           <textarea id="workflow-reply" rows="2" aria-describedby="workflow-question" placeholder="Answer a question or add details for this escalation…"></textarea>
+          </details>
+          <div class="workflow-submit-row">
+          <p id="workflow-selection-status" role="status"></p>
           <button type="submit" id="workflow-continue">Continue this escalation</button>
+          </div>
           <p class="save-help" id="workflow-help">This reply stays with the current escalation. Use the main input for a new call. Required public channels can be joined automatically; connector restrictions still apply.</p>
         </form>
       </section>
@@ -851,8 +912,103 @@
       let correctionModeTicket = null;
       let renderedTicket = null;
       let outputHasEdits = false;
+      // Session-only view state, never action authority or a saved source rule.
+      // Restore edits only against the exact same ticket and source draft pair.
+      const ticketDraftViews = new Map();
+      let draftView = null;
+      const draftReader = document.querySelector('.conversation-body');
+      function rememberDraftView(detach = false) {
+        const view = draftView;
+        if (!view) return;
+        if (view.nav.isConnected) {
+          view.positions[view.selected] = draftReader.scrollTop;
+          if (view.ticket) {
+            const fields = view.cards.map(card => ({text:card.querySelector('pre').textContent,
+              value:card.querySelector('textarea').value, editing:!card.querySelector('textarea').hidden,
+              menu:card.querySelector('.card-menu').open,
+              caseOnly:card.querySelector('[aria-label="This edit is for this case only"]').checked}));
+            ticketDraftViews.delete(view.ticket);
+            ticketDraftViews.set(view.ticket, {source:view.source, selected:view.selected,
+              positions:{...view.positions}, fields, hasEdits:outputHasEdits});
+            while (ticketDraftViews.size > 50) ticketDraftViews.delete(ticketDraftViews.keys().next().value);
+          }
+        }
+        if (detach) { view.observer?.disconnect(); draftView = null; }
+      }
+      function refreshDraftNoReply() {
+        if (!draftView?.nav.isConnected) return;
+        const card = draftView.cards[0], editor = card.querySelector('textarea');
+        const text = editor.hidden ? card.querySelector('pre').textContent : editor.value;
+        draftView.notice.hidden = !text.trim() ? false : !window.TicketSubmit?.isNoReply?.(text);
+        const label = draftView.selected === 'internal-note'
+          ? 'No customer reply recommended. The reply remains available in its tab.'
+          : 'No customer reply recommended. This placeholder remains available to inspect or edit.';
+        if (draftView.notice.textContent !== label) draftView.notice.textContent = label;
+      }
+      function mountDraftTabs(source) {
+        const cards = [...output.querySelectorAll(':scope > .copy-card')];
+        if (cards.length !== 2 || output.dataset.draftPair !== 'true') return;
+        const ticket = renderedTicket, saved = ticket && ticketDraftViews.get(ticket);
+        const retained = saved?.source === source ? saved : null;
+        if (saved && !retained) ticketDraftViews.delete(ticket);
+        const nav = document.createElement('nav'); nav.className = 'draft-pair-nav'; nav.setAttribute('aria-label','Draft views');
+        const tabs = document.createElement('div'); tabs.className = 'draft-tabs'; tabs.setAttribute('role','tablist'); tabs.setAttribute('aria-label','Ticket drafts');
+        const notice = document.createElement('p'); notice.className = 'draft-no-reply-notice'; notice.textContent = 'No customer reply recommended. The internal note is shown; the reply remains available in its tab.'; notice.hidden = true;
+        nav.append(tabs,notice); output.prepend(nav);
+        const noReply = window.TicketSubmit?.isNoReply?.(cards[0].querySelector('pre').textContent)
+          || !cards[0].querySelector('pre').textContent.trim();
+        const view = {ticket, source, cards, nav, notice, selected:retained?.selected || (noReply ? 'internal-note' : 'customer-reply'), positions:{...retained?.positions}};
+        draftView = view;
+        function selectDraft(deliverable, restore = true) {
+          if (draftView !== view || !nav.isConnected) return;
+          if (restore) view.positions[view.selected] = draftReader.scrollTop;
+          view.selected = deliverable;
+          for (const [i, card] of cards.entries()) {
+            const active = card.dataset.deliverable === deliverable;
+            card.hidden = !active; tabs.children[i].setAttribute('aria-selected', String(active)); tabs.children[i].tabIndex = active ? 0 : -1;
+          }
+          if (restore) {
+            const beginning = Math.max(0, output.getBoundingClientRect().top - draftReader.getBoundingClientRect().top + draftReader.scrollTop);
+            draftReader.scrollTop = view.positions[deliverable] ?? beginning;
+          }
+          refreshDraftNoReply();
+        }
+        cards.forEach((card, index) => {
+          const deliverable = card.dataset.deliverable, state = retained?.fields[index];
+          const button = document.createElement('button'); button.type = 'button'; button.className = 'secondary';
+          button.textContent = index ? 'Internal note' : 'Customer reply'; button.id = 'draft-tab-' + deliverable;
+          button.setAttribute('role','tab'); button.setAttribute('aria-controls','draft-panel-' + deliverable);
+          card.id = 'draft-panel-' + deliverable; card.setAttribute('role','tabpanel'); card.setAttribute('aria-labelledby',button.id); card.tabIndex = 0;
+          button.addEventListener('click', () => selectDraft(deliverable));
+          button.addEventListener('keydown', event => {
+            if (!['ArrowLeft','ArrowRight','Home','End'].includes(event.key)) return;
+            event.preventDefault(); event.stopPropagation();
+            const target = event.key === 'Home' ? 0 : event.key === 'End' ? 1 : index ? 0 : 1;
+            selectDraft(cards[target].dataset.deliverable); tabs.children[target].focus({preventScroll:true});
+          }); tabs.append(button);
+          if (state) {
+            const pre = card.querySelector('pre'), editor = card.querySelector('textarea'), edit = card.querySelector('.card-menu-action');
+            pre.textContent = state.text; pre.hidden = state.editing; editor.value = state.value; editor.hidden = !state.editing;
+            edit.textContent = state.editing ? 'Done' : 'Edit'; card.querySelector('.card-menu').open = state.menu;
+            if (state.editing) card.dataset.restoredEditing = 'true';
+            card.querySelector('[aria-label="This edit is for this case only"]').checked = state.caseOnly;
+            card.querySelector('.card-menu label').hidden = !state.editing || !automaticCorrectionSavesAvailable;
+          }
+        });
+        // Selecting/restoring a tab never completes an edit or triggers a save.
+        const selectedPosition = retained?.positions[view.selected];
+        selectDraft(view.selected, false); outputHasEdits = Boolean(retained?.hasEdits);
+        if (selectedPosition !== undefined) {
+          draftReader.scrollTop = selectedPosition;
+          requestAnimationFrame(() => { if (draftView === view && nav.isConnected) draftReader.scrollTop = selectedPosition; });
+        }
+        view.observer = new MutationObserver(refreshDraftNoReply);
+        view.observer.observe(cards[0].querySelector('pre'), {childList:true,subtree:true,characterData:true});
+      }
+      draftReader.addEventListener('scroll', () => { if (draftView?.nav.isConnected) draftView.positions[draftView.selected] = draftReader.scrollTop; }, {passive:true});
       let ticketsLoading = false;
       let ticketsLoadVersion = 0;
+      const ticketLoadStates = new Map();
       // Unsent messages are local browser state, never workflow instructions or submissions.
       const composerDrafts = new Map();
       const composerDraftPrefix = 'skill-router-composer-v1:';
@@ -1080,13 +1236,38 @@
           && (!turn.reply_check || turn.reply_check_draft) && (!turn.draft_edit || turn.draft_edit_draft)
           && (String(turn.text || '').match(/```[^\n]*\n[\s\S]*?```/g) || []).length >= 2);
       }
+      function restoreTicketDraftTime(chat, draft) {
+        if (!draft) return;
+        // Use the request that produced this draft, never a later check/save or
+        // the age of the conversation. Older transcripts may lack request IDs.
+        const run = [...requestRuns().values()].reverse().find(run =>
+          String(run.ticketId || run.data?.ticket_id) === String(chat.ticket_id)
+          && (draft.request_id ? run.id === draft.request_id : run.data?.result === draft.text));
+        const elapsed = run?.data?.timing?.total_ms != null ? run.data.timing.total_ms / 1000 : run?.elapsed;
+        showElapsedTime(elapsed);
+        const timer = document.querySelector('#request-time');
+        if (timer.hidden) {
+          timer.hidden = false;
+          timer.textContent = 'Processing time unavailable for this saved draft.';
+        }
+      }
       function ticketChatFor(data) {
         const cached = (requestRuns.ticketHistory || []).find(chat => chat.ticket_id === data.ticket_id);
         return cached && (!data.ticket_chat || (cached.updated || 0) > (data.ticket_chat.updated || 0)) ? cached : data.ticket_chat || cached;
       }
       function restoreLatestTicketAnswer(chat, draft) {
+        const review = HistoryView.latestTicketSourceReview(chat, [...requestRuns().values()]);
+        if (review) {
+          displayRunResult({...review.data,route:'zendesk',ticket_id:chat.ticket_id,ticket_chat:chat});
+          return;
+        }
         const last = [...(chat?.turns || [])].reverse().find(turn => turn.role === 'assistant');
         if (!last || last === draft || last.text === draft?.text) return;
+        const sourceResponse = {...last,route:'zendesk',ticket_id:chat.ticket_id,result:last.text,ticket_chat:chat};
+        if (HistoryView.sourceSavePresentation(sourceResponse)?.sourceOnly) {
+          displayRunResult(sourceResponse);
+          return;
+        }
         if (last.context_only || ['error','timeout','contract_error'].includes(last.status)) {
           appendCurrentAnswer(last.text, last.context_only ? 'Context answer · Draft preserved'
             : 'Request incomplete · Previous draft preserved', last.context_only ? 'contextAnswer' : 'incompleteAnswer');
@@ -1095,6 +1276,12 @@
       function renderTicketChat(chat) {
         const sameTicket = String(activeTicket) === String(chat.ticket_id);
         activeTicket = chat.ticket_id;
+        if (typeof TicketReview !== 'undefined') {
+          const review = chat.ticket_review || [...requestRuns().values()].filter(run => run.ticketId === chat.ticket_id && run.data?.ticket_review)
+            .sort((a,b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0))[0]?.data.ticket_review;
+          if (review) TicketReview.instance?.showIdentity(review);
+          else TicketReview.instance?.restoreIdentity(chat.ticket_id);
+        }
         switchComposerDraft(`ticket:${activeTicket}`);
         renderCleanSessionNotice(chat);
         try { localStorage.setItem('skill-router-ticket', activeTicket); } catch {}
@@ -1121,11 +1308,16 @@
         if (!sameTicket) document.querySelector('#ticket-history').open = false;
         document.querySelector('#ticket-history').hidden = !turns.childElementCount;
         document.querySelector('#ticket-history-label').textContent = `Your Skill Router thread · Ticket #${activeTicket} · requests & revisions`;
+        if (typeof TicketReview !== 'undefined') void TicketReview.instance?.refreshCurrent();
       }
       async function refreshTickets(number = null, restore = false) {
         const loadVersion = ++ticketsLoadVersion;
         const viewVersion = outputVersion;
         ticketsLoading = true;
+        if (number) {
+          ticketLoadStates.set(number, {loading:true});
+          syncWorkspace();
+        }
         try {
           const data = await saveRequest('ticket-chats', number ? {ticket_id:number} : {});
           if (loadVersion !== ticketsLoadVersion) return;
@@ -1133,6 +1325,8 @@
           renderRequestActivity();
           if (viewVersion !== outputVersion) return;
           if (data.status !== 'finished') throw new Error(data.message);
+          if (number && data.ticket_chat?.ticket_id !== number) throw new Error('The saved conversation did not match this ticket.');
+          if (number) ticketLoadStates.delete(number);
           const list = document.querySelector('#ticket-list');
           list.replaceChildren();
           for (const ticket of data.tickets || []) {
@@ -1157,10 +1351,14 @@
                   correction_save:last.correction_save, draft_edit:last.draft_edit, draft_edit_draft:last.draft_edit_draft});
               }
               restoreLatestTicketAnswer(data.ticket_chat, last);
+              restoreTicketDraftTime(data.ticket_chat, last);
             }
           }
         } catch (error) {
-          if (loadVersion === ticketsLoadVersion && viewVersion === outputVersion) document.querySelector('#ticket-help').textContent = error.message;
+          if (loadVersion === ticketsLoadVersion && viewVersion === outputVersion) {
+            document.querySelector('#ticket-help').textContent = error.message;
+            if (number) ticketLoadStates.set(number, {error:error.message || 'The saved conversation could not load.'});
+          }
         } finally {
           if (loadVersion !== ticketsLoadVersion) return;
           ticketsLoading = false;
@@ -1189,6 +1387,7 @@
               correction_save:last.correction_save, draft_edit:last.draft_edit, draft_edit_draft:last.draft_edit_draft});
           }
           restoreLatestTicketAnswer(cached, last);
+          restoreTicketDraftTime(cached, last);
           renderNotesChat(); renderRequestActivity();
           // Refresh transcript state without blocking navigation or replacing edits.
           void refreshTickets(number);
@@ -1227,6 +1426,9 @@
         return runRequest(`Ticket #${number}`);
       }
       document.querySelector('#ticket-open').addEventListener('click', startTicketFromEntry);
+      document.querySelector('#ticket-load-retry').addEventListener('click', () => {
+        if (activeTicket && !runInFlight) void refreshTickets(activeTicket, true);
+      });
       document.querySelector('#ticket-number').addEventListener('keydown', event => {
         if (event.key === 'Enter') { event.preventDefault(); return startTicketFromEntry(); }
       });
@@ -1263,6 +1465,17 @@
       function syncWorkspace() {
         const route = selectedXaRoute || workflowMode.value;
         const zendesk = route === 'zendesk';
+        // Navigation only: use the selected ticket, never a URL from model prose.
+        const ticketLink = document.querySelector('#ticket-header-link');
+        const linkedTicket = zendesk && /^[1-9][0-9]{4,14}$/.test(String(activeTicket)) ? String(activeTicket) : null;
+        ticketLink.hidden = !linkedTicket;
+        if (linkedTicket) {
+          ticketLink.href = `https://opendoor.zendesk.com/agent/tickets/${linkedTicket}`;
+          ticketLink.setAttribute('aria-label', `Open ticket #${linkedTicket} in Zendesk (opens in a new tab)`);
+        } else {
+          ticketLink.removeAttribute('href');
+          ticketLink.removeAttribute('aria-label');
+        }
         if ((!zendesk || !activeTicket) && typeof TicketReview !== 'undefined') TicketReview.instance?.clear();
         document.querySelector('#ticket-chats').hidden = !zendesk;
         document.querySelector('#ticket-context').hidden = !zendesk || !activeTicket;
@@ -1273,7 +1486,21 @@
         document.querySelector('#workspace-title').textContent = zendesk && activeTicket ? `Ticket #${activeTicket}` : names[route] || 'Your workspace';
         document.querySelector('#composer-label').textContent = zendesk && activeTicket ? 'Message' : route === 'xa-notes' ? (notesAction === 'follow_up' ? 'Follow-up for the current caller' : 'Next caller’s shorthand') : 'Message';
         const welcome = {'auto':['What’s next?', 'Start with a ticket number, call notes, or a question.'], 'zendesk':['Your tickets, in one place.', 'Enter a ticket number below. Its drafts and follow-ups stay together.'], 'xa-notes':['Ready for your next call.', 'Prepare once, then add your shorthand below.'], 'xa-quick-slack':['Keep the next step moving.', 'Add the call details and who needs to help.']};
-        const copy = zendesk && activeTicket ? [`Ticket #${activeTicket} is ready.`, 'Ask for a draft below, or check for new replies.'] : welcome[route] || ['Let’s take care of it.', 'Add the details below to get started.'];
+        const load = zendesk && activeTicket ? ticketLoadStates.get(activeTicket) : null;
+        const copy = zendesk && activeTicket
+          ? load?.error ? [`Ticket #${activeTicket} could not load.`, 'Retry loading its saved conversation. No draft was started.']
+            : load?.loading ? [`Loading ticket #${activeTicket}…`, 'Checking its saved conversation. Nothing will be sent or posted.']
+            : [`Ticket #${activeTicket} opened.`, 'No draft is displayed. Choose Draft reply to prepare a customer reply and internal note; nothing will be sent or posted.']
+          : welcome[route] || ['Let’s take care of it.', 'Add the details below to get started.'];
+        const loadState = document.querySelector('#ticket-load-state');
+        loadState.hidden = !load;
+        document.querySelector('#ticket-load-message').textContent = load?.error
+          ? `Could not load ticket #${activeTicket}: ${load.error} Existing work is preserved. Nothing was sent or posted.`
+          : load?.loading ? `Loading saved conversation for ticket #${activeTicket}…` : '';
+        document.querySelector('#ticket-load-retry').hidden = !load?.error;
+        document.querySelector('#ticket-load-retry').disabled = runInFlight;
+        document.querySelector('#ticket-empty-draft').hidden = !zendesk || !activeTicket || Boolean(load);
+        if (!zendesk || !activeTicket) document.querySelector('#ticket-draft-status').hidden = true;
         document.querySelector('#welcome-title').textContent = copy[0];
         document.querySelector('#welcome-description').textContent = copy[1];
         document.querySelector('.starter-actions').hidden = route !== 'auto';
@@ -1288,7 +1515,8 @@
         updateEmptyState();
       }
       function updateEmptyState() {
-        document.querySelector('#workspace-empty').hidden = output.classList.contains('visible') || !workState.hidden || !submittedRequest.hidden;
+        document.querySelector('#workspace-empty').hidden = output.classList.contains('visible') || !workState.hidden || !submittedRequest.hidden
+          || !document.querySelector('#ticket-load-state').hidden || !document.querySelector('#ticket-incoming').hidden;
       }
       function renderNotesChat() {
         syncWorkspace();
@@ -1467,9 +1695,13 @@
       correctionText.addEventListener('input', invalidateProposal);
       correctionProject.addEventListener('change', invalidateProposal);
 
+      function sourceOrderedCards() {
+        return [...output.querySelectorAll('.copy-card')].sort((a,b) => Number(a.dataset.sourceOrder || 0) - Number(b.dataset.sourceOrder || 0));
+      }
+
       function currentOutput(completedOnly = false) {
         let workflowPack = false;
-        return [...output.querySelectorAll('.copy-card')].map(card => {
+        return sourceOrderedCards().map(card => {
           const editor = card.querySelector('textarea');
           const text = !completedOnly && editor && !editor.hidden ? editor.value : card.querySelector('pre').textContent;
           let label = ['pricing-field','workflow-field'].includes(card.dataset.deliverable) ? card.querySelector('h2').textContent + '\n' : '';
@@ -1515,7 +1747,7 @@
       function beginSourceCorrection(data) {
         if (previewCorrection.disabled || applyCorrection.disabled || runInFlight) return;
         const context = draftCorrectionEvidence(data);
-        const cards = [...output.querySelectorAll('.copy-card')];
+        const cards = sourceOrderedCards();
         const directEdit = hasDirectDraftCorrection();
         correctionTicket = data.route === 'zendesk' && activeTicket && cards.length >= 2
           && (!data.ticket_id || data.ticket_id === activeTicket) ? activeTicket : null;
@@ -1743,6 +1975,8 @@
       });
 
       function clearForm(renderActivity = true, preserveDraft = true) {
+        rememberDraftView(true);
+        document.querySelector?.('#workflow-ticket-dialog')?.remove();
         if (preserveDraft) saveComposerDraft();
         else writeComposerDraft(composerDraftKey, '');
         composerDraftKey = null;
@@ -1834,7 +2068,44 @@
 
       document.querySelector('#copy-submitted-request').addEventListener('click', event => copyText(submittedText.textContent, event.currentTarget));
 
+      function openWorkflowTicketFields() {
+        const ticket = output.querySelector('.workflow-ticket');
+        if (!ticket) return;
+        document.querySelector('#workflow-ticket-dialog')?.remove();
+        const make = (tag, text, className) => {
+          const node = document.createElement(tag); if (text != null) node.textContent = text;
+          if (className) node.className = className; return node;
+        };
+        const dialog = make('dialog', null, 'ticket-submit-modal'); dialog.id = 'workflow-ticket-dialog';
+        dialog.setAttribute('aria-labelledby','workflow-ticket-dialog-title');
+        const header = make('header', null, 'ticket-submit-modal-header');
+        const heading = make('h2','Ticket fields'); heading.id = 'workflow-ticket-dialog-title';
+        const close = make('button','Close','secondary'); close.type = 'button'; close.autofocus = true;
+        close.addEventListener('click', () => dialog.close()); header.append(heading,close);
+        const body = make('div', null, 'ticket-submit-modal-scroll');
+        const destination = ticket.querySelector('.workflow-ticket-destination');
+        if (destination) body.append(make('p',destination.textContent,'workflow-ticket-destination'));
+        const grid = make('div', null, 'workflow-ticket-fields');
+        for (const source of ticket.querySelectorAll('.copy-card')) {
+          const card = make('section', null, 'copy-card'); card.style.gridColumn = source.style.gridColumn;
+          const row = make('div', null, 'copy-card-header');
+          const label = source.querySelector('h2').textContent;
+          const editor = source.querySelector('textarea');
+          const text = editor && !editor.hidden ? editor.value : source.querySelector('pre').textContent;
+          const copy = make('button','Copy','copy'); copy.type = 'button'; copy.setAttribute('aria-label',`Copy ${label.toLowerCase()}`);
+          copy.addEventListener('click', () => copyText(text,copy));
+          row.append(make('h2',label),copy); card.append(row,make('pre',text)); grid.append(card);
+        }
+        body.append(grid);
+        const footer = make('footer', null, 'ticket-submit-modal-footer');
+        footer.append(make('p','Copy only. Opening this view does not send Slack or post an OpsHub note.','ticket-submit-review-ready'));
+        dialog.append(header,body,footer); document.body.append(dialog); dialog.showModal();
+      }
+
       function renderOutput(text, route, hasNote = true, pending = null) {
+        rememberDraftView(true);
+        const draftSource = text;
+        document.querySelector?.('#workflow-ticket-dialog')?.remove();
         output.dataset.draftPair = 'false';
         directCorrectionBinding = null;
         renderedCorrectionContext = null;
@@ -1905,17 +2176,30 @@
         });
         if (route === 'zendesk' && entries.length === 2 && entries.every(entry => !entry.kind)) {
           output.dataset.draftPair = 'true';
-          const nav = document.createElement('nav'); nav.className = 'draft-pair-nav'; nav.setAttribute('aria-label','Jump to draft');
-          for (const [deliverable,label] of [['customer-reply','Customer reply'],['internal-note','Internal note']]) {
-            const jump = document.createElement('button'); jump.type = 'button'; jump.className = 'secondary'; jump.textContent = label;
-            jump.addEventListener('click', () => output.querySelector(`[data-deliverable="${deliverable}"]`)?.scrollIntoView({block:'start'}));
-            nav.append(jump);
-          }
-          output.append(nav);
         }
-        entries.forEach(({content, title:fieldTitle, kind, index}) => {
+        const ticketFields = route === 'xa-quick-slack' && entries.filter(entry => entry.kind === 'workflow-field');
+        let ticketGrid = null, ticketNotes = null, ticketDestination = '';
+        if (ticketFields?.length) {
+          const ticket = document.createElement('section'); ticket.className = 'workflow-ticket';
+          ticket.setAttribute('aria-label','Escalation ticket fields');
+          const heading = document.createElement('h2'); heading.textContent = 'Escalation ticket'; ticket.append(heading);
+          // Display the supplied destination only. This is not a channel lookup,
+          // a generated workflow instruction, or permission to open/send anything.
+          ticketDestination = extra.join('\n').split(/\r?\n/).find(line => /^\s*Open\b.*#[\w-]+/i.test(line)) || '';
+          if (ticketDestination) {
+            const destination = document.createElement('p'); destination.className = 'workflow-ticket-destination';
+            destination.textContent = ticketDestination.replace(/\*\*|`/g,'').trim(); ticket.append(destination);
+          }
+          ticketGrid = document.createElement('div'); ticketGrid.className = 'workflow-ticket-fields'; ticket.append(ticketGrid);
+          ticketNotes = document.createElement('details'); ticketNotes.className = 'workflow-ticket-note';
+          const summary = document.createElement('summary'); summary.textContent = 'OpsHub note & other output'; ticketNotes.append(summary);
+          output.append(ticket, ticketNotes);
+        }
+        entries.forEach(({content, title:fieldTitle, kind, index}, sourceOrder) => {
           const card = document.createElement('section');
           card.className = 'copy-card';
+          card.dataset.sourceOrder = sourceOrder;
+          if (kind === 'workflow-field' && (content.length > 140 || content.includes('\n'))) card.style.gridColumn = '1 / -1';
           card.dataset.originalText = content;
           card.dataset.deliverable = kind || (route === 'zendesk' ? ['customer-reply', 'internal-note'][index] || 'additional' : 'workflow');
           const header = document.createElement('div');
@@ -1950,7 +2234,8 @@
           caseOnlyLabel.hidden = true;
           editButton.addEventListener('click', () => {
             const editing = editor.hidden;
-            if (editing) {
+            if (!editing && card.dataset.restoredEditing) { editBefore = pre.textContent; delete card.dataset.restoredEditing; }
+            if (editing || editor.value !== pre.textContent) {
               if (!directCorrectionBinding && automaticCorrectionSavesAvailable && automaticCorrections) {
                 const view = outputVersion, context = renderedCorrectionContext;
                 const binding = automaticCorrections.bind({route, before:currentOutput(true), onState:receipt => {
@@ -1966,6 +2251,8 @@
                 }});
                 directCorrectionBinding = binding;
               }
+            }
+            if (editing) {
               editBefore = pre.textContent; editor.value = pre.textContent;
               const priorRequest = renderedCorrectionContext ? draftCorrectionEvidence(renderedCorrectionContext).request : '';
               caseOnly.checked = /\b(?:do not|don't|never)\s+(?:save|remember|learn|persist)\b|\b(?:this|that|current)\s+(?:case|call|ticket|draft)\s+only\b/i.test(priorRequest);
@@ -1985,7 +2272,7 @@
                   evidence_verified:receipt.evidence_verified,paths:receipt.paths}}] : []});
             }
           });
-          editor.addEventListener('input', () => { outputHasEdits = true; invalidateProposal(); });
+          editor.addEventListener('input', () => { outputHasEdits = true; invalidateProposal(); refreshDraftNoReply(); });
           button.addEventListener('click', () => copyText(editor.hidden ? pre.textContent : editor.value, button));
           const buttons = document.createElement('div');
           buttons.className = 'card-buttons';
@@ -1996,8 +2283,9 @@
           buttons.append(button, menu);
           header.append(title, buttons);
           card.append(header, pre, editor);
-          output.append(card);
+          (ticketGrid ? kind === 'workflow-field' ? ticketGrid : ticketNotes : output).append(card);
         });
+        if (ticketNotes && !ticketNotes.querySelector('.copy-card')) ticketNotes.remove();
         const tail = text.slice(cursor).trim();
         if (tail) extra.push(tail);
         if (extra.length) {
@@ -2005,21 +2293,32 @@
           details.className = 'operator-context';
           details.open = false;
           const summary = document.createElement('summary');
-          summary.textContent = pending?.question ? 'Original response' : pending ? 'Action required · Current blocker' : route === 'xa-quick-slack' ? 'Escalation details' : 'Operator context';
+          summary.textContent = ticketGrid ? 'Full instructions & context' : pending?.question ? 'Original response' : pending ? 'Action required · Current blocker' : route === 'xa-quick-slack' ? 'Escalation details' : 'Operator context';
           const pre = document.createElement('pre');
           pre.textContent = extra.join('\n\n');
           details.append(summary, pre);
           output.append(details);
         }
         if (pending) {
-          const notice = appendCurrentAnswer(pendingDisplayDetail(pending), pending.headline, 'workflowBlocker');
+          let detail = pendingDisplayDetail(pending);
+          if (ticketGrid) {
+            const labels = new Set(ticketFields.map(field => field.title));
+            detail = detail.split(/\r?\n/).filter(line => {
+              const plain = line.replace(/\*\*|`/g,'').trim().replace(/:$/,'');
+              return !/^---\s+WORKFLOW TICKET\s+---$/.test(plain)
+                && !labels.has(plain) && line.trim() !== ticketDestination.trim();
+            }).join('\n').replace(/\n\s*\n+/g,'\n\n').trim()
+              || 'Ticket fields are ready to copy. Sending and posting are not confirmed; verify the current state before retrying.';
+          }
+          const notice = appendCurrentAnswer(detail, pending.headline, 'workflowBlocker');
           notice.setAttribute('role', 'alert');
-          if (pending.pendingPost) {
+          if (pending.pendingPost && !ticketGrid) {
             const help = document.createElement('p');
             help.textContent = 'No verified posting receipt for this note. Continue this same caller below; verify existing actions before retrying.';
             notice.append(help);
           }
         }
+        if (output.dataset.draftPair === 'true') mountDraftTabs(draftSource);
       }
 
       const workspaceObserver = new MutationObserver(updateEmptyState);
@@ -2064,17 +2363,37 @@
       document.querySelectorAll('[data-start]').forEach(button => button.addEventListener('click', () => chooseWorkspace(button.dataset.start)));
 
 
+      const workflowPanelBody = document.querySelector('#workflow-panel-body');
+      const workflowScrollHint = document.querySelector('#workflow-scroll-hint');
+      function updateWorkflowScrollHint() {
+        const scrolls = workflowPanel.dataset.layout === 'reply'
+          && workflowPanelBody.scrollHeight > workflowPanelBody.clientHeight + 12;
+        workflowScrollHint.hidden = !scrolls;
+        workflowScrollHint.textContent = workflowPanelBody.scrollTop + workflowPanelBody.clientHeight < workflowPanelBody.scrollHeight - 3
+          ? 'Scroll for more questions and reply options ↓' : 'End of reply options';
+      }
+      workflowPanelBody.addEventListener('scroll', updateWorkflowScrollHint, {passive:true});
+      new ResizeObserver(updateWorkflowScrollHint).observe(workflowPanelBody);
       function renderWorkflow(data) {
         renderWorkflowContent(data);
+        const multipleDecisions = workflowButtons.querySelectorAll('.reply-decision').length > 1;
+        workflowPanel.dataset.decisions = String(multipleDecisions);
+        workflowPanel.dataset.decisionCount = String(workflowButtons.querySelectorAll('.reply-decision').length);
+        document.querySelector('#workflow-answer-details').open = !multipleDecisions;
+        // Keep the multi-choice submit action outside the scrolling questions.
+        // Ordinary free-text replies keep their original compact scroll surface.
+        (multipleDecisions ? workflowPanel : workflowPanelBody).append(workflowForm);
         // Reuse the original controls, never clone them or infer new actions.
         // Their existing caller/version/duplicate guards remain authoritative.
-        const actions = workflowButtons.children.length > 0 && !workflowForm.replyGuard;
+        const actions = [...workflowButtons.children].some(button => !button.dataset.viewOnly) && !workflowForm.replyGuard;
         workflowPanel.dataset.layout = actions ? 'actions' : 'reply';
         const context = document.querySelector('#workflow-context');
         context.open = !actions;
         const summary = context.querySelector('summary');
         if (summary) summary.hidden = !actions;
         workflowPanel.scrollTop = 0;
+        workflowPanelBody.scrollTop = 0;
+        updateWorkflowScrollHint();
       }
 
       function renderWorkflowContent(data) {
@@ -2177,6 +2496,16 @@
             return runRequest('', action);
           });
           workflowButtons.append(button);
+        }
+        if (data.route === 'xa-quick-slack' && /^---[ \t]+WORKFLOW TICKET[ \t]+---[ \t]*$/m.test(data.result || '')) {
+          const view = outputVersion;
+          const fields = document.createElement('button'); fields.type = 'button'; fields.className = 'secondary';
+          fields.dataset.viewOnly = 'true';
+          fields.textContent = 'Ticket fields'; fields.setAttribute('aria-haspopup','dialog');
+          fields.addEventListener('click', () => {
+            if (view === outputVersion && workflowButtons.contains(fields)) openWorkflowTicketFields();
+          });
+          workflowButtons.append(fields);
         }
         if (workflowTicketPost) addAction('Post it', 'post_note');
         if (activeWorkflow && (state.stage === 'uncertain' || data.source_refresh_required)) addAction('Verify current state', 'verify');
@@ -2384,11 +2713,10 @@
         // The legends already contain each exact question. Keep the raw text
         // for the stale-question guard and accessible reply description only.
         workflowQuestion.hidden = true;
-        const help = document.createElement('p');
+        const help = document.querySelector('#workflow-selection-status');
         help.className = 'reply-decision-help';
         help.setAttribute('role', 'status');
-        help.textContent = 'Choose an answer for each question, then submit once. Choices stay separate; nothing continues until you submit.';
-        workflowButtons.append(help);
+        help.textContent = `0 of ${decisions.length} answered. Select one answer per question.`;
         for (const [index, decision] of decisions.entries()) {
           const group = document.createElement('fieldset');
           group.className = 'reply-decision';
@@ -2409,6 +2737,7 @@
               }
               // Do not silently replace the operator's custom edits.
               if (workflowReply.value.trim() && workflowReply.value !== (workflowForm.choiceDraft || '')) {
+                document.querySelector('#workflow-answer-details').open = true;
                 status.textContent = 'Your typed answer is preserved. Submit it, or clear it to use the choices.';
                 return;
               }
@@ -2417,7 +2746,7 @@
               buttons.forEach(other => other.setAttribute('aria-pressed', String(other === button)));
               workflowReply.value = decisions.flatMap((_, i) => selected.has(i) ? [selected.get(i)] : []).join('\n');
               workflowForm.choiceDraft = workflowReply.value;
-              help.textContent = `${selected.size} of ${decisions.length} answered. ${selected.size === decisions.length ? 'Ready to submit — review your reply below.' : 'Choose the remaining answer if applicable, or clarify in your reply below.'}`;
+              help.textContent = `${selected.size} of ${decisions.length} answered. ${selected.size === decisions.length ? 'Ready to continue.' : 'Select the next answer, or add details.'}`;
               status.textContent = 'Answer selected. Nothing submitted yet.';
             });
             buttons.push(button); group.append(button);
@@ -2855,11 +3184,12 @@
       }
 
       function appendDraftRevisionControl(container, number) {
+        const pendingRequest = submittedText.textContent;
         const revise = document.createElement('button'); revise.type = 'button'; revise.className = 'secondary';
         revise.textContent = 'Revise reply & internal note';
         revise.addEventListener('click', () => {
-          if (runInFlight) return;
-          const query = ticketDraftRevisionQuery(number, submittedText.textContent);
+          if (runInFlight || activeTicket !== number || !revise.isConnected) return;
+          const query = ticketDraftRevisionQuery(number, pendingRequest) + '\nDo not save or change instructions. This recovery updates drafts only.';
           return runRequest(query, null, {query, workflow_route:'zendesk', ticket_id:number});
         });
         container.append(revise);
@@ -2867,6 +3197,10 @@
 
       function displayRunResult(data, elapsed) {
           data = restoreEscalationQuestion(data);
+          const sourceSave = HistoryView.sourceSavePresentation(data);
+          // Legacy native save prose is not a receipt and is not a draft error.
+          // This is display-only: preserve stored outcomes and all action guards.
+          if (sourceSave?.sourceOnly) data = {...data,response_kind:'maintenance'};
           const noteCorrectionStatus = document.querySelector('#note-correction-status');
           const legacyBlockedPost = data.route === 'xa-notes' && ['blocked','unverified'].includes(data.correction_save?.status)
             && ['posted','already_posted'].includes(data.post_status);
@@ -2909,7 +3243,7 @@
             document.querySelector('#clean-session-notice').hidden = true;
           }
           const ticketMaintenance = data.route === 'zendesk' && data.ticket_id && data.response_kind === 'maintenance';
-          if (data.reply_check || data.source_save_draft || data.draft_edit || (ticketMaintenance && savedTicketDraft(ticketChatFor(data)))) {
+          if (data.reply_check || data.source_save_draft || data.draft_edit || sourceSave?.sourceOnly || (ticketMaintenance && savedTicketDraft(ticketChatFor(data)))) {
             const chat = ticketChatFor(data);
             const fresh = data.status === 'finished' && (data.reply_check_draft === true || data.draft_edit_draft === true);
             const draft = savedTicketDraft(chat);
@@ -2933,15 +3267,22 @@
                 ? 'Existing instructions applied · Updated drafts, not sent' : hasVerifiedSourceSave(data.correction_save)
                   ? 'Saved for future replies · Updated drafts, not sent' : 'Updated drafts, not sent · Future guidance not saved'
                 : data.correction_save?.status === 'blocked' ? 'Draft update blocked — previous draft below'
-                  : 'Correction verified — draft update did not finish; previous draft below'
-              : ticketMaintenance ? hasVerifiedSourceSave(data.correction_save) ? 'Saved locally · Your existing drafts are below' : 'Source review · Your existing drafts are below'
+                  : sourceSave?.verified ? 'Source verified — draft update did not finish; previous draft below'
+                    : 'Draft update did not finish · Future-use save not verified; previous draft below'
+              : ticketMaintenance ? sourceSave?.unconfirmed
+                ? sourceSave.blocked ? 'Future-use save blocked · Existing drafts preserved' : 'Future-use save unconfirmed · Existing drafts preserved'
+                : sourceSave?.verified
+                  ? data.correction_save.status === 'already_covered' ? 'Existing guidance verified · Your existing drafts are below' : 'Saved locally · Your existing drafts are below'
+                  : 'Source review · Your existing drafts are below'
               : data.draft_edit ? fresh ? data.internal_note_only ? 'Internal note updated · Customer reply unchanged · Not posted' : 'Revised drafts, not sent' : 'Draft edit could not finish — previous saved draft below'
               : fresh ? 'Drafts ready · Not sent or posted'
               : data.status === 'finished' ? 'Previous reply check — no new drafts generated; saved draft below'
               : 'Reply check could not finish — previous saved draft below';
             const text = document.createElement('p'); text.textContent = fresh
               ? ''
-              : ticketMaintenance ? 'No need to reopen this ticket. Source details are available below.'
+              : ticketMaintenance ? sourceSave?.unconfirmed
+                ? data.correction_save.message || 'The future-use save has not been verified. Your drafts are preserved.'
+                : 'Only future-use guidance was reviewed. The drafts below have not been revised by this request.'
               : data.message || data.result || 'No reply-check result was returned.';
             const failedTool = data.tool_receipts?.calls?.find(call => call.outcome === 'failed');
             if (!fresh && failedTool) text.textContent = `Tool check failed: ${failedTool.server ? failedTool.server + '/' : ''}${failedTool.tool}${failedTool.failure_kind ? ` (${failedTool.failure_kind})` : ''}. ` + text.textContent;
@@ -2950,9 +3291,17 @@
               const explanation = output.querySelector('details.operator-context');
               if (explanation) explanation.open = true;
             }
-            if (!fresh && data.result && data.result !== data.message) appendCurrentAnswer(data.result,
-              'Response received · Draft update incomplete', 'incompleteAnswer');
-            if (!fresh && data.status === 'contract_error') appendDraftRevisionControl(summary, data.ticket_id);
+            if (!fresh && data.result && data.result !== data.message) {
+              if (sourceSave?.sourceOnly) {
+                const details = document.createElement('details'); details.className = 'draft-context-details';
+                details.dataset.sourceReviewResponse = 'true';
+                const label = document.createElement('summary');
+                label.textContent = sourceSave.unconfirmed ? 'Original response · Save not verified' : 'Source-review details';
+                const original = document.createElement('pre'); original.textContent = data.result;
+                details.append(label, original); output.append(details);
+              } else appendCurrentAnswer(data.result, 'Response received · Draft update incomplete', 'incompleteAnswer');
+            }
+            if (!fresh && draft && (ticketMaintenance || (data.status === 'contract_error' && !sourceSave?.sourceOnly))) appendDraftRevisionControl(summary, data.ticket_id);
             if (data.source_save_draft || ticketMaintenance) renderCorrectionSave(data.correction_save);
             if (fresh) document.querySelector('#clean-session-notice').hidden = true;
             if (fresh) offerSourceCorrection(data);
@@ -3944,7 +4293,7 @@
           return;
         }
         const reply = workflowReply.value.trim();
-        if (!reply) { workflowReply.focus(); return; }
+        if (!reply) { document.querySelector('#workflow-answer-details').open = true; workflowReply.focus(); return; }
         return runRequest(reply, 'reply');
       });
       workflowReply.addEventListener('keydown', event => {
@@ -4007,7 +4356,7 @@
           } else if (stillSelected()) await open();
         }
         else {
-          const line = output.querySelector('[data-submit-status]');
+          const line = document.querySelector('.ticket-submit-dock [data-submit-status]');
           if (line && !line.textContent.includes('No other open tickets')) line.textContent += ' No other open tickets are available in your saved conversations.';
         }
       }

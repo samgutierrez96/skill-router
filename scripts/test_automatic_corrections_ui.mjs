@@ -83,16 +83,21 @@ try{
   assert.equal(await page.locator('#correction-receipt').isVisible(),false,'Background receipt must not claim coverage of another chat');
   await show();
   for(const index of [0,1]){
+    await page.getByRole('tab',{name:index?'Internal note':'Customer reply',exact:true}).click();
     await page.locator('#output .card-menu > summary').nth(index).click();
     await page.getByRole('button',{name:'Edit',exact:true}).first().click();
   }
+  await page.getByRole('tab',{name:'Customer reply',exact:true}).click();
   await page.locator('#output .output-editor').nth(0).fill('Completed reply change.');
+  await page.getByRole('tab',{name:'Internal note',exact:true}).click();
   await page.locator('#output .output-editor').nth(1).fill('Note still being typed.');
+  await page.getByRole('tab',{name:'Customer reply',exact:true}).click();
   await page.getByRole('button',{name:'Done',exact:true}).first().click();
   await page.waitForFunction(()=>!automaticCorrections.running);
   let evidence=JSON.parse(calls.filter(c=>c.path==='/api/preview-correction').at(-1).payload.example).at(-1);
   assert.doesNotMatch(evidence.selected_ticket_draft,/Note still being typed/,'Done must not learn from another unfinished editor');
   assert.match(evidence.selected_ticket_draft,/Synthetic original note/);
+  await page.getByRole('tab',{name:'Internal note',exact:true}).click();
   await page.getByRole('button',{name:'Done',exact:true}).first().click();
   await page.waitForFunction(()=>!automaticCorrections.running);
   evidence=JSON.parse(calls.filter(c=>c.path==='/api/preview-correction').at(-1).payload.example).at(-1);

@@ -115,7 +115,7 @@ try {
   assert.equal(checks[0].payload.ticket_id, '5123457');
   assert.equal(checks[0].payload.query, 'Don\'t say "first version". Say "second version". Save this.');
   assert.doesNotMatch(checks[0].payload.query, /check for new replies/i, 'Updating a draft must not ask for another ticket lookup');
-  assert.equal(checks[0].payload.correction_example, undefined, 'Edited draft boxes must not be submitted by a read-only check');
+  assert.match(checks[0].payload.correction_example, /Saved draft for fixture ticket 5123457/, 'An explicit correction/save retains the selected draft as evidence');
   assert.equal(checks[0].payload.ticket_correction, undefined);
   await page.evaluate(() => openTicket('5123457'));
   assert.ok((await page.locator('#output').textContent()).includes('Fresh internal note for latest activity.'), 'Reopening must restore the latest generated pair, not the old draft');
@@ -127,6 +127,8 @@ try {
   checks = requests.slice(checksBefore).filter(request => request.path === '/api/run');
   assert.equal(checks.length, 2, 'One request per explicit check, including failures; no auto-retries');
   assert.match(checks[1].payload.query, /^Check for new replies/, 'The actual reply-check control retains its distinct intent');
+  assert.equal(checks[1].payload.correction_example, undefined, 'A read-only reply check must not submit edited draft evidence');
+  assert.equal(checks[1].payload.ticket_correction, undefined);
   failCheck = 'disconnect';
   await page.getByRole('button', {name:'Check for new replies', exact:true}).click();
   await page.waitForFunction(() => document.querySelector('#output').textContent.includes('Reply check could not finish'));

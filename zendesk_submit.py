@@ -1,4 +1,4 @@
-"""Exact-payload approvals for disposition/status and email or private comments.
+"""Exact-payload approvals for disposition/assignment/status and ticket comments.
 
 Transport only: Zendesk owns form/field/status options; owning workflow sources
 own reply wording. No model calls, arbitrary recipients, form changes or retries.
@@ -15,6 +15,7 @@ import uuid
 from urllib.parse import quote
 
 from zendesk_attachments import AttachmentStore, ids as attachment_ids, metadata as attachment_metadata
+import zendesk_assignment
 
 from zendesk_notes import NoteAPI, NoteActions, NoteConflict, NoteUnconfirmed, HOST, digest, note_body
 from zendesk_review import ticket_id, ReviewUnavailable, ReviewSignInRequired
@@ -31,9 +32,10 @@ def same_value(field,a,b):
 
 
 def choices(value):
-    if not isinstance(value,dict) or set(value)-{'mode','body','status','custom_status_id','fields','attachment_ids'} or not {'mode','body','status','custom_status_id','fields'}<=set(value):
+    if not isinstance(value,dict) or set(value)-{'mode','body','status','custom_status_id','fields','attachment_ids','assignment'} or not {'mode','body','status','custom_status_id','fields'}<=set(value):
         raise ReviewUnavailable('Review the message, disposition and status together.')
     result=copy.deepcopy(value)
+    if 'assignment' in result:zendesk_assignment.validate_choice(result['assignment'])
     if result['mode'] not in KINDS or result['status'] not in STATUSES:
         raise ReviewUnavailable('Unsupported submission or status.')
     selected=attachment_ids(result.get('attachment_ids',[]))
@@ -106,6 +108,7 @@ def effective_fields(schema,ticket,selection):
 
 def submission_plan(context,selection):
     schema,ticket=context['schema'],context['ticket']
+    assignment=zendesk_assignment.plan(context,selection)
     status=selection['status']
     status_id=selection['custom_status_id']
     if status=='unchanged' and status_id is not None:
@@ -140,7 +143,8 @@ def submission_plan(context,selection):
         field=catalog[key]
         if field['system']:
             typ=field['type']
-            value=ticket.get({'assignee':'assignee_id','group':'group_id','tickettype':'type','date':'due_at'}.get(typ,typ))
+            system_key={'assignee':'assignee_id','group':'group_id','tickettype':'type','date':'due_at'}.get(typ,typ)
+            value=(assignment or {}).get(system_key,ticket.get(system_key))
             if typ=='date' and ticket.get('type')!='task':continue
             if typ in {'description','subject'}:continue  # Message/subject remains validated by Zendesk.
         else:value=values.get(key)
@@ -149,8 +153,8 @@ def submission_plan(context,selection):
     if selection['mode']=='email_reply' and not context['email']['allowed']:
         raise ReviewUnavailable(context['email']['reason'])
     status_changed=(status!='unchanged' and (status!=ticket['status'] or status_id is not None and status_id!=ticket.get('custom_status_id')))
-    if selection['mode']=='fields_only' and not changes and not status_changed:
-        raise ReviewUnavailable('Choose a disposition or status change; no message will be posted.')
+    if selection['mode']=='fields_only' and not changes and not status_changed and not assignment:
+        raise ReviewUnavailable('Choose a disposition, assignment or status change; no message will be posted.')
     reviewed=[]
     for key in visible:
         field=catalog[key];value=values.get(key)
@@ -160,13 +164,14 @@ def submission_plan(context,selection):
         label=', '.join(options.get(v,str(v)) for v in value) if isinstance(value,list) else options.get(value,str(value))
         reviewed.append({'field':field['title'],'value':label})
     reviewed.sort(key=lambda v:v['field'])
-    return {'fields':changes,'field_labels':labels,'review_fields':reviewed,'status':status,'custom_status_id':status_id}
+    return {'fields':changes,'field_labels':labels,'review_fields':reviewed,'status':status,'custom_status_id':status_id,
+            **({'assignment':assignment} if assignment else {})}
 
 
 class SubmitAPI(NoteAPI):
     def _request(self,method,path,payload=None):
         if method=='GET':
-            allowed=re.fullmatch(r'/api/v2/(?:ticket_fields\.json\?per_page=100&page=[1-5]|ticket_forms/[1-9][0-9]*\.json|custom_statuses\.json|tickets/[1-9][0-9]*/comments\.json\?sort_order=desc&per_page=20|users/show_many\.json\?ids=[0-9,]+)',path)
+            allowed=re.fullmatch(r'/api/v2/(?:ticket_fields\.json\?per_page=100&page=[1-5]|(?:groups|group_memberships/assignable)\.json\?per_page=100&page=(?:[1-9]|1[0-9]|20)|ticket_forms/[1-9][0-9]*\.json|custom_statuses\.json|tickets/[1-9][0-9]*/comments\.json\?sort_order=desc&per_page=20|users/show_many\.json\?ids=[0-9,]+)',path)
             if not allowed:
                 data=super()._request(method,path,payload)
                 if re.fullmatch('/api/v2/tickets/[0-9]+.json',path):self.raw_ticket=data.get('ticket',{})
@@ -176,9 +181,12 @@ class SubmitAPI(NoteAPI):
         elif method=='PUT' and re.fullmatch(r'/api/v2/tickets/[1-9][0-9]*\.json',path):
             ticket=payload.get('ticket',{}) if isinstance(payload,dict) else {}
             if (set(payload)!={'ticket'} or not {'safe_update','updated_stamp','metadata'}<=set(ticket)
-                or set(ticket)-{'safe_update','updated_stamp','metadata','comment','status','custom_status_id','custom_fields'}
+                or set(ticket)-{'safe_update','updated_stamp','metadata','comment','status','custom_status_id','custom_fields','group_id','assignee_id'}
                 or ticket['safe_update'] is not True or set(ticket['metadata'])!={'skill_router_submission_action'}):
                 raise ReviewUnavailable('Only a reviewed collision-protected ticket submission is supported.')
+            if 'group_id' in ticket or 'assignee_id' in ticket:
+                zendesk_assignment.validate_choice({key:ticket.get(key) for key in ('group_id','assignee_id')})
+                if not {'group_id','assignee_id'}<=set(ticket):raise ReviewUnavailable('Review group and assignee together.')
             comment=ticket.get('comment')
             if comment is not None and (not isinstance(comment,dict) or not {'body','public','author_id'}<=set(comment) or set(comment)-{'body','public','author_id','uploads'} or type(comment['public']) is not bool):
                 raise ReviewUnavailable('Invalid reviewed comment.')
@@ -305,6 +313,7 @@ class SubmitAPI(NoteAPI):
         if plan['status']!='unchanged':value['status']=plan['status']
         if plan['custom_status_id'] is not None:value['custom_status_id']=plan['custom_status_id']
         if plan['fields']:value['custom_fields']=plan['fields']
+        if plan.get('assignment'):value.update({key:plan['assignment'][key] for key in ('group_id','assignee_id')})
         return self._request('PUT',f"/api/v2/tickets/{row['ticket_id']}.json",{'ticket':value})
 
 
@@ -317,11 +326,14 @@ class TicketActions(NoteActions):
         result.update(mode=row.get('selection',{}).get('mode','internal_note'),
             selection=row.get('selection'),plan=row.get('plan'),delivery_state=row.get('delivery_state'),
             public=row.get('selection',{}).get('mode')=='email_reply',status_change_requested=row.get('plan',{}).get('status','unchanged')!='unchanged')
-        result['context']={k:v for k,v in row['context'].items() if k not in {'ticket','schema'}}
+        result['context']={k:v for k,v in row['context'].items() if k not in {'ticket','schema','assignment'}}
         return result
 
     def options(self,number):
-        context=self.api_factory().context(ticket_id(number))
+        api=self.api_factory();context=api.context(ticket_id(number))
+        try:context['assignment']=zendesk_assignment.catalog(api)
+        except Exception:context['assignment']={'available':False,'reason':'Assignment choices could not load. Keep the current assignment or use Zendesk.','groups':[],'users':[]}
+        context['assignment']['current']={key:context['ticket'].get(key) for key in ('group_id','assignee_id')}
         # Restore durable outcomes alongside fresh options. A sent reply and a
         # solved ticket are different facts; neither is inferred from draft text.
         with self._connect() as db:
@@ -334,6 +346,7 @@ class TicketActions(NoteActions):
     def prepare(self,number,selection):
         number,selection=ticket_id(number),choices(selection)
         api=self.api_factory();context=api.context(number)
+        if 'assignment' in selection:context['assignment']=zendesk_assignment.catalog(api)
         if context['ticket_status'] in {'solved','closed'}:
             # A stale form cannot prepare another action for a completed ticket.
             # Pending writes still need verification, even with a solved status.
@@ -360,6 +373,8 @@ class TicketActions(NoteActions):
                     if (previous['body']==selection['body'] and old_mode==selection['mode']
                         and (old_mode=='internal_note' or previous['context'].get('incoming_id')==context.get('incoming_id'))):
                         raise ReviewUnavailable('This exact message/note is already confirmed. Choose disposition/status only instead of posting it again.')
+            # Persist the selected names in the plan, not the whole staff directory.
+            context.pop('assignment',None)
             row={'id':uuid.uuid4().hex,'kind':'submission-v1','ticket_id':number,'body':selection['body'],'body_hash':action_hash,
                 'selection':selection,'plan':plan,'context':context,'session_hash':api.session_hash,'state':'ready','created':time.time()}
             db.execute('INSERT INTO actions VALUES (?,?,?,?,?,?)',(row['id'],number,action_hash,'ready',row['created'],json.dumps(row)))
@@ -384,6 +399,7 @@ class TicketActions(NoteActions):
         if row['state']=='stale':return self._public(row)
         try:
             api=self.api_factory();context=api.context(number,force_schema=True)
+            if 'assignment' in selection:context['assignment']=zendesk_assignment.catalog(api)
             plan=submission_plan(context,selection)
             records=[]
             if selection.get('attachment_ids'):
@@ -447,6 +463,7 @@ class TicketActions(NoteActions):
         plan=row['plan'];values={str(v['id']):v.get('value') for v in ticket.get('custom_fields',[])}
         if str(ticket.get('id'))!=row['ticket_id'] or (plan['status']!='unchanged' and ticket.get('status')!=plan['status']):return self._state(row,'unconfirmed')
         if plan['custom_status_id'] is not None and ticket.get('custom_status_id')!=plan['custom_status_id']:return self._state(row,'unconfirmed')
+        if plan.get('assignment') and any(ticket.get(key)!=plan['assignment'][key] for key in ('group_id','assignee_id')):return self._state(row,'unconfirmed')
         catalog={str(f['id']):f for f in row['context']['schema']['fields']}
         if any(not same_value(catalog[str(v['id'])],values.get(str(v['id'])),v['value']) for v in plan['fields']):return self._state(row,'unconfirmed')
         delivery='not_applicable'

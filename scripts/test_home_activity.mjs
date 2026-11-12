@@ -11,6 +11,8 @@ const runs = ['5123456','5123457'].map((ticketId, i) => ({
 }));
 runs.push({id:'ready',ticketId:'5123458',route:'zendesk',state:'finished',createdAt:now-2,
   updatedAt:now-2,query:'Ticket #5123458',data:{status:'finished',route:'zendesk',result:'Synthetic ready result'}});
+runs.push({id:'solved',ticketId:'5123459',route:'zendesk',state:'finished',createdAt:now-3,
+  updatedAt:now-3,seenAt:now,query:'Ticket #5123459',data:{status:'finished',route:'zendesk',result:'Synthetic solved result'}});
 const requests = [];
 const files = new Set(['index.html','sidebar.js','sidebar.css','theme.js','theme.css','history-view.js',
   'conversation-view.js','ticket-review.js','ticket-review.css','ticket-submit.js','ticket-submit.css','ticket-note-submit.js']);
@@ -22,7 +24,7 @@ const server = createServer(async (req,res) => {
     requests.push({path,payload});
     const data = path === '/api/chat-history' ? {runs,preferences:{},ticket_history:[]}
       : path === '/api/notes-chat' ? {notes_chat:{id:'warm',ready:true}}
-      : path === '/api/zendesk-status' ? {tickets:['5123456','5123457','5123458'].map(ticket_id => ({ticket_id,available:true,label:'Open'}))}
+      : path === '/api/zendesk-status' ? {tickets:['5123456','5123457','5123458','5123459'].map(ticket_id => ({ticket_id,available:true,status:ticket_id === '5123459' ? 'solved' : 'open',label:ticket_id === '5123459' ? 'Solved' : 'Open'}))}
       : {tickets:[],zendesk_project_native:true};
     res.setHeader('Content-Type','application/json');
     res.end(JSON.stringify({status:'finished',...data})); return;
@@ -38,7 +40,8 @@ try {
   const page = await browser.newPage({viewport:{width:1440,height:900}});
   const errors = []; page.on('pageerror',error => errors.push(error.message));
   await page.goto(`http://127.0.0.1:${server.address().port}/`);
-  await page.waitForFunction(() => document.querySelectorAll('.conversation-row').length === 3);
+  await page.waitForFunction(() => document.querySelectorAll('.conversation-row').length === 4);
+  await page.locator('[data-ticket-tone="resolved"]').waitFor();
   assert.equal(await page.locator('.conversation-row.selected').count(),0,'Working does not imply viewing');
   assert.equal(await page.locator('[data-activity="working"] .conversation-activity').count(),2);
   assert.equal(await page.locator('[data-activity="ready"] .conversation-activity').textContent(),'Ready');
@@ -76,6 +79,25 @@ try {
       return [style('.conversation-row.selected'),style('[data-activity="working"] .conversation-activity'),style('[data-activity="ready"] .conversation-activity')];
     });
     assert.equal(new Set(fills).size,3,`${theme}: viewing, working and ready have distinct surfaces`);
+    const badges = await page.evaluate(() => {
+      const style = selector => {
+        const el = document.querySelector(selector), s = getComputedStyle(el), icon = getComputedStyle(el,'::before');
+        const luminance = color => color.match(/[\d.]+/g).slice(0,3).map(Number).map(v => {
+          v /= 255; return v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4;
+        }).reduce((sum,v,i) => sum + v * [.2126,.7152,.0722][i],0);
+        const l = [luminance(s.color),luminance(s.backgroundColor)].sort((a,b) => b-a);
+        return {background:s.backgroundColor,color:s.color,radius:s.borderRadius,
+          iconBorder:icon.borderTopStyle,contrast:(l[0]+.05)/(l[1]+.05)};
+      };
+      return {ready:style('[data-activity="ready"] .conversation-activity'),
+        solved:style('[data-ticket-tone="resolved"]')};
+    });
+    assert.notEqual(badges.ready.background,badges.solved.background,`${theme}: Ready is not a green solved cue`);
+    assert.notEqual(badges.ready.color,badges.solved.color);
+    assert.notEqual(badges.ready.radius,badges.solved.radius,'Ready tile and lifecycle pill differ without color');
+    assert.equal(badges.ready.iconBorder,'solid','Ready uses a document outline, not a completion check');
+    for (const [name,badge] of Object.entries(badges)) assert.ok(badge.contrast >= 4.5,`${theme}: ${name} text contrast`);
+    if (process.env.ACTIVITY_SCREENSHOT) await page.locator('#workspace-sidebar').screenshot({path:process.env.ACTIVITY_SCREENSHOT.replace('.png',`-${theme}.png`)});
   }
   if (process.env.ACTIVITY_SCREENSHOT) await page.screenshot({path:process.env.ACTIVITY_SCREENSHOT});
   await page.setViewportSize({width:390,height:700});

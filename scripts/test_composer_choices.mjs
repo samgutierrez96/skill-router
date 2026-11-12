@@ -524,6 +524,7 @@ try {
     await renderCombined();
     await staleEmail.evaluate(button => button.click());
     assert.equal(await page.locator('#workflow-reply').inputValue(),'','Even an identical rerender invalidates detached choices');
+    await page.locator('#workflow-answer-details > summary').click();
     await page.locator('#workflow-reply').fill('Keep my custom clarification.');
     await page.getByRole('button',{name:'Yes—keep primary@example.invalid',exact:true}).click();
     assert.equal(await page.locator('#workflow-reply').inputValue(),'Keep my custom clarification.');

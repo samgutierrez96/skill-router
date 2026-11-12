@@ -41,14 +41,14 @@ const context = vm.createContext({
   submittedRequest: {}, submittedText: {}, workState: {}, workStage: {}, workDetail: {}, workTime: {},
   runDetails: {}, runBreakdown: {}, runActivity: {replaceChildren() {}, append() {}},
   escalationMode: {value:'send_and_post'}, workflowMode:{value:'auto'}, routeStatus:{},
-  workflowPanel:element(), workflowHeading:element(), workflowMessage:element(),
+  workflowPanel:element(), workflowPanelBody:element(), updateWorkflowScrollHint() {}, workflowHeading:element(), workflowMessage:element(),
   workflowLinks:element(), workflowButtons:element(), workflowQuestion:element(),
   workflowContinue:element(), workflowReply:element(), workflowHelp:element(),
   workflowForm:{...element(),addEventListener: (type,handler) => {continueRequest = handler;}},
   document:{createElement:element, createTextNode:text => ({textContent:text}), querySelector:selector => selector === '#request-time' ? requestTime : element()}, crypto:webcrypto,
   submit: {}, status: element(), saveTools: {}, setInterval, clearInterval, TextDecoder,
   output: {...element(), classList: { add() {} }},
-  resizeInput() {}, API_BASE: '', performance,
+  resizeInput() {}, rememberDraftView() {}, API_BASE: '', performance,
   saveRequest:async () => ({status:'finished'}),
   renderOutput: (text) => rendered.push(text),
   ticketPayload() { return {}; }, activeTicket:null, refreshTickets:async () => {},
@@ -217,13 +217,13 @@ vm.runInContext('renderWorkflow(savedWorkflowTicket)', context);
 assert.equal(requests, beforeTicketOpen, 'Opening the saved form performs no action');
 assert.equal(workflowTicket.workflow.stage, 'uncertain', 'Presentation does not rewrite action evidence');
 assert.equal(context.workflowHeading.textContent, 'Verify before retrying', 'A Post it button does not turn uncertainty into a receipt');
-assert.deepEqual(Array.from(context.workflowButtons.children, button => button.textContent), ['Post it','Verify current state']);
+assert.deepEqual(Array.from(context.workflowButtons.children, button => button.textContent), ['Ticket fields','Post it','Verify current state']);
 assert.match(context.workflowQuestion.textContent, /After submitting the ticket/);
-const ticketPost = context.workflowButtons.children[0].click();
+const ticketPost = context.workflowButtons.children.find(button => button.textContent === 'Post it').click();
 assert.equal(payloads.at(-1).workflow_action, 'post_note');
 assert.equal(payloads.at(-1).workflow_id, 'workflow-ticket-flow');
 assert.equal(payloads.at(-1).query, 'Slack sent — post OpsHub note', 'Use the existing note-only Post it command');
-await context.workflowButtons.children[0]?.click();
+await context.workflowButtons.children.find(button => button.textContent === 'Post it')?.click();
 assert.equal(requests, beforeTicketOpen + 1, 'Repeated clicks do not start a second post');
 finish('Confirmed posted note', {route:'xa-quick-slack', workflow_id:'workflow-ticket-flow', workflow:{stage:'complete',posted_note:{note_id:'synthetic'}}});
 await ticketPost;
@@ -247,7 +247,7 @@ context.savedWorkflowTicket = {...workflowTicket,status:'needs_input',source_ref
 vm.runInContext('renderWorkflow(savedWorkflowTicket)',context);
 assert.equal(context.workflowHeading.textContent,'Request blocked · No new post');
 assert.equal(context.workflowMessage.children.length,0,'A stale historical receipt must never produce current green checks');
-assert.deepEqual(Array.from(context.workflowButtons.children,b=>b.textContent),['Post it','Verify current state']);
+assert.deepEqual(Array.from(context.workflowButtons.children,b=>b.textContent),['Ticket fields','Post it','Verify current state']);
 for (const change of [
   {result:'Urgent Escalation\n\nSynthetic assessment follow-up.', tool_receipts:null},
   {result:'A differently named workflow form.', tool_receipts:{...workflowTicket.tool_receipts, truncated:true}},
@@ -270,7 +270,7 @@ vm.runInContext('renderWorkflow(savedWorkflowTicket)', context);
 const beforeStalePost = requests;
 await stalePost.click();
 assert.equal(requests,beforeStalePost,'A detached Post it button cannot continue a different escalation');
-const replacedPost = context.workflowButtons.children[0];
+const replacedPost = context.workflowButtons.children.find(button => button.textContent === 'Post it');
 vm.runInContext('renderWorkflow(savedWorkflowTicket)', context);
 await replacedPost.click();
 assert.equal(requests,beforeStalePost,'A replaced Post it button cannot replay even for the same escalation');
@@ -309,7 +309,7 @@ const chooserContext = vm.createContext({
   workflowMode:chooserMode,input:{focus() {}},
   document:{querySelectorAll:selector=>selector === "[data-xa-route]" ? chooserButtons : [],querySelector:()=>help}
 });
-const chooserScript = html.slice(html.indexOf("      document.querySelectorAll('[data-xa-route]')"), html.indexOf('      function renderWorkflow'));
+const chooserScript = html.slice(html.indexOf("      document.querySelectorAll('[data-xa-route]')"), html.indexOf('      const workflowPanelBody ='));
 vm.runInContext(`let runInFlight = false; let selectedXaRoute = null;\n${chooserScript}`,chooserContext);
 chooserButtons[1].click();
 assert.equal(chooserMode.value,'auto');
@@ -858,7 +858,7 @@ assert.equal(context.workflowForm.hidden, true);
 
 // Exercise the real output renderer: details start closed on every result.
 const renderContext = vm.createContext({document:{createElement:element}, output:element(),
-  invalidateProposal() {}, saveStatus:element(), saveTools:element(), correctionProject:element(), activeTicket:null});
+  rememberDraftView() {}, mountDraftTabs() {}, invalidateProposal() {}, saveStatus:element(), saveTools:element(), correctionProject:element(), activeTicket:null});
 renderContext.output.classList = {add() {}};
 vm.runInContext(html.slice(html.indexOf('      function renderOutput('), html.indexOf('      const workspaceObserver')), renderContext);
 renderContext.sampleOutput = '```\nSynthetic note\n```\n\nCompleted workflow details';

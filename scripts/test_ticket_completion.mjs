@@ -65,6 +65,7 @@ try{
   const refresh=()=>page.evaluate(()=>refreshTicketStatuses(true));
   const count=action=>requests.filter(r=>r.path==='/api/zendesk-submit'&&r.body.action===action).length;
   const prepare=async(status='700')=>{
+    if(!await page.locator('#ticket-disposition').evaluate(el=>el.open))await page.locator('[data-ticket-disposition]').click();
     await page.getByRole('button',{name:/^(Load ticket options|Refresh details)$/}).click();
     await page.getByLabel('Ticket status',{exact:true}).selectOption(status);
     await page.getByLabel('What to submit',{exact:true}).selectOption('fields_only');
@@ -83,7 +84,7 @@ try{
   await open(ids[3]);await page.locator('.ticket-submit-completed').waitFor();
   assert.match(await page.locator('.ticket-submit-panel h3').textContent(),/Done/);
   assert.equal(await page.locator('[data-submit-load]').isVisible(),false);
-  assert.equal(await page.locator('[data-submit-prepare]').count(),0);
+  assert.equal(await page.locator('[data-submit-prepare]').isVisible(),false);
   assert.equal(count('submit'),0,'Opening a solved conversation never submits or auto-navigates');
   for(const theme of ['light','dark']){
     await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);
@@ -107,6 +108,7 @@ try{
   // Reopen is based on live state, not an old solve receipt.
   states.set(ids[0],'open');await refresh();
   assert.equal(await page.locator('.ticket-submit-completed').count(),0);
+  await page.locator('[data-ticket-disposition]').click();
   assert.equal(await page.locator('[data-submit-load]').isVisible(),true);
   await page.locator('.ticket-submit-more summary').click();await page.getByRole('button',{name:'Check saved submission',exact:true}).click();
   await page.getByText('Submission details',{exact:true}).waitFor();

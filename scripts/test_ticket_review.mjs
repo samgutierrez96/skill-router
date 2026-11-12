@@ -9,11 +9,16 @@ const requests = [], chats = new Map();
 let signInRequired = false, mismatch = false, readDelay = 0, listDelay = 0, solved = false, readStatus = 'open';
 let holdRuns=false, failChatCheck=false;
 let receivedReply=false, activityFailure=false, chatDelay=0, activityDelay=0, listStamp=1, incomingId=70;
+let repliesForBoth=false;
+const hasReply = number => receivedReply && (String(number)==='5123456' || repliesForBoth);
 const heldRuns=new Map();
 const ticket = number => ({ticket_id:String(number), subject:'Synthetic request <img src=x onerror="window.bad=true">',
-  requester_id:42, requester_name:'Alex Example', requester_email:'alex@example.invalid', channel:'email', status:'open', incoming_id:receivedReply&&String(number)==='5123456'?incomingId:10,
+  requester_id:42, requester_name:'Alex Example', requester_email:'alex@example.invalid', channel:'email', status:'open', incoming_id:hasReply(number)?incomingId:10,
   read_only:true, submission_enabled:false, updated_at:String(listStamp)});
 const draftText = '```\nSynthetic customer reply.\n```\n\n```\nSynthetic private note.\n```';
+const messageFor = number => ({id:ticket(number).incoming_id,author_id:42,public:true,
+  body:'Synthetic inbound message <script>not executable</script>',created_at:'2026-11-09T20:00:00Z'});
+const reviewFor = number => ({...ticket(number),latest_customer_message:messageFor(number)});
 const server = createServer(async (req,res) => {
   const pathname = new URL(req.url,'http://localhost').pathname;
   if (pathname.startsWith('/api/')) {
@@ -32,10 +37,10 @@ const server = createServer(async (req,res) => {
       } else if (body.action==='activity') {
         if(activityDelay)await new Promise(resolve=>setTimeout(resolve,activityDelay));
         data={...data,tickets:body.ticket_ids.map(ticket_id=>({ticket_id,available:!activityFailure,
-          reply_received:ticket_id==='5123456'&&receivedReply,incoming_id:ticket_id==='5123456'&&receivedReply?incomingId:null}))};
+          reply_received:hasReply(ticket_id),incoming_id:hasReply(ticket_id)?incomingId:null}))};
       } else {
         if (readDelay) await new Promise(resolve=>setTimeout(resolve,readDelay));
-        const message={id:ticket(body.ticket_id).incoming_id,author_id:42,public:true,body:'Synthetic inbound message <script>not executable</script>',created_at:'2026-11-09T20:00:00Z'};
+        const message=messageFor(body.ticket_id);
         data={...data,ticket:{...ticket(mismatch ? 5123457 : body.ticket_id),status:readStatus,
           latest_customer_message:message,
           comments:[{id:1,author_id:43,public:true,body:'Older agent response.'},{id:2,author_id:43,public:false,body:'Older internal note.'},message],coverage:'Partial synthetic preview.'},review_id:'a'.repeat(32)};
@@ -52,10 +57,11 @@ const server = createServer(async (req,res) => {
       if(holdRuns)await new Promise(resolve=>heldRuns.set(body.ticket_id,resolve));
       const responseText=receivedReply ? `\`\`\`\nNew draft for incoming ${incomingId}.\n\`\`\`\n\n\`\`\`\nNew internal note for incoming ${incomingId}.\n\`\`\`` : holdRuns ? `\`\`\`\nDraft for synthetic ticket ${body.ticket_id}.\n\`\`\`\n\n\`\`\`\nInternal note for synthetic ticket ${body.ticket_id}.\n\`\`\`` : draftText;
       const chat=chats.get(body.ticket_id) || {ticket_id:body.ticket_id,turns:[],running:false};
+      chat.ticket_review=reviewFor(body.ticket_id);
       chat.turns.push({role:'assistant',status:'finished',reply_check:true,reply_check_draft:true,text:responseText,incoming_id:ticket(body.ticket_id).incoming_id});
       chats.set(body.ticket_id,chat);
       data={...data,route:'zendesk',ticket_id:body.ticket_id,result:responseText,ticket_chat:chat,
-        reply_check:true,reply_check_draft:true,ticket_review:ticket(body.ticket_id)};
+        reply_check:true,reply_check_draft:true,ticket_review:reviewFor(body.ticket_id)};
     } else if (pathname==='/api/runtime') data={...data,zendesk_project_native:true,xa_notes_project_native:true,ticket_review_read_only:true};
     else if (pathname==='/api/chat-history') data={...data,runs:[],preferences:{},ticket_history:[...chats.values()]};
     else if (pathname==='/api/notes-chat') data={...data,notes_chat:{id:'synthetic',ready:true}};
@@ -134,9 +140,12 @@ try {
   await page.getByRole('button',{name:'View ticket 5123456',exact:true}).click();
   await assertDismissed('View undrafted ticket');
   assert.equal(requests.filter(r=>r.path==='/api/run').length,0,'View never starts drafting');
-  assert.equal(await page.locator('#ticket-review-identity details').evaluate(el=>el.open),false,'Earlier messages stay collapsed instead of burying drafts');
-  assert.match(await page.locator('#ticket-review-identity').textContent(),/Synthetic inbound message <script>not executable<\/script>/);
-  assert.equal(await page.locator('#ticket-review-identity script').count(),0);
+  assert.equal(await page.locator('#ticket-review-identity').isVisible(),false,'No redundant ticket-details panel below the message');
+  assert.equal(await page.locator('#ticket-review-identity details').count(),0);
+  assert.match(await page.locator('#ticket-incoming').textContent(),/Synthetic inbound message <script>not executable<\/script>/);
+  assert.equal(await page.locator('#ticket-incoming script').count(),0);
+  assert.equal(await page.getByText('Older internal note.',{exact:true}).count(),0,'Earlier comments are not duplicated in the workspace');
+  assert.equal(await page.getByText('Partial synthetic preview.',{exact:true}).count(),0,'Removed history coverage does not leave an orphan disclaimer');
   await openInbox();
   await page.getByRole('button',{name:'Draft ticket 5123456',exact:true}).waitFor();
   listDelay=700;
@@ -156,9 +165,11 @@ try {
   assert.equal(await page.locator('#ticket-inbox').evaluate(el=>el.open),true,'Draft leaves the inbox open');
   await page.getByRole('button',{name:'View ticket 5123456',exact:true}).click();
   await assertDismissed('View completed draft');
-  assert.match(await page.locator('#ticket-review-identity').textContent(),/alex@example.invalid/);
-  assert.match(await page.locator('#ticket-review-identity').textContent(),/Not verified for sending/);
-  assert.equal(await page.locator('#ticket-review-identity a').getAttribute('href'),'https://opendoor.zendesk.com/agent/tickets/5123456');
+  assert.equal(await page.locator('#ticket-review-identity').isVisible(),false);
+  await page.locator('#ticket-view-message').click();
+  await page.getByRole('link',{name:'Open full ticket in Zendesk'}).waitFor();
+  assert.equal(await page.getByRole('link',{name:'Open full ticket in Zendesk'}).getAttribute('href'),'https://opendoor.zendesk.com/agent/tickets/5123456');
+  await page.evaluate(()=>document.querySelector('#ticket-reply').close());
   const beforeEdit=requests.length;
   await page.locator('#output .card-menu summary').first().click();
   await page.locator('#output .card-menu-action').first().click();
@@ -167,12 +178,14 @@ try {
   await page.evaluate(()=>{outputHasEdits=false;clearForm();activeTicket=null;workflowMode.value='auto';syncXaTools();});
   assert.equal(await page.locator('#ticket-review-identity').isVisible(),false,'A different chat never keeps the previous ticket identity');
 
-  const draftRequests=()=>requests.filter(r=>r.path==='/api/run'||(r.path==='/api/zendesk-review'&&r.body.action==='read')).length;
+  // Opening/reopening a ticket now checks current messages read-only. Only
+  // explicit drafting may create a model request.
+  const draftRequests=()=>requests.filter(r=>r.path==='/api/run').length;
   const beforeView=draftRequests();
   await openInbox();
   await page.getByRole('button',{name:'View ticket 5123456'}).click();
   await page.waitForFunction(()=>document.querySelector('#output').textContent.includes('Synthetic private note.'));
-  assert.equal(draftRequests(),beforeView,'A completed inbox draft only opens the saved response');
+  assert.equal(draftRequests(),beforeView,'A completed inbox draft opens the saved response and may refresh messages, never regenerate');
   await assertDismissed('View drafted response');
   await page.reload();
   await page.waitForFunction(()=>requestRuns.ticketHistory?.some(chat=>savedTicketDraft(chat)));
@@ -229,8 +242,7 @@ try {
   const reads=()=>requests.filter(r=>r.path==='/api/zendesk-review'&&r.body.action==='list').length;
   const beforeReopen=reads();
   await page.locator('#ticket-inbox-close').click();
-  await page.waitForFunction(()=>window.inboxTimers.at(-1).active===false);
-  assert.equal(await page.evaluate(()=>window.inboxTimers.at(-1).active),false,'Closing stops the refresh timer');
+  assert.equal(await page.evaluate(()=>window.inboxTimers.at(-1).active),true,'Closing retains the shared timer for the selected ticket');
   const beforeClosedPoll=reads();
   await page.evaluate(()=>TicketReview.instance.refreshIfVisible());
   assert.equal(reads(),beforeClosedPoll,'Closed inboxes do not poll');
@@ -377,12 +389,16 @@ try {
   await page.waitForFunction(()=>document.querySelector('#output').textContent.includes('New internal note for incoming 70'));
   assert.equal(await page.locator('#ticket-reply').evaluate(el=>el.open),false,'Draft reply moves straight to the new drafts');
   assert.equal(requests.filter(r=>r.path==='/api/run').length,beforeReplyRuns+1,'Explicit Draft reply generates once despite an older saved draft');
-  assert.equal(await page.locator('#ticket-review-identity details').evaluate(el=>el.open),false);
-  const draftCards=await page.locator('#output .copy-card').evaluateAll(cards=>cards.map(card=>({top:card.getBoundingClientRect().top,left:card.getBoundingClientRect().left})));
-  assert.equal(Math.abs(draftCards[0].top-draftCards[1].top)<2,true,'Both drafts are side by side on desktop');
+  assert.equal(await page.locator('#ticket-incoming').isVisible(),true,'The incoming message stays visible in the ticket, outside collapsed history');
+  assert.match(await page.locator('#ticket-incoming-message, .ticket-incoming-message').textContent(),/Synthetic inbound message/);
+  assert.equal(await page.locator('#ticket-incoming script').count(),0,'Customer content remains inert text');
+  assert.equal(await page.locator('#ticket-incoming [data-incoming-draft]').textContent(),'View draft');
+  assert.equal(await page.locator('#ticket-review-identity').isVisible(),false,'Drafting does not restore the removed details panel');
+  assert.equal(await page.locator('#output [role="tabpanel"]:visible').count(),1,'One full-width draft is shown on desktop');
+  assert.equal(await page.locator('#draft-panel-customer-reply').isVisible(),true);
   assert.equal(await page.locator('#output .draft-pair-nav button').count(),2,'Both drafts have direct navigation controls');
   await page.setViewportSize({width:390,height:844});
-  assert.equal(await page.locator('#output .draft-pair-nav button').first().isVisible(),true,'Narrow layouts offer quick jumps rather than requiring a long scroll');
+  assert.equal(await page.locator('#output .draft-pair-nav button').first().isVisible(),true,'Narrow layouts keep draft tabs reachable');
   await page.locator('#output .draft-pair-nav button').last().click();
   assert.equal(await page.locator('#output').evaluate(el=>el.scrollWidth>el.clientWidth),false,'Drafts fit the narrow workspace');
   await page.setViewportSize({width:1280,height:900});
@@ -392,20 +408,75 @@ try {
   await page.getByRole('button',{name:'View draft for ticket 5123456',exact:true}).click();
   await page.waitForFunction(()=>!ticketsLoading);
   assert.equal(requests.filter(r=>r.path==='/api/run').length,beforeReplyRuns+1,'The same incoming message opens its saved draft, without regeneration');
+  assert.equal(await page.locator('#ticket-incoming').isVisible(),true,'Saved ticket navigation restores the incoming card');
+  await page.locator('#ticket-view-message').click();
+  await page.waitForFunction(()=>!document.querySelector('#ticket-reply-draft').disabled);
+  assert.match(await page.locator('#ticket-reply-body').textContent(),/Synthetic inbound message/);
+  assert.equal(requests.filter(r=>r.path==='/api/run').length,beforeReplyRuns+1,'Viewing the message inside a ticket is read-only');
+  await page.locator('#ticket-reply-close').click();
   incomingId=71;listStamp++;
-  await openInbox();
-  await page.getByRole('button',{name:'Draft reply for ticket 5123456',exact:true}).waitFor();
-  await page.evaluate(()=>{const b=document.querySelector('#ticket-inbox-list [data-ticket-id="5123456"] [data-ticket-action="draft"]');b.click();b.click();});
+  // The inline card can draft a new incoming message without reopening inbox.
+  await page.locator('#ticket-view-message').click();
+  await page.waitForFunction(()=>!document.querySelector('#ticket-reply-draft').disabled);
+  await page.locator('#ticket-reply-close').click();
+  await page.locator('#ticket-incoming [data-incoming-draft]').click();
   await page.waitForFunction(()=>document.querySelector('#output').textContent.includes('New internal note for incoming 71'));
-  assert.equal(requests.filter(r=>r.path==='/api/run').length,beforeReplyRuns+2,'Inbox Draft reply handles a newer message once, including double clicks');
+  assert.equal(requests.filter(r=>r.path==='/api/run').length,beforeReplyRuns+2,'Inline Draft reply starts exactly one request for this message');
+  await page.reload();
+  await page.waitForFunction(()=>requestRuns.ticketHistory?.some(chat=>chat.ticket_id==='5123456'));
+  await page.evaluate(()=>openTicket('5123456'));
+  assert.equal(await page.locator('#ticket-incoming').isVisible(),true,'A page reload restores saved customer-message evidence');
+  assert.equal(requests.filter(r=>r.path==='/api/run').length,beforeReplyRuns+2,'Reloading never redrafts');
   incomingId=72;listStamp++;
   await openInbox();
   await page.getByRole('button',{name:'Draft reply for ticket 5123456',exact:true}).waitFor();
-  chats.get('5123456').turns.push({role:'assistant',status:'finished',reply_check:true,reply_check_draft:true,incoming_id:72,
-    text:'```\nOther-tab draft for message 72.\n```\n\n```\nOther-tab internal note.\n```'});
+  await page.evaluate(()=>{const b=document.querySelector('#ticket-inbox-list [data-ticket-id="5123456"] [data-ticket-action="draft"]');b.click();b.click();});
+  await page.waitForFunction(()=>document.querySelector('#output').textContent.includes('New internal note for incoming 72'));
+  assert.equal(requests.filter(r=>r.path==='/api/run').length,beforeReplyRuns+3,'Inbox Draft reply handles a newer message once, including double clicks');
+  assert.equal(await page.locator('#ticket-inbox').evaluate(el=>el.open),true,'Inbox Draft reply stays in the inbox after completion');
+  incomingId=73;listStamp++;
+  await openInbox();
+  await page.locator('#ticket-inbox-refresh').click();
+  await page.getByRole('button',{name:'Draft reply for ticket 5123456',exact:true}).waitFor();
+  chats.get('5123456').turns.push({role:'assistant',status:'finished',reply_check:true,reply_check_draft:true,incoming_id:73,
+    text:'```\nOther-tab draft for message 73.\n```\n\n```\nOther-tab internal note.\n```'});
   await page.getByRole('button',{name:'Draft reply for ticket 5123456',exact:true}).click();
   await page.waitForFunction(()=>document.querySelector('#output').textContent.includes('Other-tab internal note.'));
-  assert.equal(requests.filter(r=>r.path==='/api/run').length,beforeReplyRuns+2,'Durable matching-message checks prevent regeneration after another tab completes');
+  assert.equal(requests.filter(r=>r.path==='/api/run').length,beforeReplyRuns+3,'Durable matching-message checks prevent regeneration after another tab completes');
+  // Reply drafting must behave like initial drafting: retain the inbox, release
+  // other rows and keep late completions attached to their own conversations.
+  repliesForBoth=true;holdRuns=true;heldRuns.clear();
+  for (const width of [1280,390]) {
+    await page.setViewportSize({width,height:900});
+    incomingId++;listStamp++;
+    const before=requests.filter(r=>r.path==='/api/run').length;
+    await openInbox();
+    await page.locator('#ticket-inbox-refresh').click();
+    await page.getByRole('button',{name:'Draft reply for ticket 5123456',exact:true}).waitFor();
+    await page.getByRole('button',{name:'Draft reply for ticket 5123456',exact:true}).click();
+    await held('5123456');
+    assert.equal(await page.locator('#ticket-inbox').evaluate(el=>el.open),true,`${width}px: reply drafting keeps the inbox open`);
+    assert.equal(await page.getByRole('button',{name:'Drafting ticket 5123456',exact:true}).isDisabled(),true,'The running reply cannot be drafted again');
+    assert.equal(await page.getByRole('button',{name:'View reply for ticket 5123456',exact:true}).isEnabled(),true,'View reply remains available during drafting');
+    await page.getByRole('button',{name:'Draft reply for ticket 5123457',exact:true}).click();
+    await held('5123457');
+    assert.equal(await page.locator('#ticket-inbox').evaluate(el=>el.open),true,'Starting the second reply also retains the inbox');
+    assert.equal(requests.filter(r=>r.path==='/api/run').length,before+2,'Both replies draft concurrently without reopening the inbox');
+    const runningOutput=await page.locator('#output').textContent();
+    heldRuns.get('5123456')();
+    await page.waitForFunction(()=>[...requestRuns().values()].some(run=>run.ticketId==='5123456'&&run.state!=='running'));
+    assert.equal(await page.evaluate(()=>activeTicket),'5123457','A background reply completion does not switch conversations');
+    assert.equal(await page.locator('#output').textContent(),runningOutput,'A background reply does not replace the running ticket output');
+    heldRuns.get('5123457')();
+    await page.getByRole('button',{name:'View draft for ticket 5123457',exact:true}).waitFor();
+    assert.equal(await page.locator('#ticket-inbox').evaluate(el=>el.open),true,'Completed replies leave the inbox open');
+    await page.getByRole('button',{name:'View draft for ticket 5123456',exact:true}).click();
+    await assertDismissed(`${width}px: View draft opens the saved reply`);
+    assert.equal(requests.filter(r=>r.path==='/api/run').length,before+2,'View draft never regenerates a completed reply');
+    heldRuns.clear();
+  }
+  repliesForBoth=false;holdRuns=false;
+  await page.setViewportSize({width:1280,height:900});
   readDelay=0;chatDelay=0;listDelay=0;activityFailure=true;
   await openInbox();
   await page.waitForFunction(()=>document.querySelector('#ticket-inbox-list [data-ticket-id="5123456"]')?.textContent.includes('Reply check unavailable'));
@@ -423,7 +494,7 @@ try {
   assert.equal(await page.locator('#ticket-reply-draft').isDisabled(),true,'A stale reply view cannot enable generation for another ticket');
   assert.deepEqual(errors,[]);
   assert.ok(requests.filter(r=>r.path==='/api/zendesk-review').every(r=>['list','read','activity'].includes(r.body.action)));
-  console.log('PASS: focused incoming-message preview, Draft reply in preview/inbox despite older drafts, matching-message View draft and other-tab/double-click guards; collapsed history, desktop draft pair/mobile jumps, delayed/stale reads, parallel runs, inactive filtering and responsive cards.');
+  console.log('PASS: focused incoming-message preview without redundant ticket details, retained full-ticket access, Draft reply in preview/inbox despite older drafts, matching-message View draft and other-tab/double-click guards; desktop draft pair/mobile jumps, delayed/stale reads, parallel runs, inactive filtering and responsive cards.');
 } finally {
   for (const resolve of heldRuns.values()) resolve();
   await browser?.close();
