@@ -58,3 +58,44 @@ def matching(text, receipts):
     candidates = {(r.get('note_id'), r.get('customer_url')): r for r in receipts
                   if isinstance(r, dict) and r.get('body_sha256') == digest and r.get('note_id') and r.get('customer_url')}
     return next(iter(candidates.values())) if len(candidates) == 1 else None
+
+
+def update_from_item(item):
+    """An update has no customer field: retain evidence, not a target claim."""
+    if (item.get('type') not in {'mcp_tool_call', 'mcpToolCall'}
+            or item.get('server') != 'opshub' or item.get('tool') != 'call_operation'
+            or item.get('status') != 'completed' or item.get('error')):
+        return None
+    args = item.get('arguments') or {}
+    if not isinstance(args, dict) or args.get('operation_name') != 'UpdateCustomerNote':
+        return None
+    variables = args.get('variables') or {}
+    if not isinstance(variables, dict) or variables.get('contextType') != 'CONTACT':
+        return None
+    note_id, body = variables.get('id'), variables.get('body')
+    if (not isinstance(note_id, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,200}', note_id)
+            or not isinstance(body, str) or not body.strip()):
+        return None
+    result = item.get('result') or {}
+    if not isinstance(result, dict) or result.get('isError'):
+        return None
+    for block in result.get('content') or []:
+        try:
+            data = json.loads(block.get('text', '')) if block.get('type') == 'text' else {}
+            if (not data.get('errors') and not data.get('_error') and not data.get('_dry_run')
+                    and data['notes']['updateNote']['note']['id'] == note_id):
+                return {'note_id':note_id, 'body_sha256':body_hash(body)}
+        except (ValueError, KeyError, TypeError, AttributeError):
+            continue
+    return None
+
+
+def bind_updates(updates, originals):
+    """Only the caller's retained successful create/update establishes ownership."""
+    bound = []
+    for update in updates:
+        targets = {r['customer_url'] for r in originals if isinstance(r, dict)
+                   and r.get('note_id') == update.get('note_id') and r.get('customer_url')}
+        if len(targets) == 1:
+            bound.append({**update, 'customer_url':targets.pop()})
+    return bound

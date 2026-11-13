@@ -77,6 +77,14 @@
     if (!/^[ \t]*(?:\*\*)?Blocked\s*:/im.test(outside)) return null;
     return {message:outside, auth:/\bOpsHub\b[^.!?\n]{0,100}\b(?:expired|invalid)\b/i.test(outside)};
   }
+  function escalationReceipts(state = {}) {
+    // The server's posted_note is receipt-backed. A stage, note ID, user report
+    // or prose is not a substitute, and viewing this never rewrites action state.
+    const posted = Boolean(state.posted_note);
+    const sent = Boolean(state.slack_url && ['slack_sent','complete'].includes(state.stage));
+    return {posted, sent, heading:posted ? sent ? 'Slack sent · OpsHub note posted' : 'OpsHub note posted'
+      : sent ? 'Slack sent · OpsHub note pending' : ''};
+  }
   function pendingOutcome(data = {}) {
     if (data.source_refresh_required) data = {...data, workflow:{stage:'blocked',
       message:data.message || data.workflow?.message || 'The current request did not post.'}};
@@ -90,7 +98,8 @@
     const reportedNotPosted = !posted && /(?:^|\n|[.!]\s+)(?:NOT POSTED\b|(?:the (?:OpsHub )?note (?:was |is ))?not posted\b)/i.test(outside);
     const reported = reportedBlocker(data);
     const blocked = reported || data.needs_input || ['partial','needs_input','error','timeout','contract_error'].includes(data.status)
-      || ['needs_input','blocked','uncertain','integration_blocked','approval_blocked','slack_sent'].includes(state.stage);
+      || ['needs_input','blocked','uncertain','integration_blocked','approval_blocked'].includes(state.stage)
+      || (state.stage === 'slack_sent' && !posted);
     const reportedPending = /\b(?:posting|OpsHub note)\b[^.!?\n]{0,45}\b(?:pending|blocked|unconfirmed|not confirmed)\b/i.test(outside);
     const pendingPost = !posted && (unverifiedCompletion || data.task_post_requested || reportedNotPosted || reportedPending || state.stage === 'slack_sent');
     const question = data.input_question || state.question || (!posted && !state.blocker_code
@@ -129,11 +138,14 @@
     if (data.workflow?.draft_id && ['drafted','integration_blocked','approval_blocked'].includes(data.workflow.stage)) return 'Slack draft saved · Note pending';
     if (data.status === 'partial') return 'Needs attention';
     if (data.correction_save?.status === 'blocked') return 'Correction save blocked';
-    if (['posted','already_posted'].includes(data.post_status)) return 'Posted';
+    if (['posted','already_posted'].includes(data.post_status)) return data.note_action === 'updated' ? 'Updated' : 'Posted';
     if (data.response_kind === 'maintenance' && data.draft_edit_draft && data.workflow) {
       return data.workflow.posted_note ? 'Corrected draft · Earlier note posted' : 'Corrected draft · Not posted';
     }
-    if (data.workflow?.stage === 'complete' && data.workflow.posted_note) return 'Slack sent · Note posted';
+    if (['complete','slack_sent'].includes(data.workflow?.stage)) {
+      const receipts = escalationReceipts(data.workflow);
+      if (receipts.posted) return receipts.sent ? 'Slack sent · Note posted' : 'Note posted';
+    }
     if (data.workflow?.stage === 'completed' || row.category === 'other') return 'Completed';
     if (data.response_kind === 'maintenance') return data.source_save_draft && data.reply_check_draft
       ? data.correction_save?.status === 'already_covered' ? 'Existing rule applied · Draft ready' : 'Saved locally · Draft ready'
@@ -311,7 +323,7 @@
     }
     return {snapshot, refresh};
   }
-  const api = {labels, category, key, matches, excerpt, inputQuestion, reportedBlocker, pendingOutcome, sourceSavePresentation, latestTicketSourceReview, status, activity, attentionReason, ticketResolved, ticketTone, ticketOwnership, ticketTooltip, dateGroup, build, filter, createStatusTracker};
+  const api = {labels, category, key, matches, excerpt, inputQuestion, reportedBlocker, escalationReceipts, pendingOutcome, sourceSavePresentation, latestTicketSourceReview, status, activity, attentionReason, ticketResolved, ticketTone, ticketOwnership, ticketTooltip, dateGroup, build, filter, createStatusTracker};
   if (typeof module !== 'undefined') module.exports = api;
   root.HistoryView = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

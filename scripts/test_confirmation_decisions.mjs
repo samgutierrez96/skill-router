@@ -30,7 +30,23 @@ for (const question of [
 assert.equal(decisions('Are both Alex’s? Should primary@example.invalid be the primary email?').length, 2);
 assert.equal(decisions('Are both Alex’s and should primary@example.invalid be the primary email?').length, 2);
 assert.equal(decisions('Are both Alex’s?\n\nCan we keep the verified phone?').length, 2);
+const requested = 'Confirm I should merge, then verify contacts and post the note?';
+assert.deepEqual(decisions(requested), [{question:requested, requested:true, options:[
+  {label:'Confirm', answer:`Regarding “${requested}”: Confirm.`},
+  {label:'Do not proceed', answer:`Regarding “${requested}”: Do not proceed.`},
+]}]);
+assert.equal(decisions('Please confirm that we can continue the retained request?')[0].options[0].label, 'Confirm');
+assert.equal(decisions('Warning: the other login will be removed.\n\n'+requested)[0].question, requested);
+assert.equal(decisions(requested+'\n\nIs this the verified caller?').length,2);
 for (const question of [
+  'Please confirm the primary email.',
+  'Confirm I should merge if both profiles belong to this caller?',
+  'Confirm I should merge or post only?',
+  'Confirm I should not merge?',
+  'The customer asked: Confirm I should merge?',
+  '“Confirm I should merge?”',
+  '> Confirm I should merge?',
+  '```\nConfirm I should merge?\n```',
   'Primary email: primary@example.invalid.',
   'Should primary@example.invalid be the primary email',
   'Should primary@example.invalid or alternate@example.invalid be primary?',

@@ -1,0 +1,189 @@
+# Browser preference rollout — November 12, 2026
+
+## Current state: Agent 360 restored
+
+Sam explicitly requested Agent 360 re-enablement later on November 12, 2026.
+Its existing Codex MCP entry is enabled again, and the original default legacy
+MCP entry is restored. The global/project guidance and shared browser owner now
+select Agent 360 for required Router UI work while native Chrome worker access
+remains unverified. Sufficient direct connectors remain first. Background-window,
+identity, action-time approval and duplicate-action safeguards are unchanged.
+Connection restoration never resumes or repeats a saved customer action.
+
+The native diagnostic notice is hidden when Agent 360 is explicitly configured
+again. Configuration state is not proof of extension connectivity. A read-only
+check through Router loaded `browser-mcp` as connected, but its public-page
+navigation check reported the extension disconnected before creating a test tab.
+No customer records or saved workflow were opened. The historical Chrome-only
+diagnostics below do not describe the current Agent 360 authorization state.
+
+Shared owner: `samgutierrez96/agent-skills`, `skills/browser-navigation/`.
+Installed owner: `~/.codex/skills/browser-navigation/SKILL.md`.
+The global Codex AGENTS rule applies the preference across projects; each of
+the nine custom workflow skills references this owner. Explicit Agent 360-only
+instructions in Notes, Zendesk and Account Merge are made surface-aware.
+
+## Runtime boundary
+
+The connected desktop ChatGPT Chrome extension is preferred for required browser
+work. The normal Router project execution uses the current project AGENTS and
+actual Codex app-server tools; its global/project source changes select the
+native integration only where exposed. Neither project instructions nor a
+desktop discovery result adds browser capabilities to a headless worker.
+
+Sam subsequently disabled Agent 360 on November 12, 2026 to validate Chrome
+without a fallback. The Codex `browser-mcp` server is disabled and its entry
+has been removed from the legacy worker's default `~/.cursor/mcp.json`.
+Existing processes may retain loaded tools until reloaded; instructions prohibit
+using or re-enabling them. This does not uninstall the Agent 360 extension.
+The legacy `agent-worker.mjs` still selects only separately configured MCP
+servers: no native desktop MCP endpoint is invented and no headless migration
+is claimed. Workers without Chrome must report a concrete browser blocker.
+Other connector settings and credentials are unchanged. Custom
+`SKILL_ROUTER_MCP_CONFIG` files must not reintroduce Agent 360. Validate actual
+runtime capability when browser work is needed; log `unavailable` as appropriate.
+
+## Native connection diagnostics — November 12, 2026
+
+The Router process can outlive the desktop session that launched it. Its
+inherited native channel paths can then expire; refreshing the webpage does not
+replace the background process environment. Relaunch only after confirming that
+no workflow is running. Preserve all retained state and receipts, and never
+replay a customer action as a connection test.
+
+`/api/runtime` now exposes metadata-only `native_browser_connection` status and
+the page shows an explicit blocker notice. Health polling makes no browser calls
+and does not disable sufficient direct connectors. Live inherited paths are
+**unverified**, not proof of Chrome capability. Actual failed native tool calls
+can classify disconnection or the exact Work-settings denial; assistant prose
+cannot establish either. Paths, executor identities and arbitrary tool results
+are not retained in this diagnostic state or returned in health responses.
+
+An observed fresh-worker test reached the native service but returned “Local
+browser use is disabled in Work settings,” while the initiating desktop chat
+could list the Chrome integration. Therefore replacing an expired channel is
+not sufficient to claim worker browser readiness. Do not disable signature or
+access checks, impersonate another executor, reuse approval, or install a proxy
+to bypass that denial. Supported runtime access remains a separate requirement.
+
+The idle service was subsequently relaunched from a live desktop context with
+all retained workflow-state file hashes unchanged. An explicit read-only test
+through the replacement service still returned “native pipe closed before
+response”; the worker notice classified it as disconnected. No customer action
+was replayed. Native Chrome access in the initiating desktop chat does not
+establish native Chrome access in the replacement app-server worker.
+
+Local checks: 568 Python tests, submission checks, 17 routing and nine fast-path
+cases, isolated native-connection/pending-outcome/theme browser tests, indexed
+publication guard and whitespace checks passed. Browser tests used the existing
+bundled Playwright via `NODE_PATH`, synthetic APIs only. The live read-only check
+establishes a remaining connection blocker, not operational acceptance.
+
+## Transport-only requirement and startup probe — November 12, 2026
+
+Sam requires the existing Router interface, workflows, selected source packages,
+retained conversations and business rules to remain unchanged. The requested
+change is the browser transport only: ChatGPT Chrome instead of Agent 360. A
+desktop handoff/redesign has not been selected or authorized as the solution.
+
+A subsequent process check found live browser and app-tools channel paths, with
+the same inherited context throughout the inspected Router worker tree. No
+static override of those environment keys was found in the user configuration.
+An isolated read-only probe supplied Router's existing client identity through
+the installed CLI's `--startup-client-info` option as well as `initialize`.
+`configRequirements/read` returned no explicit browser/computer-access ban; the
+native `cua.listBrowsers()` call still returned the Work-settings denial. That
+startup experiment was not applied to production because it did not fix access.
+
+These results establish a continuing worker-specific access failure, not that
+the user's desktop Chrome switch is off, nor that all external-worker
+integration is categorically unsupported. A supported worker authorization and
+connection path is still needed. No workflow was replayed or changed, no
+handoff was implemented, and no browser-access checks were bypassed.
+
+## Conversation-scoped access investigation — November 12, 2026
+
+Read-only follow-up checks ruled out two additional explanations:
+
+- An isolated worker with the separately configured legacy `node_repl` server
+  disabled still received the native Work-settings denial. No machine setting
+  was changed for this isolation test.
+- `plugin/list` reports Chrome, Browser and Unified Computer Use installed,
+  enabled and available. Explicitly selecting the returned Chrome plugin ID
+  through a schema-supported mention input still received that denial. Plugin
+  installation/selection alone is therefore not a demonstrated fix.
+
+The browser-related environment settings in the inspected working desktop
+native process and Router native process matched. The bundled native browser
+service performs a signed access check using the current session and turn, as
+well as the inherited executor context. Live shared channel paths consequently
+do not establish authorization for a separately created Router conversation.
+This is evidence about the failing access check, not permission to construct
+private requests, borrow another conversation's identifiers, skip signature
+verification or alter the vendor runtime.
+
+The installed protocol exposes ordinary plugin discovery/selection and
+platform-selected capability roots, but the inspected schema did not identify
+a browser/Work-settings enrollment operation for this client. Capability-root
+identifiers must come from their selecting platform; none were invented. The
+remaining task is a supported authorization path for Router's own native
+session/turn, with the existing workflows and approvals preserved. The goal
+remains incomplete; these diagnostic results are not browser acceptance.
+
+### Retained lifecycle check
+
+Earlier native availability probes were ephemeral, whereas operational Router
+cases retain their conversations. A synthetic retained conversation was tested
+separately, then its worker was closed and that exact conversation resumed in a
+new worker. Both native `cua.listBrowsers()` calls returned the Work-settings
+denial; the resume retained the same thread identity. No customer records were
+read and no business action was executed. Persistence and ordinary resume alone
+are therefore not a demonstrated authorization fix. Do not present ephemeral
+test failures as the only evidence for retained operational cases.
+
+### Blocker audit
+
+The same worker-specific native access failure remained through the original
+goal turn and two continuations. The final read-only state check found Router
+running on app-server, live inherited channel paths, native browser/computer
+features enabled, Agent 360 disabled, and no running managed control socket at
+the installed CLI's documented default location. No changed condition justified
+another identical model/browser probe.
+
+The requested replacement has **not** passed acceptance. It still needs a
+supported way for the native desktop host to authorize Router's own session
+and turn, followed by verification through Router itself of browser availability,
+the required unfocused task window, reads/navigation, retained resume and
+required action-time approvals. Direct-connector-first routing, workflow source
+ownership, caller isolation and completed-action receipts must remain unchanged.
+Desktop-chat success and synthetic regression tests alone cannot satisfy this.
+
+The investigation is blocked pending supported integration/enrollment guidance
+or an equivalent product-side authorization change. This is not a conclusion
+that every external-worker integration is impossible. No handoff redesign,
+identity borrowing, guard bypass, vendor-cache patch or Agent 360 fallback was
+implemented. A support escalation, if requested, should contain only the
+synthetic reproduction and fixed diagnostic outcomes above, not customer cases,
+channel paths, executor identities, credentials or browsing history.
+
+## Timing
+
+The shared skill includes a private metadata-only logger, stopwatch and paired
+summary. Browser-block and complete-workflow times are distinct. Track retries,
+failed/blocked attempts, cache/order and fallback reasons. Logs live outside both
+repositories under `~/.codex/browser-benchmarks/`; do not attach customer payloads
+or replay merges, case closures, sends, note posts or bookings for comparisons.
+
+Use matched, sequential read-only pairs with alternating starting order; require
+at least five successful balanced warm pairs before describing a directional
+browser signal. Public-page tests do not establish Admin/OpsHub performance.
+Existing Router `run_metrics.py` timings measure a different scope and must not
+be presented as matched browser comparisons. No telemetry/UI feature is claimed
+here; recording is performed by the browser workflow using the shared logger.
+
+## Local validation and publication
+
+Run shared timing tests and skill validation, verify source/mirror inventory
+hashes, and run focused source-catalog/project-parity checks. No live customer
+actions are part of validation. Save locally on the existing working branches;
+publication and main integration remain with the existing 7 p.m. sync.

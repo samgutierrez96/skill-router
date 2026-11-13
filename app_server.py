@@ -13,6 +13,7 @@ import queue
 import subprocess
 import threading
 import time
+import native_connection
 
 
 class TransportError(Exception):
@@ -285,6 +286,7 @@ class AppServer:
             def emit(event):
                 if event is not None:
                     event = {**event, 'elapsed_ms': milliseconds()}
+                    native_connection.observe(event)
                 lines.append(json.dumps(event))
                 if on_event:
                     on_event(event)

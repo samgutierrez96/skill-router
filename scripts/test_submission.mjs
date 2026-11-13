@@ -47,7 +47,7 @@ const context = vm.createContext({
   workflowForm:{...element(),addEventListener: (type,handler) => {continueRequest = handler;}},
   document:{createElement:element, createTextNode:text => ({textContent:text}), querySelector:selector => selector === '#request-time' ? requestTime : element()}, crypto:webcrypto,
   submit: {}, status: element(), saveTools: {}, setInterval, clearInterval, TextDecoder,
-  output: {...element(), classList: { add() {} }},
+  output: {...element(), classList: { add() {}, remove() {} }},
   resizeInput() {}, rememberDraftView() {}, API_BASE: '', performance,
   saveRequest:async () => ({status:'finished'}),
   renderOutput: (text) => rendered.push(text),
@@ -984,6 +984,11 @@ for (const query of [
   'It should say the appointment was confirmed.', 'Save this for future use.',
   "The timing line is redundant. Don't mention it unless I say it. Let's save where this needs to be saved.",
   "Let's save this, please.",
+  'why didnt you attach the issue report that was filed',
+  'why didnt you attacth the issue report that was filed',
+  "Why didn't you include the ticket I filed?", 'Did you forget to attach the report?',
+  'look for it', 'Can you find it?', 'Please check that again.',
+  'actually, i scheduled a showing', 'Actually I already filed the ticket.',
 ]) {
   context.continuationQuery = query;
   assert.equal(vm.runInContext('isNotesFollowupQuery(continuationQuery)',context),true,query);
@@ -993,6 +998,9 @@ for (const query of [
   'Agent called to correct an appointment; post it',
   'The caller said "post it again".', '> Please correct the note.',
   '```\nPlease correct the note.\n```', 'Seller needs the note updated.',
+  'Caller said "look for it".', '> look for it', '```\nlook for it\n```',
+  '"why didnt you attach the report"', 'Look for a different property.',
+  'Actually, the agent called about a showing.',
 ]) {
   context.continuationQuery = query;
   assert.equal(vm.runInContext('isNotesFollowupQuery(continuationQuery)',context),false,query);
@@ -1074,3 +1082,54 @@ for (const freshChat of [false,true]) {
   await detached;
 }
 console.log('PASS: selected XA corrections/reposts retain one caller, workflow, evidence and sidebar chat; source saves never imply posts; new callers and explicit boundaries stay separate.');
+
+// Match DOM textContent replacement semantics: assigning it removes child links.
+// Exercise the real result renderer and saved-call handler, without a browser.
+const savedStatus = element();
+Object.defineProperty(savedStatus, 'textContent', {
+  get() { return this.children.map(child => child.textContent || '').join(''); },
+  set(value) { this.children = value ? [{textContent:String(value)}] : []; },
+});
+context.status = savedStatus;
+context.notesChat = {id:'active-session',call_id:'active-call',ready:true};
+const customerLink = 'https://opshub.apps.opendoor.com/customers/synthetic-saved-customer';
+const propertyLink = 'https://opshub.apps.opendoor.com/property/synthetic-property';
+const savedNote = '```\nProperty Address: N/A\n\nReason for Call: Synthetic status request.\n\nCustomer Concerns: Confirmation needed.\n\nSolution Offered: Confirmed the request.\n\nFollow Up Link: '+propertyLink+'\n```';
+const requestsBeforeReopen = payloads.length;
+const continuityBeforeReopen = continuityPayloads.length;
+for (const outcome of ['posted','already_posted','not_posted',undefined]) {
+  context.savedLinkRun = {id:'saved-link-'+(outcome || 'draft'),route:'xa-notes',state:'finished',
+    query:'Synthetic saved call.',createdAt:Date.now(),updatedAt:Date.now(),elapsed:1,
+    data:{status:'finished',route:'xa-notes',result:savedNote,
+      notes_chat:{id:'saved-session',call_id:'saved-call',ready:true},
+      ...(outcome ? {post_status:outcome} : {}),
+      ...(['posted','already_posted'].includes(outcome) ? {post_link:customerLink,
+        post_receipt:{note_id:'synthetic-saved-note',customer_url:customerLink}} : {}),
+      ...(outcome === 'not_posted' ? {post_message:'Synthetic lookup blocked.'} : {})}};
+  const unchangedRun = JSON.stringify(context.savedLinkRun.data);
+  vm.runInContext('requestRuns().set(savedLinkRun.id,savedLinkRun); showRequest(savedLinkRun.id);',context);
+  assert.match(savedStatus.textContent,/Saved call\. Follow-up and Verify outcome/);
+  const links = savedStatus.children.filter(child => child.href);
+  if (['posted','already_posted'].includes(outcome)) {
+    assert.match(savedStatus.textContent,/posted to OpsHub/i,'Reopening retains the posting confirmation');
+    assert.equal(links.length,1,'Reopening retains a clickable customer-page link');
+    assert.equal(links[0].href,customerLink,'The receipt link is not the note’s property link');
+    assert.equal(links[0].target,'_blank');
+  } else {
+    assert.equal(links.length,0,'Drafts and unposted notes cannot gain a posting link');
+    if (outcome === 'not_posted') assert.match(savedStatus.textContent,/Not posted to OpsHub: Synthetic lookup blocked/);
+  }
+  vm.runInContext('showRequest(savedLinkRun.id)',context);
+  assert.equal((savedStatus.textContent.match(/Saved call\./g) || []).length,1,'Repeated opening does not accumulate banners');
+  assert.equal(JSON.stringify(context.savedLinkRun.data),unchangedRun,'Display does not rewrite the saved outcome');
+}
+assert.equal(payloads.length,requestsBeforeReopen);
+assert.equal(continuityPayloads.length,continuityBeforeReopen,'Opening saved calls never replays a post');
+context.savedLinkRun={...context.savedLinkRun,id:'saved-updated',data:{...context.savedLinkRun.data,
+  post_status:'posted',note_action:'updated',post_link:customerLink,
+  post_receipt:{note_id:'synthetic-saved-note',customer_url:customerLink}}};
+vm.runInContext('requestRuns().set(savedLinkRun.id,savedLinkRun); showRequest(savedLinkRun.id);',context);
+assert.match(savedStatus.textContent,/Original OpsHub note updated/);
+assert.equal(HistoryView.status({run:context.savedLinkRun}),'Updated');
+assert.equal(payloads.length,requestsBeforeReopen,'Reopening an updated note never repeats the edit');
+console.log('PASS: saved-call customer links and posted/already-posted/not-posted outcomes survive reopening; drafts stay unposted and no action is replayed.');

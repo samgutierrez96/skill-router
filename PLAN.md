@@ -1,3 +1,39 @@
+# Adaptive composer and receipt-consistent outcomes — November 12, 2026
+
+Implemented locally. The reading surface now takes only its natural content
+height for short results, keeping the existing action panel/composer directly
+below them. Long results shrink to available space and scroll above the same
+controls at the viewport bottom. Empty/home behavior stays unchanged. CSS flex
+sizing adapts to expanding context, editing, textarea growth and resizing; no
+controls are cloned/reparented and no new action handlers or stored state exist.
+
+Escalation outcome headings and sidebar labels now share receipt-backed display
+evidence. A posted_note receipt overrides an outdated slack_sent stage's pending
+label and suppresses its routine duplicate-post prompt/button. Stored stages and
+receipts are not rewritten. Bare IDs, prose and user reports cannot create green
+posting checks; absent receipts retain pending/verification. Explicit revised-
+draft posting, independent input requests and source-refresh guards remain.
+Blocked instruction saving remains distinct from an already confirmed note.
+
+Owner: samgutierrez96/skill-router, root application sources, codex/work. Fetched
+origin/main (0e04bbd); history-view.js and sidebar.css matched it byte-for-byte
+before editing. Preserved the accepted local verification/task UI changes in
+index.html and unrelated work. No owning workflow/skill or backend was changed.
+
+Synthetic adaptive-composer checks cover five sizes including a tall desktop,
+both themes, short/long results, expanding/collapsing context, growing input,
+resizing, stale stage/positive receipt, missing receipt, source-save blockers,
+independent questions, source-refresh isolation and zero operational requests.
+History, submission, sidebar, draft-tabs, ticket-dock/submission/completion,
+sent-reply recovery, workflow/pending/verification choices, Pricing-field,
+composer, theme, home/activity and reply-navigation checks pass, plus all 557
+Python tests, 17 routing/nine helper cases and syntax/whitespace checks.
+
+Static service HTML/CSS/JavaScript matches source. No live sends/posts, customer
+record changes, instruction saves, model calls, server restart or forced browser
+reload. Saved locally; publication validation, commits/pushes/main integration
+remain with the existing 7 p.m. America/New_York synchronization task.
+
 # Less-scrolling workspace pass 2 — November 11, 2026
 
 Implemented locally. Zendesk draft pairs use full-width Customer reply / Internal

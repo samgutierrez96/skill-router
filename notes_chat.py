@@ -167,9 +167,12 @@ class NotesChat:
     def confirm_recorded_post(self, chat_id, call_id, thread_id, receipt, *, resolved_correction=False):
         """Reconcile a checked runtime receipt, without invoking the workflow."""
         with self.lock:
-            s = self.state
-            if s.get('running') or (s.get('id'), s.get('call_id'), s.get('thread_id')) != (chat_id, call_id, thread_id):
-                raise ValueError('The active call changed. No saved state was updated.')
+            active = self.state
+            candidates = [s for s in [active, *active.get('archived_sessions', [])]
+                          if (s.get('id'), s.get('call_id'), s.get('thread_id')) == (chat_id, call_id, thread_id)]
+            if len(candidates) != 1 or candidates[0].get('running'):
+                raise ValueError('The saved call changed. No saved state was updated.')
+            s = candidates[0]
             if s.get('needs_input') and not resolved_correction:
                 raise ValueError('The call still has an unanswered question; receipt verification cannot dismiss it.')
             saved = {'call_id': call_id, **receipt}
@@ -177,7 +180,12 @@ class NotesChat:
                 s['post_receipts'] = [*s.get('post_receipts', []), saved]
             s.update(attention=False, post_requested=False, needs_input=False)
             self._save()
-            return self.public()
+            if s is active:
+                return self.public()
+            # Verify an archived receipt without restoring it over a newer
+            # caller or changing that caller's running/action state.
+            return {'id':chat_id, 'call_id':call_id, 'ready':False, 'running':False,
+                    'needs_input':False, 'attention':False, 'archived':True}
 
     def execute(self, query, revision, runner, *, chat_id, call_id, action, request_id, post_requested, verification_only=False, refresh_instructions=False):
         if not self.lock.acquire(blocking=False):

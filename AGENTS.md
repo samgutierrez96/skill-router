@@ -9,6 +9,22 @@ The application source is at the repository root. The skill packages loaded by
 registry.json remain owned by their active projects and the separate agent-skills
 repository; do not duplicate or silently replace those sources here.
 
+## Browser transport preference and timing
+
+Follow the global `browser-navigation` skill when an owning workflow actually
+requires live UI. Prefer the new ChatGPT Chrome integration only when the
+executing runtime exposes its documented tools and satisfies that workflow's
+background-window constraints. A connection in the desktop chat does not prove
+availability in the project's app-server, CLI or legacy SDK worker. Sam explicitly
+re-enabled Agent 360 on November 12, 2026. Use its configured MCP connection for
+required browser steps in Router while native Chrome remains unverified; keep
+sufficient direct connectors first and never replay pending customer actions as
+part of reconnecting. Report an actual Agent 360 blocker if it cannot connect;
+never configure the desktop extension as an invented MCP server. Browser
+selection and timing guidance live in the shared skill and owning projects,
+not a Router-authored business-rule overlay. Existing direct-connector and
+no-browser fast paths are unchanged. See `design/browser-navigation.md`.
+
 ## Direct-source correction boundary
 
 Skill Router owns transport, request state, source ownership checks and verified

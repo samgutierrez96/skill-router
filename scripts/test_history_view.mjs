@@ -2,6 +2,15 @@ import assert from 'node:assert/strict';
 import History from '../history-view.js';
 
 const now = new Date(2026, 9, 28, 12).getTime();
+const staleStage={stage:'slack_sent',posted_note:{note_id:'synthetic-note'},slack_url:'https://example.slack.com/archives/CTEST/p1234567890123456'};
+const beforeStage=JSON.stringify(staleStage);
+assert.equal(History.escalationReceipts(staleStage).heading,'Slack sent · OpsHub note posted');
+assert.equal(History.pendingOutcome({route:'xa-quick-slack',status:'finished',workflow:staleStage}),null);
+assert.equal(History.status({category:'escalations',state:'finished',run:{data:{route:'xa-quick-slack',status:'finished',workflow:staleStage}}}),'Slack sent · Note posted');
+assert.equal(History.status({category:'escalations',state:'finished',run:{data:{route:'xa-quick-slack',response_kind:'maintenance',correction_save:{status:'blocked'},workflow:staleStage}}}),'Correction save blocked','Failed source saving remains separate from a confirmed post');
+assert.equal(History.escalationReceipts({stage:'complete',posted_note:{note_id:'synthetic'}}).heading,'OpsHub note posted','A note receipt cannot invent a Slack receipt');
+for(const state of [{stage:'complete',note_id:'synthetic'},{stage:'slack_sent'},{}])assert.equal(History.escalationReceipts(state).posted,false);
+assert.equal(JSON.stringify(staleStage),beforeStage,'Receipt-derived labels never rewrite workflow history');
 assert.equal(History.status({state:'finished',run:{data:{response_kind:'maintenance',
   correction_save:{status:'blocked'}}}}),'Correction save blocked');
 const run = (id, route, query, result, extra={}) => ({id, route, query, data:{result}, state:'finished', createdAt:now-1000, updatedAt:now, seenAt:1, ...extra});

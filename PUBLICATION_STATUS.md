@@ -1,3 +1,118 @@
+# Local in-place OpsHub note corrections — November 12, 2026
+
+The default correction post edits the original verified CONTACT note using one
+UpdateCustomerNote call. The same-call note ID, caller URL and exact corrected
+body are receipt-bound; successful edits retain the original ID and display as
+Updated. Explicit repost/restore remains separate. Failed, ambiguous and
+unconfirmed edits never fall back to create/delete or automatically retry.
+No customer note was changed to test this implementation.
+
+Router transport, native update receipts, caller binding and display checks are
+saved on codex/work. Active XA Notes SKILL.md, CORE.md and AGENTS.md plus their
+inventory-backed canonical mirrors/hashes are saved on the existing agent-skills
+branch. Fetched origin/main was reviewed without overwriting pending local work.
+Functional synthetic checks are recorded in the chat; publication validation,
+commits, pushes and main integration remain with the existing 7 p.m. sync.
+All 582 Python tests passed with the documented fixture model override;
+deterministic update transport, submission/tool-receipt display, 17 routing/nine
+helper cases, skill validation and whitespace checks also passed. The local
+service reports the in-place-update capability loaded. No service restart,
+operator-tab refresh or live customer action was initiated to verify this.
+
+# Local ticket text containment and spacing — November 12, 2026
+
+Saved in the canonical Router workspace on codex/work after fetching and
+comparing origin/main (0e04bbd), preserving all existing accepted work.
+Appending a blocker/context response now preserves structured output styling.
+Workflow ticket headings, fields and supporting text share an inset reading
+surface; white field cards, consistent padding and wrapping follow the existing
+brand palette. Long labels shrink/wrap beside fixed copy controls, and links
+remain inside cards without truncating or changing their copyable contents.
+No workflow instructions, installed skills, customer state or action guards changed.
+
+Validation: the new structured-output regression failed before the fix and
+passed afterward. Fixture-only ticket/Pricing checks verify actual text bounds
+at six widths (320–1463px), both themes, exact copy/edit, dialogs and submission
+isolation. Readability, pending outcomes, adaptive composer, draft tabs, workflow
+dock and submission suites passed; all 572 Python tests, 17 routing/nine helper
+cases and whitespace checks passed with locally configured dependencies.
+Synthetic screenshots were visually checked and remain outside the repository.
+The local service serves the updated index.html byte-for-byte; no restart,
+customer workflow replay, live send/post or operator-tab refresh was performed.
+
+Local save only. Publication validation, commits, push and main integration
+remain with the existing 7 p.m. America/New_York GitHub synchronization task.
+
+# Local adaptive composer and outcome-label fix — November 12, 2026
+
+Saved in the canonical Router workspace on codex/work after fetching origin/main
+(0e04bbd) and reviewing source/history. The initial history-view.js/sidebar.css
+matched main; existing local verification/task changes and all unrelated work
+are preserved. No backend, workflow instructions or installed skills changed.
+
+Short responses keep the existing action/composer surface below their content;
+long content retains a scrolling reader and bottom controls. Shared receipt
+presentation aligns posted-note headings, checks and sidebar outcomes despite
+an outdated pending stage. Routine duplicate-post prompts disappear only with
+the existing receipt; stored stages, receipts and explicit action authority are
+unchanged. Instruction-save failure stays visible and distinct from posted notes.
+
+Adaptive browser checks cover light/dark, five sizes including tall desktop,
+short/long content, context expansion/collapse, textarea growth, resizing, stale
+stages, no-receipt and source-refresh recovery, independent questions and no
+operational requests. History/submission/sidebar/draft-tabs/ticket-dock/ticket
+submission/completion/sent-reply/workflow/pending/verification/Pricing/composer/
+theme/home/reply-navigation checks pass, as do all 557 Python tests, 17 routing/
+nine helper cases and syntax/whitespace checks against local dependencies.
+Fixture screenshots remain outside the repository. Static service file hashes
+match source; no live customer/model/source-save requests, external mutations,
+service restart or browser refresh were performed.
+
+Local save only; no publication validation, commit, push or main integration.
+Awaiting the existing scheduled 7 p.m. America/New_York GitHub synchronization.
+
+# Local blocked-recipient correction fix — November 12, 2026
+
+Saved in the canonical Skill Router workspace on codex/work after fetching and
+comparing origin/main (0e04bbd), preserving the earlier mixed-authorization fix
+and unrelated accepted work. The blocked-send gate now lets a retained recipient
+edit reach its native session in draft scope without treating it as a send retry.
+Channel/approval restriction codes survive draft edits, missing receipts and
+follow-up questions. Explicit retries remain blocked. No business-rule source,
+installed skill or provenance inventory required changes.
+
+Validation: the new synthetic regressions failed before the fix and passed
+afterward; all 557 Python tests, submission controls, 17 routing/nine helper
+cases and whitespace checks passed with local authoritative dependencies.
+The idle local service was reloaded and its recipient-revision capability
+verified; all five persisted workflow/history files were byte-identical.
+No live customer workflow was resumed, sent, drafted or posted. No commit or
+push: publication validation and main integration remain with the scheduled
+7 p.m. America/New_York task.
+
+# Local mixed escalation authorization fix — November 12, 2026
+
+Saved on codex/work after fetching/comparing origin/main (0e04bbd), preserving
+accepted local work. The existing action selector now resolves current escalation
+shorthand before the standalone post-it shortcut. Historical completion reports,
+explicit OpsHub-only scope and draft/no-send/no-post restrictions cannot become a
+new send. Original request text and pending-answer session/scope are preserved.
+Workflow wording stays in the inventory-owned Escalations runtime and detailed
+source, reconciled with the agent-skills distribution and inventory hashes.
+Synthetic local tests cover mixed wording, harmless spelling noise when explicit
+escalation authority exists, required identity answers and non-send boundaries.
+No live sends/posts or customer fixtures. GitHub publication remains queued for
+the existing 7 p.m. America/New_York task.
+
+Validation: targeted escalation/recovery/receipt and ownership checks, the full
+Python suite, submission controls, 17 routing/nine helper cases, skill format,
+inventory snapshots and whitespace checks passed. The idle local service was
+reloaded and its whole-request-authorization capability verified; all five
+persisted workflow/history files remained byte-identical. No pending customer
+workflow was resumed. Existing old-source escalation sessions retain their
+source-refresh safety stop; use fresh context for the next escalation rather
+than replaying the old case as part of this instruction update.
+
 # End-of-day publication review — November 11, 2026
 
 Reviewed against fetched main (8083ec0) in an isolated checkout, preserving the
@@ -1931,3 +2046,19 @@ submission checks; 17 routing/nine fast-path cases; git diff --check. The idle
 4178 service was reloaded, the capability confirmed and workflow-store hashes
 verified unchanged. No live generation, sends/posts, customer fixtures or skill
 source changes.
+
+## November 12, 2026 — saved-call customer posting link
+
+Saved locally in the canonical Skill Router workspace on codex/work. After
+fetching origin, checked the remote branch's saved-call/result-rendering code
+against the newer working copy and preserved existing local changes. The fix
+appends caller-continuity guidance instead of clearing the posting status and
+customer-page anchor. Workflow skills, receipts and posting actions are unchanged.
+
+Validation passed: 560 Python tests; submission checks including posted,
+already-posted, not-posted, draft and repeated-open regressions; history read
+checks; 17 routing and nine fast-path cases; git diff --check. The running local
+4178 service serves the updated page without a restart. No live sends/posts,
+customer fixtures, commits, pushes or main integration. Refresh an idle page
+after preserving unsent input. GitHub publication remains for the scheduled
+7 p.m. America/New_York synchronization task.

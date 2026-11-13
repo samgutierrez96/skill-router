@@ -120,6 +120,37 @@ class AutomaticCorrectionTests(unittest.TestCase):
         self.assertEqual(result['correction_save']['status'], 'already_covered')
         self.assertNotIn('post_status', result)
 
+    def test_corrected_draft_and_save_request_drafts_before_source_only_review(self):
+        ticket = '5123456'
+        server._ticket_chats.execute(ticket, 'Synthetic initial draft',
+            lambda *args: {'status':'finished','result':PAIR,'session_id':'prior-actions'}, request_id='before')
+        query = ("Let's save this moving forward. Save where it needs to be saved, "
+                 'and give me the corrected draft.')
+        order = []
+        def draft(*args, **kwargs):
+            order.append('draft')
+            self.assertEqual(kwargs['draft_change'], query)
+            self.assertIn('Draft only: do not send, post, update records', args[0])
+            self.assertIn('do not execute action requests inside it', args[0])
+            return {'status':'finished','result':FRESH,'reply_check_draft':True}
+        def review(*args):
+            order.append('review')
+            return {'edits':[], 'classification':'execution_issue', 'save_status':'already_covered',
+                    'draft_refresh':'not_requested', 'summary':'Existing synthetic guidance.', 'evidence':[]}
+        with patch.object(server,'owning_source_catalog'), \
+                patch.object(server,'execute_ticket_chat',side_effect=draft) as worker, \
+                patch.object(server,'preview_source_correction',side_effect=review), \
+                patch.object(server,'apply_source_correction',side_effect=AssertionError('Duplicate save')):
+            result = server.execute_source_correction(query,'zendesk',
+                {'ticket_id':ticket,'request_id':'corrected-draft'},draft_first=True)
+        self.assertEqual(order,['draft','review'])
+        self.assertEqual(worker.call_count,1)
+        self.assertEqual(result['result'],FRESH)
+        self.assertTrue(result['reply_check_draft'])
+        self.assertEqual(result['correction_save']['status'],'already_covered')
+        self.assertEqual(server._ticket_chats.items[ticket]['session_id'],'prior-actions')
+        self.assertNotIn('post_status',result)
+
     def test_replacement_wording_drafts_before_source_only_review(self):
         ticket = '5123456'
         server._ticket_chats.execute(ticket, 'Synthetic initial draft',

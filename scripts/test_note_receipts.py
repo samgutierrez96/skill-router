@@ -59,6 +59,25 @@ class ReceiptTests(unittest.TestCase):
         self.assertNotIn('PRIVATE-TOKEN', json.dumps(parsed))
         self.assertNotIn(BODY, json.dumps(parsed['trace']))
 
+    def test_update_receipt_requires_exact_success_and_retained_customer(self):
+        event=item()
+        event['arguments']={'operation_name':'UpdateCustomerNote','variables':{
+            'contextType':'CONTACT','id':'synthetic-note','body':BODY}}
+        event['result']['content'][0]['text']=json.dumps({'notes':{'updateNote':{'note':{'id':'synthetic-note'}}}})
+        update=note_receipts.update_from_item(event)
+        self.assertEqual(update,{'note_id':'synthetic-note','body_sha256':note_receipts.body_hash(BODY)})
+        original=note_receipts.from_item(item())
+        self.assertEqual(note_receipts.bind_updates([update],[original]),[original])
+        self.assertEqual(note_receipts.bind_updates([update],[]),[])
+        self.assertEqual(note_receipts.bind_updates([update],[{**original,'note_id':'another-note'}]),[])
+        parsed=codex_runner.parse_events(json.dumps({'type':'item.completed','item':event}))
+        self.assertEqual(parsed['note_updates'],[update])
+        self.assertEqual(parsed['note_receipts'],[],'An update alone cannot claim which caller owns it')
+        for response in [{'notes':{'updateNote':{'note':{'id':'wrong-note'}}}},
+                         {'errors':[{'message':'denied'}]}, {'_dry_run':True}, {'claimed':'updated'}]:
+            event['result']['content'][0]['text']=json.dumps(response)
+            self.assertIsNone(note_receipts.update_from_item(event))
+
     def warm(self):
         return server._notes_chat.prepare('synthetic-revision', lambda _: {'status':'finished', 'result':'Ready when you are.', 'thread_id':'synthetic-thread'})
 
@@ -86,6 +105,37 @@ class ReceiptTests(unittest.TestCase):
         self.assertEqual(calls, ['synthetic-thread'])
         self.assertEqual(second['notes_chat']['id'], state['id'])
         self.assertEqual(second['notes_chat']['call_count'], 2)
+
+    def test_native_follow_up_update_binds_only_the_retained_call_receipt(self):
+        self.warm(); posted,_=self.post()
+        state=posted['notes_chat']
+        revised=NOTE.replace('Answered the question.','Answered the question and documented the appointment.')
+        update={'note_id':'synthetic-note','body_sha256':note_receipts.body_hash(
+            revised.removeprefix('```\n').removesuffix('\n```'))}
+        response={'status':'finished','result':revised,'thread_id':'synthetic-thread','note_updates':[update]}
+        with patch.object(server,'notes_revision',return_value='synthetic-revision'), \
+             patch.object(server,'run_project',return_value=response) as native:
+            result=server.execute_notes_chat('Post the corrected note.',{'notes_chat_id':state['id'],
+                'notes_call_id':state['call_id'],'notes_action':'follow_up','request_id':'synthetic-update'})
+        self.assertEqual(native.call_count,1)
+        self.assertEqual(result['post_status'],'posted')
+        self.assertEqual(result['note_action'],'updated')
+        self.assertEqual(result['post_receipt']['note_id'],'synthetic-note')
+        self.assertEqual(result['post_receipt']['body_sha256'],update['body_sha256'])
+        self.assertFalse(result['notes_chat']['attention'])
+
+    def test_native_update_cannot_borrow_another_call_receipt(self):
+        self.warm(); posted,_=self.post()
+        state=posted['notes_chat']
+        server._notes_chat.state['post_receipts'][0]['call_id']='another-call'
+        response={'status':'finished','result':NOTE,'thread_id':'synthetic-thread',
+                  'note_updates':[{'note_id':'synthetic-note','body_sha256':note_receipts.body_hash(BODY)}]}
+        with patch.object(server,'notes_revision',return_value='synthetic-revision'), \
+             patch.object(server,'run_project',return_value=response):
+            result=server.execute_notes_chat('Post the corrected note.',{'notes_chat_id':state['id'],
+                'notes_call_id':state['call_id'],'notes_action':'follow_up','request_id':'unowned-update'})
+        self.assertNotIn('post_receipt',result)
+        self.assertNotIn('note_action',result)
 
     def test_native_merge_question_preserves_post_intent_until_email_reply(self):
         self.warm()
@@ -129,6 +179,68 @@ class ReceiptTests(unittest.TestCase):
         self.assertEqual(repaired['latest_response']['post_status'], 'posted')
         self.assertEqual(server._chat_history.list()[0]['data']['status'], 'finished')
         self.assertEqual(server._notes_chat.state['thread_id'], 'synthetic-thread')
+
+    def test_instruction_race_after_exact_post_is_not_reported_unposted(self):
+        self.warm()
+        state = server._notes_chat.public()
+        receipt = note_receipts.from_item(item())
+        for valid in (False, True):
+            output = {'status':'error', 'result':NOTE, 'thread_id':'synthetic-thread',
+                'source_refresh_required':True, 'recovery_required':True,
+                'message':'Project instructions changed during this continuation. Verify existing action outcomes before continuing.',
+                'note_receipts':[receipt] if valid else []}
+            with patch.object(server, 'notes_revision', return_value='synthetic-revision'), \
+                 patch.object(server, 'run_owned_project', return_value=output) as native:
+                result = server.execute_notes_chat('Seller called. post it' if not valid else 'Continue this call', {
+                    'notes_chat_id':state['id'], 'notes_call_id':state['call_id'],
+                    'notes_action':'new_call' if not valid else 'follow_up', 'request_id':f'race-{valid}'})
+            state = result['notes_chat']
+            self.assertEqual(native.call_count, 1)
+            if not valid:
+                self.assertEqual(result['status'], 'error')
+                self.assertTrue(server._notes_chat.state['post_requested'])
+                self.assertNotIn('post_status', result)
+            else:
+                self.assertEqual(result['status'], 'finished')
+                self.assertEqual(result['post_status'], 'posted')
+                self.assertFalse(result['recovery_required'])
+                self.assertTrue(result['instruction_refresh_pending'])
+                self.assertFalse(state['attention'])
+                self.assertFalse(server._notes_chat.state['post_requested'])
+
+    def test_archived_source_race_repair_never_restores_or_replays_a_call(self):
+        self.warm(); posted, _ = self.post()
+        receipt = posted['post_receipt']
+        original = copy.deepcopy(server._notes_chat.state)
+        original.update(attention=True, post_requested=True)
+        server._chat_history.start('source-race', 'Synthetic caller', {})
+        server._chat_history.finish('source-race', {**posted, 'route':'xa-notes',
+            'status':'error', 'result':'', 'post_receipt':None, 'post_status':None,
+            'message':'Project instructions changed during this continuation. Verify existing action outcomes before continuing.'})
+        current = {'id':'new-session', 'call_id':'new-call', 'thread_id':'different-thread',
+                   'running':True, 'post_requested':True, 'requests':['unrelated-request']}
+        server._notes_chat.state = {**current, 'archived_sessions':[original]}
+        for saved in [
+            {'result':NOTE,'note_receipts':[]},
+            {'result':NOTE.replace('Answered','Changed'),'note_receipts':[receipt]},
+            {'result':NOTE,'note_receipts':[{**receipt, 'note_id':'another-note'}]},
+        ]:
+            with patch.object(server, 'read_last_project_turn', return_value=saved), \
+                 patch.object(server, 'run_project') as model:
+                with self.assertRaises(ValueError):
+                    server.verify_recorded_notes_post(original['id'], original['call_id'])
+                model.assert_not_called()
+        with patch.object(server, 'read_last_project_turn', return_value={'result':NOTE,'note_receipts':[receipt]}), \
+             patch.object(server, 'run_project') as model:
+            repaired = server.verify_recorded_notes_post(original['id'], original['call_id'])
+        model.assert_not_called()
+        self.assertEqual({k:server._notes_chat.state[k] for k in current},current)
+        self.assertTrue(repaired['notes_chat']['archived'])
+        self.assertEqual(repaired['latest_response']['result'],NOTE)
+        self.assertEqual(repaired['latest_response']['post_status'],'posted')
+        self.assertFalse(original['attention'])
+        self.assertFalse(original['post_requested'])
+        self.assertEqual(server._chat_history.list()[0]['data']['post_receipt'], receipt)
 
     def correction(self, receipts, *, text='Posted the pending note. Saved the correction locally.'):
         self.warm()

@@ -221,6 +221,42 @@ try {
     await page.getByRole('button',{name:'primary@example.invalid',exact:true}).click();
     assert.equal(await page.locator('#workflow-reply').inputValue(),'Keep my typed clarification.');
   }
+  const confirmation = 'Confirm I should merge, then verify contacts and post the note?';
+  const warning = 'Admin warns this irreversible merge will keep primary@example.invalid and soft-delete the alternate login, blocking future sign-ins with it.';
+  for (const mode of ['notes','task','escalation']) {
+    const extra = mode === 'notes' ? {route:'xa-notes',notes_chat:call,task_post_requested:true}
+      : mode === 'task' ? {route:'xa-admin-account-merge',task_route:'xa-admin-account-merge',task_workflow_id:'confirmation-task'}
+      : {route:'xa-quick-slack',workflow_id:'confirmation-escalation',workflow:{stage:'needs_input',question:confirmation}};
+    const data = {status:'partial',needs_input:true,input_question:confirmation,
+      result:warning+'\n\n'+confirmation,...extra};
+    const render = () => page.evaluate(data=>{
+      chooseWorkspace(data.route === 'xa-notes' ? 'xa-notes' : 'xa-quick-slack');
+      displayRunResult(data,1);
+    },data);
+    for (const answer of ['Confirm','Do not proceed']) {
+      const before = calls.length;
+      await render();
+      assert.equal(calls.length,before,'Restoring a warning or question cannot authorize actions');
+      assert.deepEqual(await page.locator('#workflow-buttons button').allTextContents(),['Confirm','Do not proceed']);
+      assert.match(await alert.textContent(),/irreversible merge.*soft-delete.*blocking future sign-ins/s,'Keep the actual warning visible');
+      assert.doesNotMatch(await alert.textContent(),/Confirm I should/,'Do not repeat the question above its controls');
+      assert.equal(await page.locator('.original-question-response').getAttribute('open'),null);
+      const choice = await page.getByRole('button',{name:answer,exact:true}).elementHandle();
+      await render();
+      await choice.evaluate(button=>button.click());
+      assert.equal(calls.length,before,'A detached confirmation cannot continue an old render');
+      const activeChoice = await page.getByRole('button',{name:answer,exact:true}).elementHandle();
+      await activeChoice.click();
+      await page.waitForFunction(()=>runInFlight);
+      await activeChoice.evaluate(button=>button.click());
+      assert.equal(calls.length,before+1,'Confirmation submits exactly once');
+      assert.equal(calls.at(-1).query,`Regarding “${confirmation}”: ${answer}.`,'Retain the exact proposal instead of inventing consent');
+      if (mode === 'notes') assert.deepEqual(calls.at(-1).notes_chat_context,{id:call.id,call_id:call.call_id,action:'follow_up'});
+      else if (mode === 'task') assert.equal(calls.at(-1).task_workflow_id,'confirmation-task');
+      else assert.equal(calls.at(-1).workflow_id,'confirmation-escalation');
+      complete();await page.waitForFunction(()=>!runInFlight);
+    }
+  }
   await page.evaluate(data=>displayRunResult(data,1),unknown);
   assert.match(await alert.textContent(),/posting not confirmed/);
   assert.doesNotMatch(await alert.textContent(),/not posted \(reported\)/);

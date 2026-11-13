@@ -245,6 +245,53 @@ class EscalationTests(unittest.TestCase):
         self.assertFalse(server.output_contract_ok("xa-quick-slack", NOTE.replace("Solution Offered:", "Resolution:")))
         self.assertFalse(server.output_contract_ok("xa-quick-slack", NOTE.replace("\n```", "\nFollow Up Required: Yes\n```")))
 
+    def test_mixed_post_it_and_current_escalation_uses_full_request(self):
+        for query in (
+            'Agent called about failed remote access. post it. escalated to proj-example-access',
+            'Agent called about failed remote access. escalated to proj-example-access. post it',
+            'Agent called about failed remote access. poist it. escalated to proj-example-access',
+        ):
+            with self.subTest(query=query):
+                calls = []
+                flows = escalations.Workflows()
+                first = flows.execute(query, lambda *args: calls.append(args) or result(
+                    'needs_input', question='Which email should remain primary?'),
+                    requested='send_and_post', request_id='mixed')
+                self.assertEqual(calls[0][:2], (query, 'send_and_post'))
+                flows.execute('primary@example.test', lambda *args: calls.append(args) or result('prepared'),
+                    workflow_id=first['workflow_id'], action='reply', request_id='answer')
+                self.assertEqual(calls[1][:3], ('primary@example.test', 'send_and_post', 'native-session-one'))
+
+    def test_mixed_command_preserves_non_send_boundaries(self):
+        for query, expected in (
+            ('post it', 'post_note'),
+            ('escalated to proj-example-access. post it on OpsHub', 'post_note'),
+            ('post it. escalated to proj-example-access. draft it', 'draft'),
+            ('post it. escalated to proj-example-access. paste-only', 'draft'),
+            ('post it. escalated to proj-example-access. do not send', 'draft'),
+            ('post it. escalated to proj-example-access. do not post', 'draft'),
+            ('I already escalated to proj-example-access. post it', 'post_note'),
+            ('Already posted in Slack; escalated to proj-example-access. post it', 'post_note'),
+            ('I filed the workflow ticket; escalated to proj-example-access. post it', 'post_note'),
+            ('Slack was sent; escalated to proj-example-access. post it', 'post_note'),
+            ('Caller said "post it; escalate to proj-example-access"', 'draft'),
+            ('Why did "post it; escalated to proj-example-access" fail?', 'draft'),
+            ('Save this rule: "post it; escalated to proj-example-access"', 'draft'),
+        ):
+            with self.subTest(query=query):
+                self.assertEqual(escalations.choose_mode(query, 'send_and_post'), expected)
+
+    def test_channel_clarification_retains_current_escalation_authority(self):
+        calls = []
+        flows = escalations.Workflows()
+        first = flows.execute('Agent called about access. post it. escalated to proj-example-access',
+            lambda *args: calls.append(args) or result('needs_input', question='Which channel do you mean?'),
+            requested='send_and_post', request_id='channel-question')
+        flows.execute('proj-example-access is the channel',
+            lambda *args: calls.append(args) or result('prepared'),
+            workflow_id=first['workflow_id'], action='reply', request_id='channel-answer')
+        self.assertEqual(calls[1][:3], ('proj-example-access is the channel', 'send_and_post', 'native-session-one'))
+
     def test_transport_removed_and_receipts_required_for_completion(self):
         text, state = escalations.parse_result(result("complete")["result"])
         self.assertEqual(text, NOTE)
@@ -282,6 +329,75 @@ class EscalationTests(unittest.TestCase):
         self.assertEqual(calls[0][0], 'seller final offer question')
         self.assertEqual(calls[0][1], 'draft')
         self.assertEqual(calls[0][3], '')
+
+    def test_blocked_recipient_edit_reaches_same_session_without_send_authority(self):
+        for stage, code in (('integration_blocked', 'mcp_externally_shared_channel_restricted'),
+                            ('approval_blocked', 'approval_rejected')):
+            for query in (
+                'Actually, I need to update this to escalate to Morgan Example because this is a sales support issue.',
+                'Change the escalation recipient to Morgan Example.',
+                'Escalate to Morgan Example instead of Taylor Example.',
+            ):
+                with self.subTest(stage=stage, query=query), tempfile.TemporaryDirectory() as directory:
+                    path = Path(directory) / 'workflows.json'
+                    flows = escalations.Workflows(path)
+                    first = flows.execute('Escalate to Taylor Example', lambda *args: result(
+                        stage, blocker_code=code), request_id='first')
+                    handle = first['workflow_id']
+                    flows = escalations.Workflows(path)
+                    calls = []
+                    def revise(*args):
+                        calls.append(args)
+                        response = result('prepared', text='Revised unsent escalation for Morgan Example.')
+                        response['escalation_evidence'] = {'draft':{'draft_id':'revised-draft'}}
+                        return response
+                    revised = flows.execute(query, revise, workflow_id=handle,
+                        action='reply', request_id='revision')
+                    self.assertEqual(calls, [(query, 'draft', 'native-session-one', '')])
+                    self.assertIn('Morgan Example', revised['result'])
+                    self.assertEqual(revised['workflow']['draft_id'], 'revised-draft')
+                    self.assertEqual(revised['workflow']['stage'], stage)
+                    self.assertNotIn('posted_note', revised['workflow'])
+                    flows.execute(query, revise, workflow_id=handle, action='reply', request_id='revision')
+                    self.assertEqual(len(calls), 1)
+                    flows.execute('', revise, workflow_id=handle, action='send_and_post', request_id='send')
+                    self.assertEqual(len(calls), 1, 'Recipient correction must not clear the send restriction')
+
+    def test_recipient_edit_does_not_override_other_action_guards(self):
+        for query in (
+            'Change the recipient to Morgan Example and send it then post it.',
+            'Caller said "escalate to Morgan Example instead". Send and post it.',
+            'Why did changing the escalation recipient not send it? Send and post it.',
+        ):
+            with self.subTest(query=query):
+                flows = escalations.Workflows()
+                first = flows.execute('Escalate to Taylor Example', lambda *args: result(
+                    'integration_blocked', blocker_code='mcp_externally_shared_channel_restricted'), request_id='first')
+                flows.execute(query, lambda *args:self.fail('Blocked send must not be retried'),
+                    workflow_id=first['workflow_id'], action='reply', request_id='retry')
+
+    def test_recipient_revision_keeps_restriction_without_a_new_draft_receipt(self):
+        for stage, code in (('integration_blocked', 'mcp_externally_shared_channel_restricted'),
+                            ('approval_blocked', 'approval_rejected')):
+            for question in ('', 'Which Morgan Example should receive the escalation?'):
+                with self.subTest(stage=stage, question=question):
+                    flows = escalations.Workflows()
+                    first = flows.execute('Escalate to Taylor Example', lambda *args: result(
+                        stage, blocker_code=code), request_id='first')
+                    handle = first['workflow_id']
+                    revised = flows.execute('Escalate to Morgan Example instead.', lambda *args: result(
+                        'needs_input' if question else 'prepared', question=question),
+                        workflow_id=handle, action='reply', request_id='revision')
+                    self.assertEqual(revised['workflow']['blocker_code'], code)
+                    self.assertEqual(revised['workflow']['stage'], 'needs_input' if question else stage)
+                    if question:
+                        calls = []
+                        answered = flows.execute('Morgan Example on the sales team', lambda *args: calls.append(args) or result('prepared'),
+                            workflow_id=handle, action='reply', request_id='answer')
+                        self.assertEqual(calls[0][1], 'draft')
+                        self.assertEqual(answered['workflow']['blocker_code'], code)
+                    flows.execute('send and post it', lambda *args:self.fail('Restriction was lost'),
+                        workflow_id=handle, action='reply', request_id='retry')
 
     def test_escalation_shorthand_survives_required_merge_answer(self):
         calls = []

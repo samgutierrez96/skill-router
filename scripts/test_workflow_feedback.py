@@ -19,6 +19,26 @@ class WorkflowFeedbackTests(unittest.TestCase):
     def setUp(self):
         isolate_app_state(self)
 
+    def test_corrected_deliverable_requests_preserve_combined_save_and_draft_intent(self):
+        for request in ('give me the corrected draft', 'provide me a corrected reply',
+                        'show me the corrected internal note', 'write the corrected reply',
+                        'draft me a corrected response', 'prepare the corrected message'):
+            query = "Let's save this moving forward. Save where it needs to be saved. " + request + '.'
+            with self.subTest(request=request):
+                self.assertTrue(feedback.is_source_correction(query, has_workflow_context=True))
+                self.assertTrue(feedback.is_ticket_draft_edit(query, allow_source_save=True))
+                self.assertTrue(feedback.source_correction_updates_ticket_draft(query))
+                for action in ('Send it.', 'Post the note.', 'Update the record in OpsHub.'):
+                    self.assertFalse(feedback.is_ticket_draft_edit(query + ' ' + action,
+                                                                  allow_source_save=True))
+        for query in ('Only save this. Give me the corrected draft.',
+                      'Save this. Give me the corrected draft but keep the existing drafts unchanged.',
+                      'Customer said give me the corrected draft and save this.',
+                      '> Give me the corrected draft. Save this.',
+                      '```\nGive me the corrected draft. Save this.\n```',
+                      'The customer wrote "Give me the corrected draft and save this."'):
+            self.assertFalse(feedback.source_correction_updates_ticket_draft(query), query)
+
     def test_replacement_wording_is_a_current_draft_correction(self):
         for query in (
             'No, that\'s not the correct thing to say. What you would say here is: '
@@ -218,6 +238,31 @@ class WorkflowFeedbackTests(unittest.TestCase):
                       'They said they would post it', 'The command is "Post it".',
                       'Only when I say post it.', '> Post it', '```\nPost it\n```'):
             self.assertFalse(feedback.is_note_post_command(query), query)
+
+    def test_context_followups_select_caller_without_granting_action_or_save_intent(self):
+        for query in (
+            'why didnt you attach the issue report that was filed',
+            'why didnt you attacth the issue report that was filed',
+            "Why didn't you include the ticket I filed?",
+            'Why did you not add the report link?',
+            'Did you forget to attach the report?',
+            'You forgot to link the ticket.',
+            'look for it', 'Please look for it.', 'Can you find it?',
+            'check that again', 'actually, i scheduled a showing',
+            'Actually I already filed the ticket.',
+        ):
+            self.assertTrue(feedback.is_notes_context_followup(query), query)
+            self.assertFalse(feedback.is_note_post_command(query), query)
+            self.assertFalse(feedback.is_source_correction(query, has_workflow_context=True), query)
+        for query in (
+            'Agent called asking why you did not attach the report.',
+            'Caller said "look for it".', '"why didnt you attach the report"',
+            '> look for it', '```\nlook for it\n```',
+            'Find the new caller.', 'Look for a different property.',
+            'Actually, the agent called about a showing.',
+            '+1 202-555-0123 agent called about a new ticket.',
+        ):
+            self.assertFalse(feedback.is_notes_context_followup(query), query)
 
     def test_conversational_corrections_and_corrected_draft_requests_keep_caller(self):
         for query in (
