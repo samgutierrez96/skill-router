@@ -49,10 +49,13 @@ def choose_mode(query, requested="draft", *, answering_pending=False):
         return "draft"
     if re.search(r"\bpost it (?:after|afterwards|once|when)\b", text):
         return "draft"
-    if is_note_post_command(query):
-        return "post_note"
     if no_send:
         return "draft"
+    note_only = re.search(
+        r"\bpost\s+(?:it|(?:(?:the|this|that|my)\s+)?note)\s+(?:to|in|on)\s+ops\s*hub\b|"
+        r"\bpost\s+(?:only|just)\s+(?:the\s+)?(?:ops\s*hub\s+)?note\b", text)
+    if note_only and is_note_post_command(query):
+        return "post_note"
     # Classify the operator's escalation shorthand without rewriting it or
     # turning quoted instructions / feedback into a new action. The owning
     # project still enforces identity, routing and mutation-receipt gates.
@@ -62,9 +65,16 @@ def choose_mode(query, requested="draft", *, answering_pending=False):
         r"(?:should|can|could) (?:i|we))\b", text)
     reported = re.search(
         r"\b(?:caller|customer|seller|buyer|agent) (?:said|says|asked|wants)\b", text)
-    if not discussion and not reported and re.search(
+    completed = re.search(
+        r"\b(?:already\s+(?:sent|posted|filed|escalated)|i\s+(?:sent|posted|filed|escalated)|"
+        r"slack\s+(?:(?:is|was)\s+)?(?:already\s+)?(?:sent|posted))\b", text)
+    # Resolve the full current request before the standalone "post it" shortcut.
+    # Mixed call shorthand can authorize send-then-post; historical reports cannot.
+    if not discussion and not reported and not completed and re.search(
             r"\bescalat(?:e|ed|ing)\s+(?:to\s+)?(?!it\b|this\b|that\b)@?[a-z][\w-]*", text):
         return "send_and_post"
+    if is_note_post_command(query):
+        return "post_note"
     return requested if answering_pending and requested in {'post_note', 'send_and_post'} else "draft"
 
 
@@ -100,6 +110,28 @@ def is_continuation(query):
     """A short retry retains existing scope; it never supplies new authority."""
     return bool(re.fullmatch(r'(?:please\s+)?(?:continue|resume|retry|try again)(?:\s+please)?[.!\s]*',
                              operator_text(query).strip(), re.I))
+
+
+def is_recipient_revision(query):
+    """A retained draft edit, not authority to retry a restricted send."""
+    text = re.sub(r'\s+', ' ', operator_text(query)).strip()
+    if re.search(r'\b(?:send|post|repost|resend|restore|recreate|why|how)\b|'
+                 r'\b(?:caller|customer|seller|buyer|agent)\s+(?:said|says|asked|wants)\b', text):
+        return False
+    return bool(re.search(
+        r'\b(?:update|change|correct|switch|replace)\b[^.!?;]{0,100}'
+        r'\b(?:recipient|escalat\w*|tag|mention)\b|'
+        r'\bescalate\s+to\b[^.!?;]{1,100}\binstead\b', text))
+
+
+def send_restriction(state):
+    """A draft edit or follow-up question cannot clear a rejected send."""
+    code = state.get('blocker_code')
+    if state.get('stage') == 'integration_blocked' or code == 'mcp_externally_shared_channel_restricted':
+        return 'integration_blocked', 'mcp_externally_shared_channel_restricted'
+    if state.get('stage') == 'approval_blocked' or code == 'approval_rejected':
+        return 'approval_blocked', 'approval_rejected'
+    return None
 
 
 def parse_result(text):
@@ -285,6 +317,13 @@ class Workflows:
                 pending_stage = item.get('state', {}).get('stage')
                 continuing = is_continuation(query) and pending_stage in {'blocked', 'uncertain', 'prepared', 'slack_sent'}
                 mode = "post_note" if requested_note else "verify" if action == "verify" else "draft" if action == "draft" else "send_and_post" if action == "send_and_post" else "restore" if item.get('recovery_pending') else choose_mode(query, item["mode"], answering_pending=pending_stage == 'needs_input' or continuing)
+                if (send_restriction(item.get('state', {}))
+                        and action in {None, 'reply'} and mode == 'send_and_post'
+                        and is_recipient_revision(query)):
+                    # The old send restriction still applies, but must not
+                    # swallow an edit to the unsent escalation. Preserve the
+                    # native request/session and let the owner revise it.
+                    mode = 'draft'
                 if fresh_check and source_revision:
                     item['source_revision'] = source_revision
                 if action == 'draft' and item.get('state', {}).get('draft_id'):
@@ -296,7 +335,7 @@ class Workflows:
                             'workflow':copy.deepcopy(item['state']),
                             'result':item.get('public_result', ''),
                             'message':'The OpsHub note is already posted. Verify the existing Slack message; no duplicate note was posted.'}
-                if item.get("state", {}).get("stage") in {"integration_blocked", "approval_blocked"} and mode == "send_and_post":
+                if send_restriction(item.get('state', {})) and mode == "send_and_post":
                     return {"status": "partial", "result": item.get("public_result", ""),
                             "workflow": item["state"], "workflow_id": workflow_id,
                             "message": "The previous send was blocked. Another confirmation will not change connector access. Use the supported draft path."}
@@ -355,12 +394,17 @@ class Workflows:
                     if not state.get(key) and item.get('state',{}).get(key): state[key] = item['state'][key]
                 evidence = result.pop('escalation_evidence', {})
                 previous = {} if mode == 'verify' else item.get('state', {})
+                restriction = send_restriction(previous)
+                if restriction:
+                    state['blocker_code'] = restriction[1]
+                    if state['stage'] in {'prepared', 'uncertain', 'drafted'}:
+                        state['stage'] = restriction[0]
                 draft = evidence.get('draft') or {key:previous[key] for key in ('draft_id', 'draft_url') if previous.get(key)}
                 if draft.get('draft_id'):
                     state.update(draft)
                     if state['stage'] in {'prepared', 'uncertain', 'integration_blocked', 'approval_blocked', 'drafted'} and not (previous.get('posted_note') or evidence.get('posted_notes')):
-                        restricted = state['stage'] in {'integration_blocked', 'approval_blocked'} or previous.get('stage') in {'integration_blocked', 'approval_blocked'}
-                        state.update(stage=(state['stage'] if state['stage'] in {'integration_blocked','approval_blocked'} else previous['stage']) if restricted else 'drafted',
+                        restricted = send_restriction(state) or send_restriction(previous)
+                        state.update(stage=restricted[0] if restricted else 'drafted',
                                      message='Left the Slack message in drafts. Send it in Slack, then click Post it to post the OpsHub note.')
                 urls = set() if mode == 'verify' else set(item.get('slack_urls', []))
                 urls.update(url for url in evidence.get('slack_urls', []) if valid_slack_url(url))

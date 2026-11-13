@@ -7,6 +7,11 @@ form dialog. Pass 2 implements full-width draft tabs, compact/expandable custome
 context and source-bound, session-only edit/reading-position retention. The live
 app preserves exact draft elements and delivery controls rather than using the
 mockup's simulated actions. No new workflow policy or automatic submission.
+November 12 follow-up: the live composer/action surface now follows short
+results directly and stays at the viewport bottom for long content. This
+adaptive sizing supersedes the mockup's always-bottom placement for short
+results. Receipt-backed completion labels supersede stale stage-only labels;
+no operational state or receipt is rewritten by this presentation change.
 Owner: samgutierrez96/skill-router, application root; authoring on codex/work.
 Fetched origin/main (8083ec0), reviewed history and the current working UI before
 adding this concept. The new design paths do not exist in origin/main; existing

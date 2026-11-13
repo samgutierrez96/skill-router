@@ -422,13 +422,36 @@ async function runOpshubPost(query, note, approval = null) {
   if (!configured.opshub) return exact ? rejected('connector_unavailable','OpsHub MCP is not configured. Nothing was posted.') : { status: "error", message: "OpsHub MCP is not configured." };
   const identifiers = extractPostIdentifiers(query);
   const caller = (query.match(/\b(agent|buyer|seller|appraiser|inspector|vendor)\b/i)?.[1] || "caller").toLowerCase();
-  if (!identifiers.phone && !identifiers.email && !identifiers.address) {
+  if (!(exact && approval.update_receipt) && !identifiers.phone && !identifiers.email && !identifiers.address) {
     if (exact) return rejected('missing_identifier','The saved caller identifier is unavailable. Nothing was posted.');
     return { status: "finished", result: `${note}\nNOT POSTED: A caller phone, email, or property address is required to select the customer page.` };
   }
   if (!opshubClient) {
     opshubClient = new McpStdioClient(configured.opshub);
     await opshubClient.initialize();
+  }
+
+  // A server-bound, same-call receipt is sufficient for an in-place edit.
+  // Do not resolve a different contact or fall back to create/delete on failure.
+  if (exact && approval.update_receipt) {
+    const prior = approval.update_receipt;
+    if (approval.explicit_repost === true || prior.customer_url !== approval.customer_url
+        || !/^https:\/\/opshub\.apps\.opendoor\.com\/customers\/[A-Za-z0-9-]{1,200}$/.test(prior.customer_url || '')
+        || !/^[A-Za-z0-9_-]{1,200}$/.test(prior.note_id || '')
+        || !/^[a-f0-9]{64}$/.test(prior.body_sha256 || '')) {
+      return rejected('customer_mismatch','The original note receipt is invalid. Nothing was updated.');
+    }
+    const result = await opshubClient.callTool('call_operation', {
+      operation_name:'UpdateCustomerNote',
+      variables:{id:prior.note_id, contextType:'CONTACT', body:approvedBody},
+    });
+    const id = result?.notes?.updateNote?.note?.id;
+    if (result?._error || result?._dry_run || result?.errors?.length || id !== prior.note_id) {
+      return {status:'partial',message:'The note update was not verified. No replacement or deletion was attempted. Check OpsHub before retrying.'};
+    }
+    return {status:'finished',result:note,note_receipts:[{
+      note_id:id,customer_url:prior.customer_url,body_sha256:approval.body_sha256,
+    }],note_action:'updated'};
   }
 
   const [propertyResult, customerResult, whoamiResult] = await Promise.all([

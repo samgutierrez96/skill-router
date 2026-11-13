@@ -7,7 +7,7 @@ import threading
 import time
 from pathlib import Path
 from workflow_feedback import recover_format_error, source_edit_recovery
-from workflow_feedback import is_correction_introduction
+from workflow_feedback import is_correction_introduction, is_notes_context_followup
 from notes_corrections import body as note_body
 
 
@@ -148,8 +148,9 @@ class ChatHistory:
             if source_key == target_key:
                 return 0
             members = [row for row in self.items.values() if self.conversation_key(row) == source_key]
-            if not any(is_correction_introduction(row.get('query','')) for row in members):
-                raise ValueError('Only a detached instruction-correction chat can be recovered this way.')
+            if not any(is_correction_introduction(row.get('query',''))
+                       or is_notes_context_followup(row.get('query','')) for row in members):
+                raise ValueError('Only a detached correction or context-follow-up chat can be recovered this way.')
             if any(row['state'] == 'running' or note_body((row.get('data') or {}).get('result',''))
                    or any((row.get('data') or {}).get(key) for key in ('post_receipt','note_receipts','post_status','task_post_requested'))
                    for row in members):

@@ -33,11 +33,12 @@ class CorrectionTests(unittest.TestCase):
             'notes_chat':self.chat,'post_receipt':self.original_receipt,'post_status':'posted'})
         self.gate = notes_corrections.Gate(server.STATE_ROOT/'note-corrections.json')
 
-    def corrected(self, text=NEW, preview=None, query='this is still the incorrect website........', posted_receipt=None):
+    def corrected(self, text=NEW, preview=None, query='this is still the incorrect website........', posted_receipt=None, request_id='change'):
         source=server.STATE_ROOT/'SKILL.md'; source.write_text('Synthetic note guidance.')
         files={str(source):{'text':source.read_text(),'route':'xa-notes'}}
         review=preview or {'edits':[],'classification':'case_only','save_status':'not_saved','summary':'Case wording only.'}
-        server._chat_history.start('change',query,self.payload)
+        payload={**self.payload,'request_id':request_id}
+        server._chat_history.start(request_id,query,payload)
         with patch.object(server,'owning_source_catalog') as catalog, \
              patch.object(server,'resolve_source',return_value=source), \
              patch.object(server,'notes_revision',return_value='rev'), \
@@ -47,8 +48,8 @@ class CorrectionTests(unittest.TestCase):
              patch.object(server,'preview_source_correction',return_value=review):
             catalog.return_value.snapshot.return_value=files
             catalog.return_value.company_snapshot.return_value=files
-            result=server.execute_source_correction(query,'xa-notes',self.payload,draft_first=True)
-        server._chat_history.finish('change',{**result,'route':'xa-notes'})
+            result=server.execute_source_correction(query,'xa-notes',payload,draft_first=True)
+        server._chat_history.finish(request_id,{**result,'route':'xa-notes'})
         self.transport_calls=transport.call_args_list
         return result
 
@@ -72,6 +73,49 @@ class CorrectionTests(unittest.TestCase):
             server.bind_notes_correction(query,{**payload,'notes_chat_context':{'id':'chat','call_id':'other'}})
         fresh={**payload,'new_chat':True}
         self.assertEqual(server.bind_notes_correction(query,fresh),fresh)
+
+    def test_missing_attachment_and_lookup_keep_selected_caller_without_save_or_post(self):
+        for query in ('why didnt you attach the issue report that was filed',
+                      'why didnt you attacth the issue report that was filed',
+                      "Why didn't you include the ticket I filed?", 'look for it',
+                      'actually, i scheduled a showing'):
+            payload={**self.payload,'notes_chat_context':{'id':'chat','call_id':'call','action':'new_call'}}
+            bound=server.bind_notes_correction(query,payload)
+            self.assertEqual(bound['notes_chat_context'],{'id':'chat','call_id':'call','action':'follow_up'})
+            self.assertEqual(server.saved_workflow_evidence('xa-notes',bound)[0]['id'],'before')
+            self.assertFalse(server.source_save_requested(query,'xa-notes',bound))
+            self.assertFalse(server.is_explicit_xa_post(query))
+            self.assertEqual(server.bind_notes_correction(query,{**payload,'new_chat':True}),
+                             {**payload,'new_chat':True})
+            with self.assertRaisesRegex(ValueError,'disagree'):
+                server.bind_notes_correction(query,{**payload,'notes_chat_context':{'id':'other','call_id':'other'}})
+
+    def test_http_omission_and_lookup_restore_original_session_without_new_call_or_post(self):
+        archived={**server._notes_chat.state,'post_requested':False}
+        server._notes_chat.state={'id':'unrelated-chat','call_id':'unrelated-call','thread_id':'unrelated-thread',
+                                  'revision':'rev','call_count':1,'requests':[], 'archived_sessions':[archived]}
+        httpd=server.ThreadingHTTPServer(('127.0.0.1',0),server.Handler)
+        threading.Thread(target=httpd.serve_forever,daemon=True).start()
+        self.addCleanup(httpd.server_close);self.addCleanup(httpd.shutdown)
+        with patch.object(server,'notes_revision',return_value='rev'), \
+             patch.object(server,'prepare_notes_chat',side_effect=AssertionError('New caller prepared')), \
+             patch.object(server,'execute_source_correction',side_effect=AssertionError('Unexpected source save')), \
+             patch.object(server,'execute_with_codex',side_effect=AssertionError('Unexpected standalone/post request')), \
+             patch.object(server,'run_owned_project',return_value={'status':'finished','result':OLD,'thread_id':'thread'}) as worker:
+            for i,query in enumerate(('why didnt you attacth the issue report that was filed','look for it')):
+                payload={**self.payload,'query':query,'request_id':'context-'+str(i),'notes_chat_enabled':True,
+                         'notes_chat_context':{'id':'chat','call_id':'call','action':'new_call'}}
+                conn=HTTPConnection('127.0.0.1',httpd.server_port,timeout=5)
+                conn.request('POST','/api/run',json.dumps(payload))
+                result=json.loads(conn.getresponse().read());conn.close()
+                self.assertEqual(result['status'],'finished',result)
+                self.assertEqual(result['notes_chat']['call_id'],'call')
+                self.assertEqual(result['notes_chat']['call_count'],1)
+                self.assertFalse(result['task_post_requested'])
+                self.assertNotIn('post_status',result)
+                self.assertEqual(worker.call_args.kwargs['resume_thread'],'thread')
+            self.assertEqual(worker.call_count,2)
+        self.assertEqual({server._chat_history.conversation_key(row) for row in server._chat_history.list()}, {'notes:call'})
 
     def test_corrected_draft_save_and_post_are_independent(self):
         result=self.corrected()
@@ -158,7 +202,7 @@ class CorrectionTests(unittest.TestCase):
                 server.execute_source_correction('Correct the note.','xa-notes',payload,draft_first=True)
 
     def test_combined_explicit_correction_and_post_runs_exact_transport_once(self):
-        receipt={'note_id':'corrected-note','customer_url':TARGET,
+        receipt={'note_id':'original-note','customer_url':TARGET,
                  'body_sha256':note_receipts.body_hash(notes_corrections.body(NEW))}
         result=self.corrected(query='Correct the note. Post it.',posted_receipt=receipt)
         self.assertEqual(result['post_status'],'posted')
@@ -229,7 +273,7 @@ class CorrectionTests(unittest.TestCase):
 
     def test_exact_body_and_original_verified_customer_only_then_no_replay(self):
         self.corrected()
-        receipt={'note_id':'corrected-note','customer_url':TARGET,
+        receipt={'note_id':'original-note','customer_url':TARGET,
                  'body_sha256':note_receipts.body_hash(notes_corrections.body(NEW))}
         result,transport=self.post({'status':'finished','result':NEW,'note_receipts':[receipt]})
         self.assertEqual(result['post_status'],'posted')
@@ -237,6 +281,8 @@ class CorrectionTests(unittest.TestCase):
         self.assertEqual(transport.call_args.kwargs['mode'],'opshub-post')
         self.assertEqual(transport.call_args.kwargs['note'],notes_corrections.body(NEW))
         self.assertEqual(transport.call_args.kwargs['payload']['customer_url'],TARGET)
+        self.assertEqual(transport.call_args.kwargs['payload']['update_receipt'],self.original_receipt)
+        self.assertEqual(result['note_action'],'updated')
         self.assertEqual(transport.call_args.kwargs['payload']['body_sha256'],receipt['body_sha256'])
         again,transport=self.post(request_id='again')
         transport.assert_not_called()
@@ -244,7 +290,7 @@ class CorrectionTests(unittest.TestCase):
 
     def test_explicit_repost_after_confirmed_correction_creates_one_new_attempt(self):
         self.corrected()
-        receipt={'note_id':'corrected-note','customer_url':TARGET,
+        receipt={'note_id':'original-note','customer_url':TARGET,
                  'body_sha256':note_receipts.body_hash(notes_corrections.body(NEW))}
         self.post({'status':'finished','note_receipts':[receipt]})
         repost={**receipt,'note_id':'explicit-repost'}
@@ -264,6 +310,40 @@ class CorrectionTests(unittest.TestCase):
         result,transport=self.post(query='Post it again.',request_id='repeat')
         transport.assert_not_called()
         self.assertEqual(result['note_correction']['state'],'unconfirmed')
+
+    def test_new_note_id_cannot_confirm_an_in_place_correction(self):
+        self.corrected()
+        receipt={**self.original_receipt,'note_id':'unexpected-new-note',
+                 'body_sha256':note_receipts.body_hash(notes_corrections.body(NEW))}
+        result,worker=self.post({'status':'finished','note_receipts':[receipt]})
+        self.assertEqual(worker.call_count,1)
+        self.assertEqual(result['note_correction']['state'],'unconfirmed')
+        _,worker=self.post(request_id='no-replay')
+        worker.assert_not_called()
+
+    def test_repeated_correction_reuses_same_note_id_and_latest_receipt(self):
+        self.corrected()
+        first={**self.original_receipt,'body_sha256':note_receipts.body_hash(notes_corrections.body(NEW))}
+        result,_=self.post({'status':'finished','note_receipts':[first]})
+        server._chat_history.start('post','Post it.',{'workflow_route':'xa-notes'})
+        server._chat_history.finish('post',{**result,'route':'xa-notes'})
+        revised=NEW.replace('new.example.invalid','latest.example.invalid')
+        self.corrected(text=revised,request_id='second-change')
+        latest={**first,'body_sha256':note_receipts.body_hash(notes_corrections.body(revised))}
+        result,worker=self.post({'status':'finished','note_receipts':[latest]},request_id='second-update')
+        self.assertEqual(worker.call_args.kwargs['payload']['update_receipt'],first)
+        self.assertEqual(result['post_receipt']['note_id'],'original-note')
+        self.assertEqual(result['note_action'],'updated')
+
+    def test_multiple_original_notes_require_selection_before_update(self):
+        server._chat_history.start('other-note','Post it again.',{'workflow_route':'xa-notes'})
+        server._chat_history.finish('other-note',{'status':'finished','route':'xa-notes','result':OLD,
+            'notes_chat':self.chat,'post_receipt':{**self.original_receipt,'note_id':'second-original'}})
+        self.corrected()
+        result,worker=self.post()
+        worker.assert_not_called()
+        self.assertEqual(result['status'],'partial')
+        self.assertIn('which note',result['message'])
 
     def test_prose_wrong_body_wrong_target_and_disconnect_cannot_confirm_post(self):
         self.corrected()
@@ -297,7 +377,7 @@ class CorrectionTests(unittest.TestCase):
     def test_commentary_never_crosses_post_transport_boundary(self):
         text=NEW+'\n\n> Internal source-routing comment, not note content.'
         self.corrected(text=text)
-        receipt={'note_id':'corrected-note','customer_url':TARGET,
+        receipt={'note_id':'original-note','customer_url':TARGET,
             'body_sha256':note_receipts.body_hash(notes_corrections.body(NEW))}
         result,worker=self.post({'status':'finished','note_receipts':[receipt]})
         self.assertEqual(worker.call_args.kwargs['note'],notes_corrections.body(NEW))
@@ -314,7 +394,7 @@ class CorrectionTests(unittest.TestCase):
         self.assertFalse(result['post_attempted'])
         # Reopening/checking the failed turn never retries it.
         _,worker=self.post(query='Check the outcome.',request_id='read');worker.assert_not_called()
-        receipt={'note_id':'after-preflight','customer_url':TARGET,
+        receipt={'note_id':'original-note','customer_url':TARGET,
             'body_sha256':note_receipts.body_hash(notes_corrections.body(NEW))}
         result,worker=self.post({'status':'finished','note_receipts':[receipt]},request_id='explicit-new-post')
         self.assertEqual(result['post_status'],'posted');self.assertEqual(worker.call_count,1)
@@ -369,7 +449,7 @@ class CorrectionTests(unittest.TestCase):
                  'edits':[],'classification':'case_only','save_status':'not_saved','summary':'Synthetic case edit.'}) as review, \
              patch.object(server,'execute_with_codex',side_effect=lambda *args,**kwargs:{
                  'status':'finished','result':NEW, **({'note_receipts':[{
-                     'note_id':'synthetic-corrected','customer_url':TARGET,
+                     'note_id':'original-note','customer_url':TARGET,
                      'body_sha256':note_receipts.body_hash(notes_corrections.body(NEW))}]}
                      if kwargs.get('mode')=='opshub-post' else {})}) as worker:
             catalog.return_value.snapshot.return_value={str(source):{'text':source.read_text(),'route':'xa-notes'}}
@@ -461,6 +541,32 @@ class CorrectionTests(unittest.TestCase):
         self.assertEqual(server._chat_history.items['orphan-intro']['data']['notes_chat']['call_id'],'orphan')
         restored=server.chat_history.ChatHistory(server._chat_history.path)
         self.assertEqual({restored.conversation_key(row) for row in restored.list()},{'notes:call'})
+
+    def test_missing_attachment_recovery_retains_both_turns_without_actions(self):
+        orphan={'workflow_route':'xa-notes','notes_chat_context':{'id':'orphan-chat','call_id':'orphan','action':'follow_up'}}
+        for request,query in [('omission','why didnt you attacth the issue report that was filed'),
+                              ('lookup','look for it')]:
+            server._chat_history.start(request,query,orphan)
+            server._chat_history.finish(request,{'status':'finished','route':'xa-notes',
+                'result':'What property is this for?', 'needs_input':True,
+                'notes_chat':{'id':'orphan-chat','call_id':'orphan','needs_input':True},
+                'task_post_requested':False})
+        original=json.loads(server._chat_history.path.read_text())['items']
+        self.assertEqual(server._chat_history.attach_notes_correction('omission','before'),2)
+        restored=server.chat_history.ChatHistory(server._chat_history.path)
+        self.assertEqual({restored.conversation_key(row) for row in restored.list()},{'notes:call'})
+        for request in ('before','omission','lookup'):
+            self.assertEqual(restored.items[request]['data'],original[request]['data'])
+        for action in ('post_receipt','note_receipts','post_status','task_post_requested'):
+            if action=='task_post_requested':
+                server._chat_history.items['lookup']['data'][action]=True
+            else:
+                server._chat_history.items['lookup']['data'][action]='synthetic-action'
+            server._chat_history.items['omission'].pop('notesRecovery',None)
+            server._chat_history.items['lookup'].pop('notesRecovery',None)
+            with self.assertRaisesRegex(ValueError,'own note, action'):
+                server._chat_history.attach_notes_correction('omission','before')
+            server._chat_history.items['lookup']['data'].pop(action,None)
 
     def test_recovery_link_rejects_a_real_caller_with_its_own_note(self):
         server._chat_history.start('real','Just want to make a correction here.',{'workflow_route':'xa-notes'})

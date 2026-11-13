@@ -101,6 +101,37 @@ class PersistentTransportTests(unittest.TestCase):
             codex_runner.run_project('No implicit refresh', self.workspace, self.source,
                 project_native=True, native_refresh_sources=(merge,))
 
+    def test_source_race_preserves_completed_output_and_actual_receipts(self):
+        for change_owner in (False, True):
+            with self.subTest(change_owner=change_owner):
+                merge = self.workspace / 'merge.md'
+                merge.write_text('Current merge instructions')
+                body = 'Property Address: N/A\n\nReason for Call: Seller called.\n\nCustomer Concerns: Status.\n\nSolution Offered: Answered.\n\nFollow Up Link: N/A'
+                note = '```\n' + body + '\n```'
+                receipt_item = {'type':'mcp_tool_call', 'server':'opshub', 'tool':'call_operation',
+                    'status':'completed', 'arguments':{'operation_name':'CreateCustomerNote',
+                    'variables':{'contextType':'CONTACT', 'contextIdentifier':'synthetic-caller', 'body':body}},
+                    'result':{'content':[{'type':'text','text':json.dumps({'notes':{'createNote':{'note':{'id':'synthetic-note'}}}})}]}}
+                def completed(*args, **kwargs):
+                    (self.source if change_owner else merge).write_text('Changed during execution')
+                    events = [{'type':'item.completed','item':receipt_item},
+                              {'type':'item.completed','item':{'type':'agent_message','text':note}},
+                              {'type':'turn.completed'}]
+                    return {'stdout':'\n'.join(json.dumps(e) for e in events),
+                            'thread_id':'synthetic-thread','turn_submitted':True}
+                with app_server.client_lease('/fixture/codex', self.workspace) as client:
+                    with patch.object(client, 'run', side_effect=completed) as run:
+                        response = codex_runner.run_project('Continue the same call', self.workspace, self.source,
+                            project_native=True, attach_source=True, retain_session=True,
+                            resume_thread='synthetic-thread', native_refresh_sources=(merge,))
+                self.assertEqual(run.call_count, 1, 'Never replay a completed turn after an instruction race')
+                self.assertEqual(response['status'], 'error')
+                self.assertTrue(response['source_refresh_required'])
+                self.assertTrue(response['recovery_required'])
+                self.assertEqual(response['result'], note)
+                self.assertEqual(response['note_receipts'][0]['note_id'], 'synthetic-note')
+                self.assertNotIn('source_attachment_sha256', response, 'Do not attest the changed source was loaded')
+
     def test_ticket_pool_is_bounded_and_queued_stop_does_not_submit(self):
         stop = threading.Event()
         waited = threading.Event()

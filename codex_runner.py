@@ -111,6 +111,7 @@ def parse_events(stdout):
     source_edit_paths = set()
     observed_tools = tool_receipts.Collector()
     receipts = {}
+    note_updates = []
     escalation_evidence = {"posted_notes": [], "slack_urls": []}
     usage = None
     finished = False
@@ -158,6 +159,9 @@ def parse_events(stdout):
                 receipt = note_receipts.from_item(item)
                 if receipt:
                     receipts[(receipt['note_id'], receipt['customer_url'])] = receipt
+                update = note_receipts.update_from_item(item)
+                if update:
+                    note_updates.append(update)
                 # Propagate fixed failure codes even when the model's final
                 # response mistakenly asks for another yes. Never expose payloads.
                 tool_result = json.dumps(item.get("result", {}))
@@ -176,6 +180,7 @@ def parse_events(stdout):
                 calls.append({"command": item.get("command", ""), "exit_code": item.get("exit_code")})
     return {"result": messages[-1] if messages else "", "trace": calls,
             "usage": usage, "thread_id": thread_id, "errors": errors, "finished": finished, "blockers": list(dict.fromkeys(blockers)), "note_receipts": list(receipts.values()), "escalation_evidence": escalation_evidence,
+            "note_updates":note_updates,
             "conversation_evidence":conversation_evidence, "tool_receipts":observed_tools.receipt(),
             "source_edit_paths":sorted(source_edit_paths)[:200]}
 
@@ -453,7 +458,7 @@ def run_project(query, workspace, source, *, post=False, timeout=240, on_progres
                   "input_prompt_chars": outcome.get('submitted_prompt_chars', len(prompt)),
                   "thread_id": session_id, "runtime_details": outcome.get("runtime_details", {}),
                   "recovery_required": outcome.get("recovery_required", False), "runtime_timing": outcome.get("runtime_timing", {}), "turn_submitted": outcome.get("turn_submitted", True),
-                  "durationMs": round((time.perf_counter() - started) * 1000), "blockers": parsed["blockers"], "escalation_evidence": parsed["escalation_evidence"], "note_receipts": parsed["note_receipts"],
+                  "durationMs": round((time.perf_counter() - started) * 1000), "blockers": parsed["blockers"], "escalation_evidence": parsed["escalation_evidence"], "note_receipts": parsed["note_receipts"], "note_updates":parsed['note_updates'],
                   "conversation_evidence":parsed["conversation_evidence"], "tool_receipts":parsed["tool_receipts"],
                   "source_edit_paths":parsed["source_edit_paths"]}
         if outcome.get("status"):
@@ -465,10 +470,13 @@ def run_project(query, workspace, source, *, post=False, timeout=240, on_progres
                 _instruction_versions[session_id] = revision
                 if len(_instruction_versions) > 2048:
                     del _instruction_versions[next(iter(_instruction_versions))]
+        completed = {**common, 'result':parsed['result'], 'usage':parsed['usage'], 'trace':parsed['trace']}
         if attach_source and hashlib.sha256(Path(source).read_bytes()).hexdigest() != source_digest:
-            return {**common, 'status':'error', 'message':'The authoritative skill changed during loading. Prepare the updated instructions before continuing.'}
+            return {**completed, 'status':'error', 'source_refresh_required':True, 'recovery_required':True,
+                    'message':'The authoritative skill changed during loading. Prepare the updated instructions before continuing.'}
         if any(Path(path).read_text(encoding='utf-8') != content for path, content in refreshed.items()):
-            return {**common, 'status':'error', 'message':'Project instructions changed during this continuation. Verify existing action outcomes before continuing.'}
+            return {**completed, 'status':'error', 'source_refresh_required':True, 'recovery_required':True,
+                    'message':'Project instructions changed during this continuation. Verify existing action outcomes before continuing.'}
         return {**common, "status": "finished", "result": parsed["result"], "usage": parsed["usage"], "trace": parsed["trace"],
                 **({'source_attachment_sha256':source_digest} if attach_source else {})}
     # Standard Codex automatic approval review; never bypass sandbox/approval.
@@ -514,5 +522,5 @@ def run_project(query, workspace, source, *, post=False, timeout=240, on_progres
         return {"status": "error", "message": parsed["errors"][-1] if parsed["errors"] else "Codex did not return a completed response. No fallback model was used.", "runtime": "codex", "activity": activity, "thread_id": parsed["thread_id"] or resume_thread, "blockers": parsed["blockers"], "tool_receipts":parsed["tool_receipts"]}
     return {"status": "finished", "result": parsed["result"], "usage": parsed["usage"],
             "runtime": "codex", "execution_mode": "codex-project", "trace": parsed["trace"], "blockers": parsed["blockers"],
-            "thread_id": parsed["thread_id"] or resume_thread, "activity": activity, "escalation_evidence": parsed["escalation_evidence"], "note_receipts": parsed["note_receipts"], "source_edit_paths":parsed['source_edit_paths'],
+            "thread_id": parsed["thread_id"] or resume_thread, "activity": activity, "escalation_evidence": parsed["escalation_evidence"], "note_receipts": parsed["note_receipts"], "note_updates":parsed['note_updates'], "source_edit_paths":parsed['source_edit_paths'],
             "conversation_evidence":parsed["conversation_evidence"], "tool_receipts":parsed["tool_receipts"], "durationMs": round((time.perf_counter() - started) * 1000)}

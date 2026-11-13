@@ -82,6 +82,12 @@ try{
     assert.doesNotMatch(await page.locator('[data-workflow-blocker]').textContent(),/WORKFLOW TICKET|Example App Escalation|Full Address|Inform \(optional\)/,'Blocker does not repeat form labels or destination');
     assert.equal(await page.locator('.operator-context').getAttribute('open'),null);
     assert.equal(await page.locator('.workflow-ticket-note').getAttribute('open'),null);
+    assert.equal(await page.locator('#output').evaluate(el=>el.classList.contains('multi')),true,'A blocker preserves the structured output layout');
+    const inset=await page.locator('#output').evaluate(el=>{
+      const outer=el.getBoundingClientRect(),heading=el.querySelector('.workflow-ticket > h2').getBoundingClientRect();
+      return heading.left-outer.left;
+    });
+    assert.ok(inset>=14,'Ticket heading has breathing room inside the reading surface');
     const firstField=await page.locator('.workflow-ticket-fields .copy-card').first().boundingBox();
     if(process.env.TICKET_FIELDS_SCREENSHOT && width===1463) {
       await page.screenshot({path:process.env.TICKET_FIELDS_SCREENSHOT.replace('.png',`-${theme}.png`)});
@@ -103,7 +109,44 @@ try{
     await dialog.getByRole('button',{name:'Close',exact:true}).click();
     assert.equal(requests.filter(row=>row.path==='/api/run').length,writesBefore,'Opening/copying/closing fields is read-only');
   }
+  // Screenshot-shaped fields, long unbroken links/labels, and real text bounds.
+  // No customer data or operational endpoints are used by this fixture.
+  const wrappedFields=[
+    ['Full Address','123 Example Ln, Example, MI 49000'],
+    ['OpsHub Link','https://opshub.example.invalid/property/'+ 'synthetic-record-'.repeat(18)],
+    ['Escalation/Feedback/Question','Please review the synthetic assessment and confirm the next step. '.repeat(6)],
+    ['SyntheticUnbrokenFieldLabel'.repeat(4),'A synthetic field with a long label.'],
+  ];
+  const wrappedTicket=note+'\n\n--- WORKFLOW TICKET ---\n\n'+destination+'\n\n'
+    +wrappedFields.map(([label,value])=>'**'+label+'**\n\n```text\n'+value+'\n```').join('\n\n')+'\n\n'+blocker;
+  for(const theme of ['light','dark']) for(const width of [1463,1157,900,700,390,320]) {
+    await page.setViewportSize({width,height:1000});
+    await page.evaluate(({wrappedTicket,theme})=>{
+      document.documentElement.dataset.theme=theme;chooseWorkspace('xa-quick-slack');
+      displayRunResult({status:'finished',route:'xa-quick-slack',result:wrappedTicket,
+        workflow_id:'synthetic-wrapping',workflow:{stage:'uncertain',message:'Verify current state before retrying.'}},1);
+    },{wrappedTicket,theme});
+    const overflow=await page.locator('.workflow-ticket-fields').evaluate(grid=>{
+      const failures=[];
+      for(const card of grid.querySelectorAll('.copy-card')) {
+        const box=card.getBoundingClientRect();
+        if(card.scrollWidth>card.clientWidth+1) failures.push('card overflow');
+        for(const el of card.querySelectorAll('h2,pre,.card-buttons')) {
+          const range=document.createRange();range.selectNodeContents(el);
+          for(const rect of range.getClientRects()) if(rect.width && (rect.left<box.left+12 || rect.right>box.right-12)) failures.push(el.tagName+' outside card inset');
+        }
+      }
+      return failures;
+    });
+    assert.deepEqual(overflow,[],`${theme} ${width}px: labels, links, copy controls and text stay inside card padding`);
+    assert.deepEqual(await page.locator('.workflow-ticket-fields .copy-card > pre').allTextContents(),wrappedFields.map(([,value])=>value),'Wrapping never changes copyable text');
+    assert.equal(await page.locator('#output').evaluate(el=>el.scrollWidth>el.clientWidth+1),false,'Reading surface has no horizontal overflow');
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+    if(process.env.TICKET_FIELDS_SCREENSHOT && [1157,390].includes(width)) await page.screenshot({path:`/tmp/router-ticket-wrapping-${theme}-${width}.png`});
+  }
   await page.setViewportSize({width:1463,height:900});
+  await page.evaluate(ticket=>displayRunResult({status:'finished',route:'xa-quick-slack',result:ticket,
+    workflow_id:'synthetic-ticket',workflow:{stage:'uncertain',message:'Verify current state before retrying.'}},1),ticket);
   await page.getByRole('button',{name:'Copy owner',exact:true}).click();
   assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),formValues[0]);
   const beforeEdit=await page.evaluate(()=>currentOutput());

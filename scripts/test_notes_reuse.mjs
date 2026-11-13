@@ -153,8 +153,13 @@ try {
   assert.equal(savedPayload.new_chat,false);
   assert.equal(await page.evaluate(() => conversationRows().filter(row => row.key === 'notes:edited-call').length),1);
   for (const complaint of ['this is still the incorrect website........','The link is wrong.',"That's still wrong.",
+      'why didnt you attach the issue report that was filed',
+      'why didnt you attacth the issue report that was filed',
+      "Why didn't you include the ticket I filed?", 'look for it',
+      'actually, i scheduled a showing',
       'Just want to make a correction here, use the revised appointment wording.',
       'ok thanks. post the corrected note.']) {
+    await page.evaluate(() => {notesAction='new_call';});
     await page.locator('#query').fill(complaint);
     await page.locator('#query').press('Enter');
     await page.waitForFunction(() => !runInFlight);
@@ -162,6 +167,15 @@ try {
     assert.deepEqual(payload.notes_chat_context,{id:'edited-session',call_id:'edited-call',action:'follow_up'});
     assert.ok(payload.review_context_id,'The displayed correction remains the saved anchor');
     assert.equal(await page.evaluate(() => conversationRows().filter(row=>row.key==='notes:edited-call').length),1);
+    if (complaint.startsWith('why didnt')) {
+      savedRuns=await page.evaluate(() => [...requestRuns().values()].map(({id,route,query,state,createdAt,data,notesChatId,notesCallId}) =>
+        ({id,route,query,state,createdAt,data,notesChatId,notesCallId})));
+      await page.reload();
+      await page.waitForFunction(() => notesChat.ready);
+      await page.evaluate(() => showRequest('edited-fixture'));
+      assert.equal(await page.evaluate(() => conversationRows().filter(row=>row.key==='notes:edited-call').length),1,
+        'The selected caller survives reload before the short lookup follow-up');
+    }
   }
   await page.evaluate(() => displayRunResult({status:'finished',route:'xa-notes',result:'Synthetic corrected draft',
     response_kind:'maintenance',note_correction:{state:'ready',posted:false,message:'Corrected draft ready — not posted.'},

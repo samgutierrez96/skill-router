@@ -9,15 +9,15 @@ const note='```\nProperty Address: N/A\n\nReason for Call: Caller asked.\n\nCust
 const body=note.replace(/^```\n|\n```$/g,'');
 const hash=crypto.createHash('sha256').update(body).digest('hex');
 const target='https://opshub.apps.opendoor.com/customers/synthetic-customer';
-async function run({customer=target,sha=hash,response={notes:{createNote:{note:{id:'synthetic-note'}}}},fullAddress=null,text=note,already=false,repost=false}={}) {
+async function run({customer=target,sha=hash,response={notes:{createNote:{note:{id:'synthetic-note'}}}},fullAddress=null,text=note,already=false,repost=false,updateReceipt=null,identifiers={phone:'2025550112'}}={}) {
   const calls=[];
   const client={callTool:async(name,args)=>{calls.push({name,args});return name==='whoami'?{token:'synthetic-operator'}:name==='call_operation'?response:{};}};
   const context=vm.createContext({crypto,opshubClient:client,loadConfiguredMcp:()=>({opshub:{}}),
-    extractPostIdentifiers:()=>({phone:'2025550112'}),customerCandidates:()=>[{uuid:'synthetic-customer',phone_numbers:'2025550112'}],
+    extractPostIdentifiers:()=>identifiers,customerCandidates:()=>[{uuid:'synthetic-customer',phone_numbers:'2025550112'}],
     normalizePhone:value=>value,firstValue:(data,keys)=>keys.includes('token')?'synthetic-operator':keys.includes('fullAddress')?fullAddress:null,
     wasPostedAlready:()=>already,rememberPostedNote:()=>{},McpStdioClient:class {}});
   vm.runInContext(code,context);
-  const result=await context.runOpshubPost('Synthetic caller. Post it.',text,{corrected_note:true,customer_url:customer,body_sha256:sha,explicit_repost:repost});
+  const result=await context.runOpshubPost('Synthetic caller. Post it.',text,{corrected_note:true,customer_url:customer,body_sha256:sha,explicit_repost:repost,...(updateReceipt?{update_receipt:updateReceipt}:{})});
   return {result,calls};
 }
 for(const options of [{customer:target+'-other'},{sha:'superseded-body'},
@@ -51,3 +51,32 @@ assert.equal(duplicate.calls.filter(call=>call.name==='call_operation').length,0
 const repeat=await run({already:true,repost:true});
 assert.equal(repeat.calls.filter(call=>call.name==='call_operation').length,1,'An explicitly authorized repost bypasses only the confirmed duplicate skip');
 assert.equal(repeat.result.note_receipts[0].body_sha256,hash);
+
+const prior={note_id:'original-note',customer_url:target,body_sha256:'a'.repeat(64)};
+const updated=await run({updateReceipt:prior,response:{notes:{updateNote:{note:{id:prior.note_id}}}},already:true});
+assert.equal(updated.calls.length,1,'Retained verified ownership needs only one update call, no repeated lookups');
+assert.equal(updated.calls[0].args.operation_name,'UpdateCustomerNote');
+assert.deepEqual(JSON.parse(JSON.stringify(updated.calls[0].args.variables)),{id:'original-note',contextType:'CONTACT',body});
+assert.equal(updated.result.note_action,'updated');
+assert.equal(updated.result.note_receipts[0].note_id,prior.note_id);
+const retained=await run({updateReceipt:prior,identifiers:{},response:{notes:{updateNote:{note:{id:prior.note_id}}}}});
+assert.equal(retained.result.note_action,'updated','A verified retained note does not require retyping caller identifiers');
+assert.equal(retained.calls.length,1);
+for(const response of [{_error:'not found'},{notes:{updateNote:{note:{id:'wrong-note'}}}},
+    {notes:{updateNote:{note:{id:prior.note_id}}},errors:[{message:'denied'}]},
+    {_dry_run:true,notes:{updateNote:{note:{id:prior.note_id}}}}, {claimed:'updated'}]) {
+  const failed=await run({updateReceipt:prior,response});
+  assert.equal(failed.result.status,'partial');
+  assert.equal(failed.result.note_receipts,undefined);
+  assert.equal(failed.calls.length,1,'An uncertain update never creates, deletes or retries');
+}
+for(const updateReceipt of [{...prior,customer_url:target+'-other'}, {...prior,note_id:'../bad'},
+    {...prior,body_sha256:'not-a-hash'}]) {
+  const rejected=await run({updateReceipt});
+  assert.equal(rejected.result.post_attempted,false);
+  assert.equal(rejected.calls.length,0);
+}
+const conflicted=await run({updateReceipt:prior,repost:true});
+assert.equal(conflicted.result.post_attempted,false);
+assert.equal(conflicted.calls.length,0);
+console.log('PASS: same-call in-place update uses one MCP call; wrong IDs, targets and uncertain outcomes cannot create/delete/retry.');

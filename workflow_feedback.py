@@ -228,6 +228,22 @@ def is_draft_fact_correction(query):
         r"(?:still\s+)?(?:(?:the|an?)\s+)?(?:incorrect|wrong|not (?:(?:the|a)\s+)?(?:correct|right|what happened))\b", text))
 
 
+def is_notes_context_followup(query):
+    """Select existing caller context, without draft/save/post authorization."""
+    text = operator_text(query).strip()
+    text = re.sub(r'^(?:please\s+|(?:can|could|would) you\s+(?:please\s+)?)', '', text)
+    if re.search(r'\b(?:seller|buyer|customer|agent|caller)\s+(?:called|says|said|asked|wants)\b', text):
+        return False
+    return bool(re.match(
+        r"^(?:why\s+(?:(?:didn't|didnt|did not|haven't|havent|have not)\s+you|did\s+you\s+not)|"
+        r"you\s+(?:didn't|didnt|did not|forgot to)|did\s+you\s+forget\s+to)\s+"
+        r'\S', text) or re.fullmatch(
+        r'(?:look\s+(?:for|up)|search\s+for|find|check)\s+(?:it|this|that)'
+        r'(?:\s+(?:please|again))?[.!?\s]*', text) or re.match(
+        r"^actually[,!\s]+i\s+(?:(?:had|have|already)\s+)?"
+        r'(?:scheduled|filed|submitted|confirmed|provided|sent|told|meant)\b', text))
+
+
 def is_notes_correction(query):
     """Transport intent only; quoted caller complaints never select a caller."""
     text = operator_text(query).strip()
@@ -427,10 +443,10 @@ def is_ticket_draft_edit(query, *, allow_source_save=False):
         r"just\s+(?:let (?:her|him|them|the customer) know|confirm|say|tell (?:her|him|them))\b)",
         operator_text(query))
     return bool(is_declared_draft_change(query) or is_draft_explanation_request(query) or is_workflow_format_correction(query) or is_draft_fact_correction(query) or natural_edit or is_ticket_completeness_check(query) or is_draft_revision(text) or re.search(
-        r"\b(?:give|provide|show)\s+me\s+(?:(?:an?|the|updated|revised)\s+)*"
+        r"\b(?:give|provide|show)\s+me\s+(?:(?:an?|the|updated|revised|corrected)\s+)*"
         r"(?:(?:customer|internal|zendesk|sms|email)\s+)?(?:reply|draft|response|note|message)\b|"
         r"(?:^|[.!?;\n]\s*|\b(?:please|can you|could you|would you)\s+)"
-        r"(?:write|draft|prepare)\s+(?:me\s+)?(?:(?:an?|the|updated|revised)\s+)*"
+        r"(?:write|draft|prepare)\s+(?:me\s+)?(?:(?:an?|the|updated|revised|corrected)\s+)*"
         r"(?:(?:customer|internal|zendesk|sms|email)\s+)?(?:reply|draft|response|note|message)\b|"
         r"\b(?:include|add|remove|omit|don't forget|do not forget)\b|"
         r"\b(?:edit|re-?edit|correct|fix|change|update)\s+(?:(?:the|this|that|my)\s+)?"
@@ -459,11 +475,11 @@ def source_correction_updates_ticket_draft(query):
             r"\b(?:leave|keep)\s+(?:the\s+)?(?:current|existing)\s+drafts?\s+(?:alone|unchanged)\b",
             text):
         return False
+    if re.search(r'\b(?:seller|buyer|customer|agent|caller)\s+(?:called|says|said|asked|wants)\b', text):
+        return False
     if is_ticket_draft_edit(query, allow_source_save=True):
         return True
     if not is_source_correction(query, has_workflow_context=True):
-        return False
-    if re.search(r'\b(?:seller|buyer|customer|agent|caller)\s+(?:called|says|said|asked|wants)\b', text):
         return False
     return bool(is_draft_revision(query) or is_declared_draft_change(query) or is_draft_explanation_request(query)
         or is_draft_fact_correction(query) or is_workflow_format_correction(query) or re.search(

@@ -37,6 +37,7 @@ import zendesk_notes
 import zendesk_submit
 import source_catalog
 import app_server
+import native_connection
 from codex_runner import run_project, project_prompt, request_context, project_revision, PROJECT_NATIVE_MODE, read_last_project_turn, read_project_source_load
 
 ROOT = Path(__file__).resolve().parent
@@ -433,7 +434,8 @@ def bind_notes_correction(query, payload):
         return payload
     if payload.get('workflow_route', 'auto') not in {'auto', 'xa-notes'}:
         return payload
-    continuation = (workflow_feedback.is_notes_correction(query)
+    continuation = (workflow_feedback.is_notes_context_followup(query)
+        or workflow_feedback.is_notes_correction(query)
         or workflow_feedback.is_automatic_draft_correction(query)
         or workflow_feedback.is_source_correction(query, has_workflow_context=True)
         or bool(re.match(r'^(?:please\s+)?post\s+it\b', workflow_feedback.operator_text(query).strip())))
@@ -1179,8 +1181,9 @@ def execute_corrected_notes_post(query, payload, gate_state):
             if gate_state.get('state') == 'ready' else 'Correction/post verification is still required. No action was repeated.')
         return base
     gate = notes_corrections.Gate(STATE_ROOT / 'note-corrections.json')
-    repost = bool(gate_state.get('state') == 'posted' and gate_state.get('receipt')
-                  and workflow_feedback.is_note_repost_command(query))
+    repost = bool(workflow_feedback.is_note_repost_command(query) and (
+        gate_state.get('state') in {'ready','not_submitted'} or
+        (gate_state.get('state') == 'posted' and gate_state.get('receipt'))))
     if gate_state.get('state') == 'posted' and gate_state.get('receipt') and not repost:
         receipt = gate_state['receipt']
         settle_corrected_notes_runtime(base,payload,receipt)
@@ -1197,6 +1200,17 @@ def execute_corrected_notes_post(query, payload, gate_state):
         correction['message'] = 'Verify the original customer/post receipt before posting the correction. No target was guessed.'
         return {**base,'status':'partial','message':correction['message']}
     target = targets.pop()
+    # Select the latest verified version of exactly one same-call note. A
+    # previously explicit repost can leave multiple notes; never guess which.
+    originals = {}
+    for row in records:
+        candidate = (row.get('data') or {}).get('post_receipt') or {}
+        if note_receipts.matching((row.get('data') or {}).get('result',''), [candidate]):
+            originals[candidate['note_id']] = candidate
+    if not repost and len(originals) != 1:
+        correction['message'] = 'More than one original note is recorded for this call. Verify which note to update; nothing was changed.'
+        return {**base,'status':'partial','message':correction['message']}
+    update_receipt = next(iter(originals.values())) if not repost else None
     # Reuse original explicit identifiers for the deterministic identity checks.
     original = next((row['query'] for row in records if note_receipts.matching(
         (row.get('data') or {}).get('result',''),[(row.get('data') or {}).get('post_receipt') or {}])), '')
@@ -1213,9 +1227,11 @@ def execute_corrected_notes_post(query, payload, gate_state):
         posted = {'status':'finished','note_receipts':[existing]} if existing else execute_with_codex(
             '', 'xa-notes-post', mode='opshub-post', query=original, note=notes_corrections.body(text),
             payload={'corrected_note':True,'customer_url':target,'body_sha256':gate_state['body_sha256'],
+                     **({'update_receipt':update_receipt} if update_receipt else {}),
                      **({'explicit_repost':True} if repost else {})})
         receipt = note_receipts.matching(text,posted.get('note_receipts',[]))
-        if receipt and receipt['customer_url'] != target:
+        if receipt and (receipt['customer_url'] != target or
+                (update_receipt and receipt['note_id'] != update_receipt['note_id'])):
             receipt = None
     except Exception:
         posted = {'status':'partial','message':'Corrected-note posting was interrupted. Verify OpsHub before retrying.'}
@@ -1223,10 +1239,12 @@ def execute_corrected_notes_post(query, payload, gate_state):
                  and posted.get('preflight_error') in notes_corrections.PREFLIGHT_ERRORS else None)
     state = gate.finish_post(call_id,request_id,receipt,preflight_error=preflight)
     if receipt:
-        correction.update(state=state['state'],posted=True,message='This exact corrected note was posted and verified.')
+        correction.update(state=state['state'],posted=True,message=(
+            'Original OpsHub note updated and verified.' if update_receipt else 'This exact corrected note was posted and verified.'))
         settle_corrected_notes_runtime(base,payload,receipt)
         return {**base,'post_status':'already_posted' if existing else 'posted','post_link':target,
-                'post_receipt':receipt,'note_receipts':[receipt]}
+                'post_receipt':receipt,'note_receipts':[receipt],
+                **({'note_action':'updated'} if update_receipt else {})}
     if state['state'] == 'not_submitted':
         correction.update(state=state['state'],message=posted.get('message') or 'Stopped before submission. No note was posted.')
         return {**base,'status':'partial','post_status':'not_posted','post_attempted':False,
@@ -1326,11 +1344,25 @@ def execute_notes_chat(query, payload, on_progress=None):
         if result.get('status') == 'finished' and not result.get('needs_input') and result.get('response_kind') != 'maintenance' and not output_contract_ok('xa-notes', result.get('result', '')):
             result.update(needs_input=True, input_question=result.get('result', ''),
                           message='Review the project response and continue this call. No action completion was inferred.')
+        if result.get('note_updates') and action == 'follow_up' and post:
+            originals = [r for r in _notes_chat.state.get('post_receipts', []) if r.get('call_id') == call_id]
+            updates = note_receipts.bind_updates(result['note_updates'], originals)
+            updated = note_receipts.matching(result.get('result', ''), updates)
+            if updated:
+                result['note_receipts'] = [*result.get('note_receipts', []), updated]
+                result['note_action'] = 'updated'
         receipt = note_receipts.matching(result.get('result', ''), result.get('note_receipts', []))
         if not receipt and maintenance and not result.get('needs_input') and result.get('status') == 'finished' and not verification_only:
             receipt = correction_post_receipt(result.get('result', ''), saved, result.get('note_receipts', []))
         if receipt:
             result.update(post_receipt=receipt, post_status='posted', post_link=receipt['customer_url'])
+            if result.get('source_refresh_required') and output_contract_ok('xa-notes', result.get('result', '')):
+                # A later instruction edit cannot undo a completed, exactly
+                # matched CONTACT post. Preserve success without replaying tools
+                # or claiming the new instructions were loaded by this turn.
+                result.update(status='finished', recovery_required=False, source_refresh_required=False,
+                              instruction_refresh_pending=True, needs_input=False, input_question='',
+                              message='Posted to OpsHub. Updated instructions will load before further work.')
         elif result.get('status') in {'finished', 'partial', 'needs_input'} and not verification_only:
             # Native project questions need no Router-specific marker. A question
             # outside the draft is an actionable continuation, not optional context.
@@ -1358,9 +1390,13 @@ def execute_notes_chat(query, payload, on_progress=None):
 def verify_recorded_notes_post(chat_id, call_id):
     global _latest_notes_result
     with _notes_chat.lock:
-        state = dict(_notes_chat.state)
-    if state.get('running') or (state.get('id'), state.get('call_id')) != (chat_id, call_id):
-        raise ValueError('Choose the current idle call before checking its receipt.')
+        active = _notes_chat.state
+        candidates = [s for s in [active, *active.get('archived_sessions', [])]
+                      if (s.get('id'), s.get('call_id')) == (chat_id, call_id)]
+        if len(candidates) != 1 or candidates[0].get('running'):
+            raise ValueError('Choose one idle saved call before checking its receipt.')
+        state = dict(candidates[0])
+        archived = (state.get('id'), state.get('call_id')) != (active.get('id'), active.get('call_id'))
     records = [record for record in _chat_history.list()
                if (record.get('data') or {}).get('notes_chat', {}).get('id') == chat_id
                and (record.get('data') or {}).get('notes_chat', {}).get('call_id') == call_id]
@@ -1372,10 +1408,20 @@ def verify_recorded_notes_post(chat_id, call_id):
                         and data.get('message') == 'Review the project response and continue this call. No action completion was inferred.'
                         and data.get('input_question') == data.get('result')
                         and (data.get('correction_save') or {}).get('status') == 'saved')
-    if not stale_correction and (data.get('status') != 'partial' or data.get('message') != 'The posting outcome is unconfirmed. Verify the current call before continuing.'):
+    source_race = (data.get('status') == 'error' and bool(data.get('note_receipts'))
+                   and (data.get('source_refresh_required') or data.get('message') in {
+                       'Project instructions changed during this continuation. Verify existing action outcomes before continuing.',
+                       'The authoritative skill changed during loading. Prepare the updated instructions before continuing.'}))
+    if not stale_correction and not source_race and (data.get('status') != 'partial' or data.get('message') != 'The posting outcome is unconfirmed. Verify the current call before continuing.'):
         raise ValueError('This response needs a different verification; no state was changed.')
     saved = read_last_project_turn(workflow_workspace('xa-notes'), state['thread_id'])
-    if stale_correction:
+    if source_race:
+        # Older errors discarded final text but retained actual mutation
+        # receipts. Require the same exact body/id/target in the completed native
+        # turn; neither an activity-feed claim nor another caller can repair it.
+        receipt = note_receipts.matching(saved.get('result', ''), data['note_receipts'])
+        same_response = bool(receipt and receipt == note_receipts.matching(saved.get('result', ''), saved['note_receipts']))
+    elif stale_correction:
         receipt = correction_post_receipt(data.get('result', ''), data['correction_save'], saved['note_receipts'])
         same_response = saved.get('result', '').strip() == data.get('result', '').strip()
     else:
@@ -1385,6 +1431,9 @@ def verify_recorded_notes_post(chat_id, call_id):
         raise ValueError('No matching successful posting receipt was found. Do not repost until the outcome is checked.')
     public = _notes_chat.confirm_recorded_post(chat_id, call_id, state['thread_id'], receipt,
                                               resolved_correction=stale_correction)
+    if source_race:
+        data.update(result=saved['result'], recovery_required=False, source_refresh_required=False,
+                    instruction_refresh_pending=True)
     data.update(status='finished', post_status='posted', post_link=receipt['customer_url'],
                 post_receipt=receipt, note_receipts=[receipt], notes_chat=public,
                 needs_input=False, input_question='',
@@ -1392,7 +1441,8 @@ def verify_recorded_notes_post(chat_id, call_id):
     if stale_correction:
         data['response_kind'] = 'maintenance'
     _chat_history.finish(record['id'], data)
-    _latest_notes_result = data
+    if not archived:
+        _latest_notes_result = data
     return {'status': 'finished', 'notes_chat': public, 'latest_response': data}
 
 
@@ -2454,18 +2504,23 @@ class Handler(SimpleHTTPRequestHandler):
             return
         if parsed.path == "/api/runtime":
             self.send_json({"integration": "codex-project-runtime-v1",
+                            "native_browser_connection": native_connection.status(),
                             "notes_body_only_post_and_preflight_status": True,
                             "notes_durable_identity_and_natural_post": True,
                             "notes_conversational_correction_continuity": True,
+                            "notes_context_followup_continuity": True,
                             "notes_pending_question_correction_drafts": True,
                             "notes_correction_caller_binding": True,
                             "notes_correction_exact_post_gate": True,
+                            "notes_verified_in_place_update": True,
                             "registered_reference_expansion": True,
                             "bounded_read_only_knowledge_research": True,
                             "connected_skill_knowledge_research": True,
                             "ticket_parallelism": app_server.TICKET_PARALLELISM,
                             "notes_escalation_switch": True,
                             "escalation_typo_tolerance": True,
+                            "escalation_whole_request_authorization": True,
+                            "escalation_blocked_recipient_revision": True,
                             "escalation_receipt_backed_completion": True,
                             "escalation_same_chat_corrections": True,
                             "ticket_runtime_isolation": True,
@@ -2534,11 +2589,13 @@ class Handler(SimpleHTTPRequestHandler):
                             "workflow_output_feedback": True,
                             "source_edit_recovery": True,
                             "source_contextual_save_requests": True,
+                            "corrected_draft_save_intent": True,
                             "source_location_save_after_post": True,
                             "natural_future_wording_corrections": True,
                             "xa_correction_responses": True,
                             "xa_pending_post_recovery": True,
                             "xa_retained_instruction_refresh": True,
+                            "xa_source_race_receipt_recovery": True,
                             "workflow_efficiency_reviews": True,
                             "workflow_tool_choice_reviews": True,
                             "saved_outcome_receipt_reviews": True,

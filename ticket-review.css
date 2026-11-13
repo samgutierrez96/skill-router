@@ -13,13 +13,17 @@
 .ticket-incoming:has(.ticket-incoming-context) { padding:10px 14px; }
 .ticket-incoming-summary { cursor:pointer; color:var(--text-strong,#21201F); font-size:12px; line-height:1.6; }
 .ticket-incoming-summary-title { font-weight:500; }
-.ticket-incoming-excerpt { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; margin:3px 0 0 14px; color:var(--text-muted,#736D68); font-size:12px; }
+.ticket-incoming-excerpt { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; white-space:normal; overflow-wrap:anywhere; margin:3px 0 0 14px; color:var(--text-muted,#736D68); font-size:12px; }
 .ticket-incoming-context[open] .ticket-incoming-heading { padding-top:12px; }
 .ticket-incoming-context[open] .ticket-incoming-excerpt { display:none; }
 .ticket-incoming:has(.ticket-incoming-context) .ticket-incoming-footer { margin-top:8px; padding-top:8px; }
 .ticket-incoming[data-draft-ready="true"]:has(.ticket-incoming-context:not([open])) .ticket-incoming-footer { display:none; }
 #ticket-live-status { margin:4px 2px 8px; font-size:10px; }
 .conversation-body:has(#output[data-draft-pair="true"]) #request-time { margin:6px 2px; font-size:11px; }
+/* Routine timestamps share a line; the actual incoming message keeps wrapping. */
+.conversation-body:has(#output[data-draft-pair="true"]) #ticket-live-status:not([hidden]),
+.conversation-body:has(#output[data-draft-pair="true"]) #request-time:not([hidden]) { display:inline-block; margin:4px 10px 4px 2px; font-size:10px; }
+.ticket-incoming[data-draft-ready="true"]:has(.ticket-incoming-context:not([open])) { padding:8px 12px; margin-bottom:6px; }
 .draft-context-details { margin:0 0 16px; padding:10px 14px; border:1px solid var(--border-soft,#ECE9E7); border-radius:8px; color:var(--text-muted,#736D68); font-size:12px; }
 .draft-context-details summary { cursor:pointer; font-weight:500; color:var(--text-body,#403E3C); }
 .draft-context-details pre { margin:12px 0 0; max-height:220px; overflow:auto; font:13px/1.65 Graphik,Inter,system-ui,sans-serif; white-space:pre-wrap; }
@@ -74,7 +78,7 @@
 .ticket-reply-footer { display:flex; align-items:center; justify-content:space-between; gap:16px; padding:16px 24px; border-top:1px solid var(--border-soft,#ECE9E7); background:var(--surface-warm,#FAF8F7); }
 #ticket-reply-status { color:var(--text-muted,#736D68); font-size:11px; }
 #ticket-reply-draft { flex:none; font-size:12px; min-height:36px; padding:8px 14px; box-shadow:none; }
-.draft-pair-nav { position:sticky; top:0; z-index:2; display:block; margin:0 0 12px; padding:8px 0; background:var(--wash,var(--surface,#FFFFFF)); white-space:normal; }
+.draft-pair-nav { position:sticky; top:0; z-index:2; display:block; margin:0 0 6px; padding:4px 0; background:var(--wash,var(--surface,#FFFFFF)); white-space:normal; }
 .draft-tabs { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
 .draft-pair-nav button { min-height:34px; padding:6px 12px; font-size:12px; box-shadow:none; border-radius:6px; transition:none; transform:none; }
 #output .draft-pair-nav [role="tab"][aria-selected="true"] { background:var(--surface-selected,#DFEAF8); color:var(--text-accent,#002F93); border:1px solid var(--focus-accent,#0040E6); }

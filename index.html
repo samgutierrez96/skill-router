@@ -35,11 +35,13 @@
       .output pre,#workflow-question { -webkit-user-select:text; user-select:text; }
       .plain-output-tools { display:flex; justify-content:flex-end; margin-bottom:12px; white-space:normal; }
       .output.multi { padding:0; border:0; background:transparent; white-space:normal; }
+      /* Keep the ticket, notice and supporting text on one inset reading surface. */
+      #output.multi:has(.workflow-ticket) { min-width:0; padding:16px; border:1px solid var(--line); border-radius:12px; background:var(--panel); }
       .workflow-ticket { margin-bottom:14px; }
       .workflow-ticket > h2 { margin:0 0 6px; font-size:16px; font-weight:500; }
       .workflow-ticket-destination { margin:0 0 14px; color:var(--ink); font-size:14px; line-height:1.6; overflow-wrap:anywhere; }
       .workflow-ticket-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
-      #output .workflow-ticket-fields .copy-card { margin:0; padding:12px 14px; min-width:0; }
+      #output .workflow-ticket-fields .copy-card { margin:0; padding:14px 16px; min-width:0; background:var(--surface,#FFFFFF); }
       #output .workflow-ticket-fields .copy-card-header { margin:0 0 6px; padding:0; border:0; border-radius:0; background:transparent; }
       #output .workflow-ticket-fields .copy-card-header h2 { font-size:12px; color:var(--muted); }
       #output .workflow-ticket-fields pre { font-size:14px; line-height:1.6; }
@@ -54,7 +56,9 @@
       #workflow-ticket-dialog .copy-card pre { white-space:pre-wrap; overflow-wrap:anywhere; font:14px/1.6 Graphik,Inter,system-ui,sans-serif; }
       .copy-card { margin-bottom:16px; padding:22px 24px; background:var(--panel); border:1px solid var(--line); border-radius:15px; }
       .copy-card-header { display:flex; justify-content:space-between; align-items:center; gap:12px; margin-bottom:16px; }
-      .copy-card-header h2 { margin:0; font-size:13px; font-weight:500; color:var(--muted); }
+      .copy-card-header h2 { flex:1; min-width:0; margin:0; overflow-wrap:anywhere; font-size:13px; font-weight:500; color:var(--muted); }
+      .copy-card,.copy-card pre { min-width:0; max-width:100%; overflow-wrap:anywhere; }
+      .copy-card-header .card-buttons { flex:none; }
       .operator-context { margin-top:12px; color:var(--muted); font-size:13px; }
       .operator-context summary { cursor:pointer; padding:8px 0; }
       .operator-context pre { padding:12px 0; font-size:13px; }
@@ -530,6 +534,14 @@
       .composer-area > .hint { grid-column:1 / 3; margin:0 4px; align-self:center; }
       .composer-area > .photo-panel { grid-column:3; margin:0; }
       .composer-area > .photo-panel[open] { grid-column:1 / -1; }
+      /* Ticket actions already identify the composer. Put help beside the
+         keyboard hint instead of reserving another full row above the input. */
+      .composer-area:has(> .ticket-submit-dock) > .ticket-submit-dock { order:1; }
+      .composer-area:has(> .ticket-submit-dock) > .search { order:2; }
+      .composer-area:has(> .ticket-submit-dock) > .hint { order:3; grid-column:1; }
+      .workspace > .composer-area:has(> .ticket-submit-dock) > .composer-heading { order:4; grid-column:2 / -1; }
+      .composer-area:has(> .ticket-submit-dock) > .photo-panel { order:5; }
+      .composer-area:has(> .ticket-submit-dock) .composer-label { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
       .composer-area > .workflow-panel { display:grid; grid-template-columns:minmax(0,1fr); grid-template-rows:auto minmax(0,1fr) auto; gap:10px; margin:0 0 10px; padding:14px; max-height:34dvh; overflow:hidden; background:var(--panel); border-radius:10px; }
       .workflow-panel-body { display:grid; gap:10px; min-height:0; overflow:auto; overscroll-behavior:contain; scrollbar-gutter:stable; scrollbar-width:thin; padding:2px 6px 4px 0; }
       .workflow-scroll-hint { padding-top:8px; border-top:1px solid var(--line); color:var(--muted); }
@@ -580,6 +592,12 @@
       .composer-area .reply-decision legend { float:left; width:100%; max-width:100%; padding:0; margin:0 0 8px; font-size:13px; line-height:1.5; }
       .composer-area .reply-decision button.secondary { margin-top:0; margin-bottom:6px; white-space:normal; }
       .composer-area .workflow-buttons:has(.reply-decision) { gap:10px; }
+      .workflow-panel[data-compact-task="true"] #workflow-context { display:none; }
+      .workflow-panel[data-compact-task="true"] #workflow-help { display:none; }
+      .workflow-panel[data-compact-task="true"] .workflow-answer-details > summary { display:block; }
+      .workflow-panel[data-compact-task="true"] #workflow-form:has(.workflow-answer-details:not([open])) .workflow-submit-row { display:none; }
+      .workflow-panel[data-compact-task="true"] #workflow-form { border:0; padding:0; }
+      .composer-area .workflow-panel[data-compact-task="true"] { gap:6px; padding:10px 12px; margin-bottom:4px; }
       @media (max-width:640px) {
         .copy-card { padding:14px 16px; }
         .copy-card-header { margin:-14px -16px 12px; padding:10px 16px; }
@@ -671,6 +689,10 @@
 </div>
           </div></details>
         </header>
+        <section id="native-connection-notice" class="history-notice" role="status" aria-live="polite" hidden>
+          <details><summary>Browser-required steps paused <span class="connection-details-label">Connection details</span></summary><p id="native-connection-message"></p><p class="save-help">Connector-only workflows remain available. Completed customer actions must not be repeated.</p></details>
+          <p class="save-help">Connector-only workflows remain available.</p>
+        </section>
         <div class="conversation-context">
       <section class="notes-chat" id="notes-chat" aria-label="XA notes chat">
         <header><h2>Call notes</h2><span class="notes-badge" id="notes-badge" role="status">Not started</span></header>
@@ -1588,7 +1610,7 @@
         if (query && data.result) {
           const article = document.createElement('article');
           const title = document.createElement('strong');
-          title.textContent = `Call ${notesChat.call_count} · ${data.needs_input ? 'Waiting for reply' : data.post_status === 'posted' ? 'Posted to OpsHub' : data.post_status === 'already_posted' ? 'Already posted' : 'Response'}`;
+          title.textContent = `Call ${notesChat.call_count} · ${data.needs_input ? 'Waiting for reply' : data.note_action === 'updated' ? 'Updated in OpsHub' : data.post_status === 'posted' ? 'Posted to OpsHub' : data.post_status === 'already_posted' ? 'Already posted' : 'Response'}`;
           const request = document.createElement('p'); request.textContent = query;
           const response = document.createElement('pre'); response.textContent = data.result;
           article.append(title, request, response);
@@ -2377,9 +2399,12 @@
       function renderWorkflow(data) {
         renderWorkflowContent(data);
         const multipleDecisions = workflowButtons.querySelectorAll('.reply-decision').length > 1;
+        const compactTask = Boolean(data.task_workflow_id && data.task_route !== 'xa-notes'
+          && !multipleDecisions && (!workflowForm.replyGuard || (workflowButtons.children.length && workflowForm.dataset.answerOpen === 'true')));
+        workflowPanel.dataset.compactTask = String(compactTask);
         workflowPanel.dataset.decisions = String(multipleDecisions);
         workflowPanel.dataset.decisionCount = String(workflowButtons.querySelectorAll('.reply-decision').length);
-        document.querySelector('#workflow-answer-details').open = !multipleDecisions;
+        document.querySelector('#workflow-answer-details').open = !multipleDecisions && !compactTask;
         // Keep the multi-choice submit action outside the scrolling questions.
         // Ordinary free-text replies keep their original compact scroll surface.
         (multipleDecisions ? workflowPanel : workflowPanelBody).append(workflowForm);
@@ -2432,7 +2457,7 @@
           workflowMessage.textContent = 'Reply here if the workflow asks for information. Your reply keeps the same verified context.';
           workflowLinks.replaceChildren();
           workflowButtons.replaceChildren();
-          workflowQuestion.textContent = data.input_question || 'Reply below to continue this workflow.';
+          workflowQuestion.textContent = data.input_question || '';
           if (data.needs_input) renderReplyChoices(data.input_question || '', activeWorkflow);
           workflowReply.placeholder = 'Answer the question or request the remaining step.';
           workflowContinue.textContent = 'Submit answer';
@@ -2458,6 +2483,10 @@
           integration_blocked:'Slack sending blocked by connector', approval_blocked:'Sending blocked by approval review',
           blocked:'Escalation needs attention', uncertain:'Verify before retrying', prepared:'Escalation prepared'};
         workflowHeading.textContent = labels[state.stage] || 'Escalation';
+        const receipts = HistoryView.escalationReceipts(state);
+        const postedAfterSlack = state.stage === 'slack_sent' && receipts.posted
+          && !data.needs_input && !state.question && !state.blocker_code && !data.recovery_required;
+        if (receipts.posted && ['complete','slack_sent'].includes(state.stage)) workflowHeading.textContent = receipts.heading;
         if (state.blocker_code === 'opshub_auth_expired') workflowHeading.textContent = 'Blocked — OpsHub connection expired';
         if (data.source_refresh_required) workflowHeading.textContent = 'Request blocked · No new post';
         const draftRevisionOnly = data.response_kind === 'maintenance' && data.draft_edit_draft;
@@ -2469,8 +2498,8 @@
         if (state.blocker_code === 'reported_blocker') workflowMessage.textContent = 'Resolve the blocker shown above before continuing this escalation. No action is retried automatically.';
         if (draftRevisionOnly) workflowMessage.textContent = 'This revision is draft-only and has not been posted. Earlier action receipts remain unchanged.';
         for (const [confirmed, label] of [
-          [state.slack_url && ['slack_sent', 'complete'].includes(state.stage), draftRevisionOnly ? '✓ Earlier Slack message sent' : '✓ Slack message sent'],
-          [state.posted_note, draftRevisionOnly ? '✓ Earlier OpsHub note posted' : '✓ OpsHub note posted']]) {
+          [receipts.sent, draftRevisionOnly ? '✓ Earlier Slack message sent' : '✓ Slack message sent'],
+          [receipts.posted, draftRevisionOnly ? '✓ Earlier OpsHub note posted' : '✓ OpsHub note posted']]) {
           if (!confirmed) continue;
           const receipt = document.createElement('p');
           receipt.textContent = label;
@@ -2510,15 +2539,15 @@
         if (workflowTicketPost) addAction('Post it', 'post_note');
         if (activeWorkflow && (state.stage === 'uncertain' || data.source_refresh_required)) addAction('Verify current state', 'verify');
         if (activeWorkflow && ['integration_blocked', 'approval_blocked'].includes(state.stage) && !state.draft_id) addAction('Create Slack draft', 'draft');
-        if (activeWorkflow && ['integration_blocked','approval_blocked','drafted'].includes(state.stage) && state.draft_id) addAction('Post it', 'post_note');
-        if (activeWorkflow && state.stage === 'slack_sent') addAction('Post OpsHub note', 'post_note');
-        workflowQuestion.textContent = state.stage === 'complete' ? '' : state.stage === 'integration_blocked'
+        if (activeWorkflow && !receipts.posted && ['integration_blocked','approval_blocked','drafted'].includes(state.stage) && state.draft_id) addAction('Post it', 'post_note');
+        if (activeWorkflow && !receipts.posted && state.stage === 'slack_sent') addAction('Post OpsHub note', 'post_note');
+        workflowQuestion.textContent = state.stage === 'complete' || postedAfterSlack ? '' : state.stage === 'integration_blocked'
           ? 'Create a Slack draft below, then send it manually in Slack.'
           : state.question || 'Continue this escalation';
-        if (state.draft_id && ['drafted','integration_blocked','approval_blocked'].includes(state.stage)) workflowQuestion.textContent = 'After sending Slack manually, click Post it';
+        if (!receipts.posted && state.draft_id && ['drafted','integration_blocked','approval_blocked'].includes(state.stage)) workflowQuestion.textContent = 'After sending Slack manually, click Post it';
         if (workflowTicketPost) workflowQuestion.textContent = 'After submitting the ticket or sending the escalation in Slack, click Post it. If unsure whether the note was already posted, verify current state first.';
         if (activeWorkflow && state.stage === 'needs_input') renderReplyChoices(state.question || '', activeWorkflow, null, data.result || '');
-        workflowForm.hidden = !activeWorkflow || state.stage === 'complete';
+        workflowForm.hidden = !activeWorkflow || state.stage === 'complete' || postedAfterSlack;
         workflowReply.value = '';
       }
 
@@ -2672,6 +2701,18 @@
         const direct = new RegExp('(?:^|(?<=[.!?])\\s+|\\n)\\s*(' + auxiliary + '\\b[^?\\n]*\\?)', 'gi');
         const conjunction = new RegExp('\\s*,?\\s+(?:and|also)\\s+(?=' + auxiliary + '\\b)', 'i');
         const decisions = [];
+        // An explicit first-person confirmation can cover a sequence of actions.
+        // Preserve that entire proposal; never infer it from a warning, split it
+        // into unrelated consents, or treat a request for unknown facts as yes/no.
+        const requested = /(?:^|(?<=[.!?])\s+|\n)\s*((?:please\s+)?confirm\s+(?:that\s+)?(?:I|we)\s+(?:should|can|may)\s+[^?\n]+\?)/gi;
+        for (const match of text.matchAll(requested)) {
+          const prompt = match[1].trim();
+          if (prompt.length > 350 || /[“”";:]|\b(?:or|not|never|unless|if|otherwise)\b|n[’']t\b/i.test(prompt)) continue;
+          decisions.push({question:prompt, requested:true, options:[
+            {label:'Confirm', answer:`Regarding “${prompt}”: Confirm.`},
+            {label:'Do not proceed', answer:`Regarding “${prompt}”: Do not proceed.`},
+          ]});
+        }
         for (const match of text.matchAll(direct)) {
           for (const value of match[1].slice(0, -1).split(conjunction)) {
             const clause = value.trim();
@@ -2693,15 +2734,17 @@
       }
 
       function pendingDisplayDetail(pending) {
-        const decisions = listedReplyDecisions(pending.question || '');
+        const listed = listedReplyDecisions(pending.question || '');
+        const decisions = listed.length ? listed : confirmationDecisions(pending.question || '');
         if (!decisions.length) return pending.detail;
         const escape = value => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
         let detail = pending.detail;
         for (const decision of decisions) {
           // Remove only exact question/list repetitions shown in the controls.
           // Keep profile context, actual blockers and posting outcome wording.
-          const list = decision.options.map(option => '(?:[-*•]|\\d+[.)])\\s+' + escape(option.label)).join('\\s*');
-          detail = detail.replace(new RegExp(escape(decision.question) + '\\s*' + list), '');
+          const list = listed.length
+            ? '\\s*' + decision.options.map(option => '(?:[-*•]|\\d+[.)])\\s+' + escape(option.label)).join('\\s*') : '';
+          detail = detail.replace(new RegExp(escape(decision.question) + list), '');
         }
         return detail.replace(/\n[ \t]*\n(?:[ \t]*\n)+/g, '\n\n').trim()
           || 'Answer the questions below to continue this same request. Existing action safeguards still apply.';
@@ -2756,6 +2799,9 @@
       }
 
       function renderReplyChoices(question, scope, caller = null, response = '') {
+        const listedDecisions = listedReplyDecisions(question);
+        // The answer list is already rendered as buttons, not repeated prose.
+        if (listedDecisions.length === 1) workflowQuestion.textContent = listedDecisions[0].question;
         const displayedQuestion = workflowQuestion.textContent;
         const currentQuestion = () => {
           const savedCaller = caller && notesPayload().notes_chat_context;
@@ -2766,7 +2812,6 @@
         };
         workflowForm.replyGuard = currentQuestion;
         workflowForm.choiceDraft = '';
-        const listedDecisions = listedReplyDecisions(question);
         const decisions = listedDecisions.length ? listedDecisions : confirmationDecisions(question);
         // A legacy single-email shortcut must not hide a second explicit
         // confirmation merely because both clauses share one question mark.
@@ -2848,6 +2893,8 @@
           : confirmProfileIdentity
             ? [{label:'Yes—same person', answer:'Yes, these profiles belong to the same person.'},
               {label:'No—not the same person', answer:'No, these profiles do not belong to the same person.'}]
+          : decisions.length === 1 && decisions[0].requested
+            ? decisions[0].options
           : answers.map(answer => ({label:answer, answer}));
         if (!choices.length) {
           if (decisions.length) {
@@ -3179,7 +3226,8 @@
           const link = document.createElement('a'); link.href = url; link.textContent = `Open Zendesk #${url.split('/').pop()}`;
           link.target = '_blank'; link.rel = 'noopener noreferrer'; answer.append(link);
         }
-        output.className = 'output visible'; output.prepend(answer);
+        output.classList.add('visible'); output.classList.remove('error');
+        output.prepend(answer);
         return answer;
       }
 
@@ -3410,7 +3458,7 @@
             if (data.merge_receipt) status.append(document.createTextNode(` ${data.merge_receipt.primary_email || ''} ${data.merge_receipt.primary_phone || ''}`));
           }
           if (data.post_status === 'posted' || data.post_status === 'already_posted') {
-            status.append(document.createTextNode(data.post_status === 'already_posted'
+            status.append(document.createTextNode(data.note_action === 'updated' ? ' Original OpsHub note updated.' : data.post_status === 'already_posted'
               ? ' Already posted to OpsHub; skipped the duplicate.'
               : ' Posted to OpsHub.'));
             if (data.post_link && /^https?:\/\//i.test(data.post_link)) {
@@ -3860,6 +3908,24 @@
         list.scrollTop = scrollTop;
       }
       if (typeof window !== 'undefined') {
+        async function refreshNativeConnection() {
+          try {
+            const response = await fetch(`${API_BASE}/api/runtime`);
+            if (!response.ok) return;
+            const data = await response.json();
+            const connection = data.native_browser_connection;
+            const notice = document.querySelector('#native-connection-notice');
+            const message = document.querySelector('#native-connection-message');
+            if (!notice || !message) return;
+            message.textContent = connection?.message || '';
+            notice.hidden = !message.textContent;
+          } catch (_) { /* Connection polling must not interrupt workflows. */ }
+        }
+        refreshNativeConnection();
+        window.addEventListener('focus', refreshNativeConnection);
+        setInterval(() => {
+          if (document.visibilityState === 'visible') refreshNativeConnection();
+        }, 15000);
         fetch(`${API_BASE}/api/runtime`).then(response => response.json()).then(data => {
           nativeProjectAvailable = data.zendesk_project_native === true;
           inlineCorrectionDraftsAvailable = data.inline_correction_draft_updates === true;
@@ -3937,7 +4003,8 @@
           try {
             displayRunResult(run.data, run.elapsed);
             if (run.data?.notes_chat && run.data.notes_chat.call_id !== notesChat.call_id) {
-              status.textContent = 'Saved call. Follow-up and Verify outcome stay attached to this caller. Use New chat for a different caller.';
+              // Keep the rendered posting outcome and customer link intact.
+              status.append(document.createTextNode(' Saved call. Follow-up and Verify outcome stay attached to this caller. Use New chat for a different caller.'));
             }
           }
           catch (error) { output.className = 'output visible error'; output.textContent = error.message; }
@@ -3966,7 +4033,10 @@
         if (!/\b(?:seller|buyer|customer|agent|caller)\s+(?:called|says|said|asked|wants)\b/i.test(text)
             && /(?:^|[.!?;:,\n]\s*|\b(?:please|and|also|can you|could you|would you|let's|let us|i (?:want|need) (?:you )?to)\s+)save\b/i.test(text)) return true;
         if (/\b(?:seller|buyer|customer|agent|caller)\s+(?:called|says|said|asked|wants)\b/i.test(text)) return false;
-        return /^(?:(?:ok(?:ay)?|thanks|thank you|hey|no|sorry)[,.!\s]+)*(?:i\s+)?(?:just\s+)?(?:want|need|wanted)\s+to\s+(?:make|add|offer)\s+(?:a|one|another)\s+correction\b/i.test(text)
+        return /^(?:why\s+(?:(?:didn't|didnt|did not|haven't|havent|have not)\s+you|did\s+you\s+not)|you\s+(?:didn't|didnt|did not|forgot to)|did\s+you\s+forget\s+to)\s+\S/i.test(text)
+          || /^(?:look\s+(?:for|up)|search\s+for|find|check)\s+(?:it|this|that)(?:\s+(?:please|again))?[.!?\s]*$/i.test(text)
+          || /^actually[,!\s]+i\s+(?:(?:had|have|already)\s+)?(?:scheduled|filed|submitted|confirmed|provided|sent|told|meant)\b/i.test(text)
+          || /^(?:(?:ok(?:ay)?|thanks|thank you|hey|no|sorry)[,.!\s]+)*(?:i\s+)?(?:just\s+)?(?:want|need|wanted)\s+to\s+(?:make|add|offer)\s+(?:a|one|another)\s+correction\b/i.test(text)
           || /^(?:(?:ok(?:ay)?|thanks|thank you)[,.!\s]+)*(?:(?:please|can you|could you|would you)\s+)?(?:show|give|return|display|post|repost)\s+(?:me\s+)?(?:(?:the|this|that|my)\s+)?(?:corrected|updated|revised)\s+note(?:\s+please)?[.!\s]*$/i.test(text)
           || /^(?:(?:no|sorry)[,.!\s]+)*(?:that(?:'s|s| is)|this is|it(?:'s|s| is))\s+(?:still\s+)?(?:(?:the|an?)\s+)?(?:incorrect|wrong|not (?:correct|right|what happened))\b/i.test(text)
           || /^(?:(?:the|this|that)\s+)?(?:website|link|url|email|number|contact|note|draft|answer)\s+(?:is|was|remains)\s+(?:still\s+)?(?:incorrect|wrong|not (?:correct|right))\b/i.test(text)

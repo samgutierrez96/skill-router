@@ -52,7 +52,8 @@ try {
   await page.addInitScript(()=>{
     const original = window.setInterval.bind(window);
     window.replyTimers=[];
-    window.setInterval=(callback,delay,...args)=>delay===15000
+    // Count the ticket/inbox poll, excluding the separate connection-health poll.
+    window.setInterval=(callback,delay,...args)=>delay===15000 && callback.name==='refreshIfVisible'
       ? (window.replyTimers.push(callback),900000+window.replyTimers.length) : original(callback,delay,...args);
   });
   await page.goto(`http://127.0.0.1:${server.address().port}/`);
