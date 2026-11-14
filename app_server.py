@@ -29,6 +29,7 @@ class ActiveWriterError(RpcError):
 
 
 PERMISSIONS_PATH = Path(__file__).parent / '.runtime' / 'permissions.json'
+CHECKPOINT_WRAP_UP_SECONDS = 8
 
 
 def permission_settings():
@@ -216,7 +217,19 @@ class AppServer:
             return True
         self.close()
         self._events = queue.Queue()
-        self._process = subprocess.Popen([self.binary, "app-server", "--stdio"],
+        command = [self.binary, "app-server", "--stdio"]
+        if native_connection.agent360_configured():
+            # Router's configured MCP transport is independent of the desktop
+            # native channel. Do not expose an unusable competing surface to
+            # either fresh or resumed workers. These process-only overrides do
+            # not change the desktop, MCPs, permissions or owning workflows.
+            command += ["--disable", "browser_use", "--disable", "computer_use"]
+            # Bundled native tools can also be exposed by enabled plugins even
+            # when their feature flags are off. Disable only those surfaces in
+            # this worker; leave connector/app/document plugins intact.
+            for plugin in ('browser', 'chrome', 'unified-computer-use', 'computer-use'):
+                command += ['-c', f'plugins.{plugin}@openai-bundled.enabled=false']
+        self._process = subprocess.Popen(command,
             cwd=self.workspace, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL, text=True, bufsize=1)
         self._reader = threading.Thread(target=self._read, args=(self._process, self._events), daemon=True)
@@ -262,7 +275,7 @@ class AppServer:
             # handing off; persisted native threads retain their full history.
             self.close()
 
-    def run(self, prompt, *, resume_thread=None, retain_session=False, timeout=240, on_event=None, cancel_event=None, ready_mcp=None, project_native=False, extra_inputs=()):
+    def run(self, prompt, *, resume_thread=None, retain_session=False, timeout=240, on_event=None, cancel_event=None, ready_mcp=None, project_native=False, extra_inputs=(), checkpoint_observer=None):
         started = time.perf_counter()
         def milliseconds():
             return round((time.perf_counter() - started) * 1000)
@@ -283,13 +296,22 @@ class AppServer:
             thread_id, turn_id, submitted = resume_thread, None, False
             lines, tools, approvals = [], {}, {}
             meta = {}
+            checkpoint = None
+            completion_deadline = None
             def emit(event):
+                nonlocal checkpoint
                 if event is not None:
                     event = {**event, 'elapsed_ms': milliseconds()}
                     native_connection.observe(event)
                 lines.append(json.dumps(event))
                 if on_event:
                     on_event(event)
+                if checkpoint_observer and event is not None:
+                    observed = checkpoint_observer(event)
+                    if observed is not None:
+                        checkpoint = observed
+                        if observed.get('state') == 'complete':
+                            timing.setdefault('checkpoint_saved_ms', milliseconds())
             try:
                 warm = self.ensure_started()
                 timing["runtime_ready_ms"] = milliseconds()
@@ -428,10 +450,16 @@ class AppServer:
                         return {**({"status":"cancelled", "message":"Stopped. Your conversation is preserved. Actions already completed are not undone."} if cancelled else {}),
                                 "turn_submitted":True, "submitted_prompt_chars":len(prompt) + sum(len(item.get('text', '')) for item in extra_inputs),
                                 "stdout": "\n".join(lines), "thread_id": thread_id,
+                                'workflow_checkpoint':checkpoint,
                                 "runtime_details": meta, "runtime_timing": timing}
                     if normalized:
                         emit(normalized)
-            except (OSError, TransportError, RpcError, TimeoutError) as exc:
+                    if checkpoint and checkpoint.get('state') == 'complete' and completion_deadline is None:
+                        # The result is already durable. Allow one short window
+                        # for required tab cleanup/final delivery, not a new task.
+                        completion_deadline = time.monotonic() + CHECKPOINT_WRAP_UP_SECONDS
+                        deadline = min(deadline, completion_deadline)
+            except (OSError, TransportError, RpcError, TimeoutError, ValueError) as exc:
                 if submitted:
                     self._interrupt(thread_id, turn_id)
                 else:
@@ -444,6 +472,7 @@ class AppServer:
                 if isinstance(exc, ActiveWriterError) and not submitted:
                     message = "This notes or ticket chat is still open in another Skill Router runtime. Close the older instance before reconnecting. No turn was submitted."
                 return {"status": status, "message": message, "thread_id": thread_id, "turn_submitted":submitted, "recovery_required":submitted,
+                        'workflow_checkpoint':checkpoint,
                         "stdout": "\n".join(lines), "runtime_details": meta, "runtime_timing": timing}
             finally:
                 if not retain_session and thread_id and self._process is not None:

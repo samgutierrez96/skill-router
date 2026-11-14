@@ -231,7 +231,7 @@ try{
   assert.equal(countAction('submit'),attempts,'Verification never resends');
   await page.setViewportSize({width:390,height:844});
   assert.equal(await page.evaluate(()=>document.querySelector('.ticket-submit-panel').scrollWidth>document.querySelector('.ticket-submit-panel').clientWidth),false);
-  assert.equal(await page.locator('#submitted-request').evaluate(n=>n.parentElement.className),'composer-area','Latest request stays with the composer');
+  assert.equal(await page.locator('#submitted-request').evaluate(n=>n.parentElement.className),'conversation-body','Latest request stays in the scrolling reading pane, preserving composer space');
   uncertain=false;
   for(const reply of ["I've attached the requested file.",'The document was already sent in Zendesk.']){
     await render(reply);await load();await disposition();

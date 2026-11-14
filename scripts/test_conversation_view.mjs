@@ -142,7 +142,7 @@ try {
     await page.evaluate(id=>showRequest(id),`${route}-1`);
     assert.equal(await page.locator('#saved-history').isVisible(),true);
     assert.equal(await page.locator('#saved-history').evaluate(node=>node.open),false);
-    assert.equal(await page.locator('#submitted-request').evaluate(node=>node.parentElement.className),'composer-area');
+    assert.equal(await page.locator('#submitted-request').evaluate(node=>node.parentElement.className),'conversation-body');
     assert.equal(await page.locator('#submitted-label').textContent(),'Latest request');
     await page.locator('#view-current-thread').click();
     assert.equal(await page.locator('#saved-history').evaluate(node=>node.open),true);

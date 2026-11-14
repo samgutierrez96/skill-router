@@ -47,8 +47,14 @@ for line in sys.stdin:
         send({'id': request_id, 'result': result})
         if prompt == 'CRASH':
             sys.exit(1)
-        if prompt == 'WAIT':
+        if prompt in {'WAIT', 'CHECKPOINT_WAIT', 'CHECKPOINT_CRASH'}:
             send({'method':'turn/started', 'params':{'threadId':thread_id, 'turn':result['turn']}})
+            if prompt.startswith('CHECKPOINT_'):
+                send({'method':'item/completed', 'params':{'threadId':thread_id,'turnId':turn_id,
+                    'item':{'id':'synthetic-readback','type':'mcpToolCall','server':'synthetic',
+                        'tool':'synthetic_readback','status':'completed','result':{'synthetic':True}}}})
+            if prompt == 'CHECKPOINT_CRASH':
+                sys.exit(1)
             continue
         if prompt == 'INTERACTIVE':
             send({'id': 'operator-request', 'method': 'item/commandExecution/requestApproval',

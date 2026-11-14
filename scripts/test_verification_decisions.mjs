@@ -78,9 +78,72 @@ try {
     input_question:'',result:'Blocked: selector input was not confirmed. No changes saved.'},1),pending);
   assert.equal(await page.locator('#workflow-reply').isVisible(),false);
   assert.equal(await page.locator('#workflow-buttons button').count(),0,'A blocker is not an invented outcome choice');
-  await page.locator('#workflow-answer-details summary').click();
-  assert.equal(await page.locator('#workflow-reply').isVisible(),true);
-  assert.equal(calls.length,3,'Opening follow-up controls performs no action');
+  assert.equal(await page.locator('#workflow-panel').isVisible(),false,'A blocker without a question uses the main retained composer, not a fake answer form');
+  assert.match(await page.locator('[data-workflow-blocker]').textContent(),/selector input was not confirmed/);
+  assert.equal(calls.length,3,'Displaying a blocker performs no action');
+  const inline = 'Choose: Allow + Verified, Deny (provide reason), or Leave unchanged.';
+  const note = '```\nProperty Address: N/A\n\nReason for Call: Synthetic review.\n\nCustomer Concerns: N/A\n\nSolution Offered: Review pending.\n\nFollow Up Link: N/A\n```';
+  for (const mode of ['notes','task','escalation']) {
+    const extra = mode === 'notes'
+      ? {route:'xa-notes',notes_chat:{id:'inline-session',call_id:'inline-call',ready:true}}
+      : mode === 'task'
+        ? {route:'agent-verification',task_route:'agent-verification',task_workflow_id:'inline-task'}
+        : {route:'xa-quick-slack',workflow_id:'inline-escalation',workflow:{stage:'needs_input',question:inline}};
+    const data = {status:'needs_input',needs_input:true,input_question:inline,
+      result:'Review pending. No changes saved.\n\n'+inline,...extra};
+    await page.evaluate(data=>{
+      chooseWorkspace(data.notes_chat?'xa-notes':'xa-quick-slack');
+      if (data.notes_chat) notesChat = data.notes_chat;
+    },data);
+    const before = calls.length;
+    for (const viewport of [{width:1440,height:1000},{width:390,height:844}]) {
+      await page.setViewportSize(viewport);
+      for (const withNote of [false,true]) {
+        const rendered = {...data,result:(withNote?note+'\n\n':'')+data.result};
+        await page.evaluate(data=>displayRunResult(data,1),rendered);
+        assert.deepEqual(await page.locator('#workflow-buttons button').allTextContents(),
+          ['Allow + Verified','Deny (provide reason)','Leave unchanged'],mode);
+        assert.doesNotMatch(await page.locator('[data-workflow-blocker]').textContent(),/Choose:|Allow \+ Verified|provide reason/,
+          'Show choices only in reply controls, retaining the actual blocker');
+        assert.match(await page.locator('[data-workflow-blocker]').textContent(),/Review pending\. No changes saved/);
+        assert.equal(await page.locator(withNote?'details.operator-context':'.original-question-response').getAttribute('open'),null);
+        if (withNote) assert.equal(await page.locator('.copy-card pre').textContent(),note.split('```')[1].trim());
+        assert.equal(calls.length,before,'Displaying a pending decision performs no action');
+      }
+    }
+    // Legacy saved prose reopens through the same parser, without resuming it.
+    await page.evaluate(data=>displayRunResult({...data,status:'finished',needs_input:false,input_question:'',
+      result:data.result.replaceAll('\n\n',' ')},1),data);
+    assert.deepEqual(await page.locator('#workflow-buttons button').allTextContents(),
+      ['Allow + Verified','Deny (provide reason)','Leave unchanged']);
+    assert.match(await page.locator('[data-workflow-blocker]').textContent(),/Review pending\. No changes saved/);
+    assert.doesNotMatch(await page.locator('[data-workflow-blocker]').textContent(),/Choose:|Allow \+ Verified/);
+    assert.equal(calls.length,before);
+    await page.getByRole('button',{name:'Deny (provide reason)',exact:true}).click();
+    assert.equal(await page.locator('#workflow-reply').isVisible(),true);
+    assert.equal(calls.length,before,'Deny requires a reason rather than submitting the label');
+    await page.getByRole('button',{name:'Submit answer',exact:true}).click();
+    assert.equal(calls.length,before,'An unfilled reason is not submitted');
+    await page.locator('#workflow-reply').fill('Deny: Synthetic identifiers do not match.');
+    await page.getByRole('button',{name:'Submit answer',exact:true}).click();
+    await page.waitForFunction(()=>runInFlight);
+    assert.equal(calls.length,before+1);
+    assert.equal(calls.at(-1).query,'Deny: Synthetic identifiers do not match.');
+    if (mode === 'notes') assert.deepEqual(calls.at(-1).notes_chat_context,{id:'inline-session',call_id:'inline-call',action:'follow_up'});
+    else if (mode === 'task') assert.equal(calls.at(-1).task_workflow_id,'inline-task');
+    else assert.equal(calls.at(-1).workflow_id,'inline-escalation');
+    finish();await page.waitForFunction(()=>!runInFlight);
+  }
+  const complete={...pending,status:'finished',needs_input:false,input_question:'',recovery_required:false,
+    task_workflow_id:'synthetic-complete-checkpoint',
+    runtime_status:'timeout',workflow_checkpoint:{version:1,state:'complete',summary:'Synthetic verified completion.'},
+    result:'Case: closed | Outcome: Allow | Agent: Verified\n\nThe verified workflow completed; the worker stopped afterward. Do not repeat completed actions.'};
+  const countBeforeCheckpoint=calls.length;
+  await page.evaluate(data=>displayRunResult(data,240),complete);
+  assert.match(await page.locator('#output').textContent(),/Outcome: Allow.*Agent: Verified/s);
+  assert.match(await page.locator('#output').textContent(),/worker stopped afterward/);
+  assert.doesNotMatch((await page.locator('#workflow-buttons').textContent()),/Verify outcome/);
+  assert.equal(calls.length,countBeforeCheckpoint,'Displaying a verified checkpoint after timeout cannot replay the case');
   assert.deepEqual(errors,[]);
   console.log('PASS: Compact Allow/Deny/Leave unchanged choices retain workflow identity, reject duplicate/stale actions, and keep optional text collapsed. Blockers remain non-operational.');
 } finally {await browser.close();await new Promise(resolve => server.close(resolve));}

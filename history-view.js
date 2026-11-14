@@ -102,7 +102,11 @@
       || (state.stage === 'slack_sent' && !posted);
     const reportedPending = /\b(?:posting|OpsHub note)\b[^.!?\n]{0,45}\b(?:pending|blocked|unconfirmed|not confirmed)\b/i.test(outside);
     const pendingPost = !posted && (unverifiedCompletion || data.task_post_requested || reportedNotPosted || reportedPending || state.stage === 'slack_sent');
-    const question = data.input_question || state.question || (!posted && !state.blocker_code
+    const retainedQuestion = data.input_question || state.question || '';
+    // Older output-contract fallbacks copied a whole failure into the question
+    // slot. Recover actual questions only; a connection failure is not a choice.
+    const question = (retainedQuestion.trim() === String(data.result || '').trim()
+      ? inputQuestion(retainedQuestion) : retainedQuestion) || (!posted && !state.blocker_code
       && !['integration_blocked','approval_blocked','drafted'].includes(state.stage) ? inputQuestion(outside) : '');
     if (!blocked && !question && !pendingPost) return null;
     const headline = reported?.auth ? 'Blocked — OpsHub connection expired (reported)' : pendingPost

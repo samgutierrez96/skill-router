@@ -78,6 +78,25 @@ try {
   complete();await page.waitForFunction(()=>!runInFlight);
   assert.equal(await page.locator('[data-workflow-blocker]').count(),0,'Verified receipt clears the old blocker');
   const merge='Not posted. Merge needs identity confirmation. Which email should remain primary?\n\n- primary@example.invalid\n- alternate@example.invalid';
+  const connectionFailure='Primary email selected: primary@example.invalid.\n\nThe required merge is blocked because the browser connection is disconnected (native pipe closed). No merge or note post occurred. Reconnect the browser.';
+  for (const extra of [
+    {route:'xa-notes',notes_chat:call,task_post_requested:true},
+    {route:'xa-notes',task_route:'xa-notes',task_workflow_id:'legacy-notes',task_post_requested:true},
+    {route:'xa-admin-account-merge',task_route:'xa-admin-account-merge',task_workflow_id:'legacy-merge'},
+    {route:'xa-quick-slack',workflow_id:'legacy-escalation',workflow:{stage:'needs_input',question:connectionFailure}},
+  ]) {
+    const before=calls.length;
+    const data={status:'finished',needs_input:true,input_question:connectionFailure,result:connectionFailure,...extra};
+    const saved=JSON.stringify(data);
+    assert.equal(History.pendingOutcome(data).question,'');
+    await page.evaluate(data=>displayRunResult(data,1),data);
+    assert.equal(await alert.isVisible(),true,'The actual blocker stays visible');
+    assert.match(await alert.textContent(),/native pipe closed/);
+    assert.equal(await page.locator('#workflow-buttons button').filter({hasText:'Answer question'}).count(),0);
+    assert.equal(await page.locator('#workflow-form').isVisible(),false,'A connection failure has no answer form');
+    assert.equal(calls.length,before,'Opening a saved failure cannot resume or replay a customer action');
+    assert.equal(JSON.stringify(data),saved,'Saved state and receipts remain unchanged');
+  }
   const authText='Blocked: the OpsHub connector session has expired, so I could not verify the synthetic caller or property URL. Nothing was sent or posted.\n\nPlease refresh the OpsHub connector authentication.';
   for (const extra of [
     {route:'xa-notes',notes_chat:call},

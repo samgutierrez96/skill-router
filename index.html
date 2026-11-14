@@ -526,11 +526,7 @@
       #notes-chat .notes-context-details p { margin:6px 0 0; }
       .composer-area { display:grid; grid-template-columns:minmax(0,1fr) auto 28px; gap:6px 8px; padding-top:10px; padding-bottom:12px; border-top:1px solid var(--line); background:var(--wash); }
       .composer-area > * { grid-column:1 / -1; min-width:0; }
-      .composer-area > .submitted-request { grid-column:1; margin:0; padding:0 4px; align-self:center; font-size:11px; }
-      .composer-area > .submitted-request[open] { grid-column:1 / -1; max-height:140px; overflow:auto; }
-      .composer-area > .composer-heading { grid-column:2 / -1; margin-bottom:0; }
-      .composer-area:has(> .submitted-request:not([hidden]):not([open])) .composer-label { display:none; }
-      .composer-area:has(> .submitted-request[hidden],> .submitted-request[open]) > .composer-heading { grid-column:1 / -1; }
+      .composer-area > .composer-heading { grid-column:1 / -1; margin-bottom:0; }
       .composer-area > .hint { grid-column:1 / 3; margin:0 4px; align-self:center; }
       .composer-area > .photo-panel { grid-column:3; margin:0; }
       .composer-area > .photo-panel[open] { grid-column:1 / -1; }
@@ -752,6 +748,12 @@
         </details>
       </section>
       <p class="status" id="note-correction-status" hidden role="status"></p>
+      <details class="submitted-request" id="submitted-request" hidden>
+        <summary id="submitted-label">Latest request</summary>
+        <p id="submitted-text"></p>
+        <button type="button" id="copy-submitted-request" class="copy secondary">Copy request</button>
+      </details>
+      <section class="correction-receipt" id="correction-receipt" hidden aria-label="Correction save status" role="status"></section>
       <section class="output" id="output" aria-live="polite"></section>
       <section id="conversation-snapshot" hidden aria-label="Retrieved customer conversation"></section>
       <section id="save-tools" class="save-tools" hidden aria-label="Save correction for future use">
@@ -773,7 +775,6 @@
           <button id="apply-correction" type="button" hidden>Save for future use</button>
         </details>
       </section>
-      <section class="correction-receipt" id="correction-receipt" hidden aria-label="Correction save status" role="status"></section>
         </div>
         <footer class="composer-area">
       <section class="workflow-panel" id="workflow-panel" hidden aria-label="Current workflow actions">
@@ -801,11 +802,6 @@
           <p class="save-help" id="workflow-help">This reply stays with the current escalation. Use the main input for a new call. Required public channels can be joined automatically; connector restrictions still apply.</p>
         </form>
       </section>
-      <details class="submitted-request" id="submitted-request" hidden>
-        <summary id="submitted-label">Latest request</summary>
-        <p id="submitted-text"></p>
-        <button type="button" id="copy-submitted-request" class="copy secondary">Copy request</button>
-      </details>
       <div class="composer-heading"><label class="composer-label" for="query" id="composer-label">New request</label><button id="view-current-thread" type="button" hidden>View thread</button><button id="composer-guide-open" type="button" aria-haspopup="dialog" aria-controls="composer-guide"><span class="guide-help-icon" aria-hidden="true">?</span>What can I say?</button></div>
       <div class="correction-mode" id="ticket-correction-mode" hidden><span>Correct this ticket’s draft and internal note. Save the reusable lesson where it belongs.</span><button type="button" id="cancel-ticket-correction">Cancel</button></div>
       <form class="search" id="search-form">
@@ -2425,8 +2421,19 @@
         workflowQuestion.hidden = false;
         workflowForm.dataset.answerOpen = 'false';
         workflowForm.replyGuard = null;
+        workflowForm.requiredChoice = '';
         workflowContinue.disabled = runInFlight;
         data = restoreEscalationQuestion(data);
+        const pending = HistoryView.pendingOutcome(data);
+        if ((data.notes_chat || data.task_workflow_id) && pending && !pending.question) {
+          // The visible outcome card already contains the blocker. Keep the
+          // caller and main follow-up composer, without a fake answer form.
+          activeWorkflow = null;
+          workflowPanel.hidden = true;
+          workflowForm.hidden = true;
+          workflowButtons.replaceChildren();
+          return;
+        }
         if (data.notes_chat) {
           activeWorkflow = data.needs_input ? 'notes' : null;
           workflowPanel.hidden = !data.needs_input;
@@ -2547,7 +2554,8 @@
         if (!receipts.posted && state.draft_id && ['drafted','integration_blocked','approval_blocked'].includes(state.stage)) workflowQuestion.textContent = 'After sending Slack manually, click Post it';
         if (workflowTicketPost) workflowQuestion.textContent = 'After submitting the ticket or sending the escalation in Slack, click Post it. If unsure whether the note was already posted, verify current state first.';
         if (activeWorkflow && state.stage === 'needs_input') renderReplyChoices(state.question || '', activeWorkflow, null, data.result || '');
-        workflowForm.hidden = !activeWorkflow || state.stage === 'complete' || postedAfterSlack;
+        workflowForm.hidden = !activeWorkflow || state.stage === 'complete' || postedAfterSlack
+          || (state.stage === 'blocked' && !state.question);
         workflowReply.value = '';
       }
 
@@ -2574,6 +2582,14 @@
       function restoreEscalationQuestion(data) {
         // Repair old display snapshots without rerunning a model, rewriting
         // history, or claiming that any send/post/merge succeeded.
+        const legacyQuestion = data.input_question || data.workflow?.question;
+        if (legacyQuestion && legacyQuestion.trim() === String(data.result || '').trim()
+            && !nativeInputQuestion(legacyQuestion)) {
+          data = {...data, status:'partial', needs_input:false, input_question:'',
+            ...(data.notes_chat ? {notes_chat:{...data.notes_chat, needs_input:false, attention:true}} : {}),
+            ...(data.workflow ? {workflow:{...data.workflow, stage:'blocked', question:'',
+              blocker_code:data.workflow.blocker_code || 'reported_blocker'}} : {})};
+        }
         const reported = HistoryView.reportedBlocker(data);
         if (data.route === 'xa-quick-slack' && reported && data.workflow
             && ['prepared','uncertain','blocked','needs_input'].includes(data.workflow.stage)) {
@@ -2669,6 +2685,35 @@
         const decisions = [];
         let context = [];
         for (let i = 0; i < lines.length; i++) {
+          // Inline offers use the same scoped controls as bullet lists. Only
+          // parse an explicit operator-facing Choose/Select prompt, never a
+          // reported statement. Delimiters inside parentheses stay in a label.
+          const inline = lines[i].match(/(?:^|[.!?]\s+)\s*(((?:please\s+)?(?:choose|select)\b[^:?!\n]*:)\s*(.+?))\s*$/i);
+          if (inline) {
+            const offer = inline[3].replace(/[.?]$/, '');
+            const answers = [];
+            let depth = 0, start = 0, valid = !/[“”";!?]/.test(offer);
+            for (let at = 0; at < offer.length; at++) {
+              if (offer[at] === '(') depth++;
+              if (offer[at] === ')' && --depth < 0) valid = false;
+              if (depth) continue;
+              const delimiter = offer.slice(at).match(/^(?:,\s*(?:(?:or|and)\s+)?|\s+or\s+)/i);
+              if (!delimiter) continue;
+              answers.push(offer.slice(start, at).trim());
+              at += delimiter[0].length - 1;
+              start = at + 1;
+            }
+            answers.push(offer.slice(start).trim());
+            if (valid && depth === 0 && answers.length >= 2 && answers.length <= 6
+                && answers.every(answer => answer && answer.length <= 120 && !/[:\r\n]/.test(answer))
+                && new Set(answers.map(answer => answer.toLowerCase())).size === answers.length) {
+              const prompt = inline[2].trim();
+              decisions.push({question:prompt, source:inline[1], options:answers.map(answer => ({label:answer,
+                answer:`Regarding “${prompt}”: ${answer}`}))});
+            }
+            context = [];
+            continue;
+          }
           if (!bullet.test(lines[i])) { context.push(lines[i]); continue; }
           const answers = [];
           while (i < lines.length && bullet.test(lines[i])) answers.push(lines[i++].match(bullet)[1].trim());
@@ -2740,6 +2785,10 @@
         const escape = value => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
         let detail = pending.detail;
         for (const decision of decisions) {
+          if (decision.source) {
+            detail = detail.replace(decision.source, '');
+            continue;
+          }
           // Remove only exact question/list repetitions shown in the controls.
           // Keep profile context, actual blockers and posting outcome wording.
           const list = listed.length
@@ -2929,6 +2978,20 @@
               workflowReply.focus();
               return;
             }
+            // A listed request for details is not itself a complete answer.
+            // Keep it in the same guarded reply flow until the operator adds
+            // the requested information; never invent a reason or submit it.
+            if (/\(\s*(?:please\s+)?(?:provide|enter|specify|include|add)\b[^)]*\)/i.test(label)) {
+              workflowForm.requiredChoice = answer;
+              workflowForm.dataset.answerOpen = 'true';
+              document.querySelector('#workflow-answer-details').open = true;
+              workflowReply.value = `${answer}: `;
+              workflowReply.placeholder = label;
+              workflowReply.focus();
+              status.textContent = 'Add the requested details, then submit your answer. Nothing submitted yet.';
+              return;
+            }
+            workflowForm.requiredChoice = '';
             workflowReply.value = answer;
             return runRequest(answer, 'reply');
           });
@@ -3313,7 +3376,8 @@
             heading.textContent = data.source_save_draft
               ? fresh ? data.correction_save?.status === 'already_covered'
                 ? 'Existing instructions applied · Updated drafts, not sent' : hasVerifiedSourceSave(data.correction_save)
-                  ? 'Saved for future replies · Updated drafts, not sent' : 'Updated drafts, not sent · Future guidance not saved'
+                  ? 'Saved for future replies · Updated drafts, not sent' : data.correction_save?.status === 'pending'
+                    ? 'Updated drafts, not sent · Future-use save pending' : 'Updated drafts, not sent · Future guidance not saved'
                 : data.correction_save?.status === 'blocked' ? 'Draft update blocked — previous draft below'
                   : sourceSave?.verified ? 'Source verified — draft update did not finish; previous draft below'
                     : 'Draft update did not finish · Future-use save not verified; previous draft below'
@@ -4364,6 +4428,11 @@
         }
         const reply = workflowReply.value.trim();
         if (!reply) { document.querySelector('#workflow-answer-details').open = true; workflowReply.focus(); return; }
+        if (workflowForm.requiredChoice && [workflowForm.requiredChoice, `${workflowForm.requiredChoice}:`].includes(reply)) {
+          status.textContent = 'Add the requested details before submitting.';
+          workflowReply.focus();
+          return;
+        }
         return runRequest(reply, 'reply');
       });
       workflowReply.addEventListener('keydown', event => {

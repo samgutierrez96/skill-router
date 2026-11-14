@@ -52,7 +52,17 @@ class SourceCatalog:
     def snapshot(self, route):
         return self._snapshot(route, ROUTES.get(route))
 
-    def _snapshot(self, route, package):
+    def runtime_snapshot(self, package):
+        """Version shared runtime dependencies without inventing editable owners."""
+        if package not in {'browser-navigation', 'agent-verification'}:
+            raise ValueError('Unknown shared runtime dependency.')
+        result = self._snapshot(package, package, include_code=True)
+        if not any(item['record'].get('destination') == f'skills/{package}/SKILL.md'
+                   for item in result.values()):
+            raise ValueError('Shared browser ownership is not registered.')
+        return result
+
+    def _snapshot(self, route, package, *, include_code=False):
         if not package or (route in ROUTES and route not in self.registry):
             raise ValueError('Choose a supported workflow for this source correction.')
         result = {}
@@ -66,7 +76,7 @@ class SourceCatalog:
             if dest.endswith('/skill-loader.md'):
                 continue
             source = self.home / record['source']
-            if source.suffix not in {'.md', '.json', '.yaml', '.yml', '.toml'}:
+            if source.suffix not in {'.md', '.json', '.yaml', '.yml', '.toml'} and not include_code:
                 continue
             destination = self.repository / dest
             text = read_regular(source, self.home)
@@ -147,9 +157,47 @@ class SourceCatalog:
             plan['edits'].extend(extra)
             plan['inventory_path'] = str(self.inventory_path)
             plan['owning_sources'] = list(snapshots)
+            plan['owning_records'] = {path:copy.deepcopy(item['record']) for path,item in snapshots.items()}
             plan['company_scope'] = any(item.get('company_scope') for item in snapshots.values())
             plan['affected_routes'] = sorted({item['route'] for item in snapshots.values()
                                              if item['route'] in ROUTES}) if plan['company_scope'] else [plan.get('route')]
+
+    def refresh_unrelated_inventory(self, proposal_id, plans, lock):
+        """Retain unrelated saves without relaxing any reviewed source guard.
+
+        The inventory is shared across workflows. Rebuild only its hash update
+        when every reviewed owner, record and passage is still exactly current.
+        This never replans, retries a write, or accepts a changed governing rule.
+        """
+        with lock:
+            plan = plans.get(proposal_id)
+            if not plan or not plan.get('owning_records'):
+                return
+            inventory_path = str(self.inventory_path)
+            if plan.get('guards', {}).get(inventory_path) == self.inventory_text:
+                return
+            current = self.company_snapshot(plan['route']) if plan.get('company_scope') else self.snapshot(plan['route'])
+            if set(current) != set(plan['owning_sources']) or any(
+                    item['record'] != plan['owning_records'].get(path)
+                    or item['text'] != plan['guards'].get(path)
+                    or (item['canonical_path'] and item['canonical_text'] != plan['guards'].get(item['canonical_path']))
+                    for path,item in current.items()):
+                raise ValueError('Reviewed owning sources changed. Review the correction again; nothing was saved.')
+            inventory = copy.deepcopy(self.inventory)
+            for edit in plan['edits']:
+                if edit.get('mirror'):
+                    continue
+                item = current[edit['path']]
+                group = 'local_files' if item.get('local_only') else 'files'
+                records = [row for row in inventory.get(group, []) if row['source'] == item['record']['source']]
+                if len(records) != 1:
+                    raise ValueError('Source ownership is ambiguous. Nothing was saved.')
+                records[0]['sha256'] = digest(edit['updated'] if item.get('local_only') else self.packaged(item['record'],edit['updated']))
+            edits = [edit for edit in plan['edits'] if edit['path'] == inventory_path]
+            if len(edits) != 1:
+                raise ValueError('The reviewed inventory update is incomplete. Nothing was saved.')
+            edits[0].update(original=self.inventory_text, updated=json.dumps(inventory,indent=2,ensure_ascii=False)+'\n')
+            plan['guards'][inventory_path] = self.inventory_text
 
     def reconcile_observed(self, route, snapshots, after, backup_root):
         """Verify and mirror native Codex edits; never choose their rule content."""
