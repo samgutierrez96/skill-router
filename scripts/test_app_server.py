@@ -64,6 +64,71 @@ class PersistentTransportTests(unittest.TestCase):
             cancel_a.set(); cancel_b.set(); a.join(3); b.join(3)
         self.assertEqual(self.popen.call_count, 2)
 
+    def test_durable_checkpoint_survives_timeout_or_transport_crash(self):
+        for prompt in ('CHECKPOINT_WAIT', 'CHECKPOINT_CRASH'):
+            saved=[]
+            def observe(event):
+                if event.get('item',{}).get('tool') == 'synthetic_readback':
+                    value={'version':1,'state':'complete','summary':'Verified synthetic completion.'}
+                    saved.append(value)
+                    return value
+            with self.subTest(prompt=prompt):
+                result=codex_runner.run_project(prompt,self.workspace,self.source,
+                    timeout=.3,retain_session=True,checkpoint_observer=observe,project_native=True)
+                self.assertEqual(len(saved),1)
+                self.assertEqual(result['status'],'finished')
+                self.assertFalse(result['recovery_required'])
+                self.assertIn(result['runtime_status'],{'error','timeout'})
+                self.assertTrue(result['result'].startswith('Verified synthetic completion.'))
+                self.assertEqual(self.popen.call_count,1 if prompt=='CHECKPOINT_WAIT' else 2)
+
+    def test_failed_checkpoint_save_stops_worker_without_success_or_retry(self):
+        def observe(event):
+            if event.get('item',{}).get('tool') == 'synthetic_readback':
+                raise OSError('Synthetic persistence failure')
+        result=codex_runner.run_project('CHECKPOINT_WAIT',self.workspace,self.source,
+            timeout=1,retain_session=True,checkpoint_observer=observe,project_native=True)
+        self.assertEqual(result['status'],'error')
+        self.assertTrue(result['recovery_required'])
+        self.assertNotIn('workflow_checkpoint',result)
+        self.assertEqual(self.popen.call_count,1)
+
+    def test_complete_checkpoint_shortens_only_wrap_up_not_global_timeout(self):
+        def observe(event):
+            if event.get('item',{}).get('tool') == 'synthetic_readback':
+                return {'version':1,'state':'complete','summary':'Synthetic completion.'}
+        start=time.monotonic()
+        with patch.object(app_server,'CHECKPOINT_WRAP_UP_SECONDS',.03):
+            result=codex_runner.run_project('CHECKPOINT_WAIT',self.workspace,self.source,
+                timeout=5,retain_session=True,checkpoint_observer=observe,project_native=True)
+        self.assertLess(time.monotonic()-start,1)
+        self.assertEqual(result['status'],'finished')
+        self.assertIn('checkpoint_saved_ms',result['runtime_timing'])
+        self.assertEqual(self.popen.call_count,1)
+
+    def test_agent360_workers_exclude_native_browser_on_start_and_resume(self):
+        with patch.object(app_server.native_connection, 'agent360_configured', return_value=True):
+            client = app_server.get_client('/fixture/codex', self.workspace)
+            first = client.run('Synthetic initial request', retain_session=True)
+            client.close()
+            resumed = client.run('Synthetic continuation', resume_thread=first['thread_id'], retain_session=True)
+        self.assertEqual(resumed['thread_id'], first['thread_id'])
+        self.assertEqual(self.popen.call_count, 2)
+        for call in self.popen.call_args_list:
+            self.assertEqual(call.args[0], ['/fixture/codex', 'app-server', '--stdio',
+                '--disable', 'browser_use', '--disable', 'computer_use',
+                '-c', 'plugins.browser@openai-bundled.enabled=false',
+                '-c', 'plugins.chrome@openai-bundled.enabled=false',
+                '-c', 'plugins.unified-computer-use@openai-bundled.enabled=false',
+                '-c', 'plugins.computer-use@openai-bundled.enabled=false'])
+        self.assertEqual(json.loads(codex_runner.parse_events(resumed['stdout'])['result'])['history'],
+                         ['Synthetic initial request'])
+
+    def test_non_agent360_runtime_keeps_existing_native_configuration(self):
+        with patch.object(app_server.native_connection, 'agent360_configured', return_value=False):
+            app_server.get_client('/fixture/codex', self.workspace).run('Synthetic request')
+        self.assertEqual(self.popen.call_args.args[0], ['/fixture/codex', 'app-server', '--stdio'])
+
     def test_native_authoritative_source_attached_once_without_changing_request(self):
         with app_server.client_lease('/fixture/codex', self.workspace) as client:
             with patch.object(client, 'call', wraps=client.call) as calls:

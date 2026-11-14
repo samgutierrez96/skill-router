@@ -75,6 +75,7 @@ class SourceSaveTests(unittest.TestCase):
         snapshots = catalog.snapshot(route)
         result = corrections.validate_proposal(json.dumps(plan or self.plan(route)), snapshots, guarded=True)
         catalog.attach(result['proposal_id'], snapshots, corrections.PROPOSALS, corrections.LOCK)
+        corrections.PROPOSALS[result['proposal_id']]['route']=route
         return result
 
     def test_exact_source_registry_and_inventory_agree_for_all_five(self):
@@ -85,6 +86,32 @@ class SourceSaveTests(unittest.TestCase):
         broken[0]['source'] = str(self.root/'unknown.md')
         with self.assertRaisesRegex(ValueError, 'disagree'):
             SourceCatalog(self.repository,self.home,broken).snapshot('zendesk')
+
+    def test_shared_browser_runtime_versions_scripts_and_rejects_divergent_copies(self):
+        with self.assertRaisesRegex(ValueError, 'ownership is not registered'):
+            self.catalog().runtime_snapshot('browser-navigation')
+        inventory = json.loads(self.inventory.read_text())
+        for name, content in [('SKILL.md', 'Shared browser instructions.'),
+                              ('scripts/guard.js', '(() => ({version: 1}))()')]:
+            source = self.home / 'browser-navigation' / name
+            canonical = self.repository / 'skills/browser-navigation' / name
+            source.parent.mkdir(parents=True, exist_ok=True)
+            canonical.parent.mkdir(parents=True, exist_ok=True)
+            source.write_text(content)
+            canonical.write_text(content)
+            inventory['files'].append({'source':str(source.relative_to(self.home)),
+                'destination':str(canonical.relative_to(self.repository)),
+                'sha256':hashlib.sha256(content.encode()).hexdigest()})
+        self.inventory.write_text(json.dumps(inventory))
+        snapshot = self.catalog().runtime_snapshot('browser-navigation')
+        script = self.home / 'browser-navigation/scripts/guard.js'
+        self.assertIn(str(script), snapshot)
+        self.assertEqual(snapshot[str(script)]['text'], '(() => ({version: 1}))()')
+        script.write_text('(() => ({version: 2}))()')
+        with self.assertRaisesRegex(ValueError, 'Conflicting'):
+            self.catalog().runtime_snapshot('browser-navigation')
+        with self.assertRaisesRegex(ValueError, 'Unknown shared runtime'):
+            self.catalog().runtime_snapshot('invented-package')
 
     def test_identical_preview_reuses_model_result_without_writing_sources(self):
         before=self.sources['zendesk'].read_text()
@@ -231,6 +258,45 @@ class SourceSaveTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'changed after review'):
             corrections.apply_proposal(preview['proposal_id'], self.backups)
         self.assertEqual(self.sources['zendesk'].read_text(),before)
+
+    def test_unrelated_workflow_save_does_not_block_reviewed_save_or_lose_hashes(self):
+        first=self.preview('zendesk')
+        other=self.preview('xa-notes')
+        corrections.apply_proposal(other['proposal_id'],self.backups)
+        other_record=copy.deepcopy(json.loads(self.inventory.read_text())['files'][1])
+        with patch.object(server,'ROOT',self.root),patch.object(server,'owning_source_catalog',side_effect=self.catalog):
+            saved=server.apply_source_correction(first['proposal_id'])
+        self.assertTrue(saved['source_verified'])
+        self.assertEqual(json.loads(self.inventory.read_text())['files'][1],other_record)
+        for route in ('zendesk','xa-notes'):
+            self.assertIn('Reuse verified identifiers',self.sources[route].read_text())
+            self.catalog().snapshot(route)
+
+    def test_inventory_refresh_still_rejects_changed_reviewed_owner(self):
+        preview=self.preview()
+        source=self.sources['zendesk']
+        source.write_text(source.read_text()+'\nNew governing rule.\n')
+        canonical=self.repository/'skills/zendesk-record-retrieval/SKILL.md'
+        canonical.write_text(source.read_text())
+        inventory=json.loads(self.inventory.read_text())
+        inventory['files'][0]['sha256']=hashlib.sha256(canonical.read_bytes()).hexdigest()
+        self.inventory.write_text(json.dumps(inventory))
+        before=source.read_text()
+        with patch.object(server,'ROOT',self.root),patch.object(server,'owning_source_catalog',side_effect=self.catalog):
+            with self.assertRaisesRegex(ValueError,'owning sources changed'):
+                server.apply_source_correction(preview['proposal_id'])
+        self.assertEqual(source.read_text(),before)
+        self.assertFalse(self.backups.exists())
+
+    def test_inventory_refresh_rejects_changed_ownership_metadata(self):
+        preview=self.preview()
+        inventory=json.loads(self.inventory.read_text())
+        inventory['files'][0]['editable_note']='Ownership review changed.'
+        self.inventory.write_text(json.dumps(inventory))
+        with patch.object(server,'ROOT',self.root),patch.object(server,'owning_source_catalog',side_effect=self.catalog):
+            with self.assertRaisesRegex(ValueError,'owning sources changed'):
+                server.apply_source_correction(preview['proposal_id'])
+        self.assertNotIn('Reuse verified identifiers',self.sources['zendesk'].read_text())
 
     def test_guarded_save_retry_reads_receipt_without_rewriting_sources(self):
         preview=self.preview()

@@ -96,3 +96,27 @@ for (const question of [
   'Which answer?\n\n' + Array.from({length:7},(_,i) => `- Option ${i}`).join('\n'),
 ]) assert.deepEqual(listed(question),[],question);
 console.log('PASS: Explicit answer lists preserve independent question scope without inferring or inventing a choice.');
+
+const inline = 'Choose: Allow + Verified, Deny (provide reason), or Leave unchanged.';
+assert.deepEqual(listed(inline)[0].options.map(option=>option.label),
+  ['Allow + Verified','Deny (provide reason)','Leave unchanged']);
+assert.equal(listed(inline)[0].source,inline);
+assert.equal(listed('Review pending. No changes saved. '+inline)[0].source,inline,
+  'Deduplication must retain outcome/context before an inline prompt');
+assert.deepEqual(listed('Select a response: Accept or Decline.')[0].options.map(option=>option.label),['Accept','Decline']);
+assert.deepEqual(listed('Please choose: Review (name, email, or phone), or Leave unchanged.')[0].options.map(option=>option.label),
+  ['Review (name, email, or phone)','Leave unchanged']);
+const inlineIndependent = 'Choose the primary email: primary@example.invalid or alternate@example.invalid.\n\nChoose the identity: Same person, Separate customer, or Unsure.';
+assert.equal(listed(inlineIndependent).length,2);
+assert.doesNotMatch(listed(inlineIndependent)[0].options[0].answer,/Same person|merge/);
+assert.equal(listed(inline+'\n\nWhich contact?\n- Email\n- Phone').length,2);
+for (const prompt of [
+  'Choose: One option.', 'Choose: Duplicate, duplicate.', 'Choose: A,, or B.',
+  'Choose: A (unfinished, or B.', 'Choose: A), or B.',
+  'Choose: A or B? Then confirm identity?',
+  'The customer said: Choose: Allow, or Deny.',
+  '“Choose: Allow, or Deny.”', '> '+inline, '```\n'+inline+'\n```',
+  'Completed work: Allow, Deny, or Leave unchanged.',
+  'Choose: '+Array.from({length:7},(_,i)=>`Option ${i}`).join(', ')+'.',
+]) assert.deepEqual(listed(prompt),[],prompt);
+console.log('PASS: Inline choice lists retain explicit scope, parenthetical details and independent decisions without parsing quoted or ambiguous alternatives.');

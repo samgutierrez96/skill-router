@@ -54,6 +54,7 @@ const server=createServer(async(req,res)=>{
     res.setHeader('Content-Type','application/json');res.end(JSON.stringify(data));return;
   }
   const files={'/':'index.html','/sidebar.js':'sidebar.js','/sidebar.css':'sidebar.css','/history-view.js':'history-view.js',
+    '/theme.js':'theme.js','/theme.css':'theme.css',
     '/ticket-submit.js':'ticket-submit.js','/ticket-submit.css':'ticket-submit.css'};
   if(!files[path]){res.writeHead(404);res.end();return;}
   res.setHeader('Content-Type',path.endsWith('.js')?'text/javascript':path.endsWith('.css')?'text/css':'text/html');
@@ -80,6 +81,8 @@ try{
     await page.waitForFunction(()=>runInFlight&&document.querySelector('#output').textContent.includes('Corrected supported note.'));
     assert.equal(await page.locator('#output .copy-card').count(),2);
     assert.match(await page.locator('#correction-receipt').innerText(),/save pending/i);
+    assert.match(await page.locator('#status').innerText(),/Future-use save pending/);
+    assert.doesNotMatch(await page.locator('#status').innerText(),/not saved/);
     assert.equal(await page.getByRole('button',{name:'Copy customer reply',exact:true}).isEnabled(),true);
   }
   await start();
@@ -116,6 +119,17 @@ try{
   assert.match(await page.locator('#output').innerText(),/Corrected supported reply/);
   assert.match(await page.locator('#output').textContent(),/Corrected supported note/);
   assert.match(await page.locator('#correction-receipt').innerText(),/Correction save blocked/);
+  assert.match(await page.locator('#correction-receipt').innerText(),/Policy conflict remains unresolved/);
+  assert.equal(await page.locator('#correction-receipt').evaluate(el=>Boolean(el.compareDocumentPosition(document.querySelector('#output'))&Node.DOCUMENT_POSITION_FOLLOWING)),true,'Save blocker appears before the drafts');
+  assert.equal(await page.locator('.composer-area #submitted-request').count(),0,'Expanded request cannot crowd the fixed composer');
+  await page.keyboard.press('Escape');
+  await page.setViewportSize({width:1463,height:697});
+  const footerHeight=await page.locator('.composer-area').evaluate(el=>el.getBoundingClientRect().height);
+  await page.locator('#submitted-request > summary').click();
+  assert.equal(await page.locator('.composer-area').evaluate(el=>el.getBoundingClientRect().height),footerHeight,'Request disclosure only scrolls in the reading pane');
+  await page.locator('#submitted-request > summary').click();
+  await page.locator('.conversation-body').evaluate(el=>el.scrollTop=0);
+  if(process.env.DRAFT_SAVE_SCREENSHOT)await page.screenshot({path:process.env.DRAFT_SAVE_SCREENSHOT});
 
   disconnect=true;await start();release();await page.waitForFunction(()=>!runInFlight);
   assert.match(await page.locator('#output').textContent(),/Corrected supported note/);

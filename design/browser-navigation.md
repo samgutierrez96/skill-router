@@ -166,6 +166,37 @@ implemented. A support escalation, if requested, should contain only the
 synthetic reproduction and fixed diagnostic outcomes above, not customer cases,
 channel paths, executor identities, credentials or browsing history.
 
+## Guarded execution repair — November 13, 2026
+
+The inventory-owned browser package supplies a tested orchestration guard for
+Agent 360, not a Router workflow overlay. It decodes nested MCP JSON, groups
+already-decided sequential steps and resolves uncertain background-click results
+only through fresh read-only postconditions. It never retries an action or
+selects a customer. Native-first wording was reconciled in the owning workflow
+sources; the merge owner specifies the plural OpsHub customer route.
+
+Router includes the shared package's inventory-verified instructions and code in
+context revision hashes. Notes continuation refreshes exact browser instruction
+text when those dependencies change; helpers remain on-demand and maintenance
+does not resume a customer action. A configured connection and synthetic tests
+do not prove live browser capability or a new end-to-end latency target.
+
+## Worker surface isolation and blocker replies — November 13, 2026
+
+When Agent 360 is explicitly configured, Router starts its app-server workers
+with process-local native browser/computer feature and bundled-plugin overrides.
+Feature flags alone did not remove the plugin-exposed `cua_repl` surface; both
+layers are disabled for these workers. Desktop settings, direct connectors,
+other plugins, selected models, permissions and owning workflow sources remain
+unchanged. Fresh and resumed callers use this same worker configuration.
+
+An invalid note response without an actual operator question remains partial
+with attention and posting intent retained, not a fabricated `needs_input`
+question. Existing saved responses whose fallback copied the complete blocker
+into the question field are repaired for display only. Their original text,
+caller identity and receipts are unchanged; opening them performs no action.
+Notes, retained tasks, account merge and escalations share this presentation.
+
 ## Timing
 
 The shared skill includes a private metadata-only logger, stopwatch and paired

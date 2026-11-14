@@ -13,6 +13,11 @@ adaptive sizing supersedes the mockup's always-bottom placement for short
 results. Receipt-backed completion labels supersede stale stage-only labels;
 no operational state or receipt is rewritten by this presentation change.
 Owner: samgutierrez96/skill-router, application root; authoring on codex/work.
+November 13 follow-up: Latest request is a collapsed disclosure in the scrolling
+reading pane, not the fixed composer. Expanding it must not resize or crowd the
+submission dock. Source-save receipts and exact blockers precede the draft;
+pending saves are labeled pending, not failed. Existing draft tabs, exact-body
+approval and unsent input are unchanged.
 Fetched origin/main (8083ec0), reviewed history and the current working UI before
 adding this concept. The new design paths do not exist in origin/main; existing
 PLAN.md matches fetched main. Unrelated local changes remain untouched.

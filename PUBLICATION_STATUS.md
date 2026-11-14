@@ -1,3 +1,57 @@
+# Local worker browser isolation and blocker replies — November 13, 2026
+
+Saved in the canonical Router workspace on `codex/work`, reconciled against
+fetched `origin/main` 3104f1d without replacing prior local work. Process-local
+feature/plugin overrides remove the competing native browser surface when
+Agent 360 is configured; desktop settings and other connectors are unchanged.
+Unfenced failures no longer become fabricated questions. Legacy saved failures
+render their actual blocker without a duplicate answer form across Notes,
+retained tasks, merge and escalations; no stored receipts or caller state change.
+
+Validation: 590 Python tests, targeted saved-outcome browser checks, submission
+controls, 17 routing/nine fast-path cases and whitespace checks passed using
+local authoritative dependencies. A read-only fresh-worker diagnostic confirmed
+native cua tools absent and Agent 360 metadata available. This is not proof of
+a completed live merge by itself.
+
+The idle service was reloaded; all 23 pre-existing runtime JSON files were
+byte-for-byte unchanged by activation. A subsequent explicitly authorized
+same-caller continuation completed the Admin merge, verified contact cleanup,
+and posted the original CONTACT note with a matching runtime receipt. An
+independent fresh connector read matched the saved note ID, customer context
+and exact body. The run used Agent 360 with zero native cua calls and cleared
+the caller's attention/input state. Execution took approximately 225 seconds;
+recoverable browser-tool errors occurred, so this verifies the completed case,
+not the two-minute target or an absence of future failures. Customer details
+remain only in excluded runtime/conversation storage.
+
+Local save only; publication validation, commits, pushes and main integration
+remain with the existing 7 p.m. America/New_York synchronization task.
+
+# Local merge/browser execution repair — November 13, 2026
+
+Saved on the existing Router `codex/work` and agent-skills
+`codex/zendesk-current-refresh` branches, preserving prior work. Reconciled
+runtime-specific browser selection in owning workflow sources and adapters;
+corrected the merge owner's OpsHub route. The shared browser package now has a
+tested nested-result guard for grouped steps and read-only resolution of
+uncertain clicks, without automatic mutation retries. Router revisions include
+inventory-verified browser instructions/code and refresh exact Notes instruction
+text on continuation; no Router business-rule overlay was added.
+
+Validation: 584 Python tests passed with the fixture-only configured-model
+override; the updated ownership guard then passed its 90-test focused suite.
+Ten synthetic browser-guard tests, 14 timing tests, submission controls,
+17 routing/nine fast-path cases, four skill validators, 12 affected
+source/mirror/hash comparisons and both whitespace checks passed. Tests use local
+authoritative packages and do not establish live browser reliability or speed.
+No customer merge, contact edit, post or send was performed for validation.
+
+The first idle-service reload attempt was cancelled before stopping the process
+because a ticket request had started. Application-code activation requires an
+idle reload; saved skill sources are already local. Publication validation,
+commits, pushes and main integration remain with the existing 7 p.m. sync.
+
 # Local in-place OpsHub note corrections — November 12, 2026
 
 The default correction post edits the original verified CONTACT note using one
@@ -2062,3 +2116,24 @@ checks; 17 routing and nine fast-path cases; git diff --check. The running local
 customer fixtures, commits, pushes or main integration. Refresh an idle page
 after preserving unsent input. GitHub publication remains for the scheduled
 7 p.m. America/New_York synchronization task.
+
+## November 12, 2026 — inline pending-choice controls
+
+Saved locally in the canonical Skill Router workspace on `codex/work`. Fetched
+origin and verified the current shared parser and affected test sources match
+the latest main content before editing; preserved unrelated local work. Explicit
+inline Choose/Select lists now share the existing scoped reply buttons across
+Notes, retained tasks and Escalations, including legacy saved questions. Choice
+rendering is action-free; stale/duplicate and caller/workflow guards remain.
+Single choices requesting parenthetical details open guarded text entry rather
+than submitting the label. Outcome/blocker context stays visible without
+duplicating the choice list; copyable notes and workflow sources are unchanged.
+
+Validation: 582 Python tests; synthetic parser, verification-decision,
+pending-outcome and composer-choice checks; submission checks; 17 routing and
+nine fast-path cases; whitespace checks. Browser regressions use bundled
+Playwright through `NODE_PATH` with isolated fixture APIs, not live customer
+actions. The running local 4178 page hash matches the edited source; refresh an
+idle tab after preserving unsent input, with no restart required. No customer
+lookup, send/post, skill-source change, commit, push or main integration. GitHub
+publication remains pending for the existing scheduled synchronization task.

@@ -1,3 +1,22 @@
+# Merge/browser execution repair — November 13, 2026
+
+The owning Notes/Escalations skills and Notes/Zendesk adapters now agree with
+the shared browser owner's runtime selection: configured Agent 360 for Router
+while native worker access remains unverified. The account-merge owner specifies
+the correct plural OpsHub customer route and immediate 404 diagnosis. Its shared
+tested guard decodes nested MCP JSON, batches already-decided UI steps and checks
+fresh state after uncertain background clicks without automatically retrying a
+merge, contact save or post. Identity/warning reviews and unfocused windows stay
+required; no external browser implementation or permission setting was changed.
+
+Router now tracks the inventory-verified shared browser package, including its
+code, in Notes and workflow context revisions. Retained Notes continuation
+refreshes exact browser instruction text when needed; executable helpers remain
+on demand. The `shared_browser_dependency_refresh` capability identifies this
+adapter update. Maintenance never resumes a customer workflow. Synthetic tests
+do not establish a new live latency result. Changes are saved locally on the
+existing branches for the scheduled evening GitHub synchronization.
+
 # In-place OpsHub note corrections — November 12, 2026
 
 For a verified posted Notes call, `Post it` / `post the corrected note` now
@@ -2549,6 +2568,34 @@ sections below are historical where they say New chat resets call notes.
 
 # Skill Router
 
+## November 13: correction-save inventory isolation and reading layout
+
+Reviewed corrections no longer fail solely because another workflow updated
+the shared source inventory. When the inventory differs, the save revalidates
+every reviewed active source, canonical passage and ownership record, then
+rebuilds only its own hash updates against the latest inventory. Unrelated
+records are preserved. Changed governing sources, ownership or conflicting
+copies still block before writing; no draft, customer action or stale proposal
+is automatically replayed.
+
+Latest request now expands inside the scrolling reading pane instead of the
+fixed composer. Correction-save receipts and exact blockers appear above the
+draft; pending checkpoints remain pending rather than claiming a failed save.
+The existing draft tabs, edits, approval controls and customer-action guards
+are retained. This is application transport/presentation, not a workflow-rule
+overlay or a retrospective success claim for earlier blocked saves.
+
+Synthetic coverage: source-catalog isolation/conflict tests, draft-first save,
+source-save outcomes, adaptive composer and ticket dock. Saved locally on
+`codex/work`; GitHub publication remains with the scheduled 7 p.m. sync.
+Validation passed: 587 Python tests, submission checks, 17 routing/nine helper
+cases, the five affected synthetic browser suites plus draft-tab checks, and
+whitespace checks. The idle local service was reloaded; the inventory-fix
+capability and byte-matched page were verified, with retained-state hashes
+unchanged. Synthetic layout screenshot inspected at 1463 × 697. No live model
+workflow, customer send/post, or GitHub publication was performed. Refresh the
+idle Router page after preserving unsent input to load the static UI changes.
+
 ## November 9: keep escalation corrections and posting together
 
 Main-composer draft corrections and future-use saves retain the selected
@@ -4798,3 +4845,39 @@ restoring the original archived session, mismatched caller rejection and one
 sidebar conversation. This is a Router transport repair, not a business-policy
 or installed-skill change. Saved locally on `codex/work`; publication remains
 with the scheduled 7 p.m. synchronization task.
+
+## November 12: inline pending-choice buttons
+
+The shared reply controls recognize explicit inline lists such as
+`Choose: Accept, Decline (provide reason), or Leave unchanged.` as buttons,
+not just bulleted lists. Notes, retained tasks (including Agent Verification)
+and Escalations use the same parser, including reopened saved questions.
+Independent lists remain separate decisions. Parenthetical commas stay within
+their answer; quoted/reported lists are not treated as operator instructions.
+
+A single choice explicitly requesting details opens the guarded reply field
+without submitting; add the requested details before submitting. Rendering or
+reopening a choice never performs a customer action. The outcome/blocker remains
+visible without repeating the inline choices, and copyable notes are unchanged.
+This is a Router UI fix; no owning workflow skill or business rule was changed.
+Synthetic checks: `scripts/test_confirmation_decisions.mjs`,
+`scripts/test_verification_decisions.mjs`, `scripts/test_pending_outcomes.mjs`
+and `scripts/test_composer_choices.mjs`. Refresh an idle Router tab after
+preserving unsent input; no service restart is needed. Saved locally on
+`codex/work`, awaiting the scheduled GitHub synchronization.
+
+## Agent verification checkpoints and bounded UI execution — November 13, 2026
+
+See `design/agent-verification-reliability.md`. The owning skill now supplies
+tested Agent 360 control builders and exact read-only evidence probes. Router
+persists bound per-request checkpoints before wrap-up, preserving observed case
+closure/statuses through timeout or worker failure without replaying actions.
+The complete checkpoint starts an eight-second cleanup/final-delivery window;
+the normal global timeout is unchanged. Partial/ambiguous evidence stays partial.
+The idle local service was reloaded on port 4178 and its checkpoint capability
+verified, with retained conversation/workflow state-file hashes unchanged.
+Validation: 608 Python tests, submission/routing regressions, verification UI
+and owner control/readback tests. The actual worker loopback test passed without
+either synthetic page reporting focus; this does not establish live-case speed
+or Alfred/OpsHub compatibility. Skill distribution, installed copies and
+inventory are saved locally for the existing evening sync.

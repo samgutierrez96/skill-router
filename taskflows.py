@@ -5,6 +5,7 @@ from pathlib import Path
 import threading
 import time
 import uuid
+import workflow_checkpoints
 
 ROUTES = {"agent-verification", "xa-admin-account-merge"}
 SESSION_ROUTES = ROUTES | {"xa-notes"}
@@ -25,8 +26,34 @@ class Sessions:
             for item in self.items.values():
                 if item.get('running'):
                     item.update(running=False, interrupted=True)
+            for request in self.requests.values():
+                if not request.get('response') and request.get('checkpoint'):
+                    workflow_id = request.get('workflow_id')
+                    item = self.items.get(workflow_id, {})
+                    response = workflow_checkpoints.apply({'status':'error',
+                        'message':'The worker stopped. Verify unfinished actions before continuing.',
+                        'recovery_required':True}, request['checkpoint'])
+                    response.update(task_workflow_id=workflow_id, task_route=item.get('route'))
+                    request['response'] = response
 
-    def _save(self):
+    def checkpoint(self, request_id, value):
+        value = workflow_checkpoints.validate(value)
+        with self.lock:
+            request = self.requests.get(request_id)
+            if not request or request.get('response'):
+                raise ValueError('Checkpoint does not belong to an active request')
+            item = self.items.get(request.get('workflow_id'))
+            if not item or not item.get('running'):
+                raise ValueError('Checkpoint workflow is not running')
+            thread_id = value.get('thread_id')
+            if thread_id:
+                if item.get('session_id') not in {None, thread_id}:
+                    raise ValueError('Checkpoint changed the retained thread identity')
+                item['session_id'] = thread_id
+            request['checkpoint'] = value
+            self._save(durable=True)
+
+    def _save(self, *, durable=False):
         if not self.path:
             return
         self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -34,7 +61,16 @@ class Sessions:
         fd = os.open(temporary, os.O_CREAT | os.O_TRUNC | os.O_WRONLY, 0o600)
         with os.fdopen(fd, 'w') as out:
             json.dump({'items':self.items, 'requests':self.requests}, out)
+            if durable:
+                out.flush()
+                os.fsync(out.fileno())
         temporary.replace(self.path)
+        if durable:
+            directory = os.open(self.path.parent, os.O_RDONLY)
+            try:
+                os.fsync(directory)
+            finally:
+                os.close(directory)
 
 
     def route(self, workflow_id):
@@ -68,7 +104,7 @@ class Sessions:
             if item.get('interrupted'):
                 return {'status':'error', 'message':'This workflow was interrupted. Verify existing records before starting another request.'}
             item["running"] = True
-            self.requests[request_id] = {"created": time.time(), "scope": request_scope}
+            self.requests[request_id] = {"created": time.time(), "scope": request_scope, 'workflow_id':workflow_id}
             self._save()
         try:
             result = dict(runner(query, item["session_id"]))
@@ -87,6 +123,7 @@ class Sessions:
             with self.lock:
                 item["running"] = False
         with self.lock:
+            result = workflow_checkpoints.apply(result, self.requests[request_id].get('checkpoint'))
             self.requests[request_id]["response"] = result
             self._save()
         return result

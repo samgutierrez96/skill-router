@@ -13,6 +13,7 @@ import escalation_receipts
 import conversation_snapshot
 import corrections
 import tool_receipts
+import workflow_checkpoints
 from types import SimpleNamespace
 from pathlib import Path
 
@@ -353,7 +354,7 @@ def stream_process(args, prompt, timeout, on_event):
 
 
 def run_project(query, workspace, source, *, post=False, timeout=240, on_progress=None, preload_source=False,
-                retain_session=False, resume_thread=None, adapter_context="", cancel_event=None, shared_sources=(), entry_source=None, runtime_scope=None, ready_mcp=None, project_native=False, attach_source=False, native_refresh_sources=()):
+                retain_session=False, resume_thread=None, adapter_context="", cancel_event=None, shared_sources=(), entry_source=None, runtime_scope=None, ready_mcp=None, project_native=False, attach_source=False, native_refresh_sources=(), checkpoint_observer=None):
     cancel_event = cancel_event or getattr(request_context, "cancel_event", None)
     binary = os.environ.get("SKILL_ROUTER_CODEX_BIN") or shutil.which("codex")
     if not binary:
@@ -437,6 +438,8 @@ def run_project(query, workspace, source, *, post=False, timeout=240, on_progres
                 return {'status':'cancelled', 'message':'Stopped before a processing slot became available.',
                         'thread_id':resume_thread, 'turn_submitted':False, 'input_prompt_chars':len(prompt)}
             native_options = {'project_native': True} if project_native else {}
+            if checkpoint_observer is not None:
+                native_options['checkpoint_observer'] = checkpoint_observer
             if attach_source:
                 # Exact owning source, once. No Router-authored workflow rules,
                 # alternate skill, shortened guidance, or model changes.
@@ -461,10 +464,12 @@ def run_project(query, workspace, source, *, post=False, timeout=240, on_progres
                   "durationMs": round((time.perf_counter() - started) * 1000), "blockers": parsed["blockers"], "escalation_evidence": parsed["escalation_evidence"], "note_receipts": parsed["note_receipts"], "note_updates":parsed['note_updates'],
                   "conversation_evidence":parsed["conversation_evidence"], "tool_receipts":parsed["tool_receipts"],
                   "source_edit_paths":parsed["source_edit_paths"]}
+        if outcome.get('workflow_checkpoint'):
+            common['workflow_checkpoint'] = outcome['workflow_checkpoint']
         if outcome.get("status"):
-            return {**common, "status": outcome["status"], "message": outcome["message"]}
+            return workflow_checkpoints.apply({**common, "status": outcome["status"], "message": outcome["message"]}, outcome.get('workflow_checkpoint'))
         if parsed["errors"] or not parsed["finished"] or not parsed["result"]:
-            return {**common, "status": "error", "message": "Codex did not return a completed response. Verify any requested external actions before retrying."}
+            return workflow_checkpoints.apply({**common, "status": "error", "message": "Codex did not return a completed response. Verify any requested external actions before retrying."}, outcome.get('workflow_checkpoint'))
         if revision and session_id:
             with _instruction_lock:
                 _instruction_versions[session_id] = revision
@@ -477,8 +482,8 @@ def run_project(query, workspace, source, *, post=False, timeout=240, on_progres
         if any(Path(path).read_text(encoding='utf-8') != content for path, content in refreshed.items()):
             return {**completed, 'status':'error', 'source_refresh_required':True, 'recovery_required':True,
                     'message':'Project instructions changed during this continuation. Verify existing action outcomes before continuing.'}
-        return {**common, "status": "finished", "result": parsed["result"], "usage": parsed["usage"], "trace": parsed["trace"],
-                **({'source_attachment_sha256':source_digest} if attach_source else {})}
+        return workflow_checkpoints.apply({**common, "status": "finished", "result": parsed["result"], "usage": parsed["usage"], "trace": parsed["trace"],
+                **({'source_attachment_sha256':source_digest} if attach_source else {})}, outcome.get('workflow_checkpoint'))
     # Standard Codex automatic approval review; never bypass sandbox/approval.
     # With exec's default 'never', even read-only MCP calls require approval
     # and fail. Review still decides whether each requested action is allowed.

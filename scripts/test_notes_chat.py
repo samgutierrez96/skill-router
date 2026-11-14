@@ -46,6 +46,26 @@ class NotesChatTests(unittest.TestCase):
             **{'chat_id': s['id'], 'call_id': s['call_id'], 'action': action,
                'request_id': request or f'request-{len(self.calls)}', 'post_requested': post, **overrides})
 
+    def test_browser_helper_changes_invalidate_notes_and_workflow_context_without_running_tools(self):
+        project = self.path.parent / 'browser-context-project'
+        project.mkdir()
+        source = project / 'AGENTS.md'
+        source.write_text('Synthetic project guidance')
+        merge = project / 'merge.md'
+        merge.write_text('Synthetic merge guidance')
+        helper = project / 'guard.js'
+        registry = [{'id':'xa-notes', 'source':str(source)},
+                    {'id':'xa-admin-account-merge', 'source':str(merge)}]
+        with patch.object(server, 'workflow_workspace', return_value=project), \
+             patch.object(server, 'load_registry', return_value=registry), \
+             patch.object(server.app_server, 'config_revision', return_value='config'), \
+             patch.object(server, 'browser_runtime_sources', return_value={str(helper):{'text':'guard version one'}}) as browser, \
+             patch.object(server, 'run_project', side_effect=AssertionError('Maintenance must not run a model')):
+            notes_before, workflow_before = server.notes_revision(), server.workflow_source_revision('xa-notes')
+            browser.return_value = {str(helper):{'text':'guard version two'}}
+            self.assertNotEqual(notes_before, server.notes_revision())
+            self.assertNotEqual(workflow_before, server.workflow_source_revision('xa-notes'))
+
     def test_shared_merge_skill_edits_change_notes_revision(self):
         project = self.path.parent / 'project'
         (project / 'skills').mkdir(parents=True)
@@ -490,6 +510,28 @@ class NotesChatTests(unittest.TestCase):
                 self.assertNotIn('post_receipt', result)
                 self.assertEqual(self.submit_note()['status'], 'error', 'New caller cannot consume a pending answer')
 
+    def test_browser_failure_without_note_is_not_an_operator_question(self):
+        report = ('Primary email selected: primary@example.invalid.\n\n'
+                  'The required merge is blocked because the browser connection is disconnected '
+                  '(native pipe closed). No merge or note post occurred. Reconnect the browser.')
+        state = self.chat.public()
+        with patch.object(server, '_notes_chat', self.chat), \
+             patch.object(server, 'notes_revision', return_value='revision-one'), \
+             patch.object(server, 'run_project', return_value={'status':'finished',
+                 'thread_id':'native-one', 'result':report}) as run:
+            result = server.execute_notes_chat('post it', {
+                'notes_chat_id':state['id'], 'notes_call_id':state['call_id'],
+                'notes_action':'new_call', 'request_id':'synthetic-browser-blocker'})
+        self.assertEqual(run.call_count, 1)
+        self.assertEqual(result['status'], 'partial')
+        self.assertFalse(result['needs_input'])
+        self.assertFalse(result['notes_chat']['needs_input'])
+        self.assertEqual(result['input_question'], '')
+        self.assertTrue(result['notes_chat']['attention'])
+        self.assertTrue(result['task_post_requested'])
+        self.assertEqual(result['result'], report)
+        self.assertNotIn('post_receipt', result)
+
 
     def test_verification_report_retains_pending_intent_without_posting(self):
         self.submit_note(post=True, result={'status':'partial'})
@@ -624,6 +666,10 @@ class NotesChatTests(unittest.TestCase):
         sources = [str(path) for path in native.call_args.kwargs['native_refresh_sources']]
         self.assertTrue(any(path.endswith('AGENTS.md') for path in sources))
         self.assertTrue(any('xa-admin-account-merge' in path for path in sources))
+        self.assertTrue(any('browser-navigation/SKILL.md' in path for path in sources))
+        self.assertTrue(any('browser-navigation/references/agent360-execution.md' in path for path in sources))
+        self.assertFalse(any(path.endswith(('.js', '.mjs', '.py')) for path in sources),
+                         'Shared executable helpers stay on-demand, not a second instruction bundle')
         self.assertTrue(response['task_post_requested'])
         self.assertEqual(response['notes_chat']['call_id'], original['call_id'])
         self.assertEqual(self.chat.state['loaded_instruction_revision'], 'revision-two')
@@ -743,7 +789,9 @@ class NotesChatTests(unittest.TestCase):
                 result = server.execute_notes_chat(query, {
                     'notes_chat_id':state['id'], 'notes_call_id':state['call_id'],
                     'notes_action':'follow_up', 'request_id':f'invalid-{index}'})
-            self.assertTrue(result['needs_input'])
+            self.assertEqual(result['status'], 'partial')
+            self.assertFalse(result['needs_input'], 'Invalid output without a question is a blocker, not an answer request')
+            self.assertTrue(result['notes_chat']['attention'])
             self.assertEqual(result['result'], text)
             self.assertNotIn('response_kind', result)
 

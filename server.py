@@ -21,6 +21,7 @@ import corrections
 import escalations
 import run_metrics
 import tool_receipts
+import workflow_checkpoints
 import taskflows
 import notes_chat
 import note_receipts
@@ -72,10 +73,17 @@ def workflow_source_revision(route):
     source = resolve_source(next(row['source'] for row in load_registry() if row['id'] == route))
     digest = hashlib.sha256((PROJECT_NATIVE_MODE + app_server.config_revision(project)).encode())
     files = corrections.instruction_files({route:Path(project)})
+    files.update(browser_runtime_sources())
     files[str(source)] = {'text':source.read_text(encoding='utf-8')}
     for path,item in sorted(files.items()):
         digest.update(path.encode()); digest.update(item['text'].encode())
     return digest.hexdigest()
+
+
+def browser_runtime_sources():
+    # Hash the inventory-selected shared package, not a Router browser overlay.
+    # Reading local sources neither probes Chrome nor resumes a customer action.
+    return owning_source_catalog().runtime_snapshot('browser-navigation')
 
 
 def source_integrity(route, *, changed=None, before=None, owned=None, reason=None):
@@ -764,6 +772,9 @@ def apply_source_correction(proposal_id):
             catalog = owning_source_catalog()
             catalog.company_snapshot(route) if previous.get('company_scope') else catalog.snapshot(route)
         try:
+            if (plan and plan.get('inventory_path') and
+                    Path(plan['inventory_path']).read_text(encoding='utf-8') != plan.get('guards',{}).get(plan['inventory_path'])):
+                owning_source_catalog().refresh_unrelated_inventory(proposal_id,corrections.PROPOSALS,corrections.LOCK)
             result = corrections.apply_proposal(proposal_id,backup_root)
         except OSError as exc:
             if plan:
@@ -1104,6 +1115,7 @@ def notes_revision():
     # Use the same owning-source inventory as correction saves: project rules,
     # skills/references and agent configurations, including additions/removals.
     files = corrections.instruction_files({'xa-notes': project})
+    files.update(browser_runtime_sources())
     source = next(item for item in load_registry() if item['id'] == 'xa-notes')
     for external in (resolve_source(source['source']), resolve_source(merge['source'])):
         files[str(external)] = {'text': external.read_text(encoding='utf-8')}
@@ -1302,7 +1314,11 @@ def execute_notes_chat(query, payload, on_progress=None):
         refresh_sources = ()
         if refresh:
             merge = next(row for row in load_registry() if row['id'] == 'xa-admin-account-merge')
-            refresh_sources = (*corrections.instruction_files({'xa-notes': project}), resolve_source(merge['source']))
+            browser = browser_runtime_sources()
+            # Exact instruction text is refreshed; executable helpers are loaded
+            # on demand by the owning browser skill, never executed here.
+            refresh_sources = (*corrections.instruction_files({'xa-notes': project}), resolve_source(merge['source']),
+                *(path for path in browser if Path(path).suffix == '.md' and browser[path].get('canonical_path')))
         result = dict(run_owned_project(text, project, resolve_source(item['source']), owner_route='xa-notes',
             project_native=True, timeout=900 if post else 240, on_progress=on_progress,
             retain_session=True, resume_thread=thread_id,
@@ -1342,7 +1358,8 @@ def execute_notes_chat(query, payload, on_progress=None):
             result.update(response_kind='verification', status='partial',
                           message='Outcome checked. Use Follow-up to finish any remaining authorized steps; completed actions must not be repeated.')
         if result.get('status') == 'finished' and not result.get('needs_input') and result.get('response_kind') != 'maintenance' and not output_contract_ok('xa-notes', result.get('result', '')):
-            result.update(needs_input=True, input_question=result.get('result', ''),
+            question = escalations.native_question(result.get('result', ''))
+            result.update(status='finished' if question else 'partial', needs_input=bool(question), input_question=question,
                           message='Review the project response and continue this call. No action completion was inferred.')
         if result.get('note_updates') and action == 'follow_up' and post:
             originals = [r for r in _notes_chat.state.get('post_receipts', []) if r.get('call_id') == call_id]
@@ -2341,7 +2358,7 @@ def execute_with_codex(prompt: str, skill_id: str, *, mode: str | None = None, q
             if question:
                 result.update(needs_input=True, input_question=question)
             if result.get('status') == 'finished' and not output_contract_ok('xa-notes', result.get('result', '')):
-                result.update(needs_input=True, input_question=result.get('result', ''))
+                result.update(status='finished' if question else 'partial', needs_input=bool(question), input_question=question)
             result["session_id"] = result.pop("thread_id", None)
             return result
         return _task_workflows.execute(skill_id, query or prompt, run_notes,
@@ -2351,6 +2368,18 @@ def execute_with_codex(prompt: str, skill_id: str, *, mode: str | None = None, q
     if mode is None and skill_id in taskflows.ROUTES:
         item = next(entry for entry in load_registry() if entry["id"] == skill_id)
         def run_task(text, session_id):
+            checkpoint_options = {}
+            if skill_id == 'agent-verification':
+                try:
+                    observer = workflow_checkpoints.load(
+                        owning_source_catalog().runtime_snapshot(skill_id),
+                        lambda value: _task_workflows.checkpoint(request_id, value), {'query':text})
+                    if observer:
+                        checkpoint_options['checkpoint_observer'] = observer
+                except (ValueError, OSError, KeyError) as exc:
+                    return {'status':'configuration_error', 'turn_submitted':False,
+                        'message':'Verification checkpoint ownership could not be validated. No action started. '+str(exc),
+                        'session_id':session_id}
             context = """
 The user selected this operational workflow in Skill Router and pressed Enter to run it.
 Treat the supplied identifiers as its input and follow the attached complete current skill.
@@ -2369,7 +2398,7 @@ never invent tool results. Keep all approval and connector restrictions in force
             result = run_owned_project(text, workflow_workspace(skill_id), resolve_source(item["source"]), owner_route=skill_id,
                                  timeout=900 if skill_id == "xa-admin-account-merge" else 240,
                                  on_progress=on_progress, preload_source=True, retain_session=True,
-                                 resume_thread=session_id, adapter_context=context)
+                                 resume_thread=session_id, adapter_context=context, **checkpoint_options)
             result = dict(result)
             question = escalations.input_question(result) if result.get('status') in {'finished', 'partial', 'needs_input'} else ''
             if question:
@@ -2504,6 +2533,10 @@ class Handler(SimpleHTTPRequestHandler):
             return
         if parsed.path == "/api/runtime":
             self.send_json({"integration": "codex-project-runtime-v1",
+                            "evidence_workflow_checkpoints": True,
+                            "agent360_worker_surface_isolation": True,
+                            "blocker_question_separation": True,
+                            "shared_browser_dependency_refresh": True,
                             "native_browser_connection": native_connection.status(),
                             "notes_body_only_post_and_preflight_status": True,
                             "notes_durable_identity_and_natural_post": True,
@@ -2563,6 +2596,7 @@ class Handler(SimpleHTTPRequestHandler):
                             "ticket_fact_correction_recovery": True,
                             "inline_existing_rule_draft_updates": True,
                             "correction_review_verification": True,
+                            "correction_unrelated_inventory_refresh": True,
                             "ticket_delta_handoff": True,
                             "source_save_refinements": True,
                             "source_evidence_repair": True,

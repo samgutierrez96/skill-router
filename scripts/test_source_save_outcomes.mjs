@@ -79,6 +79,10 @@ try{
   await page.screenshot({path:'/tmp/skill-router-source-only-outcome.png'});
   const corrected='```\nCorrected synthetic reply.\n```\n\n```\nCorrected synthetic note.\n```';
   await page.evaluate(data=>displayRunResult(data),{...base,result:corrected,source_save_draft:true,
+    reply_check_draft:true,correction_save:{status:'pending',message:'Synthetic save review pending.'}});
+  assert.match(await page.locator('.draft-update-status').innerText(),/Future-use save pending/);
+  assert.doesNotMatch(await page.locator('.draft-update-status').innerText(),/not saved/);
+  await page.evaluate(data=>displayRunResult(data),{...base,result:corrected,source_save_draft:true,
     reply_check_draft:true,correction_save:blocked});
   assert.match(await page.locator('#output .copy-card pre').first().innerText(),/Corrected synthetic reply/);
   assert.match(await page.locator('#correction-receipt').innerText(),/Correction save blocked/);
