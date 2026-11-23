@@ -55,6 +55,19 @@ class FollowupTests(unittest.TestCase):
         self.assertEqual(len(self.connector.calls),before);self.assertEqual(len(self.connector.writes),1)
         self.build.assert_not_called()
 
+    def test_normal_destination_review_after_merge_keeps_independent_submission_guard(self):
+        ready=self.merged()
+        self.assertIsNone(self.merges.gate(TARGET))
+        self.assertIsNotNone(self.merges.gate(SOURCE))
+        receipt={'ticket_id':TARGET,'approval_id':'d'*32,'state':'ready','mode':'email_reply'}
+        self.flow.record_submission(TARGET,receipt,register=True)
+        self.flow.record_submission(TARGET,{**receipt,'state':'unconfirmed'})
+        self.assertIsNotNone(self.merges.gate(TARGET))
+        self.flow.record_submission(TARGET,{**receipt,'state':'confirmed','current_ticket_status':'open'})
+        self.assertIsNone(self.merges.gate(TARGET))
+        self.assertEqual(self.flow.status(ready['approval_id'],CURRENT)['follow_up']['state'],'done')
+        self.build.assert_not_called()
+
     def test_reply_draft_after_verified_merge_runs_once_only_on_destination(self):
         ready=self.merged();result=self.flow.choose(ready['approval_id'],CURRENT,'customer_reply')
         self.assertEqual(result['follow_up']['state'],'ready')

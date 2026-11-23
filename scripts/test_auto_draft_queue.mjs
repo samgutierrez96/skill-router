@@ -1,6 +1,26 @@
 // Provider-free scheduler checks: no browser, connectors or model calls.
 import assert from 'node:assert/strict';
 import Sync from '../ticket-inbox-sync.js';
+const number = '5123456';
+const saved = {status:'finished',ticket_id:number,ticket_chat:{ticket_id:number},
+  ticket_review:{ticket_id:number},result:'Synthetic draft.'};
+assert.equal(Sync.draftResponse(saved,number),saved);
+const failureMessage = 'Synthetic verified ticket evidence expired. No draft started.';
+const unbound = {status:'error',message:failureMessage,history_updated_at:123,
+  result:'Unbound draft must not be accepted.',reply_check_draft:true,
+  correction_save:{status:'saved'},post_receipt:{status:'posted'}};
+assert.deepEqual(Sync.draftResponse(unbound,number),{status:'error',message:failureMessage,history_updated_at:123},
+  'An old service error keeps its real message, not unbound drafts or receipts');
+for (const update of [{ticket_id:'5123457'}, {ticket_chat:{ticket_id:'5123457'}},
+    {ticket_review:{ticket_id:'5123457'}}, {ticket_chat:{}}, {ticket_review:{}}])
+  assert.throws(() => Sync.draftResponse({...saved,...update},number),/did not match/,
+    'Conflicting identities always fail closed, including on errors');
+assert.throws(() => Sync.draftResponse({...unbound,ticket_id:'5123457'},number),/did not match/);
+assert.throws(() => Sync.draftResponse({status:'finished',result:'Missing identity.'},number),/did not identify/);
+for (const value of [null,[],true,'error'])
+  assert.throws(() => Sync.draftResponse(value,number),/invalid response/);
+for (const status of ['error','blocked','cancelled','timeout','contract_error','needs_input'])
+  assert.equal(Sync.draftResponse({status,message:failureMessage},number).message,failureMessage);
 const document = {hidden:false}, started = [], pending = new Map(), known = new Set(), blocked = new Set();
 let enabled = false, concurrent = 0, peak = 0;
 const item = (ticket_id, draft_incoming_id) => ({ticket_id,draft_incoming_id,available:true});
@@ -40,4 +60,4 @@ await settle(); assert.equal(started.length,4,'Malformed IDs never start drafts'
 queue.observe([item('5123458',304)]); pending.get('5123458').resolve(); await settle();
 assert.equal(started.length,5,'A genuinely new message drafts after the previous one settles');
 assert.equal(peak,2); pending.get('5123458').resolve(); await settle();
-console.log('PASS: two-slot queue, latest-message coalescing, duplicate suppression, edits/visibility/service gates and no retry storms.');
+console.log('PASS: ticket-bound results, preserved early errors, two-slot queue, latest-message coalescing, duplicate suppression, edits/visibility/service gates and no retry storms.');

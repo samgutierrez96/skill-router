@@ -1,6 +1,22 @@
 /* Read-only inbox discovery; separate, bounded, message-bound draft scheduling. */
 (function (root) {
   'use strict';
+  function draftResponse(data, number) {
+    if (!data || typeof data !== 'object' || Array.isArray(data))
+      throw Error('Automatic drafting returned an invalid response. No draft was applied.');
+    if (data.ticket_id != null && data.ticket_id !== number
+        || data.ticket_chat != null && data.ticket_chat.ticket_id !== number
+        || data.ticket_review != null && data.ticket_review.ticket_id !== number)
+      throw Error('The automatic draft response did not match this ticket. No cross-ticket result was applied.');
+    if (data.ticket_id === number) return data;
+    // Older services omit identity on early failures. Keep the actual error,
+    // never its unbound drafts, review data, source saves or action receipts.
+    if (['error','timeout','contract_error','blocked','cancelled','needs_input'].includes(data.status))
+      return {status:data.status, message:typeof data.message === 'string' && data.message
+        || 'Automatic drafting could not finish. Review this ticket before retrying manually.',
+        ...(Number.isFinite(data.history_updated_at) ? {history_updated_at:data.history_updated_at} : {})};
+    throw Error('The automatic draft response did not identify this ticket. No draft was applied.');
+  }
   function createAutoDrafts({document, enabled, known, canStart, draft, limit = 2}) {
     const queued = new Map(), active = new Set(), attempted = new Set();
     const key = item => `${item.ticket_id}:${item.draft_incoming_id}`;
@@ -266,6 +282,6 @@
       },
     };
   }
-  root.TicketInboxSync = {create,createControls,createAutoDrafts};
+  root.TicketInboxSync = {create,createControls,createAutoDrafts,draftResponse};
   if (typeof module !== 'undefined') module.exports = root.TicketInboxSync;
 })(typeof window === 'undefined' ? globalThis : window);

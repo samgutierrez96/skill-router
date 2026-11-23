@@ -1,3 +1,118 @@
+# Zendesk draft lease scope and the reported 205-second draft — November 23, 2026
+
+Sam asked why one basic ticket draft showed about 205 seconds of processing time
+and whether running three tickets at once caused it. The local run metrics answer
+it, and they also exposed one real queueing defect that is now fixed.
+
+What the recorded run shows: routing and prompt preparation together were about
+6 ms, runtime/thread/connector startup was under 4 seconds, and the request then
+made 41 tool calls across roughly 40 model rounds. Tool wall time was 14.7
+seconds, so the rest was model rounds at the configured reasoning setting - the
+20 browser page reads/navigations/scripts and four Glean searches were most of
+the rounds. Duration tracks round count, not concurrency: recorded drafts of
+about 201 and 179 seconds ran with **no** overlapping request (46 and 65 rounds),
+while 25- and 41-second drafts used 0 and 4 rounds. Concurrency was therefore not
+what made that draft slow.
+
+The concurrency question did surface a genuine application defect. The shared
+Zendesk instruction gate was taken **exclusively for the whole model turn** by
+any request with a retained session, a correction, or edited wording, so every
+other ticket waited behind it. One recorded read-only reply check spent 167.3
+seconds of its 180.4-second request waiting for that lease while its own work
+took 11.6 seconds.
+
+`server.ticket_instruction_write` now decides the lease from instruction-writing
+intent only, which is the same intent the post-run source attribution check
+accepts: explicit correction/edited-example requests, `Correct & remember:`,
+operator "remember/correct/update the skill or rules" wording, or a detected
+source correction. Ordinary drafts, including follow-ups on a retained session,
+are parallel readers. Readers still block writers, so a real source save can
+never interleave with another run's instruction read, and the attribution,
+ownership and revision checks are unchanged. The one-shot "upgrade to exclusive
+after queueing" branch is gone with the rule that required it.
+
+Deliberately unchanged: the configured model and reasoning setting for the
+Zendesk route. That retention is a documented product invariant with its own
+regression test, so the remaining per-round model time was reported rather than
+silently changed, together with the evidence that this draft's round count came
+from its own evidence-gathering path. Any change to that guidance belongs to the
+owning Zendesk project source, not a Router-authored overlay.
+
+Validation: 1,166 isolated Python tests pass (one skip), including two new
+regressions - retained-session follow-ups must run in parallel while an
+instruction save still owns the exclusive lease. 17/17 routing and 9/9 fast-path
+cases, submission checks, the indexed publication guard, syntax and whitespace
+checks pass. The concurrency regression was confirmed to fail under the removed
+rule. No live ticket, customer record, tab or service was operated; backend
+activation needs an approved idle restart and no page refresh. Changes are saved
+locally; GitHub publication remains with the scheduled 7 p.m. America/New_York
+task.
+
+# Verified ticket-merge recovery and normal reply controls — November 23, 2026
+
+Accepted merges now hide the inert Preview control and perform a bounded set of
+read-only result checks. Reopening an uncertain saved attempt restores that
+attempt instead of offering another merge. Ticket options reconcile the original
+retained operation without generating, sending, merging or navigating. Completion
+requires the exact source/destination, source closure and verified private notes.
+
+An exact verified pair retires its historical recommendation, keeps a compact
+verification outcome and releases the destination's normal independently reviewed
+reply/note controls. A draft-regeneration choice is optional, not a submission
+prerequisite. Closed sources, uncertain merges, incomplete draft refreshes and
+uncertain submissions retain their guards. Independent merge pairs, draft edits,
+disposition selections and unsent text are not cleared by a receipt.
+
+The owning Zendesk fast index/repeated-concern route now checks reconsideration
+and low-offer disputes on their first review, before an address follow-up; exact
+identity/property/concern verification and bounded-search limits remain. Its
+optional post-merge handoff guidance, canonical mirrors and inventory agree.
+Router contains no duplicate business-rule overlay. Existing brand tokens remain.
+
+The configured connector's separately owned `superdojo/services/zendesk-mcp`
+API client also has a local fix: token-authenticated concurrent reads no longer
+close each other's client when a cookie file exists. The original code reproduces
+the recorded RuntimeError offline; the fixed connector passes all 78 offline tests.
+That repository is outside the Router/agent-skills nightly publication scope.
+
+Validation: 1,169 isolated Python tests (one skip), merge action/notice/follow-up
+and full-page recovery fixtures, submission checks, 17 routing/nine fast-path
+cases, indexed publication guard and whitespace checks. Browser fixtures use
+installed local Playwright and synthetic records, never working Chrome. No live
+ticket write, active-tab reload, service restart, commit or push was performed.
+Changes are saved locally; Router needs an explicitly authorized idle restart
+and operator refresh for activation. GitHub publication remains pending.
+
+Activation follow-up: Sam authorized the restart. Confirmed zero active requests,
+ticket drafts or retained workflows, then gracefully stopped the exact local
+service and relaunched it with the same arguments, environment and working
+directory. The replacement runtime is healthy and serves byte-matched current
+HTML/merge controls. All 8,704 checked non-log saved-state files are unchanged;
+no new saved-state file was created. The configured connector imports its repaired
+local API client. No browser tab was refreshed, customer lookup/action executed,
+merge repeated or message sent. Backend activation is complete; the operator can
+refresh the existing Router tab when ready to load the saved client changes.
+
+# Posted call notes under retained verification — November 23, 2026
+
+Agent Verification and retained account workflows now reuse the sidebar's green
+Note posted check and nested OpsHub note: Posted activity. A pure history-view
+projection requires the runtime's CONTACT create receipt, complete five-field
+note body, exact caller/note/hash readback and all intended matching targets.
+Summary prose, an IDV-only note, partial targets or an unrelated/older readback
+cannot supply that check. Case/merge completion stays independent; IDV blockers
+and pending questions remain visible. Later questions label an older post as
+earlier rather than pretending the new request posted. Completed retained tasks
+without a question no longer show an empty reply panel; the main composer keeps
+the selected task identity for a later explicit follow-up.
+
+Display-only changes also cover saved evidence already retained in history;
+they do not migrate state, generate notes, post, query OpsHub or replay a case.
+Synthetic history, sidebar, narrow-layout, question/continuation and stale-action
+tests pass. No active browser tab was refreshed or service restarted. Load the
+saved static UI by refreshing Router when existing work is safe to refresh.
+Changes remain local for the scheduled evening GitHub synchronization.
+
 # Approved screen fixes validated for requested publication — November 23, 2026
 
 Sam approved the four focused application repairs and reviewed test maintenance.
@@ -9544,3 +9659,42 @@ edit; neither unrelated reference was changed to hide a failing check. The
 headless note-status UI fixture could not run because Playwright is unavailable
 in this shell; no working Chrome connection was substituted. No clean full-suite
 or hosted-environment result is claimed.
+
+## Automatic reply-draft queue freshness — November 23, 2026
+
+Automatic draft admission now checks the original ticket, requester and incoming
+message before waiting for shared instruction work. After instruction and access
+checks, an expired preview receives one bounded, read-only ticket refresh. It
+may continue only for that same requester and incoming message with fresh,
+draft-allowed evidence. The 30-second freshness guard is unchanged; timestamps
+are never extended in place. Changed messages/customers, reassignment, failed
+reads and still-stale evidence cannot start a model turn or retarget a request.
+Fresh previews add no extra read. This is pre-draft validation, not an automatic
+model retry, operational continuation or appointment-scheduling action.
+
+Ticket-bound server errors retain their ticket identity. The automatic-draft UI
+also accepts older services' identity-less failures as error text only, stripping
+unbound drafts, source-save data and action receipts. Actual conflicting ticket,
+chat or review identities still fail closed, and success without an explicit
+ticket identity is rejected. Existing drafts and unrelated unsent work remain.
+
+Validation: the full isolated Python suite ran 1,178 tests successfully (one
+skip), including the 70 focused checks. Provider-free queue/response checks,
+actual submission-handler tests, 17 routing/nine fast-path cases and the headless
+automatic-drafting fixture also pass. The indexed publication guard and whitespace
+check pass; no new publication or hosted-environment claim is made. The browser fixture blocks
+external navigation, uses a separate synthetic server/browser and waits for
+server-side request receipt before releasing a held response. No working browser
+was attached or refreshed. Backend activation still requires an explicitly
+approved idle restart. Saved locally on the existing branch, not published;
+GitHub synchronization remains with the scheduled task.
+
+Activation follow-up: Sam explicitly approved the restart. At 11:52 a.m. ET on
+November 23, the exact port-4178 service was restarted after verifying that saved
+requests, ticket drafts, retained workflows and action journals had no in-flight
+work. The original arguments, environment and working directory were preserved.
+The replacement runtime is healthy and serves byte-matched current client assets;
+the recovered draft remains saved. No browser tab was refreshed and no ticket
+action was replayed. Backend activation is complete; the updated client display
+loads with an operator-safe refresh after preserving unsent edits. Publication
+remains queued for the scheduled synchronization.

@@ -211,6 +211,13 @@ class MergeActions:
                  or str(result.get('target_ticket_id')) != row['selection']['target_ticket_id'])):
             row['state'] = 'unconfirmed'
             return
+        if result.get('status') == 'completed' and not (
+                str(result.get('source_ticket_id')) == row['selection']['source_ticket_id']
+                and str(result.get('target_ticket_id')) == row['selection']['target_ticket_id']
+                and result.get('source_status') == 'closed'
+                and result.get('private_reciprocal_notes_verified') is True):
+            row['state'] = 'unconfirmed'
+            return
         row['state'] = {'submitted':'pending', 'pending':'pending', 'completed':'completed',
             'not_applied':'not_applied', 'stale_or_missing_preview':'stale',
             'blocked':'blocked', 'dry_run':'blocked'}.get(result.get('status'), 'unconfirmed')
@@ -257,7 +264,7 @@ class MergeActions:
                 message='That prepared submission was retired by the no-response choice. Review a new action explicitly instead.'
             elif state=='completed' and follow['state']=='done_no_response' and submission_id and follow.get('submission_id')==submission_id:
                 message='No further response was selected. A previously prepared handoff submission cannot be sent; review a new action explicitly.'
-            elif state=='completed' and follow['state'] in {'ready','done_no_response','done'}:continue
+            elif state=='completed' and follow['state'] in {'decision','ready','done_no_response','done'}:continue
             else:
                 message=f'Finish the merge and its follow-up choice first. Continue on ticket #{target}; nothing was sent or posted by this review.'
             return {'approval_id':row['id'],'ticket_id':number,'destination_ticket_id':target,'message':message}
@@ -276,6 +283,20 @@ class MergeActions:
             if row.get('follow_up',{}).get('state') not in {None,'done','done_no_response','cancelled'}:
                 return self._public(row)
         return None
+
+    def current(self, number):
+        """Restore/reconcile one retained attempt, never submit or draft."""
+        if not self.path.exists():return None
+        number=ticket_id(number)
+        with self._connect() as db:
+            records=db.execute("SELECT data FROM merges WHERE (source=? OR target=?) "
+                "AND state IN ('submitting','pending','unconfirmed','completed') ORDER BY rowid DESC LIMIT 1",
+                (number,number)).fetchall()
+        if not records:return None
+        row=json.loads(records[0]['data'])
+        if row['state'] != 'completed':
+            return self.verify(row['id'],row['selection']['ticket_id'])
+        return self._public(row)
 
     def dismiss(self, ident, current):
         with self._connect() as db:

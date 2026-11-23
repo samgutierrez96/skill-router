@@ -118,10 +118,10 @@ class Followup:
             records=db.execute("SELECT data FROM merges WHERE target=? AND state='completed'",(number,)).fetchall()
             for raw in records:
                 row=json.loads(raw['data']);follow=row.get('follow_up',{})
-                if follow.get('state') not in {'ready','submission_unconfirmed','done'}:continue
+                if follow.get('state') not in {'decision','blocked','ready','submission_unconfirmed','done'}:continue
                 if not follow.get('submission_id') and not register:continue
                 if follow['state']=='done' and receipt.get('state')!='confirmed':continue
-                if register and follow['state']=='ready':follow.pop('submission_id',None)
+                if register and follow['state'] in {'decision','blocked','ready'}:follow.pop('submission_id',None)
                 if follow.get('submission_id') not in (None,receipt['approval_id']):continue
                 follow.update(submission_id=receipt['approval_id'],submission_state=receipt.get('state'))
                 if receipt.get('state')=='confirmed':

@@ -66,6 +66,13 @@ class TicketChatTests(unittest.TestCase):
     def submit(self, number='5123456', text='Draft the reply', request='first'):
         return self.chats.execute(number, text, self.runner, request_id=request)
 
+    def retain_session(self, number='5123456', revision='revision-a'):
+        self.chats.open(number)
+        self.chats.items[number].update(session_id='session-' + number,
+                                        instruction_mode=server.PROJECT_NATIVE_MODE,
+                                        source_revision=revision)
+        self.chats._save()
+
     def test_inbox_discovery_is_durable_idempotent_and_never_drafts(self):
         rows = [{'ticket_id':'5123456', 'status':'open', 'subject':'Synthetic inbox question',
                  'created_at':'2026-11-19T20:00:00Z'}]
@@ -193,6 +200,63 @@ class TicketChatTests(unittest.TestCase):
         self.assertTrue(started.wait(1))
         release.set(); worker.join(2)
         self.assertFalse(worker.is_alive())
+
+    def test_retained_session_followups_share_the_instruction_lease(self):
+        """A saved conversation is a parallel reader, not a global writer.
+
+        Holding the exclusive instruction lease for a whole retained follow-up
+        serialized every other ticket behind it; one measured read-only reply
+        check waited about 167 seconds for the writer to release.
+        """
+        gate = server.InstructionGate()
+        both_started, release = threading.Event(), threading.Event()
+        entered, writers, results = [], [], []
+        guard = threading.Lock()
+        for number in ('5123456', '5123457'):
+            self.retain_session(number)
+        def native(query, workspace, source, **kwargs):
+            with guard:
+                entered.append(kwargs['runtime_scope'])
+                writers.append(gate.writer)
+                if len(entered) == 2: both_started.set()
+            release.wait(4)
+            return {'status':'finished', 'result':'```\nReply\n```\n\n```\nNote\n```',
+                    'thread_id':kwargs['resume_thread']}
+        with patch.object(server, '_ticket_chats', self.chats), \
+             patch.object(server, '_zendesk_instruction_gate', gate), \
+             patch.object(server, 'project_revision', return_value='revision-a'), \
+             patch.object(server, 'run_project', side_effect=native) as run:
+            workers = [threading.Thread(target=lambda n=n: results.append(
+                server.execute_ticket_chat(f'Ticket #{n}', n, f'retained-{n}')))
+                for n in ('5123456', '5123457')]
+            for worker in workers: worker.start()
+            try:
+                self.assertTrue(both_started.wait(4),
+                                'Retained follow-up drafts must not serialize on the instruction lease')
+                self.assertEqual(len(set(entered)), 2)
+            finally:
+                release.set()
+                for worker in workers: worker.join(5)
+        self.assertEqual([r['status'] for r in results], ['finished', 'finished'])
+        self.assertEqual(writers, [False, False], 'Only an instruction save takes the writer lease')
+        self.assertEqual(run.call_count, 2, 'One initial submission per ticket; no retry')
+
+    def test_instruction_save_requests_keep_the_exclusive_lease(self):
+        gate = server.InstructionGate()
+        seen = []
+        self.retain_session('5123456')
+        def native(query, workspace, source, **kwargs):
+            seen.append((gate.writer, gate.readers))
+            return {'status':'finished', 'result':'```\nReply\n```\n\n```\nNote\n```',
+                    'thread_id':kwargs['resume_thread']}
+        with patch.object(server, '_ticket_chats', self.chats), \
+             patch.object(server, '_zendesk_instruction_gate', gate), \
+             patch.object(server, 'project_revision', return_value='revision-a'), \
+             patch.object(server, 'run_project', side_effect=native):
+            result = server.execute_ticket_chat('Correct & remember: keep greetings short',
+                '5123456', 'instruction-save', correction_requested=True)
+        self.assertEqual(result['status'], 'finished')
+        self.assertEqual(seen, [(True, 0)], 'An instruction save still owns the exclusive lease')
 
     def test_queued_drafts_select_revision_after_source_save_without_retry(self):
         gate = server.InstructionGate()

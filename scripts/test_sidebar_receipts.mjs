@@ -3,9 +3,17 @@ import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
 import {readFile} from 'node:fs/promises';
 import {createRequire} from 'node:module';
+import {createHash} from 'node:crypto';
 import History from '../history-view.js';
 
 const now = Date.now();
+const taskBody='Property Address: 123 Example Dr, Raleigh, NC 27601\n\nReason for Call: Agent requested a viewing.\n\nCustomer Concerns: Appointment access.\n\nSolution Offered: Documented the appointment for November 27, 2026, at 1:00 PM.\n\nFollow Up Link: https://opshub.apps.opendoor.com/property/synthetic-property';
+const taskReceipt={note_id:'synthetic-xa-note',customer_url:'https://opshub.apps.opendoor.com/customers/synthetic-caller',
+  body_sha256:createHash('sha256').update(taskBody).digest('hex')};
+const taskPost=id=>({task_route:'agent-verification',task_workflow_id:id,note_receipts:[taskReceipt],
+  result:'Case outcome retained. XA note posted and verified.',
+  escalation_evidence:{posted_notes:[{...taskReceipt,body:taskBody}],observed_notes:[{...taskReceipt,body:taskBody}],
+    note_targets:[{customer_url:taskReceipt.customer_url,body_sha256:taskReceipt.body_sha256}]}});
 const cases = [
   ['both','xa-quick-slack',{workflow:{stage:'complete',slack_url:'https://example.slack.com/archives/CTEST/p123',posted_note:{note_id:'synthetic'}}},['slack','note']],
   ['slack-only','xa-quick-slack',{workflow:{stage:'slack_sent',slack_url:'https://example.slack.com/archives/CTEST/p123'}},['slack']],
@@ -21,12 +29,19 @@ const cases = [
   ['blocked','xa-notes',{status:'needs_input',task_post_requested:true,result:'NOT POSTED. Please confirm identity.'},[]],
   ['source-changed','xa-quick-slack',{source_refresh_required:true,workflow:{stage:'complete',posted_note:{note_id:'old'}}},[]],
   ['correction','xa-notes',{note_correction:{state:'ready'},post_receipt:{note_id:'earlier'}},['note']],
+  ['verification-posted','agent-verification',taskPost('verification-posted'),['note']],
+  ['verification-question','agent-verification',{...taskPost('verification-question'),status:'needs_input',needs_input:true,
+    input_question:'Which email should be kept?'},['note']],
+  ['verification-prose','agent-verification',{task_route:'agent-verification',task_workflow_id:'verification-prose',
+    result:'XA note posted and verified.'},[]],
+  ['verification-unconfirmed','agent-verification',{...taskPost('verification-unconfirmed'),
+    escalation_evidence:{...taskPost('verification-unconfirmed').escalation_evidence,observed_notes:[]}},[]],
 ];
 const runs = cases.map(([id,route,data]) => ({id,route,state:'finished',query:`Synthetic ${id}`,
   workflowId:route === 'xa-quick-slack' ? id : undefined,
   data:{route,status:'finished',...data},createdAt:now,updatedAt:now,seenAt:now}));
 for (const [index,fixture] of cases.entries()) {
-  const row = {category:fixture[1] === 'xa-notes' ? 'notes' : 'escalations',run:runs[index]};
+  const row = {category:History.category(fixture[1]),run:runs[index]};
   const before = JSON.stringify(row);
   assert.deepEqual(History.workflowChecks(row).map(check => check.action),fixture[3],fixture[0]);
   assert.equal(JSON.stringify(row),before,'Rendering never changes action state');
@@ -71,6 +86,22 @@ try {
     }
   }
   const slackRow = page.locator('[data-conversation-key="workflow:slack-only"]');
+  const verificationRow=page.locator('.conversation-row[data-conversation-key="workflow:verification-posted"]');
+  assert.match(await verificationRow.locator('[data-workflow="notes"]').textContent(),/OpsHub note.*Posted/,
+    'A posted note is a nested activity under the original verification');
+  assert.match(await verificationRow.locator('.workflow-tag').textContent(),/Agent verification/);
+  assert.match(await page.locator('[data-conversation-key="workflow:verification-question"]').textContent(),/Needs attention/,
+    'A note badge preserves independent unfinished work');
+  await page.locator('#query').fill('Unsent synthetic follow-up');
+  await verificationRow.locator('.conversation-open').click();
+  await page.waitForFunction(()=>[...requestRuns().values()].some(run=>run.id==='verification-posted'&&isCurrentRun(run)));
+  assert.equal(await page.locator('#workflow-panel').isVisible(),false,'No empty next-step/reply panel after a finished task');
+  assert.equal(await page.locator('#workflow-reply').isVisible(),false);
+  const draftBefore=await page.locator('#query').inputValue();
+  await page.locator('#history-filters').selectOption('notes');
+  assert.equal(await verificationRow.count(),1,'Verification posts are included in the Call notes filter');
+  assert.equal(await page.locator('#query').inputValue(),draftBefore,'Filtering preserves the retained composer');
+  await page.locator('#history-filters').selectOption('all');
   const pendingRun = runs.find(run => run.id === 'pending-ticket');
   const pendingSnapshot = JSON.stringify(pendingRun);
   await page.evaluate(data => {chooseWorkspace('xa-quick-slack');displayRunResult(data,1);},pendingRun.data);
@@ -96,6 +127,13 @@ try {
   assert.deepEqual(errors,[]);
   assert.equal(calls.some(({path}) => /run|send|submit/.test(path) && path !== '/api/runtime'),false);
   assert.equal(calls.some(({payload}) => payload.action && !['status','mark_read','discover','options','receipts','note_receipts'].includes(payload.action)),false);
+  if(process.env.TASK_NOTE_SCREENSHOT) {
+    await page.locator('#history-search').fill('verification');
+    await verificationRow.locator('.conversation-open').click();
+    await page.evaluate(()=>{document.documentElement.dataset.theme='dark';document.documentElement.style.setProperty('--sidebar-width','320px');});
+    assert.equal(await page.locator('#workflow-panel').isVisible(),false);
+    await page.screenshot({path:process.env.TASK_NOTE_SCREENSHOT});
+  }
   console.log('PASS: independent sidebar Slack/note checkmarks, note-only receipts, pending blockers, stale/prose safeguards, receipt refresh and narrow layout.');
 } finally {
   await browser?.close(); await new Promise(resolve => server.close(resolve));

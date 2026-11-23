@@ -1,5 +1,6 @@
 """Synthetic automatic draft guards; never access live state or providers."""
 import copy
+from contextlib import contextmanager
 from http.client import HTTPConnection
 import json
 from pathlib import Path
@@ -7,7 +8,7 @@ import tempfile
 import threading
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import server
 from test_support import isolate_app_state
@@ -155,13 +156,38 @@ class AutomaticMessageHTTPTests(unittest.TestCase):
         self.addCleanup(self.httpd.server_close)
         self.addCleanup(self.httpd.shutdown)
 
-    def request(self, payload):
+    def request(self, payload, *, streaming=False):
         conn = HTTPConnection('127.0.0.1',self.httpd.server_port,timeout=4)
-        conn.request('POST','/api/run',json.dumps(payload),{'Content-Type':'application/json'})
+        headers = {'Content-Type':'application/json'}
+        if streaming:
+            headers['Accept'] = 'application/x-ndjson'
+        conn.request('POST','/api/run',json.dumps(payload),headers)
         response = conn.getresponse()
-        result = response.status,json.loads(response.read())
+        body = response.read()
+        data = next(json.loads(line)['data'] for line in body.splitlines()
+                    if json.loads(line).get('type') == 'result') if streaming else json.loads(body)
+        result = response.status,data
         conn.close()
         return result
+
+    def test_early_failures_preserve_ticket_binding_and_original_error_in_both_transports(self):
+        for streaming in (False, True):
+            with self.subTest(streaming=streaming), \
+                 patch.object(server, 'execute_ticket_chat', side_effect=ValueError('Synthetic evidence expired.')):
+                code, result = self.request(self.payload(request_id='early-' + str(streaming)), streaming=streaming)
+                self.assertEqual(code, 200 if streaming else 400)
+                self.assertEqual(result['ticket_id'], '5123456')
+                self.assertEqual(result['route'], 'zendesk')
+                self.assertEqual(result['message'], 'Synthetic evidence expired.')
+                self.assertNotIn('result', result)
+
+    def test_unexpected_failures_keep_ticket_identity_without_claiming_a_draft(self):
+        with patch.object(server, 'execute_ticket_chat', side_effect=RuntimeError('Synthetic failure')):
+            code, result = self.request(self.payload())
+        self.assertEqual(code, 500)
+        self.assertEqual(result['ticket_id'], '5123456')
+        self.assertEqual(result['status'], 'error')
+        self.assertNotIn('reply_check_draft', result)
 
     def payload(self, **updates):
         return {'query':reply_check_query('5123456'),'workflow_route':'zendesk','ticket_id':'5123456',
@@ -190,3 +216,103 @@ class AutomaticMessageHTTPTests(unittest.TestCase):
             self.assertEqual(code,200)
             self.assertTrue(result['automatic_draft_skipped'])
             self.assertEqual(model.call_count,1)
+
+
+class AutomaticMessageQueueTests(unittest.TestCase):
+    """Advance a synthetic clock; never wait, read live tickets or call models."""
+    def setUp(self):
+        isolate_app_state(self)
+        self.number = '5123456'
+        self.query = reply_check_query(self.number)
+        self.clock = 1000.0
+        self.delay = 154
+        self.review = AutomaticMessageDraftTests.review(self, checked_at=self.clock)
+        self.gate = Mock()
+        self.gate.access.side_effect = self.queued
+        self.steps = []
+
+    @contextmanager
+    def queued(self, *args, **kwargs):
+        self.clock += self.delay
+        yield True
+
+    def refreshed(self, number):
+        self.assertEqual(number, self.number)
+        return {'status':'finished', 'ticket':{**self.review, 'checked_at':self.clock}}
+
+    def execute(self, *, updates=None, refresh_error=None, access_delay=0):
+        handle = server.zendesk_review.snapshots.put(self.review)
+        def refresh(number):
+            if refresh_error:
+                raise refresh_error
+            data = self.refreshed(number)
+            data['ticket'].update(updates or {})
+            return data
+        def access(number):
+            self.clock += access_delay
+            return {'draft_allowed':True, 'ownership':'yours'}
+        with patch.object(server, '_zendesk_instruction_gate', self.gate), \
+             patch.object(server.time, 'time', side_effect=lambda:self.clock), \
+             patch.object(server.zendesk_status, 'draft_access', side_effect=access), \
+             patch.object(server.zendesk_review, 'read_ticket', side_effect=refresh) as read, \
+             patch.object(server.zendesk_disposition, 'prepare', return_value=None), \
+             patch.object(server, 'run_owned_project', return_value={'status':'finished',
+                 'result':'```\nSynthetic reply.\n```\n\n```\nSynthetic internal note.\n```'}) as model:
+            self.read, self.model = read, model
+            return server.execute_ticket_chat(self.query, self.number, 'synthetic-queued',
+                self.steps.append, review_id=handle, automatic_incoming_id=101)
+
+    def test_long_instruction_wait_refreshes_once_and_drafts_exact_original_message(self):
+        result = self.execute()
+        self.assertTrue(result['reply_check_draft'])
+        self.assertEqual(result['ticket_review']['checked_at'], 1154)
+        self.assertEqual(result['ticket_review']['incoming_id'], 101)
+        self.assertEqual(self.review['checked_at'], 1000, 'Never restamp old evidence')
+        self.read.assert_called_once_with(self.number)
+        self.assertEqual(self.model.call_count, 1)
+        self.assertTrue(any('Refreshing ticket evidence' in step['label'] for step in self.steps))
+        self.assertEqual(server._ticket_chats.list()[0]['automatic_draft_incoming_ids'], [101])
+
+    def test_assignment_read_can_expire_evidence_too(self):
+        self.delay = 0
+        self.assertTrue(self.execute(access_delay=31)['reply_check_draft'])
+        self.read.assert_called_once_with(self.number)
+
+    def test_fresh_evidence_adds_no_extra_ticket_or_model_calls(self):
+        self.delay = 0
+        self.assertTrue(self.execute()['reply_check_draft'])
+        self.read.assert_not_called()
+        self.assertEqual(self.model.call_count, 1)
+
+    def test_changed_incoming_or_customer_never_retargets_the_queued_request(self):
+        for update in ({'incoming_id':102}, {'incoming_id':None}, {'requester_id':43}):
+            with self.subTest(update=update):
+                result = self.execute(updates=update)
+                self.assertTrue(result['automatic_draft_skipped'])
+                self.assertFalse(result['turn_submitted'])
+                self.assertEqual(result['model_calls'], 0)
+                self.model.assert_not_called()
+                self.assertEqual(server._ticket_chats.open(self.number)['turns'], [])
+
+    def test_assignment_change_is_visible_and_cannot_draft(self):
+        result = self.execute(updates={'draft_allowed':False, 'draft_blocker':'Assigned elsewhere.'})
+        self.assertEqual(result['status'], 'blocked')
+        self.assertEqual(result['message'], 'Assigned elsewhere.')
+        self.model.assert_not_called()
+
+    def test_failed_or_wrong_or_still_stale_refresh_never_retries_or_drafts(self):
+        for update, failure in [({'ticket_id':'5123457'}, None), ({'checked_at':1000}, None),
+                                ({'latest_customer_message':{}}, None),
+                                ({}, server.zendesk_review.ReviewUnavailable('Synthetic connection unavailable.'))]:
+            with self.subTest(update=update, failure=failure), self.assertRaises(ValueError):
+                self.execute(updates=update, refresh_error=failure)
+            self.read.assert_called_once_with(self.number)
+            self.model.assert_not_called()
+
+    def test_invalid_initial_identity_fails_before_queue_access_or_any_model_call(self):
+        self.review['latest_customer_message']['author_id'] = 43
+        with self.assertRaises(ValueError):
+            self.execute()
+        self.gate.access.assert_not_called()
+        self.read.assert_not_called()
+        self.model.assert_not_called()

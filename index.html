@@ -2881,6 +2881,7 @@
       function showMergeFollowup(data) {
         output.querySelector('[data-destination-merge-followup]')?.remove();
         if(!data||String(data.selection?.target_ticket_id)!==activeTicket)return;
+        if(['decision','ready','done','done_no_response'].includes(data.follow_up?.state))return;
         const host=document.createElement('section');host.className='ticket-merge-notice';host.dataset.destinationMergeFollowup='true';
         output.prepend(host);window.TicketMerge?.remember(data);
         window.TicketMerge?.followup(host,data,{apiBase:API_BASE,getCurrentTicket:()=>activeTicket,
@@ -2904,6 +2905,7 @@
         const pairs = [...new Map(directions.map(match => [match[1]+'>'+match[2],match])).values()];
         const direction = pairs.length === 1 && pairs[0][1] !== pairs[0][2] ? pairs[0] : null;
         const notice = make('section',null,'ticket-merge-notice'); notice.dataset.ticketMergeNotice = 'true';
+        if(direction){notice.dataset.mergeSource=direction[1];notice.dataset.mergeTarget=direction[2];}
         notice.setAttribute('role','status'); notice.setAttribute('aria-label','Suggested ticket merge');
         if (ticketId) notice.dataset.ticketId = ticketId;
         const header = make('div',null,'merge-header');
@@ -2986,7 +2988,7 @@
           },
           getCurrentTicket:()=>activeTicket,onDraftReady:openMergeFollowupDraft,
           canUseFollowup:()=>mergeFollowupAvailable,
-          onState:()=>TicketSubmit.instance?.refreshActions?.(),
+          onState:data=>{syncTicketMergeState(data);TicketSubmit.instance?.refreshActions?.();},
           openTicket:ticket=>openTicket(ticket),onComplete:()=>{void refreshTicketStatuses(true);},
         });
         return notice;
@@ -2994,6 +2996,13 @@
 
       function syncTicketMergePresentation() {
         const placement = ticketMergePlacement;
+        const merged=placement&&window.TicketMerge?.completedFor(placement.ticket,
+          placement.notice.dataset.mergeSource,placement.notice.dataset.mergeTarget);
+        if(merged){
+          placement.notice.remove();placement.slot.remove();ticketMergePlacement=null;
+          ticketPriority.replaceChildren();ticketPriority.hidden=true;
+          showTicketMergeOutcome(merged);return;
+        }
         // Keep the original output as the lifetime/owner of the single card.
         // Replacing that output must remove its promoted notice too.
         if (!placement || placement.slot.parentNode !== output) {
@@ -3011,6 +3020,26 @@
         // Stale/complete results retain the output's existing hiding/history
         // rules. Never present an old recommendation as the current next step.
         ticketPriority.hidden = !promote;
+      }
+
+      function showTicketMergeOutcome(data) {
+        if(data?.state!=='completed'||![data.selection?.source_ticket_id,data.selection?.target_ticket_id].includes(activeTicket)
+          ||renderedTicket!==activeTicket)return;
+        output.querySelector('[data-ticket-merge-result]')?.remove();
+        const result=document.createElement('p');result.className='ticket-merge-outcome';result.dataset.ticketMergeResult='true';
+        result.setAttribute('role','status');
+        result.textContent=`Merge verified · #${data.selection.source_ticket_id} closed → #${data.selection.target_ticket_id}. `;
+        if(activeTicket===data.selection.target_ticket_id)result.append('Continue with the normal reply controls below. Nothing additional was sent.');
+        else{
+          const button=document.createElement('button');button.type='button';button.textContent='Open continuing ticket';
+          button.addEventListener('click',()=>openTicket(data.selection.target_ticket_id));result.append(button);
+        }
+        output.prepend(result);
+      }
+
+      function syncTicketMergeState(data) {
+        if(!data)return;
+        window.TicketMerge?.remember(data);syncTicketMergePresentation();showTicketMergeOutcome(data);
       }
 
       function mountTicketMergeNotice(context, ticket) {
@@ -3503,9 +3532,11 @@
           }
           return;
         }
-        if (data.task_workflow_id && data.task_route === 'xa-notes' && !data.needs_input) {
+        if (data.task_workflow_id && !data.needs_input && !pending?.question) {
           activeWorkflow = null;
           workflowPanel.hidden = true;
+          workflowForm.hidden = true;
+          workflowButtons.replaceChildren();
           return;
         }
         if (data.task_workflow_id) {
@@ -6943,9 +6974,7 @@
                 renderRequestActivity();
                 if (isCurrentRun(run)) workStage.textContent = run.stage;
               });
-              if (run.data.ticket_id !== number || run.data.ticket_chat && run.data.ticket_chat.ticket_id !== number) {
-                throw Error('The automatic draft response did not match this ticket. No cross-ticket result was applied.');
-              }
+              run.data = TicketInboxSync.draftResponse(run.data, number);
               const chat = run.data.ticket_chat;
               if (chat) {
                 requestRuns.ticketHistory = (requestRuns.ticketHistory || []).filter(chat => chat.ticket_id !== number).concat(chat);
@@ -7072,7 +7101,7 @@
         },
         nextOpen:openNextUnsolvedTicket,
         onDraftStatus:updateSavedDraftDelivery,
-        onOptions:data=>showMergeFollowup(data.merge_followup),
+        onOptions:data=>{syncTicketMergeState(data.merge_state||data.merge_followup);showMergeFollowup(data.merge_followup);},
         // A confirmed solve updates this ticket's receipt and status in place.
         // Only the explicit Next open ticket control changes the destination.
       });

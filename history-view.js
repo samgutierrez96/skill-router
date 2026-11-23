@@ -242,17 +242,48 @@
     return {posted, sent, heading:posted ? sent ? 'Slack sent · OpsHub note posted' : 'OpsHub note posted'
       : sent ? 'Slack sent · OpsHub note pending' : ''};
   }
+  function taskNotePost(data = {}) {
+    // Display-only projection of native create + exact CONTACT readback evidence.
+    // A summary, checkpoint, IDV note, or read of a nearby note is not an XA post.
+    if (!data.task_workflow_id || !['agent-verification','xa-admin-account-merge'].includes(data.task_route || data.route)
+        || data.source_refresh_required || ['maintenance','review'].includes(data.response_kind)) return null;
+    const evidence = data.escalation_evidence || {};
+    const list = value => Array.isArray(value) ? value : [];
+    const key = note => note && /^[A-Za-z0-9_-]{1,200}$/.test(note.note_id || '')
+      && /^https:\/\/opshub\.apps\.opendoor\.com\/customers\/[A-Za-z0-9-]{1,200}$/.test(note.customer_url || '')
+      && /^[a-f0-9]{64}$/.test(note.body_sha256 || '') ? `${note.customer_url}/${note.note_id}` : null;
+    const body = note => typeof note?.body === 'string' ? note.body.replace(/\r\n/g,'\n').trim() : '';
+    const isCallNote = note => /^Property Address:[\s\S]*\nReason for Call:[\s\S]*\nCustomer Concerns:[\s\S]*\nSolution Offered:[\s\S]*\nFollow Up Link:[\s\S]*$/.test(body(note));
+    const created = list(evidence.posted_notes).filter(note => key(note) && isCallNote(note));
+    const targets = list(evidence.note_targets).filter(target => target && created.some(note => note.body_sha256 === target.body_sha256));
+    if (!created.length || !targets.length) return null;
+    const receipts = new Map(list(data.note_receipts).filter(key).map(note => [key(note),note]));
+    // Later reads supersede earlier observations of this same note, including edits.
+    const observed = new Map(list(evidence.observed_notes).filter(key).map(note => [key(note),note]));
+    const notes = created.filter(note => {
+      const receipt = receipts.get(key(note)), read = observed.get(key(note));
+      return receipt?.body_sha256 === note.body_sha256 && read?.body_sha256 === note.body_sha256
+        && body(read) === body(note);
+    });
+    // Partial multi-customer success must not look like the entire note step posted.
+    if (targets.some(target => !notes.some(note => note.customer_url === target.customer_url
+        && note.body_sha256 === target.body_sha256))) return null;
+    return {notes, receipt:receipts.get(key(notes[0]))};
+  }
   function workflowChecks(row) {
-    if (!['notes','escalations'].includes(row.category)) return [];
+    if (!['notes','escalations','verifications','merges'].includes(row.category)) return [];
     const data = row.run?.data || {};
     if (data.source_refresh_required) return [];
     const receipts = escalationReceipts(data.workflow, data);
-    const posted = receipts.posted || Boolean(data.post_receipt)
+    const task = ['verifications','merges'].includes(row.category);
+    const noteActivity = task && row.workflows?.find(item => item.category === 'notes' && item.confirmed);
+    const posted = task ? Boolean(taskNotePost(data) || noteActivity) : receipts.posted || Boolean(data.post_receipt)
       || ['posted','already_posted'].includes(data.post_status);
     const earlier = (data.response_kind === 'maintenance' && data.draft_edit_draft)
-      || (data.note_correction && data.note_correction.state !== 'posted');
+      || (data.note_correction && data.note_correction.state !== 'posted')
+      || (task && noteActivity && noteActivity.runId !== row.run?.id);
     const checks = [];
-    if (receipts.sent) checks.push({action:'slack', label:earlier ? 'Earlier Slack sent' : 'Slack sent'});
+    if (!task && receipts.sent) checks.push({action:'slack', label:earlier ? 'Earlier Slack sent' : 'Slack sent'});
     if (posted) checks.push({action:'note', label:earlier ? 'Earlier note posted' : 'Note posted'});
     return checks;
   }
@@ -297,7 +328,7 @@
         else if (kind === 'escalations' && !maintenance && !pending && run.state !== 'running') {
           add('escalations', data.workflow?.draft_id ? 'Draft saved · Not sent' : 'Prepared · Send not confirmed', run.id);
         }
-        if (receipts.posted || data.post_receipt || ['posted','already_posted'].includes(data.post_status)) add('notes', 'Posted', run.id, true);
+        if (receipts.posted || data.post_receipt || ['posted','already_posted'].includes(data.post_status) || taskNotePost(data)) add('notes', 'Posted', run.id, true);
         else if (kind === 'escalations' && !maintenance) add('notes', pending ? 'Pending · Review blocker' : 'Pending · Not posted', run.id);
         if (data.merge_receipt?.status === 'completed') add('merges', 'Completed (recorded receipt)', run.id, true);
         if (kind === 'verifications' && data.workflow_checkpoint?.version === 1 && data.workflow_checkpoint.state === 'complete') {
@@ -471,7 +502,7 @@
     const outside = checked ? data.message || state.message || ''
       : String(data.result || '').replace(/```[\s\S]*?(?:```|$)/g, '').replace(/^[ \t]*>[^\n]*/gm, '').trim();
     const posted = Boolean(data.post_receipt || ['posted','already_posted'].includes(data.post_status)
-      || state.posted_note);
+      || state.posted_note || taskNotePost(data));
     const unverifiedCompletion = state.stage === 'complete' && !posted;
     const reportedNotPosted = !posted && /(?:^|\n|[.!]\s+)(?:NOT POSTED\b|(?:the (?:OpsHub )?note (?:was |is ))?not posted\b)|\b(?:the )?(?:OpsHub )?note (?:remains|is still) unposted\b/i.test(outside);
     // A concrete upstream blocker the workflow itself reported, e.g. "Cleanup
@@ -483,10 +514,12 @@
     const upstream = /(?:^|\n|[.!]\s+)([A-Z][^.!?\n]{2,60}?)\s+(?:is|are|remains|stays)\s+blocked\b/.exec(outside);
     const upstreamBlocked = upstream && !/\bnote\b/i.test(upstream[1]) ? upstream[1].trim() : '';
     const reported = reportedBlocker(data);
-    const blocked = reported || data.needs_input || ['partial','needs_input','error','timeout','contract_error'].includes(data.status)
+    const documentationPending = (data.task_route || data.route) === 'agent-verification'
+      && /\bIDV note\s*:[^\n.]{0,180}\b(?:pending|unconfirmed|not (?:posted|confirmed|verified))\b/i.test(outside);
+    const blocked = reported || documentationPending || data.needs_input || ['partial','needs_input','error','timeout','contract_error'].includes(data.status)
       || ['needs_input','blocked','uncertain','integration_blocked','approval_blocked'].includes(state.stage)
       || (state.stage === 'slack_sent' && !posted);
-    const reportedPending = /\b(?:posting|OpsHub note)\b[^.!?\n]{0,45}\b(?:pending|blocked|unconfirmed|not confirmed)\b/i.test(outside);
+    const reportedPending = /\b(?:posting|(?:OpsHub|IDV|XA) note)\b[^.!?\n]{0,45}\b(?:pending|blocked|unconfirmed|not confirmed)\b/i.test(outside);
     const pendingPost = !posted && (unverifiedCompletion || data.task_post_requested || reportedNotPosted || reportedPending || state.stage === 'slack_sent');
     const retainedQuestion = data.input_question || state.question || '';
     // Older output-contract fallbacks copied a whole failure into the question
@@ -564,6 +597,9 @@
     if (data.workflow?.draft_id && ['drafted','integration_blocked','approval_blocked'].includes(data.workflow.stage)) return 'Slack draft saved · Note pending';
     if (data.status === 'partial') return 'Needs attention';
     if (data.correction_save?.status === 'blocked') return 'Correction save blocked';
+    // This labels the independently evidenced note, not completion of Alfred,
+    // identity validation, an account merge or any other retained action.
+    if (taskNotePost(data)) return 'Note posted';
     if (['posted','already_posted'].includes(data.post_status)) return data.note_action === 'updated' ? 'Updated' : 'Posted';
     if (data.response_kind === 'maintenance' && data.draft_edit_draft && data.workflow) {
       return data.workflow.posted_note ? 'Corrected draft · Earlier note posted' : 'Corrected draft · Not posted';
@@ -936,7 +972,7 @@
     }
     return {snapshot, refresh};
   }
-  const api = {labels, category, key, displayKey, handled, matches, excerpt, inputQuestion, reportedBlocker, escalationState, escalationReceipts, workflowChecks, confirmedNoteRefresh, confirmedEscalationRefresh, pendingOutcome, sourceSavePresentation, latestTicketSourceReview, pendingTicketCorrection, ticketDraftBoxes, ticketDraftOutcome, ticketDraftFailure, ticketDraftSupersedes, status, activity, activityTime, attentionReason, needsAttention, ticketResolved, ticketOpen, ticketTone, ticketOwnership, ticketTooltip, dateGroup, group, needsResponse, awaitingAgent, awaitingAnswer, waitingOnPerson, waitRank, waitTime, replyTime, replyDraftReady, createSidebarLayout, build, filter, createStatusTracker};
+  const api = {labels, category, key, displayKey, handled, matches, excerpt, inputQuestion, reportedBlocker, escalationState, escalationReceipts, taskNotePost, workflowChecks, confirmedNoteRefresh, confirmedEscalationRefresh, pendingOutcome, sourceSavePresentation, latestTicketSourceReview, pendingTicketCorrection, ticketDraftBoxes, ticketDraftOutcome, ticketDraftFailure, ticketDraftSupersedes, status, activity, activityTime, attentionReason, needsAttention, ticketResolved, ticketOpen, ticketTone, ticketOwnership, ticketTooltip, dateGroup, group, needsResponse, awaitingAgent, awaitingAnswer, waitingOnPerson, waitRank, waitTime, replyTime, replyDraftReady, createSidebarLayout, build, filter, createStatusTracker};
   api.originalWorkflowId = originalWorkflowId;
   api.canCheckNoteStatus = canCheckNoteStatus;
   api.contactWorkflowLabel = contactWorkflowLabel;

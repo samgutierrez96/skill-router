@@ -149,6 +149,34 @@ class MergeTests(unittest.TestCase):
             self.assertEqual(self.actions.verify(ready['approval_id'],CURRENT)['state'],state)
         self.assertEqual(len(self.connector.writes),1)
 
+    def test_completed_requires_exact_pair_closed_source_and_private_notes(self):
+        for change in ({'source_status':'open'},{'private_reciprocal_notes_verified':False},
+                       {'source_ticket_id':None},{'target_ticket_id':5123458}):
+            ready=self.prepare()
+            row={'selection':ready['selection']}
+            result={'status':'completed','source_ticket_id':int(SOURCE),'target_ticket_id':int(TARGET),
+                'source_status':'closed','private_reciprocal_notes_verified':True,**change}
+            self.actions._apply(row,result)
+            self.assertEqual(row['state'],'unconfirmed')
+
+    def test_opening_destination_reconciles_original_uncertain_attempt_read_only(self):
+        ready=self.actions.prepare(CURRENT,SOURCE,TARGET,NOTE,VERSION,
+            draft={'customer_reply':'Unsent reply','internal_note':'Unsent note'},followup=True)
+        self.connector.fail=True;self.submit(ready)
+        self.assertIsNotNone(self.actions.gate(TARGET))
+        self.connector.verify_state='completed'
+        result=self.actions.current(TARGET)
+        self.assertEqual(result['state'],'completed')
+        self.assertEqual(result['follow_up']['state'],'decision')
+        self.assertEqual(result['selection']['ticket_id'],CURRENT)
+        self.assertIsNone(self.actions.gate(TARGET),'Normal reviewed reply does not require draft regeneration')
+        self.assertIsNotNone(self.actions.gate(SOURCE))
+        before=len(self.connector.calls)
+        self.assertEqual(self.actions.current(TARGET)['state'],'completed')
+        self.assertEqual(len(self.connector.calls),before,'Verified local receipts do not need repeated connector reads')
+        self.assertEqual(len(self.connector.writes),1)
+        self.assertIsNone(self.actions.current('5123459'))
+
     def test_completed_receipt_cannot_be_downgraded_by_late_pending_read(self):
         ready=self.prepare();self.submit(ready);self.connector.verify_state='completed'
         self.actions.verify(ready['approval_id'],CURRENT)

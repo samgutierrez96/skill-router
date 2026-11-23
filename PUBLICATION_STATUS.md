@@ -1,3 +1,52 @@
+# Zendesk draft lease scope saved locally — November 23, 2026
+
+Answered Sam's question about a reported 205-second ticket draft from the local
+run metrics and fixed the one application defect they exposed. The visible time
+was model rounds, not concurrency: routing plus preparation were about 6 ms,
+runtime startup under 4 seconds, then 41 tool calls across roughly 40 model
+rounds with only 14.7 seconds of tool wall time; recorded 201- and 179-second
+drafts ran with no overlapping request, while 25- and 41-second drafts used 0 and
+4 rounds.
+
+Fixed instead: the shared Zendesk instruction gate was held exclusively for an
+entire model turn by any retained-session, correction or edited-wording request,
+serializing every other ticket. A recorded read-only reply check waited 167.3
+seconds of its 180.4-second request for that lease while its own work took 11.6
+seconds. `server.ticket_instruction_write` now derives the lease from
+instruction-writing intent only - the same intent the post-run attribution check
+accepts - so ordinary drafts and saved follow-ups are parallel readers while real
+source saves keep exclusive ownership. Readers still block writers; attribution,
+ownership, revision and anti-replay checks are unchanged.
+
+The configured model and reasoning setting for the Zendesk route were left as
+documented and tested; the remaining round-count question was reported rather
+than changed, since evidence-economy guidance belongs to the owning Zendesk
+project source. No live ticket, customer record, browser tab, service or
+persisted request was operated. Backend activation needs an approved idle
+restart; no page refresh is required for this server-only change.
+
+Validation: 1,166 isolated Python tests pass, one skipped, including two new
+lease regressions that were confirmed to fail under the removed rule; 17/17
+routing and 9/9 fast-path cases; submission checks; the indexed publication
+guard; syntax and whitespace checks. Saved locally on `codex/work`; GitHub
+publication and integration remain with the scheduled 7 p.m. America/New_York
+task.
+
+# Retained verification posted-note display saved locally — November 23, 2026
+
+Added a receipt/readback-only display projection for XA call notes created under
+Agent Verification and retained account workflows. Reuses the existing green
+note badge and nested note activity without relabelling the parent workflow or
+inferring case/merge/IDV completion. Hides a completed task's empty next-step
+panel while preserving main-composer continuation, pending questions, concrete
+IDV blockers, older-note labels and independent receipt guards. No service,
+active browser, live customer record or persisted request was operated/changed.
+Static UI activation awaits a user-safe refresh; GitHub publication remains
+with the scheduled evening task. Synthetic model/sidebar/decision/submission
+checks, 1,164 isolated Python tests (one skip), 17 routing/nine fast paths,
+indexed publication checks and whitespace checks pass. Dependencies are the
+locally configured authoritative packages, not a clean hosted environment.
+
 # Approved screen repairs and source wording validated — November 23, 2026
 
 Applied Sam's approved four focused fixes and reviewed test maintenance in the
@@ -4192,3 +4241,39 @@ A separately authorized customer follow-up was performed through direct
 connectors; its receipts and remaining delivery blocker stay in private case
 context, not repository fixtures. Publication remains queued for the existing
 scheduled synchronization; this is not a GitHub-sync or activation receipt.
+
+## Local automatic reply-draft freshness repair — November 23, 2026
+
+Owner: Skill Router application source in this repository, existing `codex/work`
+branch. Fetched and compared current `origin/main` before editing; retained the
+working copy's separate instruction-lease, merge and pending-control changes.
+
+Automatic draft identity is validated before queueing. After instruction/access
+waits, expired evidence is refreshed once through the read-only ticket transport;
+only the original requester/message may proceed under the unchanged 30-second
+guard. No stale timestamp extension, model retry, customer retargeting or external
+write is introduced. Early server errors preserve ticket identity; older unbound
+failures keep only their real error text/timing, never artifacts or receipts.
+Conflicting identities and unidentified successes remain rejected.
+
+The full isolated Python suite ran 1,178 tests successfully (one skip), including
+70 focused checks. Queue/response checks, submission handlers, 17 routing/nine
+fast-path cases and the isolated headless auto-draft fixture pass, as do the
+indexed publication guard and whitespace check. These checks use the locally
+configured skill packages, not a clean hosted environment.
+The synthetic fixture's existing request-event race is also corrected by waiting
+for server receipt. No customer case details were copied into source or tests.
+A separately requested draft-only recovery was saved through the normal retained
+ticket workflow; it performed no customer send, note post or appointment booking.
+
+Changes are saved locally. No restart or working-tab refresh was performed;
+backend activation requires explicit approval for an idle restart. No commit,
+push or main integration was performed; publication remains with the existing
+daily synchronization.
+
+Activation follow-up: Sam approved the idle restart, completed November 23 at
+11:52 a.m. ET with the original launch configuration. The replacement service is
+healthy, current client assets match local source and the recovered draft remains
+saved. No working tab was refreshed and no customer action was replayed. Backend
+activation is complete; client display activation awaits an operator-safe refresh.
+No commit, push or main integration was added by this restart.
