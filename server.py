@@ -357,13 +357,35 @@ def observe_macro_history(row):
 _chat_history = LazyState(lambda: chat_history.ChatHistory(STATE_ROOT / 'chat-history.json', on_finish=observe_macro_history))
 
 
+def ticket_instruction_write(query, *, correction_requested=False, edited_example=False):
+    """True only when a Zendesk request may save reusable instructions.
+
+    The exclusive instruction lease tracks the same intent the post-run source
+    attribution check accepts. Ordinary drafts - including follow-ups on a
+    retained session - stay parallel readers, because holding the writer lease
+    for a whole model turn serialized every other ticket behind it.
+    """
+    if correction_requested or edited_example:
+        return True
+    text = str(query or '').strip()
+    if text.startswith('Correct & remember:'):
+        return True
+    if re.search(r'(?i)\b(?:remember|correct|correction|update (?:the )?(?:skill|rules))\b',
+                 workflow_feedback.operator_text(text)):
+        return True
+    return workflow_feedback.is_source_correction(text, has_workflow_context=True)
+
+
 def run_owned_project(query, project, source, *, owner_route=None, instruction_gate_held=False, **kwargs):
     """Native workflow behavior is project-owned; this verifies source writes."""
     route = owner_route or next((row['id'] for row in load_registry() if row['id'] in source_catalog.ROUTES
                   and resolve_source(row['source']) == Path(source)), None)
     if not route:
         return run_project(query, project, source, **kwargs)
-    gate = _zendesk_instruction_gate.access(True) if route == 'zendesk' and not instruction_gate_held else nullcontext()
+    # Readers may run in parallel; only a request that can save reusable
+    # instructions takes the writer lease, and readers still block writers.
+    gate = (_zendesk_instruction_gate.access(ticket_instruction_write(query))
+            if route == 'zendesk' and not instruction_gate_held else nullcontext())
     source_lease = (nullcontext() if route == 'zendesk' else
                     _native_source_locks[route].access(False) if route in {'xa-notes','xa-admin-account-merge'} else _native_source_locks[route])
     with gate, source_lease:
@@ -456,36 +478,39 @@ def execute_ticket_chat(query, number, request_id, on_progress=None, *, correcti
             or query != ticket_chats.reply_check_query(number) or correction_requested or edited_example
             or draft_change is not None or source_receipt is not None):
         raise ValueError('Automatic drafting supports only a verified draft-only ticket request.')
+    if automatic_incoming_id is not None:
+        # Reject already-invalid targets before waiting behind instruction work.
+        # Only expiry may be repaired, with a real read after the queue/access
+        # checks; TicketChats still enforces the unchanged freshness limit.
+        ticket_chats.validate_automatic_review(number, query, review_snapshot,
+                                              automatic_incoming_id, allow_expired=True)
     # Choose the revision/session only after preceding saves finish. This is a
     # first submission, not a retry; retained action sessions still fail closed
-    # inside TicketChats when their revision differs.
-    chat = _ticket_chats.open(number)
-    read_only = (query == ticket_chats.reply_check_query(number) or draft_change is not None
-                 or ticket_chats.conversation_snapshot.context_question(query)
-                 or workflow_feedback.is_ticket_draft_edit(query)
-                 or bool(re.match(r'(?i)^check for new replies\b', query.strip())))
-    exclusive = bool(correction_requested or edited_example or (chat.get('has_session') and not read_only)
-                     or re.search(r'(?i)\b(?:remember|correct|correction|update (?:the )?(?:skill|rules))\b', query))
+    # inside TicketChats when their revision differs. Opening the ticket first
+    # also keeps the saved conversation discoverable before any lease is taken.
+    _ticket_chats.open(number)
     started = time.perf_counter()
-    while True:
-        with _zendesk_instruction_gate.access(exclusive, getattr(request_context, 'cancel_event', None),
-                on_wait=(lambda: on_progress({'label':'Waiting for shared Zendesk instruction updates', 'elapsed_ms':0})) if on_progress else None) as acquired:
-            if not acquired:
-                return {'status':'cancelled', 'message':'Stopped before the request started.',
-                        'ticket_id':number, 'turn_submitted':False}
-            # Another request for this ticket may have settled while we queued.
-            # Upgrade before resuming it; never run a retained correction under
-            # a shared read lease.
-            if not exclusive and not read_only and _ticket_chats.open(number).get('has_session'):
-                exclusive = True
-                continue
-            return _execute_ticket_chat_locked(query, number, request_id, on_progress,
-                correction_requested=correction_requested, edited_example=edited_example,
-                draft_change=draft_change, source_receipt=source_receipt,
-                review_snapshot=review_snapshot,
-                **({'related_context':related_context} if related_context is not None else {}),
-                **({'automatic_incoming_id':automatic_incoming_id} if automatic_incoming_id is not None else {}),
-                instruction_queue_ms=round((time.perf_counter() - started) * 1000))
+    # Only a request that may actually save reusable instructions waits for the
+    # exclusive lease. A retained session is an ordinary parallel reader: taking
+    # the writer lease for the whole model turn queued every other ticket behind
+    # one draft, which showed up as a read-only reply check waiting about 167
+    # seconds for "shared Zendesk instruction updates". Readers still block
+    # writers, so a real instruction save cannot interleave with another run's
+    # instruction read, and the post-run attribution check is unchanged.
+    with _zendesk_instruction_gate.access(
+            ticket_instruction_write(query, correction_requested=correction_requested, edited_example=bool(edited_example)),
+            getattr(request_context, 'cancel_event', None),
+            on_wait=(lambda: on_progress({'label':'Waiting for shared Zendesk instruction updates', 'elapsed_ms':0})) if on_progress else None) as acquired:
+        if not acquired:
+            return {'status':'cancelled', 'message':'Stopped before the request started.',
+                    'ticket_id':number, 'turn_submitted':False}
+        return _execute_ticket_chat_locked(query, number, request_id, on_progress,
+            correction_requested=correction_requested, edited_example=edited_example,
+            draft_change=draft_change, source_receipt=source_receipt,
+            review_snapshot=review_snapshot,
+            **({'related_context':related_context} if related_context is not None else {}),
+            **({'automatic_incoming_id':automatic_incoming_id} if automatic_incoming_id is not None else {}),
+            instruction_queue_ms=round((time.perf_counter() - started) * 1000))
 
 
 def _execute_ticket_chat_locked(query, number, request_id, on_progress=None, *, correction_requested=False,
@@ -524,6 +549,27 @@ def _execute_ticket_chat_locked(query, number, request_id, on_progress=None, *, 
         if access.get('draft_allowed') is not True:
             return {'status':'blocked', 'ticket_id':number, 'turn_submitted':False,
                     'message':access['draft_blocker'], 'draft_access':access}
+    if (automatic_incoming_id is not None
+            and time.time() - review_snapshot['checked_at'] > ticket_chats.REVIEW_MAX_AGE):
+        if on_progress:
+            on_progress({'label':'Refreshing ticket evidence after waiting', 'elapsed_ms':0})
+        # One bounded read, not a model retry or a longer evidence lifetime.
+        refreshed = zendesk_review.read_ticket(number)
+        fresh = refreshed.get('ticket') if isinstance(refreshed, dict) else None
+        if (not isinstance(fresh, dict) or fresh.get('ticket_id') != number
+                or refreshed.get('status') != 'finished'):
+            raise ValueError('The ticket could not be verified after waiting. No draft started.')
+        if (fresh.get('incoming_id') != automatic_incoming_id
+                or fresh.get('requester_id') != review_snapshot['requester_id']):
+            return {'status':'skipped', 'ticket_id':number, 'reply_check':True,
+                    'automatic_draft_skipped':True, 'turn_submitted':False, 'model_calls':0,
+                    'message':'Automatic draft paused: the customer or latest message changed while waiting. Review this ticket before drafting. No draft started.'}
+        if fresh.get('draft_allowed') is not True:
+            return {'status':'blocked', 'ticket_id':number, 'reply_check':True,
+                    'turn_submitted':False, 'model_calls':0,
+                    'message':fresh.get('draft_blocker') or 'Drafting is no longer allowed for this ticket. No draft started.'}
+        ticket_chats.validate_automatic_review(number, query, fresh, automatic_incoming_id)
+        review_snapshot = fresh
     # Supply the live Zendesk options once, so the drafting turn that already
     # read this ticket can also answer the disposition question. Best effort:
     # a failed or unavailable read just leaves the existing suggestion turn.
@@ -3630,6 +3676,7 @@ class Handler(SimpleHTTPRequestHandler):
                 elif action=='receipts' and set(payload)=={'action','ticket_id'}:result=actions.receipts(number)
                 else:raise ValueError()
                 if action=='options':
+                    result['merge_state']=merge_actions().current(number)
                     result['merge_hold']=merge_actions().gate(number)
                     result['merge_followup']=merge_actions().latest_followup(number)
                 if action in {'prepare','submit','verify'}:
@@ -3947,6 +3994,7 @@ class Handler(SimpleHTTPRequestHandler):
             control = None
             history_started = False
             source_requested = False
+            ticket_id = None
             try:
                 request_started = time.perf_counter()
                 origin = self.headers.get("Origin")
@@ -4313,6 +4361,8 @@ class Handler(SimpleHTTPRequestHandler):
                     self.send_json(response)
             except ValueError as exc:
                 failure = {"status":"error", "message":str(exc)}
+                if ticket_id:
+                    failure.update(ticket_id=ticket_id, route='zendesk')
                 if history_started and (payload.get('notes_chat_context') or {}).get('action') == 'follow_up':
                     context = payload['notes_chat_context']
                     failure.update(route='xa-notes',notes_chat={'id':context.get('id'),
@@ -4326,6 +4376,8 @@ class Handler(SimpleHTTPRequestHandler):
                     self.send_json(failure, 400)
             except Exception:
                 failure = {"status": "error", "message": "The run could not complete. If a post was requested, verify the customer record before retrying; its outcome is unconfirmed."}
+                if ticket_id:
+                    failure.update(ticket_id=ticket_id, route='zendesk')
                 if history_started and (payload.get('notes_chat_context') or {}).get('action') == 'follow_up':
                     context = payload['notes_chat_context']
                     failure.update(route='xa-notes',notes_chat={'id':context.get('id'),

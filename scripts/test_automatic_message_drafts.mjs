@@ -77,6 +77,8 @@ const server = createServer(async (req,res) => {
       data = {status:failed?'error':'finished',route:'zendesk',ticket_id:id,ticket_chat:record,
         ticket_review:ticket(id),result,message:failed?'Synthetic failure. Review before retrying.':undefined,
         reply_check:true,reply_check_draft:!failed};
+      // Older backends omit ticket_id when a pre-draft validation fails.
+      if (failed) data = {status:'error',message:'Synthetic evidence expired. No draft started.'};
     } else if (/submit|send|post/.test(path) && !['options','receipts','note_receipts'].includes(payload.action)) {
       errors.push('Unexpected external mutation: ' + path);
     }
@@ -100,6 +102,8 @@ try {
       ? (window.discoveryTicks.push(fn),991) : original(fn,delay,...args);
   });
   const url = `http://127.0.0.1:${server.address().port}/`;
+  await page.route('**/*', route => new URL(route.request().url()).origin === new URL(url).origin
+    ? route.continue() : route.abort());
   await page.goto(url);
   await page.waitForFunction(() => window.discoveryTicks.length && requestRuns.tickets?.length === 3);
   const runs = () => calls.filter(call => call.path === '/api/run');
@@ -148,7 +152,8 @@ try {
   assert.equal(await page.locator('#ticket-inbox').evaluate(el => el.open),false);
   await tick(); assert.equal(runs().length,2,'Focus/discovery checks do not duplicate in-flight messages');
   const third = page.waitForRequest(req => req.url().endsWith('/api/run') && req.postDataJSON().ticket_id==='5123458');
-  releases.get('5123457')(); await third; await settled('5123457');
+  const thirdReceived = once(server,'fixture-run-received',{signal:AbortSignal.timeout(10000)});
+  releases.get('5123457')(); await third; await thirdReceived; await settled('5123457');
   assert.match(await page.locator('#request-list [data-conversation-key="ticket:5123457"]').textContent(),/Draft ready/);
   assert.equal(runs().length,3); assert.equal(peak,2);
   await page.evaluate(() => openTicket('5123458'));
@@ -168,8 +173,9 @@ try {
   await page.evaluate(() => { outputHasEdits=true;saveComposerDraft(); });
   await tick(); assert.equal(runs().length,3,'Copy-box edits also defer automatic generation');
   const newReply = page.waitForRequest(req => req.url().endsWith('/api/run') && req.postDataJSON().automatic_incoming_id===102);
+  const newReplyReceived = once(server,'fixture-run-received',{signal:AbortSignal.timeout(10000)});
   await page.evaluate(() => { outputHasEdits=false;requestRuns.autoDrafts.pump(); });
-  await newReply;
+  await newReply; await newReplyReceived;
   releases.get('5123458')();
   await page.waitForFunction(() => [...requestRuns().values()].filter(run => run.ticketId==='5123458' && run.state==='finished').length===2);
   assert.equal(runs().length,4,'New customer message drafts once');
@@ -181,8 +187,12 @@ try {
   assert(await page.evaluate(() => [...requestRuns().values()].some(run => run.ticketId==='5123459' && /Assigned elsewhere/.test(run.data.message))));
   failure = '5123460'; ids.push(failure); messages.set(failure,101);
   const waiting = page.waitForRequest(req => req.url().endsWith('/api/run') && req.postDataJSON().ticket_id==='5123460');
-  await tick(); await waiting; releases.get(failure)(); await settled(failure);
+  const failedReceived = once(server,'fixture-run-received',{signal:AbortSignal.timeout(10000)});
+  await tick(); await waiting; await failedReceived; releases.get(failure)(); await settled(failure);
   assert.equal(runs().length,5); await tick(); assert.equal(runs().length,5,'Failed attempts require manual retry');
+  assert(await page.evaluate(() => [...requestRuns().values()].some(run => run.ticketId==='5123460'
+    && run.data.message==='Synthetic evidence expired. No draft started.' && !run.data.reply_check_draft)),
+    'An unbound early error preserves the real cause instead of inventing a cross-ticket mismatch');
   // A changed preflight message does not draft using the stale queued ID.
   mismatch = '5123461'; ids.push(mismatch); messages.set(mismatch,101); await tick(); await settled(mismatch);
   assert.equal(runs().length,5);

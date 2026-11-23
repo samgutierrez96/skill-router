@@ -19,6 +19,32 @@ DRAFT_EVIDENCE_MAX_AGE = 60
 REVIEW_MAX_AGE = 30
 
 
+def validate_automatic_review(number, query, review, incoming_id, *, allow_expired=False):
+    """Check the frozen automatic target; expiry is deferred only at admission.
+
+    A queued request must refresh expired evidence after the instruction/access
+    waits, then pass this same check with the normal 30-second limit. Never
+    refresh a timestamp in place or use a reread to switch customer/message.
+    """
+    review = review if isinstance(review, dict) else {}
+    latest = review.get('latest_customer_message')
+    latest = latest if isinstance(latest, dict) else {}
+    checked = review.get('checked_at')
+    now = time.time()
+    if (type(incoming_id) is not int or incoming_id <= 0
+            or query != reply_check_query(number)
+            or review.get('ticket_id') != number or review.get('incoming_id') != incoming_id
+            or latest.get('id') != incoming_id or type(review.get('requester_id')) is not int
+            or review['requester_id'] <= 0 or latest.get('author_id') != review['requester_id']
+            or not isinstance(latest.get('body'), str)
+            or review.get('status') not in {'new','open','pending','hold'}
+            or review.get('draft_allowed') is not True
+            or type(checked) not in (int, float) or not math.isfinite(checked) or checked > now):
+        raise ValueError('Automatic drafting requires a fresh, verified incoming message. No draft started.')
+    if not allow_expired and now - checked > REVIEW_MAX_AGE:
+        raise ValueError('The verified ticket evidence expired before automatic drafting could start. No draft started; read the ticket again before retrying.')
+
+
 def draft_evidence(number, review, instruction_mode, source_revision):
     """Accept only the server-held, complete read for this ticket and revision."""
     if not isinstance(review, dict):
@@ -370,20 +396,9 @@ class TicketChats:
 
     def execute(self, number, query, runner, *, request_id, metadata=None, instruction_mode=None, source_revision=None, reply_check=False, draft_change=None, draft_edit=False, context_only=False, review_snapshot=None, automatic_incoming_id=None):
         if automatic_incoming_id is not None:
-            review = review_snapshot or {}
-            latest = review.get('latest_customer_message') or {}
-            checked = review.get('checked_at')
-            if (type(automatic_incoming_id) is not int or automatic_incoming_id <= 0
-                    or not reply_check or draft_change is not None or draft_edit or context_only
-                    or query != reply_check_query(number)
-                    or review.get('ticket_id') != number or review.get('incoming_id') != automatic_incoming_id
-                    or latest.get('id') != automatic_incoming_id or type(review.get('requester_id')) is not int
-                    or latest.get('author_id') != review['requester_id'] or not isinstance(latest.get('body'), str)
-                    or review.get('status') not in {'new','open','pending','hold'}
-                    or review.get('draft_allowed') is not True
-                    or type(checked) not in (int, float) or not math.isfinite(checked)
-                    or not 0 <= time.time() - checked <= REVIEW_MAX_AGE):
+            if not reply_check or draft_change is not None or draft_edit or context_only:
                 raise ValueError('Automatic drafting requires a fresh, verified incoming message. No draft started.')
+            validate_automatic_review(number, query, review_snapshot, automatic_incoming_id)
             metadata = {**(metadata or {}), 'automatic_incoming_id':automatic_incoming_id}
         expected = correction_draft_query(number, draft_change) if draft_change is not None else reply_check_query(number)
         if reply_check and query != expected:

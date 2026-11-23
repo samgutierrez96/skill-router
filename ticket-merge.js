@@ -7,6 +7,11 @@
   }
   const savedFlows=new Map();
   function remember(data){if(data?.approval_id&&data.follow_up)savedFlows.set(data.approval_id,data);}
+  function completedFor(number,source,target){
+    return [...savedFlows.values()].reverse().find(data=>data.state==='completed'
+      && [data.selection.source_ticket_id,data.selection.target_ticket_id].includes(String(number))
+      && data.selection.source_ticket_id===String(source)&&data.selection.target_ticket_id===String(target));
+  }
   function gateFor(number){
     let known=false;
     for(const data of savedFlows.values()){
@@ -17,7 +22,7 @@
       if(data.state==='ready'&&Date.now()/1000>data.expires_at)continue;
       if(data.state==='completed'&&String(number)===selection.source_ticket_id)
         return {message:'This source was merged. Continue on #'+selection.target_ticket_id+'.'};
-      if(data.state==='completed'&&['ready','done_no_response','done'].includes(follow.state))continue;
+      if(data.state==='completed'&&['decision','ready','done_no_response','done'].includes(follow.state))continue;
       return {message:'Finish the merge and its follow-up choice before reviewing a submission. Continue on #'+selection.target_ticket_id+'.'};
     }
     return known?null:undefined;
@@ -113,7 +118,7 @@
     preview.dataset.mergePreviewButton='true'; confirm.dataset.mergeConfirm='true';confirm.hidden=true;confirm.disabled=true;
     const verify=node('button','Check result');verify.type='button';verify.hidden=true;verify.dataset.mergeVerify='true';
     actions.append(cancel,preview,confirm,verify);
-    let saved=null,busy=false,accepted=false,generation=0,completed=false;
+    let saved=null,busy=false,accepted=false,generation=0,completed=false,verificationTimer=null,checks=0;
     const context=()=>{
       const current=options.getContext?.();
       return current && String(current.ticket_id)===owner && /^[a-f0-9]{20}$/.test(current.context_version || '') ? current : null;
@@ -142,7 +147,7 @@
     for(const input of [source,target,reason])input.addEventListener('input',invalidate);
     ack.addEventListener('change',lock);
     cancel.addEventListener('click',()=>dialog.close());
-    dialog.addEventListener('close',()=>{generation++;if(!accepted&&saved?.state==='ready'&&saved.follow_up)void dismiss(saved);dialog.remove();});
+    dialog.addEventListener('close',()=>{clearTimeout(verificationTimer);generation++;if(!accepted&&saved?.state==='ready'&&saved.follow_up)void dismiss(saved);dialog.remove();});
     async function request(payload) {
       return send(options.apiBase,payload);
     }
@@ -195,6 +200,7 @@
         accepted=false;
       } else if(['submitting','pending','unconfirmed','completed'].includes(data.state))accepted=true;
       else {accepted=false;confirm.hidden=true;}
+      preview.hidden=accepted;acknowledgment.hidden=accepted;
       if(data.state==='completed') {
         const result=data.result || {}, src=result.source_ticket_id,dst=result.target_ticket_id;
         message.textContent='Verified: #'+src+' is '+result.source_status+'; continue on #'+dst+' ('+result.target_status+'). Private merge notes verified.';
@@ -211,6 +217,22 @@
         if(!completed){completed=true;options.onComplete?.(data);if(data.follow_up)dialog.scrollTop=Math.max(0,next.offsetTop-16);}
       }
       lock();
+    }
+    function scheduleVerification(){
+      clearTimeout(verificationTimer);
+      if(!saved||!['submitting','pending','unconfirmed'].includes(saved.state)||checks>=3||!live())return;
+      verificationTimer=setTimeout(async()=>{
+        if(busy||!live())return;
+        checks++;await checkResult();scheduleVerification();
+      },[1000,2500,5000][checks]);
+    }
+    async function checkResult(){
+      if(busy||!saved||!live())return;
+      busy=true;message.textContent='Checking the saved merge result…';lock();
+      try{const data=await request({action:'verify',ticket_id:owner,approval_id:saved.approval_id});
+        if(dialog.isConnected)show(data);
+      }catch(error){if(dialog.isConnected)message.textContent=error.message;}
+      finally{busy=false;if(dialog.isConnected)lock();}
     }
     form.addEventListener('submit',async event=>{
       event.preventDefault();if(busy||accepted)return;
@@ -235,21 +257,20 @@
       try {
         const data=await request({action:'submit',ticket_id:owner,approval_id:saved.approval_id,selection:saved.selection,confirmed:true});
         if(dialog.isConnected)show(data);
-      } catch(error){if(dialog.isConnected){message.textContent=error.message;verify.hidden=false;}}
-      finally{busy=false;if(dialog.isConnected)lock();}
+      } catch(error){if(dialog.isConnected){show({...saved,state:'unconfirmed'});message.textContent=error.message;verify.hidden=false;}}
+      finally{busy=false;if(dialog.isConnected){lock();scheduleVerification();}}
     });
     verify.addEventListener('click',async()=>{
-      if(busy||!saved)return;busy=true;message.textContent='Checking the saved merge result…';lock();
-      try {
-        const data=await request({action:'verify',ticket_id:owner,approval_id:saved.approval_id});
-        if(dialog.isConnected)show(data);
-      } catch(error){if(dialog.isConnected)message.textContent=error.message;}
-      finally{busy=false;if(dialog.isConnected)lock();}
+      clearTimeout(verificationTimer);await checkResult();
     });
     document.body.append(dialog);dialog.showModal();target.focus();
     lock();
+    const retained=[...savedFlows.values()].reverse().find(data=>data.selection.ticket_id===owner
+      && data.selection.source_ticket_id===source.value&&data.selection.target_ticket_id===target.value
+      && ['submitting','pending','unconfirmed','completed'].includes(data.state));
+    if(retained){show(retained);scheduleVerification();}
     if(!context())message.textContent='Open the current saved ticket and wait for it to finish before merging.';
     else if(options.canUseFollowup?.()===false)message.textContent='The button-driven follow-up update needs an idle Skill Router restart before use. No ticket action was started.';
   }
-  root.TicketMerge={mount,followup,gateFor,remember};
+  root.TicketMerge={mount,followup,gateFor,remember,completedFor};
 })(window);

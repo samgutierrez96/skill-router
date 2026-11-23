@@ -305,12 +305,12 @@ finish('Case: closed | Outcome: allow | Agent: verified | Confidence: High 100',
   route:'agent-verification', task_workflow_id:'opaque-task', workflow_label:'XA agent verification'
 });
 await taskStart;
-assert.equal(context.workflowForm.hidden, false);
-assert.equal(context.workflowContinue.textContent, 'Submit answer');
+assert.equal(context.workflowForm.hidden, true, 'Finished task with no question has no empty reply form');
+assert.equal(context.workflowPanel.hidden, true);
 context.workflowMode.value = 'auto';
 vm.runInContext('selectedXaRoute = null', context);
-context.workflowReply.value = 'answer for the same case';
-const taskReply = continueRequest(event);
+context.input.value = 'answer for the same case';
+const taskReply = submitRequest(event);
 assert.equal(payloads.at(-1).task_workflow_id, 'opaque-task');
 assert.equal(payloads.at(-1).workflow_id, undefined);
 finish('Continued original case', {route:'agent-verification', task_workflow_id:'opaque-task'});
