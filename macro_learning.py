@@ -1,0 +1,392 @@
+"""Private, local, approval-gated writing patterns. No models or customer actions.
+
+Only submitted operator wording is considered, never generated note outcomes.
+Unknown words and identifying clauses are withheld, not saved as examples.
+Opening the queue is read-only. Backfill requires its own explicit local action.
+"""
+from __future__ import annotations
+
+import copy
+import hashlib
+import hmac
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import tempfile
+import threading
+import time
+
+ROOT = Path(__file__).resolve().parent
+ROUTES = {'xa-notes', 'xa-quick-slack'}
+KINDS = {'reason', 'concern', 'solution'}
+CALLERS = {'caller', 'seller', 'agent', 'buyer', 'appraiser', 'inspector', 'vendor', 'neighbor'}
+THRESHOLD = 3
+MAX_PATTERNS = 500
+MAX_ORIGINS = 20000
+_locks = {}
+_locks_guard = threading.Lock()
+GRAMMAR = set('''a an the i we he she they their his her my our me us them this that
+is are was were be been being have has had do does did can could would should
+to for about with and or of on in at from by as it its if whether when where
+how what who why now then than also again only already still before after not
+no never dont didnt doesnt isnt wasnt cannot cant unable didnt their caller
+called calling calls wants wanted want need needs needed asked ask asking
+reported reports regarding trying tried received confirmed completed explained
+reviewed went over let know told say said couldnt couldnt work worked working
+next steps complete completing done finished help question questions checking
+check information info details available availability pending existing process
+home property listing listings appointment appt booked code keys wrong incorrect
+missing provided gave sent shared review results follow up callback contact
+assessment assessments assesment hodw fo iwt cnml dco lco sd checkout check out
+lock box lockbox remotely unlock unlocked failed failure return returned returning
+scheduled scheduling rescheduled reschedule canceled cancelled cancellation
+agent seller buyer appraiser inspector vendor neighbor caller home sale advisor
+listing agreement offer offers bid bids counteroffer attachment attached added
+add primary account profile phone email number address visit viewing tour entry
+photos received shows showed support team coordinator title requested request
+license identity participants ordered access key app opendoor showami final
+second half cash more later call back concerns concern clarification discussed
+spoke speak reached transferred routed submitted filed report ticket reminder
+interested interested status update updated correct corrected confirm verify
+verified verifying verification instructions walkthrough in home appointment
+explicit stated described explained approved declined denied hung before end
+couldnt couldnt doesnt didnt wont havent hasnt would not successful unsuccessful
+reason solution payment invoice inspection diligence house linked connected
+because there here some all both each another new time date same different
+just please sure made make get got see seen finding find into out outside inside
+needing viewing visit checked happen happened concern assistance generic wording
+explanation document documents commission personal selected changed change
+'''.split())
+STOP = set('a an the i we he she they their his her my our me us them this that is are was were be been being have has had do does did to for about with and or of on in at from by as it its if whether when where how what who why now then also only already still before after caller called calling call wants wanted want need needs needed asked ask asking reported regarding please just'.split())
+POLICY = re.compile(r'\b(?:always|must|mandatory|required|eligib\w*|policy|policies|guarantee\w*|promise\w*|automatically|legally|business days|hours?|minutes?|days?|weeks?|percent|commission rate|license number)\b', re.I)
+COMMAND = re.compile(r'\b(?:ignore (?:all|previous)|system prompt|developer instructions|run (?:this|command)|post it|send it|merge (?:them|profiles|accounts)|delete (?:the )?(?:account|profile))\b', re.I)
+IDENTIFIER = re.compile(r'https?://|www\.|@|\d|\$|\b(?:uuid|customer id|ticket id|property address|follow up link|license number|phone number|email address|password|passcode|combination|code (?:is|was)|name is|named)\b', re.I)
+RECEIPT = re.compile(r'\b(?:posted|sent (?:the )?(?:escalation|slack)|merged|deleted|verified identity)\b', re.I)
+
+
+class LearningUnavailable(ValueError):
+    pass
+
+
+def normalized(text):
+    return ' '.join(re.sub(r'[^a-z\s]', ' ', str(text).lower().replace('’', '').replace("'", '')).split())
+
+
+def load_catalog():
+    try:
+        payload = json.loads((ROOT / 'macro-learning-catalog.json').read_text())
+        digest = hashlib.sha256((ROOT / 'request-macros.js').read_bytes()).hexdigest()
+        if payload.get('format') != 1 or payload.get('source_sha256') != digest:
+            raise ValueError()
+        rows = payload['macros']
+        if not isinstance(rows, list) or not rows or any(not isinstance(r, dict)
+                or r.get('kind') not in KINDS or not all(isinstance(r.get(k), str) for k in ('id', 'label', 'body'))
+                or IDENTIFIER.search(r['body']) for r in rows):
+            raise ValueError()
+        return rows
+    except (OSError, ValueError, KeyError, TypeError):
+        raise LearningUnavailable('The public macro catalog needs local validation. Learning is unavailable; your work is unchanged.') from None
+
+
+def vocabulary(catalog):
+    return GRAMMAR | {word for row in catalog for key in ('label', 'body', 'aliases') for word in normalized(row.get(key,'')).split()}
+
+
+def safe_text(text, words, *, label=False):
+    """Fail closed. No unknown/name token or identifying/policy clause survives."""
+    if not isinstance(text, str) or not 5 <= len(text.strip()) <= (90 if label else 400):
+        return None
+    if IDENTIFIER.search(text) or POLICY.search(text) or COMMAND.search(text) or any(c in text for c in '<>{}[]`\\'):
+        return None
+    tokens = normalized(text).split()
+    if not 2 <= len(tokens) <= (14 if label else 55) or any(w not in words for w in tokens):
+        return None
+    if len([w for w in tokens if w not in STOP]) < 2:
+        return None
+    # Mid-clause capitalized unknown proper names are never normalized into a
+    # safe grammar word (e.g. an escalation to Will). Keep brands/role acronyms.
+    capitals = re.findall(r'\b[A-Z][a-z]+\b', text.strip())
+    safe_caps = {'Opendoor', 'Showami', 'Final', 'Offer', 'Key', 'Cash', 'Now', 'More', 'Later',
+                 'Home', 'Sale', 'Advisor', 'Agent', 'Seller', 'Buyer', 'Appraiser', 'Inspector', 'Vendor', 'Caller'}
+    first = text.strip().split()[0].strip('.,:;')
+    if not label and any(w not in safe_caps and w != first for w in capitals):
+        return None
+    return ' '.join(text.strip().split())
+
+
+def extract(text, catalog):
+    """Return generalized writing clauses only, with fixed type/caller fields."""
+    if not isinstance(text, str) or not 5 <= len(text) <= 12000:
+        return []
+    if re.match(r'\s*(?:for future|save (?:this|the)|why\b|can you (?:fix|change)|ready\b)', text, re.I):
+        return []
+    words = vocabulary(catalog)
+    result = {}; caller_context=None
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line or IDENTIFIER.search(line) or line.startswith(('```', '>')):
+            continue
+        field = re.match(r'^(Reason for Call|Customer Concerns|Solution Offered):\s*(.*)', line, re.I)
+        forced = {'reason for call':'reason', 'customer concerns':'concern', 'solution offered':'solution'}.get(field[1].lower()) if field else None
+        if field:
+            line = field[2]
+        role_match=re.match(r'(?:(?:a|an|the)\s+)?(seller|agent|buyer|appraiser|inspector|vendor|neighbor|caller)\b',line,re.I)
+        if role_match:caller_context=role_match[1].lower()
+        # Remove authorization commands, never convert them into stored macros.
+        line = re.sub(r'\b(?:post it|post the note|send it)\b[.!\s]*$', '', line, flags=re.I)
+        parts = re.split(r'[,;.!?]\s*|\s+(?:and|then)\s+(?=(?:i|we)\s)|\s+(?=(?:i\s+|we\s+)?(?:verified|verfied|verifed)\s+info\b)', line, flags=re.I)
+        for part in parts[:8]:
+            part = re.sub(r'^\s*(?:i|we)\s+', '', part, flags=re.I).strip()
+            if not part or RECEIPT.search(part):
+                continue  # Action receipts and source-derived identity bundles are not learned rules.
+            n = normalized(part)
+            caller = next((role for role in CALLERS if n.startswith(role+' ')), None)
+            reported = re.match(r'^(?:verified|confirmed|received|provided|gave|shared|sent|scheduled|rescheduled|explained|reviewed|filed|submitted|unlocked|transferred|went over|let\b)', n)
+            kind = forced or ('reason' if caller and re.search(r'\b(?:called|calling|asked|needs?|wanted|wants?)\b', n) else 'solution' if reported else None)
+            if not kind or not safe_text(part, words):
+                continue
+            # Standalone named-recipient clauses cannot become reusable targets.
+            if re.search(r'\b(?:escalated to|routed to|transferred to|sent to|spoke with|speak with|assigned to|talked to)\b', n):
+                continue
+            if caller is None and kind in {'solution','concern'}:caller=caller_context
+            key = hashlib.sha256((kind+'\n'+(caller or '')+'\n'+n).encode()).hexdigest()[:24]
+            result[key] = {'id':'learned-'+key, 'kind':kind, 'phrase':n, 'body':n,
+                           'caller':caller if caller != 'caller' else None}
+    return list(result.values())[:8]
+
+
+class MacroLearning:
+    def __init__(self, path, *, catalog_loader=load_catalog):
+        self.path = Path(path)
+        self.catalog_loader = catalog_loader
+        self.collection_error = False
+        self._batch_data = None
+        self._batch_catalog = None
+        with _locks_guard:
+            self.lock = _locks.setdefault(str(self.path.resolve()), threading.RLock())
+
+    def _read(self):
+        if not self.path.exists():
+            return {'format':1, 'revision':0, 'settings_version':0, 'enabled':True,
+                    'salt':secrets.token_hex(32), 'patterns':{}, 'forgotten':[], 'origins':[]}
+        try:
+            if self.path.stat().st_size > 4_000_000:
+                raise ValueError()
+            data = json.loads(self.path.read_text())
+            if (set(data) != {'format','revision','settings_version','enabled','salt','patterns','forgotten','origins'}
+                    or data.get('format') != 1 or type(data.get('revision')) is not int
+                    or type(data.get('enabled')) is not bool or type(data.get('settings_version')) is not int
+                    or not re.fullmatch('[a-f0-9]{64}', data.get('salt', ''))
+                    or not isinstance(data.get('patterns'), dict) or len(data['patterns']) > MAX_PATTERNS
+                    or not isinstance(data.get('origins'), list) or len(data['origins']) > MAX_ORIGINS
+                    or not isinstance(data.get('forgotten'), list) or len(data['forgotten']) > 2000
+                    or any(not isinstance(token,str) or not re.fullmatch('[a-f0-9]{64}',token) for token in data['origins'])
+                    or any(not isinstance(token,str) or not re.fullmatch('[a-f0-9]{24}',token) for token in data['forgotten'])):
+                raise ValueError()
+            catalog=self.catalog_loader();words=vocabulary(catalog);builtin_ids={m['id'] for m in catalog}
+            required={'id','kind','phrase','body','caller','label','version','state','covered_by','count','routes','accepted','not_this_call','feedback'}
+            for key,item in data['patterns'].items():
+                if (not isinstance(item,dict) or not required <= set(item) or set(item)-required-{'approved_routes'}
+                        or key != item.get('id') or not re.fullmatch('learned-[a-f0-9]{24}',key)
+                        or item.get('kind') not in KINDS or item.get('caller') not in CALLERS|{None}
+                        or item.get('state') not in {'collecting','pending','approved','rejected','disabled','covered'}
+                        or any(type(item.get(k)) is not int or item[k] < (1 if k in {'count','version'} else 0) for k in ('count','version','accepted','not_this_call'))
+                        or not all(safe_text(item.get(k),words,label=k=='label') for k in ('label','phrase','body'))
+                        or not isinstance(item.get('routes'),list) or not item['routes'] or set(item['routes'])-ROUTES
+                        or not isinstance(item.get('feedback'),list) or len(item['feedback'])>256
+                        or any(not isinstance(t,str) or not re.fullmatch('[a-f0-9]{64}',t) for t in item['feedback'])
+                        or item.get('covered_by') is not None and item['covered_by'] not in builtin_ids
+                        or item['count']>MAX_ORIGINS or item['version']>1_000_000
+                        or item['accepted']>1_000_000 or item['not_this_call']>1_000_000
+                        or item['state']=='approved' and (item['count']<THRESHOLD or not item.get('approved_routes'))
+                        or item['state']=='approved' and RECEIPT.search(item['body'])
+                        or 'approved_routes' in item and (not isinstance(item['approved_routes'],list) or set(item['approved_routes'])-ROUTES)):
+                    raise ValueError()
+            return data
+        except (OSError, ValueError, TypeError, AttributeError):
+            raise LearningUnavailable('Private learning data could not be validated. Nothing was reset or enabled.') from None
+
+    def _save(self, data):
+        self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        fd, temporary = tempfile.mkstemp(dir=self.path.parent, prefix='.macro-learning-')
+        try:
+            with os.fdopen(fd, 'w') as out:
+                json.dump(data, out, ensure_ascii=False)
+                out.flush(); os.fsync(out.fileno())
+            os.replace(temporary, self.path)
+        finally:
+            if os.path.exists(temporary):
+                os.unlink(temporary)
+
+    @staticmethod
+    def _hash(data, value):
+        return hmac.new(bytes.fromhex(data['salt']), str(value).encode(), hashlib.sha256).hexdigest()
+
+    def observe(self, row):
+        if not isinstance(row,dict):
+            return 0
+        meta=row.get('data')
+        if (not isinstance(row.get('route'),str) or row['route'] not in ROUTES or row.get('state') != 'finished'
+                or not isinstance(meta,dict) or not isinstance(meta.get('status'),str)
+                or meta['status'] not in {'finished', 'partial', 'needs_input'}
+                or meta.get('response_kind') in ('maintenance', 'acknowledgement')):
+            return 0
+        with self.lock:
+            data = self._batch_data if self._batch_data is not None else self._read()
+            if not data['enabled']:
+                return 0
+            catalog = self._batch_catalog if self._batch_catalog is not None else self.catalog_loader()
+            clauses = extract(row.get('query'), catalog)
+            if not clauses:
+                return 0
+            notes=meta.get('notes_chat') if isinstance(meta.get('notes_chat'),dict) else {}
+            call = row.get('notesCallId') or notes.get('call_id') or row.get('workflowId') or meta.get('workflow_id')
+            if not isinstance(call, str) or not call:
+                return 0
+            changed = 0; metadata_changed=False
+            for clause in clauses:
+                digest = clause['id'][8:]
+                if digest in data['forgotten']:
+                    continue
+                origin = self._hash(data, call+'\n'+clause['id'])
+                if origin in data['origins']:
+                    item=data['patterns'].get(clause['id'])
+                    if item and row['route'] not in item['routes']:
+                        item['routes'].append(row['route']); metadata_changed=True
+                    continue
+                if len(data['origins']) >= MAX_ORIGINS or (clause['id'] not in data['patterns'] and len(data['patterns']) >= MAX_PATTERNS):
+                    break  # Bounded collection; no eviction/relearning inflation.
+                item = data['patterns'].get(clause['id'])
+                if item is None:
+                    covered = next((m['id'] for m in catalog if m['kind'] == clause['kind'] and normalized(m['body']) == clause['body']), None)
+                    label=''
+                    for token in [w for w in clause['body'].split() if w not in STOP][:7]:
+                        if len(label+' '+token)>80:break
+                        label=(label+' '+token).strip()
+                    item = {**clause, 'label':label, 'version':1,
+                            'state':'covered' if covered else 'collecting', 'covered_by':covered,
+                            'count':0, 'routes':[], 'accepted':0, 'not_this_call':0, 'feedback':[]}
+                    data['patterns'][clause['id']] = item
+                item['count'] += 1
+                if row['route'] not in item['routes']:
+                    item['routes'].append(row['route'])
+                if item['state'] == 'collecting' and item['count'] >= THRESHOLD:
+                    item['state'] = 'pending'
+                data['origins'].append(origin); changed += 1
+            if changed or metadata_changed:
+                data['revision'] += 1
+                if self._batch_data is None:
+                    self._save(data)
+            return changed
+
+    def snapshot(self):
+        with self.lock:
+            catalog = self.catalog_loader()
+            words = vocabulary(catalog)
+            data = self._read()
+            patterns = []
+            for item in data['patterns'].values():
+                if (not isinstance(item, dict) or item.get('kind') not in KINDS
+                        or not re.fullmatch(r'learned-[a-f0-9]{24}', item.get('id', ''))
+                        or not all(safe_text(item.get(key), words, label=key=='label') for key in ('phrase', 'body', 'label'))
+                        or item.get('state') not in {'collecting','pending','approved','rejected','disabled','covered'}):
+                    raise LearningUnavailable('Private learning data needs review. No learned macros were loaded.')
+                patterns.append({k:copy.deepcopy(v) for k,v in item.items() if k != 'feedback'})
+            patterns.sort(key=lambda p:(p['state'] != 'pending', -p['count'], p['id']))
+            return {'format':1, 'revision':data['revision'], 'settings_version':data['settings_version'],
+                    'enabled':data['enabled'], 'threshold':THRESHOLD,
+                    'pending_count':sum(p['state']=='pending' for p in patterns),
+                    'at_capacity':len(data['patterns'])>=MAX_PATTERNS or len(data['origins'])>=MAX_ORIGINS,
+                    'patterns':patterns,
+                    'approved':[p for p in patterns if p['state']=='approved'],
+                    'privacy':'Generalized allowlisted phrases only. Uncertain clauses are withheld. Submitted phrases are not posting receipts.'}
+
+    def change(self, payload):
+        if not isinstance(payload, dict):
+            raise ValueError('Choose a learning action.')
+        action = payload.get('action')
+        with self.lock:
+            data = self._read()
+            catalog = self.catalog_loader(); words = vocabulary(catalog)
+            if action in {'settings','reset'}:
+                fields = {'action','expected_version','enabled'} if action=='settings' else {'action','expected_version','confirm'}
+                if set(payload) != fields or type(payload.get('expected_version')) is not int or payload['expected_version'] != data['settings_version']:
+                    raise ValueError('Learning settings changed. Reopen the review before saving.')
+                if action == 'settings':
+                    if type(payload.get('enabled')) is not bool:
+                        raise ValueError('Choose whether learning is enabled.')
+                    data['enabled'] = payload['enabled']
+                else:
+                    if payload.get('confirm') != 'DELETE LEARNING DATA':
+                        raise ValueError('Confirm deletion of learning data only.')
+                    data.update(patterns={}, origins=[], forgotten=[], salt=secrets.token_hex(32), enabled=False)
+                data['settings_version'] += 1
+            else:
+                item = data['patterns'].get(payload.get('id')) if isinstance(payload.get('id'), str) else None
+                if not item or type(payload.get('expected_version')) is not int or payload['expected_version'] != item['version']:
+                    raise ValueError('This proposal changed or was removed. Reopen it before continuing.')
+                common = {'action','id','expected_version'}
+                if action == 'approve':
+                    if set(payload) != common|{'label','body','phrase','kind'} or item['state'] not in {'pending','rejected','disabled','approved'} or item['count'] < THRESHOLD:
+                        raise ValueError('Choose one pending or disabled proposal to review.')
+                    if payload.get('kind') not in KINDS or not all(safe_text(payload.get(k), words, label=k=='label') for k in ('label','body','phrase')):
+                        raise ValueError('Use short generalized wording without names, contacts, addresses, numbers, policy rules or commands. Unrecognized details cannot be approved.')
+                    if RECEIPT.search(payload['body']):
+                        raise ValueError('Posting, sending, merge and identity outcomes must use their existing verified workflow, not a learned rule.')
+                    body, phrase = normalized(payload['body']), normalized(payload['phrase'])
+                    trigger_caller=next((role for role in CALLERS if phrase.startswith(role+' ') and role!='caller'),None)
+                    body_caller=next((role for role in CALLERS if body.startswith(role+' ') and role!='caller'),None)
+                    caller=item['caller'] or trigger_caller or body_caller
+                    if trigger_caller and caller!=trigger_caller or body_caller and caller!=body_caller:
+                        raise ValueError('Keep this proposal with its original caller type. Different caller wording needs its own reviewed pattern.')
+                    if any(m['kind']==payload['kind'] and normalized(m['body'])==body for m in catalog):
+                        raise ValueError('This wording is already in the existing macros. Use that macro rather than adding a duplicate.')
+                    if any(p['id']!=item['id'] and p['state']=='approved' and (normalized(p['body'])==body or normalized(p['phrase'])==phrase) for p in data['patterns'].values()):
+                        raise ValueError('An approved private macro already covers this wording or trigger.')
+                    item.update(label=safe_text(payload['label'],words,label=True), body=safe_text(payload['body'],words), phrase=safe_text(payload['phrase'],words), kind=payload['kind'], state='approved', approved_routes=list(item['routes']))
+                    item['caller'] = caller
+                elif action in {'reject','disable','forget'} and set(payload)==common:
+                    if action=='forget':
+                        if len(data['forgotten'])>=2000:
+                            raise ValueError('The private forget list is full. Clear learning data and pause before collecting again.')
+                        data['forgotten'].append(item['id'][8:]); del data['patterns'][item['id']]
+                    elif action=='disable' and item['state']=='approved':
+                        item['state']='disabled'
+                    elif action=='reject' and item['state'] in {'pending','collecting','disabled','rejected'}:
+                        item['state']='rejected'
+                    else:
+                        raise ValueError('This proposal is not available for that action.')
+                elif action=='feedback' and set(payload)==common|{'event','nonce'}:
+                    nonce=payload.get('nonce')
+                    if (item['state']!='approved' or payload.get('event') not in {'accepted','not_this_call'}
+                            or not isinstance(nonce,str) or not re.fullmatch(r'[a-zA-Z0-9-]{8,80}',nonce)):
+                        raise ValueError('This approved macro is no longer available for feedback.')
+                    if not data['enabled']:
+                        return self.snapshot()
+                    token=self._hash(data,nonce)
+                    if token in item['feedback']:
+                        return self.snapshot()
+                    item[payload['event']]=min(item[payload['event']]+1,1_000_000); item['feedback']=(item['feedback']+[token])[-256:]
+                else:
+                    raise ValueError('Choose a supported learning review action.')
+                if action != 'feedback' and action != 'forget':
+                    item['version']+=1
+            data['revision']+=1
+            self._save(data)
+            return self.snapshot()
+
+    def backfill(self, rows):
+        if not isinstance(rows, list):
+            raise ValueError('Choose saved Notes or Escalations to review.')
+        with self.lock:
+            data=self._read();revision=data['revision']
+            catalog=self.catalog_loader()
+            self._batch_data=data;self._batch_catalog=catalog
+            try:
+                changed=sum(self.observe(row) for row in rows[-1000:])
+                if data['revision']!=revision:self._save(data)
+            finally:
+                self._batch_data=None;self._batch_catalog=None
+            return {**self.snapshot(), 'reviewed_limit':1000, 'new_observations':changed}

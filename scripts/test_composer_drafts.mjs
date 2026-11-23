@@ -10,7 +10,7 @@ const runs = ['a','b'].map((id, i) => ({id, route:'xa-notes', state:'finished',
     notes_chat:{id:'fixture-session', call_id:`call-${id}`, ready:true}}}));
 let finish;
 const submissions = [];
-const files = new Set(['index.html','sidebar.js','sidebar.css','history-view.js','conversation-view.js',
+const files = new Set(['index.html','sidebar.js','sidebar.css','history-view.js','conversation-view.js','thread-rail.js',
   'theme.js','theme.css','ticket-review.js','ticket-review.css','ticket-submit.js','ticket-submit.css',
   'ticket-note-submit.js','automatic-corrections.js']);
 const server = createServer(async (req, res) => {

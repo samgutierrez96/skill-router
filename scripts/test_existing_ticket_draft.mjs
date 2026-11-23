@@ -30,18 +30,20 @@ const server = createServer(async (req, res) => {
     const chat = chats.find(chat => chat.ticket_id === payload.ticket_id);
     const saveEdit = /^Don't say/.test(payload.query || '') && /Save this/.test(payload.query || '');
     const partialNote = /^Give me an internal note/.test(payload.query || '');
+    const resultDraft = partialNote ? freshDraft.replace('Fresh internal note for latest activity.','Revised internal note for the requested correction.') : freshDraft;
     const edit = /^Revise the customer reply/.test(payload.query || '') || saveEdit || partialNote;
     if (path === '/api/run' && !failCheck) {
       chat.turns.push({role:'user', text:payload.query}, {role:'assistant', status:'finished',
-        ...(edit ? {draft_edit:true,draft_edit_draft:true} : {reply_check:true,reply_check_draft:true}), text:freshDraft});
+        ...(edit ? {draft_edit:true,draft_edit_draft:true} : {reply_check:true,reply_check_draft:true}), text:resultDraft});
       chat.turn_count = chat.turns.length;
     }
     const data = path === '/api/run' ? {route:'zendesk', ...(edit ? {draft_edit:true} : {reply_check:true}),
       ...(partialNote ? {internal_note_only:true,customer_reply_preserved:true} : {}),
       ...(saveEdit ? {source_save_draft:true,response_kind:'maintenance',correction_save:{status:'saved',source_verified:true,paths:['/synthetic/owner/AGENTS.md']}} : {}),
-      ...(failCheck ? {status:'error', message:'Synthetic ticket lookup failed.'} : {result:freshDraft,
+      ...(failCheck ? {status:'error', message:'Synthetic ticket lookup failed.'} : {result:resultDraft,
         ...(edit ? {draft_edit_draft:true} : {reply_check_draft:true})}),
       ticket_id:chat.ticket_id, ticket_chat:chat}
+      : path === '/api/zendesk-review' ? {ticket:{ticket_id:payload.ticket_id},review_id:'a'.repeat(32)}
       : path === '/api/ticket-chats'
       ? {tickets:chats, ticket_chat:chats.find(chat => chat.ticket_id === payload.ticket_id)}
       : path === '/api/chat-history' ? {runs:[], preferences:{}, ticket_history:chats}
@@ -106,7 +108,7 @@ try {
   await page.locator('#submit').click();
   await page.waitForFunction(() => document.querySelector('#output').textContent.includes('Fresh internal note for latest activity.'));
   assert.ok((await page.locator('#output').textContent()).includes('Fresh customer reply for latest activity.'));
-  assert.ok((await page.locator('#output').textContent()).includes('Updated drafts, not sent'));
+  assert.match(await page.locator('[data-ticket-draft-saved]').innerText(),/Customer reply and internal note updated · Saved locally · Not posted/);
   assert.equal(await page.locator('#correction-receipt > details').evaluate(node=>node.open), false, 'Successful save details start collapsed');
   assert.equal(await page.locator('#output .copy-card').count(), 2, 'Both new copyable draft boxes must render');
   assert.ok(!(await page.locator('#output').textContent()).includes('Saved draft for fixture ticket 5123457.'), 'Do not display an older draft as the reply-check result');
@@ -142,11 +144,19 @@ try {
   });
   assert.ok((await page.locator('#output').textContent()).includes('Draft edit could not finish'));
   assert.ok((await page.locator('#output').textContent()).includes('Fresh internal note for latest activity.'), 'Failed draft edits preserve the successful pair');
+  assert.equal(await page.locator('.copy-card-header h2[data-previous-draft]').count(),2,
+    'Both preserved cards carry their own not-revised label, even below the error');
+  assert.match(await page.locator('.copy-card-header h2').nth(1).textContent(),/Internal note · Previous version — not revised/);
+  assert.equal(await page.locator('#output .copy-card pre').nth(1).textContent(),'Fresh internal note for latest activity.',
+    'The warning never becomes part of copyable or editable draft text');
+  assert.doesNotMatch(await page.evaluate(()=>currentOutput()),/Previous version — not revised/,
+    'Presentation labels cannot leak into draft submissions or source-save evidence');
   await page.evaluate(() => openTicket('5123457'));
   assert.ok((await page.locator('#output').textContent()).includes('Fresh internal note for latest activity.'));
   assert.deepEqual(errors, []);
   assert.equal(requests.filter(request => request.payload.action === 'clean_session').length, 0, 'Existing sessions must not be reset');
-  assert.equal(requests.filter(request => request.payload.action && !['status','mark_read'].includes(request.payload.action)).length, 0);
+  assert.equal(requests.filter(request => request.payload.action && !['status','mark_read','read'].includes(request.payload.action)).length, 0);
+  assert.equal(requests.filter(request => request.payload.action === 'read').length,2,'Each explicit latest-reply check gets one bound read; revisions do not reread');
   failCheck = false;
   const beforeRevision = requests.filter(request => request.path === '/api/run').length;
   const pendingNote = 'Give me an internal note saying I filed the ticket with pricing.';
@@ -156,7 +166,8 @@ try {
   }), {ticket:chats[1].ticket_id,query:pendingNote});
   await page.evaluate(chat => renderCleanSessionNotice(chat, 'Saved instructions changed.'), chats[1]);
   await page.getByRole('button', {name:'Update draft',exact:true}).click();
-  await page.waitForFunction(() => document.querySelector('#output').textContent.includes('Revised drafts, not sent'));
+  await page.waitForFunction(() => !runInFlight && document.querySelector('[data-ticket-draft-saved]'));
+  assert.match(await page.locator('[data-ticket-draft-saved]').innerText(),/Drafts unchanged · Saved locally · Not posted/);
   const revisionRuns = requests.filter(request => request.path === '/api/run').slice(beforeRevision);
   assert.equal(revisionRuns.length, 1, 'One revision control click starts exactly one draft edit');
   assert.match(revisionRuns[0].payload.query, /^Revise the customer reply and internal note/);
@@ -175,16 +186,18 @@ try {
     result:freshDraft,ticket_chat:chat,correction_save:{status:'blocked',draft_only:true,
       message:'Reusable source context still needed.',paths:[]}}, '0.1'), {chat:chats[1],freshDraft});
   assert.equal(await page.locator('#output .copy-card').count(), 2);
-  assert.match(await page.locator('#output').textContent(), /Updated drafts, not sent · Future guidance not saved/);
+  assert.match(await page.locator('[data-ticket-draft-saved]').innerText(), /Saved locally · Not posted/);
   assert.doesNotMatch(await page.locator('#output').textContent(), /Saved for future replies/);
   assert.match(await page.locator('#output').textContent(), /Fresh customer reply/);
   assert.match(await page.locator('#correction-receipt').textContent(), /Reusable source context still needed/);
   const beforeNote = requests.filter(request => request.path === '/api/run').length;
   await page.locator('#query').fill('Give me an internal note saying I filed the ticket with pricing.');
   await page.locator('#submit').click();
-  await page.waitForFunction(() => document.querySelector('#output').textContent.includes('Internal note updated · Customer reply unchanged · Not posted'));
+  await page.waitForFunction(() => document.querySelector('#output').textContent.includes('Internal note updated · Saved locally · Not posted'));
   assert.equal(requests.filter(request => request.path === '/api/run').length, beforeNote + 1);
-  assert.match(await page.locator('#output').textContent(), /Fresh internal note/);
+  assert.match(await page.locator('#output').textContent(), /Revised internal note for the requested correction/);
+  assert.equal(await page.locator('.copy-card-header h2[data-previous-draft]').count(),0,
+    'A successful new revision removes the previous-version warning');
   assert.doesNotMatch(await page.locator('#output').textContent(), /could not finish|Check previous request/);
   console.log('PASS: one submitted wording correction saves and returns both drafts in-place; source-only saves and edit/check failures keep drafts; receipts collapse; no reset, send, post or automatic retries.');
 } finally {

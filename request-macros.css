@@ -1,0 +1,27 @@
+.macro-anchor { --macro-list-height:clamp(120px,20dvh,180px); position:relative; width:100%; min-width:0; }
+/* One reserved strip: results, dismissals, receipts and saved-wording hints
+   never add/remove rows underneath the field while the operator is typing. */
+.macro-anchor:not([data-enabled="true"]) { display:none; }
+.macro-anchor[data-enabled="true"] { height:calc(var(--macro-list-height) + 28px); overflow:hidden; }
+.composer-area:has(.macro-anchor[data-enabled="true"]) #query { min-height:80px; }
+.macro-meta { position:absolute; inset:auto 0 0; height:24px; display:flex; align-items:center; min-width:0; overflow:hidden; }
+.macro-anchor:has(#request-macros:not([hidden])[data-similar="true"]) .macro-meta { right:128px; }
+.macro-meta #call-wording-hint { min-width:0; margin:0; }
+.macro-meta:has(#request-macro-status:not(:empty)) #call-wording-hint { display:none; }
+.macro-meta #request-macro-status { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; line-height:22px; }
+.macro-meta #call-wording-hint button { min-height:22px; padding-top:1px; padding-bottom:1px; line-height:20px; }
+#request-macros[hidden] { display:none; }
+#request-macros { position:static; min-width:0; padding:0; color:var(--text-body,#403E3C); font:13px/1.4 Graphik,'DM Sans',Inter,system-ui,sans-serif; }
+#request-macros .macro-heading { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+#request-macro-list { position:relative; display:flex; flex-direction:column; align-items:stretch; gap:6px; overflow-x:hidden; overflow-y:auto; max-width:100%; height:var(--macro-list-height); padding:2px; scrollbar-width:thin; scrollbar-gutter:stable; overscroll-behavior:contain; }
+/* Only the list is bounded. Never shrink a card or clip its actual wording to
+   fit several suggestions across a narrow work window. */
+#request-macros button { display:flex; flex:none; flex-direction:column; align-items:flex-start; gap:3px; width:100%; max-width:100%; min-width:0; min-height:36px; padding:8px 10px; text-align:left; border:1px solid var(--border-strong,#DEDAD7); border-radius:8px; background:var(--surface,#FFFFFF); color:inherit; font:inherit; font-weight:400; box-shadow:none; transform:none; transition:none; }
+#request-macros button > span:first-child { display:block; flex:none; width:100%; white-space:normal; overflow:visible; overflow-wrap:anywhere; font-weight:500; }
+#request-macros button[aria-selected="true"],#request-macros button:hover { background:var(--surface-hover,#FAF8F7); color:var(--link-color,#0040E6); }
+#request-macros small { display:block; flex:none; width:100%; color:var(--text-muted,#736D68); font-size:11px; white-space:normal; overflow-wrap:anywhere; }
+#request-macros .macro-wording { display:block; flex:none; width:100%; white-space:normal; overflow:visible; overflow-wrap:anywhere; }
+#request-macros mark { background:var(--surface-selected,#DFEAF8); color:var(--link-color,#0040E6); border-radius:2px; }
+#request-macros .macro-dismiss { position:absolute; bottom:0; right:2px; width:auto; min-height:24px; margin:0; padding:2px 6px; font-size:11px; color:var(--text-muted,#736D68); }
+#request-macro-status { margin:0 6px; color:var(--text-muted,#736D68); font-size:11px; }
+#request-macro-status:empty { display:none; }

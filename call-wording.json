@@ -1,0 +1,688 @@
+{
+  "format": 1,
+  "generated_from": "registry/inventory-selected Notes owner; do not edit prose here",
+  "source": {
+    "route": "xa-notes",
+    "label": "XA Post Call Notes",
+    "path": "Documents/ChatGPT Work/XA Post Call Notes/skills/xa-notes/SKILL.md",
+    "sha256": "e11f6704a0861e4c8b064816427936eebe024122cad40623cf2081d3994ba925"
+  },
+  "entries": [
+    {
+      "id": "79ab94c4351ce663",
+      "title": "Appraisal scheduler referral",
+      "section": "PART 4 — Access and identity verification",
+      "aliases": [
+        "appraisal scheduler",
+        "appraisal scheduling company"
+      ],
+      "context": "Keep an appraisal scheduler distinct from the appraiser. When the XA reports\nthis referral, use the wording below; do not apply the appraiser's `verified\ninfo` expansion or claim an appointment was scheduled or a code was provided.\nPreserve any different or additional guidance actually stated on the call.\n\n> Let the scheduler know to have the appraiser call us directly to confirm their information. If the appraiser is unable to reach out to us, advised them to contact the buyer's agent for access information.\n\nSource: Sam's requested reusable call wording, November 9, 2026. This records\nthe referral given, not completed verification or scheduling.\n\n**The buyer row is narrow:** a verified buyer with a scheduled appointment, on\nan **Opendoor listing**. Do not add the return-with-a-licensed-agent line on\nthose homes. Buyers do not have to come back with an agent to view an Opendoor\nlisting. A **previous owner** on a closed Cash Now, More Later home is a\nbuyer for access purposes. Never give them a lockbox code.",
+      "wording": [
+        "Let the scheduler know to have the appraiser call us directly to confirm their information. If the appraiser is unable to reach out to us, advised them to contact the buyer's agent for access information."
+      ],
+      "section_sha256": "c2067ccf35d4c382fd752f3ec7e92aa91e5dba90fe9a595fd1d1790505023bb2"
+    },
+    {
+      "id": "729775dac4405912",
+      "title": "Identity cannot be confirmed",
+      "section": "PART 4 — Access and identity verification",
+      "aliases": [],
+      "context": "Every XA handles verification. There is no separate team. Write:\n\n> Let the caller know I would confirm with our trust and safety team before\n> access could be given, and would follow up once confirmed.\n\nNever \"escalated to the identity team,\" never \"verifying with our identity team,\"\nnever \"confirmation is required.\" If access was not given, say \"Access was not\ngranted.\"\n\n**Caller hangs up mid-verification:** \"Started verifying identity and license,\nand the caller hung up before verification could be completed, so access was not\ngranted.\" An unverified caller is also not added to the property.",
+      "wording": [
+        "Let the caller know I would confirm with our trust and safety team before access could be given, and would follow up once confirmed."
+      ],
+      "section_sha256": "fe6909e2c3a13c2743c773a53e2b5b7c7274cd14fc40ea2201b58e0df76ed9b6"
+    },
+    {
+      "id": "ae65de8b3a450faf",
+      "title": "Dashboards, links, and access to them (dashboard, link)",
+      "section": "PART 5 — Assessment, offers, timelines",
+      "aliases": [
+        "dashboard",
+        "cant see dashboard",
+        "dashboard access",
+        "sent their link",
+        "dashboard link",
+        "opendoor.com/agent"
+      ],
+      "context": "**Ordinary dashboard login/link guidance requires no lookup.** Transaction-count\nand missing-transaction requests follow the October 27 clarification below.\nThis section and the template\nin Part 9 are the whole answer. Do not search, do not open a reference file, and\ndo not re-read this file to confirm the wording below.\n\n- Everyone logs in at **opendoor.com**, and the view resolves by who the caller\n  is on that property: an agent attached to the property gets the agent view, a\n  seller with no agent gets the seller view. There is no wrong dashboard, so\n  never write that someone was redirected from one to the other.\n- The seller's view holds their offer and assessment status, and close of escrow\n  details once they are under contract. The agent's view tracks their clients'\n  properties.\n- Give an agent plain **opendoor.com** when they just need to log in.\n- **opendoor.com/agent** is for entering a property address and details for an\n  initial estimated offer. It is not a transaction-count tracking tool.\n- Write the URL actually walked through. Do not default to /agent.\n\n### The property link\n\nAn agent attached to a property can be sent **the link that opens that property\nin their own dashboard.** When the XA says they \"sent their link,\" \"sent the\nlink over,\" or \"sent the dashboard link,\" that is this: the link to view the\nproperty from their dashboard.\n\nWrite it as: \"sent the agent the link to view the property in their dashboard.\"\nNever call it an access link, and never imply it gives entry to the home.\n\n### Directing a seller to their own dashboard\n\nAn agent often calls needing to tell **the seller** how to get in. **What the\ndashboard holds depends on where the seller is in the process, and the three\nitems are not one bundle.**\n\nNot yet under contract, which is the default when the XA does not say\notherwise. Pick this branch silently; never write that you defaulted to it:\n\n> Let the agent know the seller logs in at opendoor.com to see their dashboard,\n> where their offer and assessment status are.\n\nUnder contract:\n\n> Let the agent know the seller logs in at opendoor.com to see their dashboard,\n> where their offer, assessment status, and close of escrow details are.\n\n**Never list close of escrow details for a seller who is not in contract yet.**\nThere is no close of escrow date to see, so naming it sends the agent back with\nwrong information.\n\n**When an agent is attached to the property, the agent holds dashboard access\nand the seller goes through them for it.** So an attached agent asking how the\nseller gets in is told the seller logs in at opendoor.com, and that the agent\ncan share what they see from their own dashboard.\n\n### Cannot see the dashboard\n\nUsually their information needs updating, most often a wrong email address on\nthe account. If the seller is working with an agent, the agent holds access and\nthe seller has to ask the agent for it.",
+      "wording": [
+        "Let the agent know the seller logs in at opendoor.com to see their dashboard, where their offer and assessment status are.",
+        "Let the agent know the seller logs in at opendoor.com to see their dashboard, where their offer, assessment status, and close of escrow details are."
+      ],
+      "section_sha256": "8dd1b23ad6630dabfb4b136ee8b6e1022e2ca5fe5c3549e924c95d60965c3f48"
+    },
+    {
+      "id": "5bcf5da97e931961",
+      "title": "Account and customer-profile deletion",
+      "section": "PART 6 — Standing answers",
+      "aliases": [],
+      "context": "For a caller directed to a website to request account/customer-profile deletion,\nuse `privacy.opendoor.com`, as corrected by Sam on November 6, 2026, not\n`opendoor.com/privacyrequest` or the privacy-policy page `opendoor.com/privacy`. Record only the\nguidance the XA gave; do not claim deletion, submission, or completion.\n\nStanding wording when the XA gave the website:\n\n> Directed the caller to privacy.opendoor.com to submit an account-deletion request.\n\nThe Privacy FAQ identifies `privacy.opendoor.com` as a request entry point\nwith \"Make a Privacy Request.\" Sam's correction selects this website for the\nstanding referral instead of the previously saved alias. State privacy requests and mobile-app account deletion remain separate\nworkflows; mobile-app deletion starts at Account > Personal Information >\nRequest to delete account. Do not infer state eligibility from a phone number,\npromise deletion or a completion date, or invent an escalation. Unclear request\ntype, eligibility, failed requests, appeals, and objections need the applicable\nPrivacy guidance, not a blanket portal redirect.\n\nSource: Privacy FAQs for Customer-Facing Team Members,\nhttps://docs.google.com/document/d/1-ozEZYbcM3DcM6HHHLk8HiT4RyLOr10zHpH0B0TZ9dE,\nrechecked through Glean November 6, 2026; initial-profile-request wording already\nsaved in the active Zendesk playbook. This replaces the generic account-deletion\ncontact row; `opendoor.com/privacy` remains valid for policy information.",
+      "wording": [
+        "Directed the caller to privacy.opendoor.com to submit an account-deletion request."
+      ],
+      "section_sha256": "92ee4a028c4972d7570e520a86fe813be74c2f74f4084456595b8fe83c05c437"
+    },
+    {
+      "id": "7e9801113e61fd8c",
+      "title": "Confirming an agent is attached (attached)",
+      "section": "PART 6 — Standing answers",
+      "aliases": [
+        "attached to the property",
+        "already attached",
+        "confirm attached",
+        "added to property"
+      ],
+      "context": "A short, common call: the agent is already on the property and just wants it\nconfirmed. **This is not an add, and not an access call.** No listing agreement\nquestion, no verification wording, nothing about doors.\n\nConfirm it and say what else was done on the call. If the XA sent the property\nlink, that goes in too, per Part 5.\n\n> Confirmed the agent is attached to the property and sent them the link to view\n> it in their dashboard.\n\nA **Lennar or other homebuilder partner agent** calling to confirm attachment is\nthis same call. Do not route them to the trade in wording below, which is for an\nagent who is **not yet** attached.",
+      "wording": [
+        "Confirmed the agent is attached to the property and sent them the link to view it in their dashboard."
+      ],
+      "section_sha256": "d6abd02eca899aa7d17fc4e579bb54ccde4ee3e1e53f62a1dd38283eab16dade"
+    },
+    {
+      "id": "8bf419d2f47ae65a",
+      "title": "Placing an offer — buyer (place an offer, making an offer)",
+      "section": "PART 6 — Standing answers",
+      "aliases": [],
+      "context": "The complete eligible-state list is pending Sam's confirmation (October 23,\n2026). Do not infer statewide eligibility from an individual call.\n\nWhere direct buyer submission is available, find the home at `opendoor.com/buy` or `opendoor.com/homes` and submit from its listing. In special instances, a buyer will encounter a traditional listing there and be instructed to submit an offer through `homes@opendoor.com` or contact a licensed agent to place the offer; follow that listing's instructions. Some locations require a licensed agent, including Georgia under the separately saved October 22 guidance; confirm the location's path when unknown rather than assuming all other states allow direct submission. This offer-submission guidance does not change touring/access rules.\n\nBuyer offer guidance is `opendoor.com/buy` or `opendoor.com/homes`: find the home\nand follow its listing instructions where direct submission is available. Keep\nthe location and traditional-listing exceptions above. `opendoor.com/makeoffer`\nis for agents.\n\nUse the applicable standing line only when it reflects advice actually given:\n\n> Let the buyer know they need to work with a licensed agent to place an offer\n> on the property in Georgia.\n\n> Explained to the buyer to go to opendoor.com/buy, find the home, and submit\n> an offer from the listing.\n\nDo not add either as a completed action when the XA only escalated the question.",
+      "wording": [
+        "Let the buyer know they need to work with a licensed agent to place an offer on the property in Georgia.",
+        "Explained to the buyer to go to opendoor.com/buy, find the home, and submit an offer from the listing."
+      ],
+      "section_sha256": "9fe0778f1f8b04ca2de077f53a7614ab663971ab32ad6ac9da7a4acf5f1f1e05"
+    },
+    {
+      "id": "81e1085f7e82bd35",
+      "title": "Placing an offer — agent (agent making an offer, makeoffer)",
+      "section": "PART 6 — Standing answers",
+      "aliases": [],
+      "context": "Direct an agent to `opendoor.com/makeoffer` to enter the property address and\nfollow the prompts to submit an offer. Exception confirmed October 30, 2026:\nwhen the home has an active offer, instruct the agent to email\n`homes@opendoor.com`. Do not offer email as a blanket alternative for every\nsubmission. The same active-offer exception applies to backup offers.\n\n> Explained how to place an offer and pointed the agent to opendoor.com/makeoffer.\n\n**Offer-status guidance for an Opendoor-listed property:** when the XA says\nthey explained how the agent can check offer status, include\n`opendoor.com/makeoffer` in Solution Offered, even on the already-written path.\nThis expands the stated guidance with its required website; it does not mean\nthe XA checked the status or submitted an offer. Use:\n\n> Explained how to check the offer status at opendoor.com/makeoffer.\n\nDo not apply the seller-side status-check template or add assessment/Final\nOffer timing to this resale call. Do not add this action if it was not stated.\n\nAgents can also find the listing agent's contact details at\n`opendoor.com/makeoffer` (Sam, November 2, 2026). When the XA says they gave\nthis guidance, preserve it alongside any stated offer-submission or status\nguidance, with the website listed only once. Do not claim the XA checked the\nstatus, submitted an offer, or contacted the listing agent unless stated.\n\nWhen the active-offer exception was actually explained, use instead:\n\n> Let the agent know the home has an active offer and advised them to email\n> homes@opendoor.com to submit their offer.\n\nFor a traditional-listing buyer, record the email or licensed-agent direction\nactually given; do not invent advice or an escalation.\n\nBackup offers start at `opendoor.com/makeoffer`; when the home has an active\noffer, instruct the agent to email `homes@opendoor.com`. Backup offers are not\nbinding. This does not authorize a viewing of an under-contract home.\n\nIf they also asked for something else, keep this sentence and add the other\ntemplate's standing line. Do not drop either one.",
+      "wording": [
+        "Explained how to place an offer and pointed the agent to opendoor.com/makeoffer.",
+        "Explained how to check the offer status at opendoor.com/makeoffer.",
+        "Let the agent know the home has an active offer and advised them to email homes@opendoor.com to submit their offer."
+      ],
+      "section_sha256": "b84fe9c55ab2c81684e787f7713d94b1d42d462a31c0faf0e413d345675ddf11"
+    },
+    {
+      "id": "292ddc9f37e76227",
+      "title": "HOA documents (hoa)",
+      "section": "PART 6 — Standing answers",
+      "aliases": [
+        "hoa",
+        "HOA",
+        "hoa docs",
+        "hoa documents",
+        "hoa contact"
+      ],
+      "context": "The XA points the caller to the HOA so they can get the documents themselves.\nWrite what they gave (the contact info). Do not invent an Opendoor inbox for\nHOA docs.\n\n> Gave the agent the HOA contact info to get this directly.\n\nSwap in seller if the caller was the seller. If they also asked how to place\nan offer, keep this sentence and add the place-an-offer standing line.",
+      "wording": [
+        "Gave the agent the HOA contact info to get this directly."
+      ],
+      "section_sha256": "592831b1bfcf318767c1738342a79f7f66552acdf8644bd733d90a5f4ae3cfac"
+    },
+    {
+      "id": "34bd9b6a1e15cf6b",
+      "title": "HOA dues payments (hoa dues payment)",
+      "section": "PART 6 — Standing answers",
+      "aliases": [
+        "hoa dues",
+        "HOA dues payment",
+        "pay HOA dues",
+        "HOA assessment payment"
+      ],
+      "context": "Any request to make a payment for HOA dues goes to `HOAAP@opendoor.com`. This\nis the team that makes all of Opendoor's HOA payments. Do not route these\nrequests to the general HOA contact or invent another payment path.\n\n> Advised caller to contact HOAAP@opendoor.com, the team that makes all of our HOA payments, regarding the HOA dues payment request.",
+      "wording": [
+        "Advised caller to contact HOAAP@opendoor.com, the team that makes all of our HOA payments, regarding the HOA dues payment request."
+      ],
+      "section_sha256": "1653ec81554a70aebfd9893b55729534cad304da89fe479b4411778cc9472bd8"
+    },
+    {
+      "id": "1c1a492060c2302b",
+      "title": "Cash Now, More Later second-half offer/process (cnml, 2nd half)",
+      "section": "PART 6 — Standing answers",
+      "aliases": [
+        "cnml",
+        "CNML",
+        "2nd half",
+        "second half",
+        "cash plus",
+        "cash now more later"
+      ],
+      "context": "CNML closed-home questions and anything regarding the second half of the Cash Now, More Later offer or process go to cashnowmorelater@opendoor.com, not just payment questions.\n\nScope clarified by Sam, November 3, 2026. Preserve the caller's stated concern;\nbare CNML/second-half shorthand must not invent a payment concern.\n\nFormer ownership does not authorize disclosure of the current resale transaction's\nprivate details or scheduled closing date. Do not promise a payment date or\nresponse time. Source: Diego Mendieta, October 30, 2026, https://opendoor.enterprise.slack.com/archives/C02K6JVSNUF/p1793377165539289.\n\n\nThe seller contacts the inbox themselves. Never escalate on their behalf. Write\nthis sentence as it appears, address included:\n\n> Advised seller to contact cashnowmorelater@opendoor.com directly regarding\n> the second half of their Cash Now, More Later offer or process.\n\n**Write the address, never \"the CNML inbox.\"** That description\nis a defect, not a paraphrase. This sentence is the complete answer for the\ncall.\n\n**No response by email within 72 hours** → the seller files a consumer\ncomplaint report, rare but the confirmed next step once the 72-hour window has\npassed with no reply. Write:\n\n> Filed a consumer complaint report, since no response was received by email\n> within 72 hours.\n\nUse this instead of the inbox line above when the XA says it has already been\nmore than 72 hours with no response, not alongside it. Not an escalation, and\nno separate contact to give.\n\n**A previous owner asking to enter the home after close is not this call.** Use\nPart 4, \"Previous owner on a closed Cash Now, More Later home.\" Never the\nexecutive.experience inbox line, and never an escalation to closed homes.",
+      "wording": [
+        "Advised seller to contact cashnowmorelater@opendoor.com directly regarding the second half of their Cash Now, More Later offer or process.",
+        "Filed a consumer complaint report, since no response was received by email within 72 hours."
+      ],
+      "section_sha256": "17023c6ea7d0501108f9bfd30fcd347b8c9421ffe480c464c7a5f96a3a7f08c2"
+    },
+    {
+      "id": "e0c8c48e28f66895",
+      "title": "Commission (commission)",
+      "section": "PART 6 — Standing answers",
+      "aliases": [
+        "commission",
+        "concession",
+        "buyer agent commission"
+      ],
+      "context": "Buyer's agent commission on the resale side is **negotiated in the offer**.\nUse this standing line for a buyer's agent asking how commission works:\n\n> Let the agent know the buyer's agent commission on the resale side is negotiated in the offer.\n\n**Seller's agent commission** goes through their agreement with the seller, paid\nfrom the seller's proceeds at closing. Refer to opendoor.com/agents.\n\nA seller's agent who agrees to Cash Now, More Later also becomes the listing\nagent on the resale side if the seller stays for resale.",
+      "wording": [
+        "Let the agent know the buyer's agent commission on the resale side is negotiated in the offer."
+      ],
+      "section_sha256": "0cf0a4579dbd9d3b68a99a3debf75703635b03846281633f04ecf96b6b20d023"
+    },
+    {
+      "id": "ba8172c8dca34d3b",
+      "title": "Vendors and partnership solicitations (vendor, partnership)",
+      "section": "PART 6 — Standing answers",
+      "aliases": [
+        "vendor",
+        "partnership",
+        "provider",
+        "added as vendor",
+        "contractor"
+      ],
+      "context": "**Established-vendor payment support is not onboarding (November 19, 2026).**\nVendors use https://opendoor.atlassian.net/servicedesk/customer/portal/1133 with\ntheir Opendoor-associated email; offer to text/email the link. Intake includes\ncompany/contact, property address, work-order/visit ID, invoice number/amount,\nsubmission date, portal status and relevant screenshots. For an existing ticket,\ndo not duplicate it: the repeat route is a direct channel post in #tpm-requests,\nnot its workflow, with vendor/contact, confirmation of submission and whether\npayment-related. They may not yet have a reply email or ticket number. Route\ncollected details or inability to submit to TPM, which investigates/follows up.\nDo not invent a waiting period, payment/response promise or completed action.\nRecord only what the XA actually offered, collected or routed. Ordinary note\ndrafting still makes no external calls; an escalation follows its own workflow.\nSource: Diego Mendieta's announcement and clarifying replies, November 19, 2026,\nhttps://opendoor.enterprise.slack.com/archives/C02K6JVSNUF/p1795101306964529.\n\nA vendor, contractor, or company asking whether they can work with Opendoor, or\nbe added as a service provider, is a solicitation. No property, no seller, no\naccess question, so nothing in Part 4 applies and no verification wording goes in\nthe note.\n\n> Gave the vendor the vendor partnerships page at opendoor.com/vendor-partnerships\n> and vendoronboarding@opendoor.com to get set up to work with Opendoor.\n\n**Never send a vendor to partnerships@opendoor.com, 1-833-659-6597,\nsupport@opendoor.com, the customer service line, or the executive experience\ninbox.** All wrong for this call. Use the two contacts above.\n\nCovers vendors wanting to join the service provider list, contractors pitching\nrenovation or repair work, and general partnership questions. A **warranty\ncontractor who needs to get into a property** stays with Part 4.",
+      "wording": [
+        "Gave the vendor the vendor partnerships page at opendoor.com/vendor-partnerships and vendoronboarding@opendoor.com to get set up to work with Opendoor."
+      ],
+      "section_sha256": "6635372ac04cfa6874b0cd7b32abd2d979f08c56bba607b14423b27dc2b76eb3"
+    },
+    {
+      "id": "176eaa261441f985",
+      "title": "The Lennar trade in program (lennar, trade in)",
+      "section": "PART 6 — Standing answers",
+      "aliases": [
+        "lennar",
+        "trade in",
+        "homebuilder"
+      ],
+      "context": "**For an agent who is not yet attached.** If they are already attached and just\nwant it confirmed, use \"Confirming an agent is attached\" above instead.\n\n**This overrides the support@opendoor.com line above.** An agent helping on the\n**buying side** with **no listing agreement** who is looking at the Lennar trade\nin does not go to support@opendoor.com. That inbox is for an agent being added on\nthe listing side.\n\n> Let the agent know the Lennar agent needs to give us a call so we can add them\n> to the property and get the property into the trade in program.\n\nWrite **trade in** as two words, lowercase. Only \"Lennar\" and \"Opendoor\" are\ncapitalized in that sentence. A Lennar agent is not the listing agent, so the\nseller-side assessment options apply, both of them, and the 21 to 120 day close\nof escrow window applies rather than 21 to 60.",
+      "wording": [
+        "Let the agent know the Lennar agent needs to give us a call so we can add them to the property and get the property into the trade in program."
+      ],
+      "section_sha256": "192f2ce41e3fd9a752afb8ff655a9787ff9ce58d5b96ecae6959b1d0688b0c47"
+    },
+    {
+      "id": "fd51066a03b2f5c3",
+      "title": "Agent confirming they are attached, link sent (attached, link)",
+      "section": "PART 9 — Templates",
+      "aliases": [],
+      "context": "Covers \"lennar agent called to make sure they were attached, i confirmed and\nsent their link over\" and every variant. No verification wording, because\nnothing about entering the home came up.\n\n```\nProperty Address: N/A\n\nReason for Call: Agent called to confirm they were attached to the property.\n\nCustomer Concerns: Agent wanted to be sure they were attached before working the file.\n\nSolution Offered: Confirmed the agent is attached to the property and sent them the link to view it in their dashboard.\n\nFollow Up Link: N/A\n```",
+      "wording": [
+        "Confirmed the agent is attached to the property and sent them the link to view it in their dashboard."
+      ],
+      "section_sha256": "ed59a316ae9719ed6ab39f1b0867a3438dc57d02715277691f88b14df96a4999"
+    },
+    {
+      "id": "03cd51cf2fae2487",
+      "title": "Agent asking how the seller reaches their dashboard (dashboard)",
+      "section": "PART 9 — Templates",
+      "aliases": [],
+      "context": "Written for a seller **not yet under contract**, which is the default. Add \"and\nclose of escrow details\" only when the XA says the seller is in contract. Make\nthat choice silently; it never appears above the fence.\n\n```\nProperty Address: N/A\n\nReason for Call: Agent called for direction on how the seller can access their dashboard.\n\nCustomer Concerns: Agent needed to tell the seller how to get to their dashboard.\n\nSolution Offered: Let the agent know the seller logs in at opendoor.com to see their dashboard, where their offer and assessment status are, and that the agent can share what they see from their own dashboard.\n\nFollow Up Link: N/A\n```",
+      "wording": [
+        "Let the agent know the seller logs in at opendoor.com to see their dashboard, where their offer and assessment status are, and that the agent can share what they see from their own dashboard."
+      ],
+      "section_sha256": "b79677c109ba8fa91720779d502c8600264b1b7d63d50ce9dd277e0f7252d78e"
+    },
+    {
+      "id": "baf57f99362db0bc",
+      "title": "In-home walkthrough reschedule (iwt)",
+      "section": "PART 9 — Templates",
+      "aliases": [],
+      "context": "Use \"Seller called to...\" only if the shorthand says so, \"Outbound call to the\nseller...\" only if it says they called out. Neither stated, keep it neutral.\n\n```\nProperty Address: N/A\n\nReason for Call: The in-home walkthrough needed to be rescheduled.\n\nCustomer Concerns: Seller needed a new time for the walkthrough.\n\nSolution Offered: Rescheduled the in-home walkthrough appointment with Showami and let the seller know the Final Offer follows within 3 to 5 business days once the assessment is complete.\n\nFollow Up Link: N/A\n```",
+      "wording": [
+        "Rescheduled the in-home walkthrough appointment with Showami and let the seller know the Final Offer follows within 3 to 5 business days once the assessment is complete."
+      ],
+      "section_sha256": "39011667216016b1ad2deeaffa85147025de35ac4a3cc509d91f1d26606d2c7d"
+    },
+    {
+      "id": "4cb9c10a34016b3c",
+      "title": "Scheduled in-home walkthrough, vacant property (iwt)",
+      "section": "PART 9 — Templates",
+      "aliases": [],
+      "context": "The appointment is already scheduled. Name it. Do not write that it was\nscheduled on this call. Do not run Key app next steps, even if they also added\nan agent. If they did not add an agent, stop after HODW.\n\n```\nProperty Address: N/A\n\nReason for Call: Seller called about their scheduled in-home walkthrough appointment and whether they could complete it with a vacant property.\n\nCustomer Concerns: Seller wanted to make sure the scheduled in-home walkthrough could still happen with the home vacant.\n\nSolution Offered: Explained how Opendoor works. Added their agent to the property since they have a listing agreement with them.\n\nFollow Up Link: N/A\n```\n\nDrop the add-agent sentence if they did not say they added the agent.",
+      "wording": [
+        "Explained how Opendoor works. Added their agent to the property since they have a listing agreement with them."
+      ],
+      "section_sha256": "2490d111456d71286d0578a3a4637ff1263e0cf0bff1bebee61d09d5e7157987"
+    },
+    {
+      "id": "360899a23139501e",
+      "title": "Withdrawn offer refresh (withdrawn, refresh)",
+      "section": "PART 9 — Templates",
+      "aliases": [],
+      "context": "Use this when the XA said they refreshed a **withdrawn** offer. Do not use it\nfor expired. The assessment-again sentence is required even if they only said\nthey refreshed it / \"did so.\"\n\n```\nProperty Address: N/A\n\nReason for Call: Seller called about a withdrawn offer.\n\nCustomer Concerns: Had withdrawn from their offer a while back.\n\nSolution Offered: I refreshed the withdrawn offer. Let them know the assessment has to be completed again since this was a withdrawn offer that was refreshed.\n\nFollow Up Link: N/A\n```\n\nIf they also stated the Final Offer timeline, add: \"Let them know we should have a Final Offer in 3-5 business days.\"",
+      "wording": [
+        "I refreshed the withdrawn offer. Let them know the assessment has to be completed again since this was a withdrawn offer that was refreshed."
+      ],
+      "section_sha256": "bd7ed1e1a829e09a8abe2fa48ee17f2787645b899bb03855854405a96888b668"
+    },
+    {
+      "id": "0871ec30a9ae91b1",
+      "title": "Confirming an offer was refreshed (refresh, confirm refreshed)",
+      "section": "PART 9 — Templates",
+      "aliases": [],
+      "context": "The refresh already happened. The XA confirmed it. Always include the Final\nOffer clock from the refresh date. Do not wait for them to restate the\ntimeline. Write \"the offer\" unless they named expired or withdrawn.\n\n```\nProperty Address: N/A\n\nReason for Call: Agent called to confirm the offer was refreshed.\n\nCustomer Concerns: Agent wanted confirmation that the offer had been refreshed.\n\nSolution Offered: Let the agent know the offer was refreshed. Let them know we should have a Final Offer in 3-5 business days from the day the offer was refreshed.\n\nFollow Up Link: N/A\n```\n\nSwap in seller if the caller was the seller.",
+      "wording": [
+        "Let the agent know the offer was refreshed. Let them know we should have a Final Offer in 3-5 business days from the day the offer was refreshed."
+      ],
+      "section_sha256": "3799138da527d4d344f1e20eb1ee0f06dde80eae9f8de2b17270945ee9764e51"
+    },
+    {
+      "id": "99354705f3fe05f5",
+      "title": "Assessment complete, Final Offer pending (fo)",
+      "section": "PART 9 — Templates",
+      "aliases": [],
+      "context": "```\nProperty Address: N/A\n\nReason for Call: Seller called to check on their Final Offer after completing the assessment.\n\nCustomer Concerns: Seller wanted to know when the Final Offer would arrive.\n\nSolution Offered: Let the seller know the Final Offer arrives within 3 to 5 business days from the date the assessment was completed, and that we are reviewing the results.\n\nFollow Up Link: N/A\n```",
+      "wording": [
+        "Let the seller know the Final Offer arrives within 3 to 5 business days from the date the assessment was completed, and that we are reviewing the results."
+      ],
+      "section_sha256": "bf77666c1a2c8c73f199e604285709f0771b0a6bef8d7f66fd8bdea344b3b657"
+    },
+    {
+      "id": "fdaec9d6d1d1eddc",
+      "title": "Assessment next steps — seller",
+      "section": "PART 9 — Templates",
+      "aliases": [],
+      "context": "```\nProperty Address: N/A\n\nReason for Call: Seller called for next steps to complete the assessment.\n\nCustomer Concerns: Seller was unsure how to move forward with the assessment.\n\nSolution Offered: Went over the next steps with the seller, either downloading the Opendoor Key app to complete the assessment virtually or scheduling an in-home walkthrough. Let them know the Final Offer follows within 3 to 5 business days once the assessment is complete.\n\nFollow Up Link: N/A\n```",
+      "wording": [
+        "Went over the next steps with the seller, either downloading the Opendoor Key app to complete the assessment virtually or scheduling an in-home walkthrough. Let them know the Final Offer follows within 3 to 5 business days once the assessment is complete."
+      ],
+      "section_sha256": "07a9882e60227232f957b95071f2df21e5b777de2fad8a1148bf8d52b4951e12"
+    },
+    {
+      "id": "bb77c4dbe1ab419a",
+      "title": "Assessment next steps — agent",
+      "section": "PART 9 — Templates",
+      "aliases": [],
+      "context": "```\nProperty Address: N/A\n\nReason for Call: Agent called for next steps to complete the assessment.\n\nCustomer Concerns: Agent was unsure how to move forward with the assessment.\n\nSolution Offered: Let the agent know the assessment is completed by downloading the Opendoor Key app. The Final Offer follows within 3 to 5 business days once the assessment is complete.\n\nFollow Up Link: N/A\n```",
+      "wording": [
+        "Let the agent know the assessment is completed by downloading the Opendoor Key app. The Final Offer follows within 3 to 5 business days once the assessment is complete."
+      ],
+      "section_sha256": "9aabf75450125f660a0ed809c16baf902404f1f7e8fce060565e3ab045d955a0"
+    },
+    {
+      "id": "9a921843e6dbde67",
+      "title": "Agent sending the listing agreement, not yet added",
+      "section": "PART 9 — Templates",
+      "aliases": [
+        "listing agreement",
+        "add agent",
+        "added to account",
+        "attached the listing agreement",
+        "make sure they were added",
+        "seller called for info",
+        "info on the offer",
+        "have their agent call",
+        "respect the listing agreement",
+        "send the listing agreement",
+        "through email"
+      ],
+      "context": "Use this when the agent asked to be added, the XA told them to send the\nlisting agreement, and the XA did **not** say they added them. Write\n`support@opendoor.com`. Do not swap in the add-plus-assessment template.\n\nIf the paste also directly commands `Post it`, that is the OpsHub command\n(Part 11). Strip it. \"They said they would post it\" after the email ask\nmeans they would send the agreement; it does not authorize a note post.\n\n```\nProperty Address: N/A\n\nReason for Call: Agent called to be added to the property.\n\nCustomer Concerns: Agent needed to be added to the account to work the file.\n\nSolution Offered: Let them know to send the listing agreement to support@opendoor.com. They said they would send it over.\n\nFollow Up Link: N/A\n```",
+      "wording": [
+        "Let them know to send the listing agreement to support@opendoor.com. They said they would send it over."
+      ],
+      "section_sha256": "4cde85189b734962e5cf105cb3dbc67142e03d3fd87dfef9a2b479593070dfe2"
+    },
+    {
+      "id": "9562712c3ae13c89",
+      "title": "Agent added to the account, then assessment next steps",
+      "section": "PART 9 — Templates",
+      "aliases": [],
+      "context": "The two-thread call **when the assessment is still ahead.** Both halves appear,\nand because an agent was added, the Key app is the only option mentioned. Do\nnot use this template if they said the assessment is already complete.\n\n```\nProperty Address: N/A\n\nReason for Call: Agent called to be added to the property.\n\nCustomer Concerns: Agent needed to be added to the account and wanted to know the next steps to complete the assessment.\n\nSolution Offered: Added the agent to the account after they confirmed a listing agreement is in place and will be sent over by email. Let them know the assessment is completed by downloading the Opendoor Key app, and that the Final Offer follows within 3 to 5 business days once the assessment is complete.\n\nFollow Up Link: N/A\n```",
+      "wording": [
+        "Added the agent to the account after they confirmed a listing agreement is in place and will be sent over by email. Let them know the assessment is completed by downloading the Opendoor Key app, and that the Final Offer follows within 3 to 5 business days once the assessment is complete."
+      ],
+      "section_sha256": "b3a63a68d80b00dcb05a3fe9ec7904107b69225b83760c84ea06bce5f4169f7e"
+    },
+    {
+      "id": "e87d08ca32d693b4",
+      "title": "Agent added, assessment already complete",
+      "section": "PART 9 — Templates",
+      "aliases": [],
+      "context": "Use this when they added the agent (listing agreement in) **and** the assessment\nis already done. Do not include Key app or walkthrough next steps. Swap in\n\"Agent sent in the listing agreement\" when they did not say the agent called.\n\n```\nProperty Address: N/A\n\nReason for Call: Agent sent in the listing agreement to be added to the property.\n\nCustomer Concerns: Agent needed to be added to the account.\n\nSolution Offered: Received the listing agreement from the agent and added them to the property. Let them know the Final Offer arrives within 3 to 5 business days from the date the assessment was completed.\n\nFollow Up Link: N/A\n```",
+      "wording": [
+        "Received the listing agreement from the agent and added them to the property. Let them know the Final Offer arrives within 3 to 5 business days from the date the assessment was completed."
+      ],
+      "section_sha256": "b39890b8b9fcfdc3c9775c370658fac8a13beccb6f7fd104d2ca85e8bb7a1421"
+    },
+    {
+      "id": "4a710b33455e7962",
+      "title": "Agent added to the property, listing agreement received",
+      "section": "PART 9 — Templates",
+      "aliases": [],
+      "context": "Use this **only when the XA said they added the agent.** The agreement on file or\nattached does not imply the add.\n\n```\nProperty Address: N/A\n\nReason for Call: Agent called to be added to the property.\n\nCustomer Concerns: Agent needed to be added to the account to work the file.\n\nSolution Offered: Received the listing agreement from the agent, added them to the property, and explained how Opendoor works.\n\nFollow Up Link: N/A\n```",
+      "wording": [
+        "Received the listing agreement from the agent, added them to the property, and explained how Opendoor works."
+      ],
+      "section_sha256": "223434d30aa3a183748c666eb6060906df008f92e22e5a2df7d74459c7f75d52"
+    },
+    {
+      "id": "33dfcb773384b171",
+      "title": "Listing agreement shared in Slack, agent not added",
+      "section": "PART 9 — Templates",
+      "aliases": [],
+      "context": "Agent called to confirm they were added. The XA had the listing agreement and\nshared it in the existing Slack thread instead of adding them.\n\n```\nProperty Address: N/A\n\nReason for Call: Agent called to make sure they were added to the property.\n\nCustomer Concerns: Agent wanted to be sure they were attached before working the file.\n\nSolution Offered: Shared the listing agreement in the Slack thread on the property.\n\nFollow Up Link: N/A\n```",
+      "wording": [
+        "Shared the listing agreement in the Slack thread on the property."
+      ],
+      "section_sha256": "6432c06e3957d029ce1226087127b9e80dcc86ba1e6e59f12a44c128d9fb7ec7"
+    },
+    {
+      "id": "468f8d31a55287cc",
+      "title": "Seller with a listing agent asking for offer or file info",
+      "section": "PART 9 — Templates",
+      "aliases": [],
+      "context": "Seller called for information (often on their offer). They already have an\nagent on a listing agreement, so we speak with the agent directly. Copy the\nstanding line. Do not stop at telling them to have their agent call.\n\n```\nProperty Address: N/A\n\nReason for Call: Seller called for information on their offer.\n\nCustomer Concerns: Seller wanted information on their offer.\n\nSolution Offered: Explained how Opendoor works and let the seller know we must speak with their agent directly to respect the listing agreement.\n\nFollow Up Link: N/A\n```\n\nSwap in the file topic they named if it was not the offer.",
+      "wording": [
+        "Explained how Opendoor works and let the seller know we must speak with their agent directly to respect the listing agreement."
+      ],
+      "section_sha256": "aae79b4ff7a1519d2d63bd7c546d147b0feb818961f6eeee23e1fd06e243c5ed"
+    },
+    {
+      "id": "29a7919294100518",
+      "title": "Buying-side agent asking about the Lennar trade in (lennar)",
+      "section": "PART 9 — Templates",
+      "aliases": [],
+      "context": "For an agent **not yet attached**. No listing agreement, so the agent is not\nadded on this call.\n\n```\nProperty Address: N/A\n\nReason for Call: Agent called to be added to the property while helping on the buying side.\n\nCustomer Concerns: Agent was looking at the Lennar trade in and did not have a listing agreement with the seller.\n\nSolution Offered: Let the agent know the Lennar agent needs to give us a call so we can add them to the property and get the property into the trade in program.\n\nFollow Up Link: N/A\n```",
+      "wording": [
+        "Let the agent know the Lennar agent needs to give us a call so we can add them to the property and get the property into the trade in program."
+      ],
+      "section_sha256": "92d32548daf95b130e3c7fec0f7985e701b73a784370ecc4657ae04b813fb204"
+    },
+    {
+      "id": "d34c7a1dd6b10b70",
+      "title": "Vendor asking to work with Opendoor (vendor)",
+      "section": "PART 9 — Templates",
+      "aliases": [],
+      "context": "A solicitation. No verification wording, no property. Covers \"vendor called to\nsee if they could be added\" as well as asking to work with us.\n\n```\nProperty Address: N/A\n\nReason for Call: Vendor called asking whether they could work with Opendoor.\n\nCustomer Concerns: Vendor wanted to know how to get set up to work with us.\n\nSolution Offered: Gave the vendor the vendor partnerships page at opendoor.com/vendor-partnerships and vendoronboarding@opendoor.com to get set up to work with Opendoor.\n\nFollow Up Link: N/A\n```",
+      "wording": [
+        "Gave the vendor the vendor partnerships page at opendoor.com/vendor-partnerships and vendoronboarding@opendoor.com to get set up to work with Opendoor."
+      ],
+      "section_sha256": "80b4b9255f8ff76a3177139e3a3919f9fc80f15a157e46519ab3c126a0c06493"
+    },
+    {
+      "id": "067e804bd126a686",
+      "title": "HOA documents (hoa)",
+      "section": "PART 9 — Templates",
+      "aliases": [
+        "hoa",
+        "HOA",
+        "hoa docs",
+        "hoa documents",
+        "hoa contact"
+      ],
+      "context": "```\nProperty Address: N/A\n\nReason for Call: Agent called to ask for HOA documents.\n\nCustomer Concerns: Agent needed the HOA documents for the property.\n\nSolution Offered: Gave the agent the HOA contact info to get this directly.\n\nFollow Up Link: N/A\n```",
+      "wording": [
+        "Gave the agent the HOA contact info to get this directly."
+      ],
+      "section_sha256": "50658cfd07e93cb203f72c566d3acdc9730cbab60582c7d2b068d6b55def9f81"
+    },
+    {
+      "id": "299f4c28503e5d1d",
+      "title": "Placing an offer — buyer (place an offer)",
+      "section": "PART 9 — Templates",
+      "aliases": [],
+      "context": "```\nProperty Address: N/A\n\nReason for Call: Buyer called to ask how to place an offer.\n\nCustomer Concerns: Buyer wanted to know how to place an offer on the property.\n\nSolution Offered: Explained to the buyer to go to opendoor.com/buy, find the home, and submit an offer from the listing.\n\nFollow Up Link: N/A\n```\n\nThis example is for direct buyer submission. For a special traditional listing\ninstructing email to homes@opendoor.com or contact with a licensed agent, or a\nseparately saved location restriction, use the applicable Part 6 guidance instead.\nDo not invent advice the XA did not give.",
+      "wording": [
+        "Explained to the buyer to go to opendoor.com/buy, find the home, and submit an offer from the listing."
+      ],
+      "section_sha256": "dfa1a9bf5ca2c960bfed24aa9ffd89f2562fc51fd20a34387c562b18509cabef"
+    },
+    {
+      "id": "fc14acb7fdf5853b",
+      "title": "Placing an offer — agent",
+      "section": "PART 9 — Templates",
+      "aliases": [
+        "agent checking offer status on an Opendoor-listed property"
+      ],
+      "context": "```\nProperty Address: N/A\n\nReason for Call: Agent called to ask how to place an offer.\n\nCustomer Concerns: Agent wanted to know how to place an offer on the property.\n\nSolution Offered: Explained how to place an offer and pointed the agent to opendoor.com/makeoffer.\n\nFollow Up Link: N/A\n```\n\nIf the same call also asked for HOA documents, keep the HOA Reason for Call,\ncover both needs in Customer Concerns, and put both Solution Offered sentences\nin the order they happened.",
+      "wording": [
+        "Explained how to place an offer and pointed the agent to opendoor.com/makeoffer."
+      ],
+      "section_sha256": "c283f2ef327436afcc0b3aa797b2f1cafe0baac3846ee382d5df66c29c5f8b5e"
+    },
+    {
+      "id": "f0c7782ee83ca9c1",
+      "title": "Buyer's agent commission (commission)",
+      "section": "PART 9 — Templates",
+      "aliases": [],
+      "context": "The resale-side commission is negotiated in the offer.\n\n```\nProperty Address: N/A\n\nReason for Call: Buyer's agent called with questions about commission.\n\nCustomer Concerns: Agent wanted to know how their commission would be handled.\n\nSolution Offered: Let the agent know the buyer's agent commission on the resale side is negotiated in the offer.\n\nFollow Up Link: N/A\n```",
+      "wording": [
+        "Let the agent know the buyer's agent commission on the resale side is negotiated in the offer."
+      ],
+      "section_sha256": "e6dd944f452c16500bbb64f537824cc6bf5d093243c068bed4ae4122a7a5ce1e"
+    },
+    {
+      "id": "af0f80bf93e7b3a0",
+      "title": "Final Offer question, no advisor assigned (fo)",
+      "section": "PART 9 — Templates",
+      "aliases": [],
+      "context": "Only when the XA said no advisor is assigned. There is no default advisor, so\nnever name a person here.\n\n```\nProperty Address: N/A\n\nReason for Call: Seller called with questions about their Final Offer.\n\nCustomer Concerns: Seller wanted to discuss the offer amount directly with an advisor.\n\nSolution Offered: Escalated to the Home Sale Advisor channel; no home sale advisor currently assigned to this property.\n\nFollow Up Link: N/A\n```",
+      "wording": [
+        "Escalated to the Home Sale Advisor channel; no home sale advisor currently assigned to this property."
+      ],
+      "section_sha256": "518e9865ce96e0a2d9d8af5334b1105e89522bacd39681e5849c746cf61aa0d9"
+    },
+    {
+      "id": "e4cde8259f902f2e",
+      "title": "Cash Now, More Later second-half offer/process (cnml, 2nd half)",
+      "section": "PART 9 — Templates",
+      "aliases": [
+        "cnml",
+        "CNML",
+        "2nd half",
+        "second half",
+        "cash plus",
+        "cash now more later"
+      ],
+      "context": "Confirmed wording, address included. Never write \"the CNML\ninbox\" in place of the address.\n\n```\nProperty Address: N/A\n\nReason for Call: Seller called about the second half of their Cash Now, More Later offer or process.\n\nCustomer Concerns: Seller had questions about the second half of their Cash Now, More Later offer or process.\n\nSolution Offered: Advised seller to contact cashnowmorelater@opendoor.com directly regarding the second half of their Cash Now, More Later offer or process.\n\nFollow Up Link: N/A\n```",
+      "wording": [
+        "Advised seller to contact cashnowmorelater@opendoor.com directly regarding the second half of their Cash Now, More Later offer or process."
+      ],
+      "section_sha256": "59b6ed86a42900bd277e35c68139cbde2b0eb323c2d9a50a35cdacadbe2d74de"
+    },
+    {
+      "id": "f42a7652c5fd4639",
+      "title": "Cash Now, More Later second-half offer/process, no response in 72 hours (cnml, 2nd half)",
+      "section": "PART 9 — Templates",
+      "aliases": [],
+      "context": "Rare, but the confirmed next step once a seller has emailed and gotten no reply\nwithin 72 hours. Not an escalation, no separate contact to give.\n\n```\nProperty Address: N/A\n\nReason for Call: Seller called about the second half of their Cash Now, More Later offer or process after not receiving a response in over a week.\n\nCustomer Concerns: Seller was waiting on a response about the second half of their Cash Now, More Later offer or process and had not heard back after a week.\n\nSolution Offered: Filed a consumer complaint report, since no response was received by email within 72 hours.\n\nFollow Up Link: N/A\n```",
+      "wording": [
+        "Filed a consumer complaint report, since no response was received by email within 72 hours."
+      ],
+      "section_sha256": "0ccc1aedfe3cc231c98432bf6cd55be387903983cf65a8174b742dfc32806b6f"
+    },
+    {
+      "id": "1783fe4e9d20f845",
+      "title": "Close of escrow window (coe)",
+      "section": "PART 9 — Templates",
+      "aliases": [],
+      "context": "The standard window remains 21 to 60 days for a non-homebuilder seller;\nLennar/homebuilder partners retain the separate 21 to 120 day baseline in Part 6.\nUse the current offer's available closing options and Part 6's dated cohort\nguard. The holiday/year-end January 2027 date floor is an additional restriction\nfor affected offers, not a permanent replacement of the standard range.\n\nChoose only the example that matches what the XA actually told the caller.\nUse the holiday example only when the XA stated the affected offer's January\nearliest closing and discussed the holiday timing. Never add January or a\nholiday explanation to an unrelated call, infer an offer cohort, or promise\nthat the standard minimum is currently available. Preserve explicitly stated\ncompleted-call wording; ordinary Notes does not add research or a new lookup.\n\n### Standard window example\n\n```\nProperty Address: N/A\n\nReason for Call: Seller called with questions about their close of escrow date.\n\nCustomer Concerns: Seller wanted to know how far out they could set the closing.\n\nSolution Offered: Explained the standard close of escrow window is 21 to 60 days. Let the seller know the home needs to be vacant by close of escrow.\n\nFollow Up Link: N/A\n```\n\n### Holiday/year-end example - only when stated\n\n```\nProperty Address: N/A\n\nReason for Call: Seller called with questions about closing during the holiday period.\n\nCustomer Concerns: Seller wanted to understand why January was the earliest available closing for their affected offer.\n\nSolution Offered: Explained the standard close of escrow window is 21 to 60 days and the holiday restriction making January 2027 the earliest available closing for their affected offer. Let the seller know the home needs to be vacant by close of escrow.\n\nFollow Up Link: N/A\n```",
+      "wording": [
+        "Explained the standard close of escrow window is 21 to 60 days. Let the seller know the home needs to be vacant by close of escrow.",
+        "Explained the standard close of escrow window is 21 to 60 days and the holiday restriction making January 2027 the earliest available closing for their affected offer. Let the seller know the home needs to be vacant by close of escrow."
+      ],
+      "section_sha256": "8ea843064c518d4d28c476d05ea6014645bf54cb5f9bdfa060fff77bc6058d00"
+    },
+    {
+      "id": "78bfe75db7199956",
+      "title": "Scheduling blocked, seller will call back",
+      "section": "PART 9 — Templates",
+      "aliases": [
+        "will call back",
+        "call us back",
+        "check with renters on time",
+        "schedule once they know"
+      ],
+      "context": "Seller wanted to schedule (usually the assessment) but could not pick a time on\nthe call. They will check with renters or someone else, then call back. Nothing\nwas scheduled, so do not write that it was, and do not add next-steps options or\nthe Final Offer timeline.\n\n```\nProperty Address: N/A\n\nReason for Call: Seller called to schedule the assessment.\n\nCustomer Concerns: Seller needed to check with the renters on the best time before scheduling.\n\nSolution Offered: Seller will call us back once they find out the best time from the renters.\n\nFollow Up Link: N/A\n```\n\nAdjust who they are checking with if it was not renters. Keep Solution Offered\nto the callback. This is the seller calling us back, not an XA callback.\n\nIf this arrives with no caller after a prior note, do not start a new \"Seller\ncalled to schedule\" note. Keep the prior Reason for Call, add the blocker in\nCustomer Concerns, and add the callback in Solution Offered.",
+      "wording": [
+        "Seller will call us back once they find out the best time from the renters."
+      ],
+      "section_sha256": "fe2c942a604967e3c14deeb5f45a82fb1065ac4b68b87d9891b6144134f7cf20"
+    },
+    {
+      "id": "abb5f0362652f47f",
+      "title": "Tenants in the home (tenant, occupied)",
+      "section": "PART 9 — Templates",
+      "aliases": [],
+      "context": "The seller has renters in place and wants to know how it works, or when they have\nto be out. Not an escalation. Not for a seller who only needs a time from the\nrenters before scheduling.\n\n```\nProperty Address: N/A\n\nReason for Call: Seller called with questions about selling with tenants in the home.\n\nCustomer Concerns: Seller wanted to know how the process works with tenants in place and when they would need to be out.\n\nSolution Offered: Explained how Opendoor works with tenants in the property, and let them know the home needs to be vacant by close of escrow.\n\nFollow Up Link: N/A\n```",
+      "wording": [
+        "Explained how Opendoor works with tenants in the property, and let them know the home needs to be vacant by close of escrow."
+      ],
+      "section_sha256": "e260ffe9d641e03cf0bcce7d86e4290113a5a822560230444e97480726a5ff6d"
+    },
+    {
+      "id": "e879d23db285bff6",
+      "title": "Access — appraiser",
+      "section": "PART 9 — Templates",
+      "aliases": [],
+      "context": "```\nProperty Address: N/A\n\nReason for Call: Appraiser called for access to the property.\n\nCustomer Concerns: Appraiser needed to get into the home to complete the appraisal.\n\nSolution Offered: Verified identity, confirmed participants, provided the lockbox code, and scheduled the appointment.\n\nFollow Up Link: N/A\n```",
+      "wording": [
+        "Verified identity, confirmed participants, provided the lockbox code, and scheduled the appointment."
+      ],
+      "section_sha256": "a41befe82e0d1ad0d3f71f40bafcb65dc05388e56c1fa732182f5e99c8151d70"
+    },
+    {
+      "id": "6cff334be41a4f39",
+      "title": "Access — inspector",
+      "section": "PART 9 — Templates",
+      "aliases": [],
+      "context": "```\nProperty Address: N/A\n\nReason for Call: Inspector called for access to the property.\n\nCustomer Concerns: Inspector needed to get into the home to complete the inspection.\n\nSolution Offered: Verified identity, confirmed participants, provided the lockbox code, and scheduled the appointment.\n\nFollow Up Link: N/A\n```",
+      "wording": [
+        "Verified identity, confirmed participants, provided the lockbox code, and scheduled the appointment."
+      ],
+      "section_sha256": "1cde6a719fbdf2daab2daccdfdf6431c01550e52506901004ce3b2927ed17500"
+    },
+    {
+      "id": "c7957876912a002f",
+      "title": "Access — buyer",
+      "section": "PART 9 — Templates",
+      "aliases": [],
+      "context": "The verified, scheduled buyer on an Opendoor listing. No license wording, no\n\"gave access\" line. Do not swap in return-with-a-licensed-agent. That line is\nthe next template, traditional listings only.\n\n```\nProperty Address: N/A\n\nReason for Call: Buyer called for access to view the property.\n\nCustomer Concerns: Buyer wanted to get into the property to view it.\n\nSolution Offered: Verified identity and scheduled the appointment.\n\nFollow Up Link: N/A\n```",
+      "wording": [
+        "Verified identity and scheduled the appointment."
+      ],
+      "section_sha256": "6961d0caf9d1eeffc28dfb70e9645398511e8cde216187bb9a7ed99c060d79f7"
+    },
+    {
+      "id": "ce7c0a334e983988",
+      "title": "Access — traditional listing (licensed agent)",
+      "section": "PART 9 — Templates",
+      "aliases": [],
+      "context": "Use this only when the XA said traditional listing, or silent `list_properties`\nshows Opendoor does not own the home. Never on an Opendoor inventory listing.\n\n```\nProperty Address: N/A\n\nReason for Call: Buyer called for access to view the property.\n\nCustomer Concerns: Buyer wanted to get into the property to view it.\n\nSolution Offered: Let the caller know this is a traditional listing and that they need to schedule with a licensed agent.\n\nFollow Up Link: N/A\n```",
+      "wording": [
+        "Let the caller know this is a traditional listing and that they need to schedule with a licensed agent."
+      ],
+      "section_sha256": "751cdd4ac21b8bedffa4d5ec488004a5230acd838e8d9c515d1ffc4619570efa"
+    },
+    {
+      "id": "73355fceb534ed0a",
+      "title": "Access — previous owner on a closed Cash Now, More Later home (cnml access)",
+      "section": "PART 9 — Templates",
+      "aliases": [],
+      "context": "After close they are a buyer, not the owner. Never a lockbox code.\n\n```\nProperty Address: N/A\n\nReason for Call: Previous owner called for access to the property after the acquisition closed.\n\nCustomer Concerns: Previous owner wanted to get into the home.\n\nSolution Offered: Let the previous owner know that once the acquisition closed they are no longer the property owner, Opendoor is, and that we cannot provide the lockbox code. Thanked them for their feedback and let them know we own the home now and we are doing our best to sell it.\n\nFollow Up Link: N/A\n```\n\nIf the XA verified and scheduled as a buyer, use the buyer expansion-table sentence, then the ownership sentence. Never write that a code was given. Do not add return-with-a-licensed-agent unless this is a traditional listing.",
+      "wording": [
+        "Let the previous owner know that once the acquisition closed they are no longer the property owner, Opendoor is, and that we cannot provide the lockbox code. Thanked them for their feedback and let them know we own the home now and we are doing our best to sell it."
+      ],
+      "section_sha256": "b8eba4d8d44f18a566758118deadf4952d56c2c3376e8a5868ae2eab431099e8"
+    },
+    {
+      "id": "778a1d22c76453df",
+      "title": "Access — agent viewing",
+      "section": "PART 9 — Templates",
+      "aliases": [],
+      "context": "This is the template for \"agent called to view listing, verified info\" and every\nvariant. No lockbox code mentioned, so the note says when the details go out.\n**\"Scheduled the appointment\" is part of the line and is never dropped.**\n\n```\nProperty Address: N/A\n\nReason for Call: Agent called for access to the property.\n\nCustomer Concerns: Agent needed to get into the home for a showing.\n\nSolution Offered: Verified identity and license, scheduled the appointment, and let the agent know the access details go out 1 hour to 30 minutes before the appointment.\n\nFollow Up Link: N/A\n```\n\nIf the XA did give a lockbox code, swap the last clause for \"and provided the\nlockbox code.\" Never replace the whole line with a summary.",
+      "wording": [
+        "Verified identity and license, scheduled the appointment, and let the agent know the access details go out 1 hour to 30 minutes before the appointment."
+      ],
+      "section_sha256": "c770f00e5c74b92dc589dd7bd25e4da8f2e5324da10cf1c3a4daf1be375101c5"
+    },
+    {
+      "id": "4d928415794b7050",
+      "title": "Access — identity not verified",
+      "section": "PART 9 — Templates",
+      "aliases": [],
+      "context": "```\nProperty Address: N/A\n\nReason for Call: Agent called for access to the property.\n\nCustomer Concerns: Agent needed to get into the home for a showing.\n\nSolution Offered: Let the caller know I would confirm with our trust and safety team before access could be given, and would follow up once confirmed. Access was not granted.\n\nFollow Up Link: N/A\n```",
+      "wording": [
+        "Let the caller know I would confirm with our trust and safety team before access could be given, and would follow up once confirmed. Access was not granted."
+      ],
+      "section_sha256": "da99b9445cd57f8eb69d858ac9cd0c1a75a50cab64589b2cd24149c7fbe547cd"
+    },
+    {
+      "id": "d5401f2c9dd4d10d",
+      "title": "Rental scam (rental scam, rsv)",
+      "section": "PART 9 — Templates",
+      "aliases": [],
+      "context": "```\nProperty Address: N/A\n\nReason for Call: Caller called to report a rental scam involving one of our properties.\n\nCustomer Concerns: Caller had been in contact with someone advertising the home for rent on Facebook and was worried about the money they had already sent.\n\nSolution Offered: Transferred the caller to Maddie to file the report and advised them to give Maddie the contact details of the fraudulent actor along with any information he presented.\n\nFollow Up Link: N/A\n```",
+      "wording": [
+        "Transferred the caller to Maddie to file the report and advised them to give Maddie the contact details of the fraudulent actor along with any information he presented."
+      ],
+      "section_sha256": "546893f96c13c7a3c5b08c1b49f07f57179baf55904dbe0c12d92b5b65936d45"
+    },
+    {
+      "id": "834dccc52e136c6e",
+      "title": "Showami agent, seller did not show (showami, no show)",
+      "section": "PART 9 — Templates",
+      "aliases": [],
+      "context": "```\nProperty Address: N/A\n\nReason for Call: Showami agent called after the seller did not show for the in-home walkthrough.\n\nCustomer Concerns: Agent was unable to complete the visit and wanted to know how to be compensated.\n\nSolution Offered: Advised the agent to leave a comment in the Showami showing so they are compensated for the trip.\n\nFollow Up Link: N/A\n```",
+      "wording": [
+        "Advised the agent to leave a comment in the Showami showing so they are compensated for the trip."
+      ],
+      "section_sha256": "33d2b1874c4faf44e2f73795465c86ee060baa536197740e1130c1f25638996e"
+    },
+    {
+      "id": "f1486f27570ca392",
+      "title": "Walk or cancellation (walk, cancel)",
+      "section": "PART 9 — Templates",
+      "aliases": [
+        "walk",
+        "cancel",
+        "cancellation",
+        "why we walked",
+        "why walked",
+        "walked why"
+      ],
+      "context": "```\nProperty Address: N/A\n\nReason for Call: Seller called to discuss cancelling their contract with Opendoor.\n\nCustomer Concerns: Seller was reconsidering moving forward with the sale.\n\nSolution Offered: Went over the cancellation process with the seller and escalated to their home sale advisor to review.\n\nFollow Up Link: N/A\n```\n\nDo not write that the seller is walking unless they said so. Asking about\npost-diligence results and sounding hesitant is not walking.\n\n**Seller called to ask why Opendoor walked:** Do not ask the XA what they told\nthe seller. We do not give callers the reason for the walk. Write the note from\nwhat the XA stated on the call. When the shorthand is only that the seller asked\nwhy we walked, Solution Offered must not disclose an internal walk reason; use\nwhat they reported, or if they gave no other action, let the seller know we\ncannot share the reason for the walk.\n\n**Walk status shared without the reason** → the note says both, that the status\nwas shared and the reason was withheld. Never imply they were given the reason.\n\n**A suspected walk is internal.** Leave it out of the note entirely. It can drive\nurgency, such as escalating right away, but never appears as a seller concern.",
+      "wording": [
+        "Went over the cancellation process with the seller and escalated to their home sale advisor to review."
+      ],
+      "section_sha256": "48954bffb601af785807594be38b61566a4000cd7e742caf20f7b4e723f476d9"
+    },
+    {
+      "id": "f311816198cff28f",
+      "title": "Status check (status)",
+      "section": "PART 9 — Templates",
+      "aliases": [
+        "status",
+        "update",
+        "where things stand",
+        "where they were in the process"
+      ],
+      "context": "A seller calling to see where they are in the process is checking the\nstatus of their **offer**, not their file. Never default Reason for Call to\n\"file.\"\n\n```\nProperty Address: N/A\n\nReason for Call: Seller called to check on the status of their offer.\n\nCustomer Concerns: Seller wanted an update on where their offer stood.\n\nSolution Offered: Reviewed the offer with the seller and let them know we are reviewing the results.\n\nFollow Up Link: N/A\n```\n\nNever add reassurance the XA did not give. \"We are reviewing the results\" is the\nconfirmed phrase for pending diligence or inspection results. Do not write that\nthings are on track.",
+      "wording": [
+        "Reviewed the offer with the seller and let them know we are reviewing the results."
+      ],
+      "section_sha256": "09f9947098ad27606eb307d1d31916a5649fd599d9f85887c75609d9accead92"
+    },
+    {
+      "id": "791d8c800a6d0f97",
+      "title": "Checkout (checkout, dco)",
+      "section": "PART 9 — Templates",
+      "aliases": [
+        "checkout",
+        "dco",
+        "DCO",
+        "lco",
+        "LCO",
+        "keys"
+      ],
+      "context": "Checkout is returning keys, not completing a visit. Never write \"completing the\ncheckout visit.\"\n\n```\nProperty Address: N/A\n\nReason for Call: Agent called for the lockbox code to return the keys at the end of the transaction.\n\nCustomer Concerns: Agent needed to return the keys to the property.\n\nSolution Offered: Verified identity and license, and provided the lockbox code.\n\nFollow Up Link: N/A\n```\n\nDigital checkout photos received → \"Let the seller know we received the photos he\nuploaded for the digital checkout.\"",
+      "wording": [
+        "Verified identity and license, and provided the lockbox code."
+      ],
+      "section_sha256": "78a51f5e7136953352d2270d51e810aeba158659d22a07d36d421959ddbc8b58"
+    }
+  ]
+}

@@ -1,11 +1,11 @@
 // Synthetic browser-only layout and action checks. No real records or connectors.
 import assert from 'node:assert/strict';
-import {createServer} from 'node:http';
+import {createServer} from './browser_fixture.mjs';
 import {readFile} from 'node:fs/promises';
 import {createRequire} from 'node:module';
 const {chromium} = createRequire(import.meta.url)('playwright');
 const files = new Set(['index.html','sidebar.js','sidebar.css','history-view.js',
-  'conversation-view.js','theme.js','theme.css','ticket-review.js','ticket-review.css',
+  'conversation-view.js','thread-rail.js','theme.js','theme.css','ticket-review.js','ticket-review.css',
   'ticket-submit.js','ticket-submit.css','ticket-note-submit.js','automatic-corrections.js']);
 const call = {id:'synthetic-session',call_id:'synthetic-call',ready:true};
 const longNote = '```\nProperty Address: 123 Example Lane\n\nReason for Call: Synthetic appointment question.\n\nCustomer Concerns: Review access.\n\nSolution Offered: '
@@ -86,6 +86,8 @@ try {
     assert.equal(await page.locator('#workflow-panel').getAttribute('data-layout'),'reply');
     assert.deepEqual(await page.locator('#workflow-buttons button').allTextContents(),['Alex Example','Separate customer']);
     assert.equal(await visible('#workflow-buttons button'),true,'Reply choices stay beside the composer above long notes');
+    assert.equal(await page.locator('#workflow-reply').isVisible(),false,'Choices do not require text entry');
+    await page.locator('#workflow-answer-details summary').click();
     assert.equal(await page.locator('#workflow-reply').isVisible(),true,'Unknown/custom answers remain available');
     assert.equal(calls.length,0,'Opening any pending question remains read-only');
     const questionnaire='Which profile belongs to the caller?\n\n- Alex Example: alex.example@example.com\n- Another Example: another.example@example.com\n\nIs the caller’s number incorrectly attached to the profile?\n\n- Yes, incorrectly attached\n- No, legitimately shared\n- I’m not sure';
@@ -100,7 +102,9 @@ try {
         assert.equal(await visible('#workflow-heading'),true,'Reply title stays visible across workflows and window sizes');
         assert.equal(await visible('#query'),true,'Main composer stays visible');
         assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
-        assert.equal(await visible('#workflow-continue'),true,'Multi-choice submit is visible without any scrolling');
+        assert.equal(await page.locator('#workflow-continue').isVisible(),false,'Multi-choice answers continue on the final selection');
+        await page.locator('#workflow-answer-details summary').click();
+        assert.equal(await visible('#workflow-continue'),true,'Optional typed answer keeps its fixed continue control');
         await page.locator('#workflow-panel-body').evaluate(el=>el.scrollTop=el.scrollHeight);
         assert.equal(await visible('#workflow-continue'),true,'Submit stays fixed while the questions scroll');
         assert.equal(await visible('#workflow-heading'),true,'Reply title stays put after scrolling');
@@ -108,6 +112,51 @@ try {
         if(process.env.REPLY_SCREENSHOT && context.notes_chat && width===1463) {
           await page.screenshot({path:process.env.REPLY_SCREENSHOT.replace('.png',`-${theme}.png`)});
         }
+      }
+    }
+  }
+  // A single question used to keep its answer and Submit inside the scroller.
+  // Cover the recorded-size window and long single prompts across transports.
+  for (const extra of [
+    {route:'xa-notes',notes_chat:call},
+    {route:'xa-admin-account-merge',task_route:'xa-admin-account-merge',task_workflow_id:'synthetic-single'},
+    {route:'xa-quick-slack',workflow_id:'synthetic-single',workflow:{stage:'needs_input'}},
+  ]) {
+    for (const theme of ['light','dark']) {
+      for (const [width,height] of [[1463,697],[900,720],[390,640],[640,500]]) {
+        await page.setViewportSize({width,height});
+        const question='Which email should remain primary?\n\n- alex@example.invalid\n- alternate@example.invalid';
+        await page.evaluate(({extra,theme,question,longNote})=>{
+          document.documentElement.dataset.theme=theme;
+          chooseWorkspace(extra.route);
+          displayRunResult({status:'partial',result:longNote,needs_input:true,input_question:question,...extra,
+            ...(extra.workflow?{workflow:{...extra.workflow,question}}:{})},1);
+        },{extra,theme,question,longNote});
+        assert.equal(await page.locator('#workflow-form').evaluate(el=>el.parentElement.id),'workflow-panel');
+        assert.equal(await page.locator('#workflow-continue').isVisible(),false,'Single choices need no extra submit');
+        assert.equal(await page.locator('#workflow-reply').isVisible(),false,'Custom answers start collapsed');
+        await page.locator('#workflow-answer-details summary').click();
+        assert.equal(await visible('#workflow-continue'),true,`${theme} ${width}×${height} ${extra.route}: typed-answer submit needs no scroll`);
+        assert.equal(await visible('#workflow-reply'),true,'Custom answers stay available');
+        if(width>=900) {
+          assert.equal(await visible('#workflow-buttons button'),true,`${theme} ${width}×${height} ${extra.route}: short choices need no scroll`);
+          assert.equal(await page.locator('#workflow-scroll-hint').isVisible(),false,'No misleading more-below hint for short choices');
+        }
+        if(process.env.NEXT_STEP_SCREENSHOT && extra.notes_chat && width===1463) {
+          await page.screenshot({path:process.env.NEXT_STEP_SCREENSHOT.replace('.png',`-${theme}.png`)});
+        }
+        await page.locator('#workflow-reply').fill('Synthetic unsent answer');
+        await page.evaluate(()=>{
+          const extra=document.createElement('p');extra.textContent='Synthetic additional context. '.repeat(150);
+          document.querySelector('#workflow-panel-body').append(extra);
+        });
+        await page.locator('#workflow-panel-body').evaluate(el=>el.scrollTop=el.scrollHeight);
+        assert.equal(await visible('#workflow-continue'),true,'Submit stays visible after a long single question scrolls');
+        assert.equal(await visible('#workflow-reply'),true);
+        assert.equal(await page.locator('#workflow-reply').inputValue(),'Synthetic unsent answer');
+        assert.equal(await page.locator('#workflow-panel').evaluate(el=>el.scrollHeight<=el.clientHeight),true,'No outer-card clipping');
+        await page.evaluate(()=>document.querySelector('#workflow-panel-body > p:last-child')?.remove());
+        assert.equal(calls.length,0,'Layout and scrolling never continue a retained workflow');
       }
     }
   }
@@ -130,7 +179,7 @@ try {
   })),true,'Question labels sit inside cards, never across their borders');
   assert.equal(await visible('#query'),true,'Long decisions cannot displace the main composer');
   assert.equal(await page.locator('.conversation-body').evaluate(el=>el.clientHeight>80),true,'Long choices still leave reading room: '+JSON.stringify(await page.evaluate(()=>Object.fromEntries(['.workspace-header','.conversation-context','.conversation-body','.composer-area','#workflow-panel'].map(s=>[s,document.querySelector(s).getBoundingClientRect().height])))));
-  assert.equal(await visible('#workflow-continue'),true,'Submit is pinned before opening optional details');
+  assert.equal(await page.locator('#workflow-continue').isVisible(),false,'Choice answers do not expose an extra Submit step');
   await page.locator('#workflow-answer-details > summary').click();
   await page.locator('#workflow-reply').fill('Synthetic typed clarification only.');
   await page.locator('#workflow-continue').scrollIntoViewIfNeeded();

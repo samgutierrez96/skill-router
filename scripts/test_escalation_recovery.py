@@ -1,5 +1,6 @@
 """Synthetic recovery, current-evidence and feedback routing. No live actions."""
 import copy
+from datetime import datetime, timezone
 import json
 from http.client import HTTPConnection
 from pathlib import Path
@@ -15,7 +16,7 @@ import escalation_receipts
 import codex_runner
 import server
 import workflow_feedback
-from test_escalation_receipts import native, URL
+from test_escalation_receipts import native, URL, item, send
 from test_support import isolate_app_state
 
 
@@ -35,6 +36,162 @@ class RecoveryTests(unittest.TestCase):
     def complete(self, flows, **kwargs):
         return flows.execute('send and post it', lambda *args: native(),
             requested='send_and_post', request_id='original', **kwargs)
+
+    def complete_with_links(self, flows, *, caller, prop, url=URL, **kwargs):
+        """A completed run whose own composed Slack message names the case."""
+        saved = item()
+        message = '<@UFAKE> [123 Example St](' + prop + ')\nSeller <' + caller + '|Synthetic Caller> called.'
+        sent = send()
+        sent.update(server='codex_apps', tool='slack.slack_send_message')
+        sent['arguments'] = {'channel_id':'CFAKE', 'message':message}
+        sent['result']['content'][0]['text'] = json.dumps({'message_link':url})
+        saved['arguments']['variables']['body'] = saved['arguments']['variables']['body'].replace(
+            'Follow Up Link: N/A', 'Follow Up Link: ' + url)
+        parsed = codex_runner.parse_events('\n'.join(json.dumps({'type':'item.completed','item':value})
+            for value in (sent, saved, {'type':'agent_message','text':'Sent and posted.'})))
+        return flows.execute('send and post it', lambda *args: {'status':'finished', 'session_id':'synthetic', **parsed},
+            requested='send_and_post', request_id='original', **kwargs)
+
+    def test_recovery_carries_the_verified_caller_and_property_into_a_fresh_session(self):
+        """A fresh recovery chat must not re-derive identity from search hits."""
+        flows = escalations.Workflows()
+        caller = 'https://opshub.apps.opendoor.com/customers/synthetic-customer'
+        prop = 'https://opshub.apps.opendoor.com/property/synthetic-property'
+        first = self.complete_with_links(flows, caller=caller, prop=prop)
+        handle = first['workflow_id']
+        caller = first['workflow']['customer_url']
+        self.assertIn(caller, flows.items[handle]['case_links'],
+                      'Composing the note records the verified caller identity')
+        prompts = []
+        def unavailable(query, *args):
+            prompts.append(query)
+            return {'status':'finished', 'session_id':'fresh', 'result':'Current records unavailable.'}
+        flows.execute('I deleted this by mistake!! repost it', unavailable,
+            workflow_id=handle, action='reply', request_id='restore')
+        self.assertEqual(len(prompts), 1)
+        # The identity is stated before the untrusted historical blob, and the
+        # incidental Slack links are labelled as unverified search hits.
+        self.assertIn('Verified case identity', prompts[0])
+        self.assertIn(caller, prompts[0].split('Historical action context')[0])
+        self.assertIn('unverified search hits', prompts[0])
+        self.assertIn(caller, flows.items[handle]['case_identity'],
+                      'Recovery snapshots the identity the request already verified')
+        self.assertIn(prop, flows.items[handle]['case_identity'])
+        # Recovery keeps a single fresh session for the remaining steps; the
+        # identity snapshot travels with it rather than being re-derived.
+        flows.execute('', unavailable, workflow_id=handle, action='post_note', request_id='post')
+        self.assertNotIn('Verified case identity', prompts[-1],
+                         'A retained session is reused rather than re-seeded')
+
+    def test_note_on_an_unverified_account_is_blocked_not_completed(self):
+        """A fresh session posting to another seller must not close as complete."""
+        flows = escalations.Workflows()
+        first = self.complete(flows)
+        handle = first['workflow_id']
+        other = 'https://opshub.apps.opendoor.com/customers/other-seller'
+        wrong = native()
+        receipt = wrong['escalation_evidence']['posted_notes'][0]
+        receipt.update(customer_url=other, note_id='wrong-note')
+        calls = []
+        blocked = flows.execute('I deleted this by mistake!! repost it',
+            lambda *args: calls.append(args) or wrong, workflow_id=handle,
+            action='reply', request_id='restore')
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(blocked['workflow']['stage'], 'blocked')
+        self.assertNotIn('posted_note', blocked['workflow'])
+        self.assertIn('different customer record', blocked['workflow']['message'])
+
+    def test_recovery_links_do_not_become_this_requests_submitted_ticket(self):
+        """Incidental search links must not be treated as this case's artifact."""
+        unrelated = URL.replace('1234567890123456', '1234567890777777')
+        flows = escalations.Workflows()
+        first = self.complete(flows)
+        handle = first['workflow_id']
+        response = native()
+        response['escalation_evidence']['slack_urls'] = [unrelated]
+        response['escalation_evidence']['posted_notes'] = []
+        response['escalation_evidence']['sent_slack_urls'] = []
+        calls = []
+        recovered = flows.execute('I deleted this by mistake!! repost it',
+            lambda *args: calls.append(args) or response, workflow_id=handle,
+            action='reply', request_id='restore')
+        self.assertEqual(len(calls), 1)
+        self.assertNotEqual(recovered['workflow'].get('stage'), 'complete')
+        self.assertNotEqual(recovered['workflow'].get('slack_url') or '', unrelated,
+                            'An unrelated search hit is not this request\'s Slack message')
+        self.assertNotIn('posted_note', recovered['workflow'])
+
+    def test_bulleted_independent_questions_and_generic_go_keep_choices_pending(self):
+        question = ('- Was Alex the caller, using primary@example.invalid?\n'
+                    '- Is this number legitimately shared with Taylor, or incorrectly attached to their account?')
+        response = 'The current records conflict. Before I continue:\n\n' + question + '\n\nNothing sent or posted.'
+        self.assertEqual(escalations.native_question(response), question)
+        for action, command in [('reply', text) for text in ('go', 'go ahead', 'proceed', 'continue')] + [
+                ('post_note', ''), ('send_and_post', '')]:
+            with self.subTest(command=command, action=action):
+                flows = escalations.Workflows()
+                first = flows.execute('Escalate to Alex Example', lambda *args: {
+                    'status':'finished', 'session_id':'original-session', 'result':response},
+                    requested='send_and_post', request_id='first', source_revision='old')
+                self.assertEqual(first['workflow']['stage'], 'needs_input')
+                pending = flows.execute(command, lambda *args:self.fail('Go cannot answer factual questions'),
+                    workflow_id=first['workflow_id'], action=action, request_id='go', source_revision='new')
+                self.assertEqual(pending['workflow']['question'], question)
+                self.assertEqual(pending['execution_mode'], 'local')
+                self.assertEqual(flows.items[first['workflow_id']]['mode'], 'send_and_post')
+                self.assertNotIn('posted_note', pending['workflow'])
+
+    def test_recheck_changed_sources_retains_session_scope_and_stops_for_answers(self):
+        for action, query in (('reply', 'sorry check again'), ('recheck', '')):
+            with self.subTest(action=action):
+                flows = escalations.Workflows()
+                first = flows.execute('Escalate to Alex Example', lambda *args: {
+                    'status':'finished', 'session_id':'original-session', 'result':'Which caller?\n- Alex\n- Taylor'},
+                    requested='send_and_post', request_id='first', source_revision='old')
+                calls = []
+                def run(*args):
+                    calls.append(args)
+                    return {'status':'finished', 'session_id':'original-session',
+                        'loaded_instruction_revision':'new',
+                        'result':'Profile reread. Nothing sent or posted.\n\nWhich caller?\n- Alex\n- Taylor'}
+                checked = flows.execute(query, run, workflow_id=first['workflow_id'],
+                    action=action, request_id='recheck', source_revision='new')
+                self.assertEqual(len(calls), 1)
+                self.assertEqual(calls[0][1:3], ('recheck', 'original-session'))
+                self.assertIn('This turn is read-only', calls[0][0])
+                self.assertIn('then stop', calls[0][0])
+                self.assertEqual(checked['workflow']['stage'], 'needs_input')
+                item = flows.items[first['workflow_id']]
+                self.assertEqual(item['mode'], 'send_and_post')
+                self.assertEqual(item['source_revision'], 'new')
+                self.assertNotIn('posted_note', checked['workflow'])
+                flows.execute(query, run, workflow_id=first['workflow_id'],
+                    action=action, request_id='recheck', source_revision='new')
+                self.assertEqual(len(calls), 1, 'Duplicate recheck cannot add a model turn')
+                flows.execute('Regarding “Which caller?”: Alex', run, workflow_id=first['workflow_id'],
+                    action='reply', request_id='answer', source_revision='new')
+                self.assertEqual(calls[1][1:3], ('send_and_post', 'original-session'))
+
+    def test_server_recheck_refreshes_exact_sources_only_when_changed(self):
+        flows = server._escalation_workflows
+        first = flows.execute('Escalate to Alex Example', lambda *args: {
+            'status':'finished','session_id':'retained','result':'Which caller?\n- Alex\n- Taylor'},
+            requested='send_and_post', request_id='first', source_revision='old',
+            provider_id='codex-' + server.PROJECT_NATIVE_MODE)
+        for index in range(2):
+            with patch.object(server, 'workflow_source_revision', return_value='new'), \
+                    patch.object(server, 'run_owned_project', return_value={
+                        'status':'finished','thread_id':'retained','source_attachment_sha256':'verified-source',
+                        'result':'Which caller?\n- Alex\n- Taylor'}) as model:
+                checked = server.execute_with_codex('check again', 'xa-quick-slack', query='check again',
+                    workflow_id=first['workflow_id'], workflow_action='reply', request_id='recheck-'+str(index))
+            self.assertEqual(checked['workflow']['stage'], 'needs_input')
+            self.assertEqual(model.call_args.kwargs['resume_thread'], 'retained')
+            self.assertEqual(model.call_args.kwargs['reasoning_effort'], 'low')
+            self.assertEqual(model.call_args.kwargs.get('attach_source', False), index == 0)
+            if index == 0:
+                self.assertEqual(model.call_args.kwargs['native_refresh_sources'],
+                    (server.workflow_workspace('xa-quick-slack') / 'AGENTS.md',))
 
     def test_reviewed_draft_posts_in_same_workflow_with_fresh_sources_and_no_send(self):
         flows = escalations.Workflows()
@@ -95,6 +252,7 @@ class RecoveryTests(unittest.TestCase):
         existing = copy.deepcopy(first['workflow']['posted_note'])
         new_url = URL.replace('1234567890123456','1234567890888888')
         existing.update(note_id='current-ticket-note',body=existing['body'].replace(URL,new_url))
+        existing['created_at'] = datetime.fromtimestamp(flows.items[handle]['created'], timezone.utc).isoformat()
         existing['body_sha256'] = server.note_receipts.body_hash(existing['body'])
         text = '```\n' + existing['body'] + '\n```'
         flows.retain_reviewed_draft(handle,text,'new')
@@ -184,6 +342,7 @@ class RecoveryTests(unittest.TestCase):
             partial['escalation_evidence']['posted_notes'] = []
             new_url = URL.replace('1234567890123456', '1234567890888888')
             partial['escalation_evidence']['slack_urls'] = [new_url]
+            partial['escalation_evidence']['sent_slack_urls'] = [new_url]
             partial['result'] = 'Slack restored; note lookup unavailable.'
             recovered = flows.execute('Repost both.', lambda *args: copy.deepcopy(partial),
                 workflow_id=first['workflow_id'], request_id='partial')

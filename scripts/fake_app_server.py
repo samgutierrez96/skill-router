@@ -47,8 +47,14 @@ for line in sys.stdin:
         send({'id': request_id, 'result': result})
         if prompt == 'CRASH':
             sys.exit(1)
-        if prompt in {'WAIT', 'CHECKPOINT_WAIT', 'CHECKPOINT_CRASH'}:
+        if prompt in {'WAIT', 'WAIT_USAGE', 'CHECKPOINT_WAIT', 'CHECKPOINT_CRASH'}:
             send({'method':'turn/started', 'params':{'threadId':thread_id, 'turn':result['turn']}})
+            if prompt == 'WAIT_USAGE':
+                # A real provider reports counters before the turn finishes.
+                send({'method':'thread/tokenUsage/updated', 'params':{'threadId':thread_id,'turnId':turn_id,
+                    'tokenUsage':{'total':{'totalTokens':4321,'inputTokens':4000,'cachedInputTokens':3000,
+                        'outputTokens':321,'reasoningOutputTokens':40},'last':{'totalTokens':4321,
+                        'inputTokens':4000,'cachedInputTokens':3000,'outputTokens':321,'reasoningOutputTokens':40}}}})
             if prompt.startswith('CHECKPOINT_'):
                 send({'method':'item/completed', 'params':{'threadId':thread_id,'turnId':turn_id,
                     'item':{'id':'synthetic-readback','type':'mcpToolCall','server':'synthetic',
@@ -61,6 +67,14 @@ for line in sys.stdin:
                   'params': {'threadId': thread_id, 'turnId': turn_id}})
             continue
         send({'method': 'turn/started', 'params': {'threadId': thread_id, 'turn': result['turn']}})
+        if prompt in {'BROWSER_USED', 'BROWSER_TRANSPORT_CLOSED'}:
+            browser_item = {'id':'browser-health', 'type':'mcpToolCall',
+                            'server':'browser-mcp', 'tool':'browser_list_tabs',
+                            'status':'completed', 'result':{'content':[]}}
+            if prompt == 'BROWSER_TRANSPORT_CLOSED':
+                browser_item.update(status='failed', error={'message':'Transport closed'})
+            send({'method':'item/completed', 'params':{'threadId':thread_id,
+                  'turnId':turn_id, 'item':browser_item}})
         # Interleaved notifications must never contaminate another case.
         send({'method': 'item/completed', 'params': {'threadId': 'different-case',
               'item': {'id': 'wrong', 'type': 'agentMessage', 'text': 'WRONG CUSTOMER'}}})
@@ -82,8 +96,19 @@ for line in sys.stdin:
     elif method == 'thread/unsubscribe':
 
         result = {}
+    elif method == 'config/mcpServer/reload':
+        result = {}
     elif method == 'mcpServerStatus/list':
-        result = {'data':[], 'nextCursor':None}
+        tools = {'codex_apps':{'slack.slack_search_public_and_private':{}}, 'opshub':{'call_operation':{}}}
+        name = params.get('serverName')
+        result = {'data':[{'name':name, 'runtimeStatus':'connected','tools':tools.get(name,{})}]
+                  if name == 'opshub' or os.environ.get('FAKE_APP_SERVER_DIRECT_TOOLS') == '1' else [], 'nextCursor':None}
+    elif method == 'mcpServer/tool/call' and os.environ.get('FAKE_APP_SERVER_DIRECT_TOOLS') == '1':
+        if params.get('arguments', {}).get('synthetic_interactive'):
+            send({'id':'direct-operator-request', 'method':'mcpServer/elicitation/request',
+                  'params':{'threadId':params['threadId']}})
+            continue
+        result = {'content':[{'type':'text','text':json.dumps({'synthetic':True})}]}
     else:
         send({'id': request_id, 'error': {'code': -32601, 'message': 'Unknown fixture method'}})
         continue

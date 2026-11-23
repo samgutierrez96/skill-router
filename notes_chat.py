@@ -1,8 +1,11 @@
-"""One warm XA notes conversation, with explicit boundaries between caller cases.
+"""Durable XA caller lanes, with optional warm-session reuse for new calls.
 
 Only handles, revisions and action state are persisted. Notes, credentials and
-connector payloads remain in Codex's own conversation storage.
+connector payloads remain in Codex's own conversation storage. Explicit saved
+continuations detach archived callers without replacing a different active call.
 """
+import copy
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -10,34 +13,134 @@ import threading
 import uuid
 
 
+LATENCY_CONTEXT_TOKENS = 100000
+WORKFLOW_REASONING_EFFORT = 'low'
+
+
 class NotesChat:
-    def __init__(self, path):
+    def __init__(self, path, *, _registry=None):
         self.path = Path(path)
         self.lock = threading.Lock()
         self.responses = {}
         self.verified = False
         self.state = {}
+        self._registry = _registry if _registry is not None else self
+        self.sessions_lock = _registry.sessions_lock if _registry is not None else threading.RLock()
+        self.sessions = _registry.sessions if _registry is not None else {}
         if self.path.exists():
             try:
                 self.state = json.loads(self.path.read_text())
+                if not isinstance(self.state, dict):
+                    raise ValueError('Invalid saved notes state')
                 if self.state.get('running'):
                     self.state.update(running=False, attention=True)
             except (ValueError, OSError):
                 # Never silently replace an unreadable conversation/action state.
                 self.state = {'attention': True, 'storage_error': True}
 
-    def _save(self):
-        self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        temporary = self.path.with_suffix('.tmp')
-        fd = os.open(temporary, os.O_CREAT | os.O_TRUNC | os.O_WRONLY, 0o600)
-        with os.fdopen(fd, 'w') as handle:
-            json.dump(self.state, handle)
-        temporary.replace(self.path)
+    def for_session(self, chat_id=None, *, required=True):
+        """Resolve an exact retained session without replacing another caller."""
+        if not chat_id:
+            return self
+        with self.sessions_lock:
+            root = self._registry
+            directory = root.path.with_suffix('')
+            for path in directory.glob('*.json') if directory.exists() else []:
+                if path.stem not in root.sessions:
+                    root.sessions[path.stem] = NotesChat(path, _registry=root)
+            lanes = [root, *root.sessions.values()]
+            active = [lane for lane in lanes if lane.state.get('id') == chat_id]
+            if len(active) > 1:
+                raise ValueError('The saved notes session has conflicting owners. No caller was changed.')
+            if active:
+                return active[0]
+            archived = [lane for lane in lanes if any(item.get('id') == chat_id
+                        for item in lane.state.get('archived_sessions', []))]
+            if len(archived) > 1:
+                raise ValueError('The saved notes session has conflicting archives. No caller was changed.')
+            if archived:
+                return archived[0]
+        if required:
+            raise ValueError('This saved notes session could not be found. No caller was changed.')
+        return self  # Source-only receipts still check exact identity before touching state.
+
+    def for_call(self, chat_id, call_id):
+        """Give an explicitly continued archived caller its own durable lane.
+
+        The short registry/persistence lease never acquires another caller's
+        execution lock. Commit the child first; a crash can leave a historical
+        duplicate archive, but exact active-child resolution remains authoritative.
+        No model turn, identity decision or external action happens here.
+        """
+        if not all(isinstance(value, str) and value and len(value) <= 200 for value in (chat_id, call_id)):
+            raise ValueError('Reopen the intended saved call before continuing.')
+        with self.sessions_lock:
+            root = self._registry
+            owner = root.for_session(chat_id)
+            if owner.state.get('id') == chat_id:
+                if owner.state.get('call_id') != call_id:
+                    raise ValueError('The selected saved call does not match this notes session.')
+                return owner
+            matches = [item for item in owner.state.get('archived_sessions', [])
+                       if (item.get('id'),item.get('call_id')) == (chat_id,call_id)]
+            if len(matches) != 1 or not matches[0].get('thread_id') or matches[0].get('running'):
+                raise ValueError('This saved call cannot be resumed. No new call was started.')
+            previous = matches[0]
+            if any(lane.state.get('thread_id') == previous['thread_id']
+                   for lane in [root,*root.sessions.values()]):
+                raise ValueError('The saved runtime belongs to another active caller. Verify its context before continuing.')
+            key = 'saved-' + hashlib.sha256((chat_id+'\0'+call_id).encode()).hexdigest()
+            path = root.path.with_suffix('') / (key+'.json')
+            if key in root.sessions or path.exists():
+                raise ValueError('The saved-call session owner could not be verified. No state was overwritten.')
+            lane = NotesChat(path, _registry=root)
+            lane.state = copy.deepcopy(self._archive(previous))
+            lane.state['requests'] = list(dict.fromkeys([*previous.get('requests', []), *owner.state.get('requests', [])]))
+            lane.responses = {key:value for key,value in owner.responses.items() if key in lane.state['requests']}
+            lane._save(durable=True)
+            root.sessions[key] = lane
+            owner.state['archived_sessions'] = [item for item in owner.state.get('archived_sessions', []) if item is not previous]
+            owner._save(durable=True)
+            return lane
+
+    def independent_session(self, revision, request_id):
+        """One durable, deduplicated lane per explicit concurrent new request."""
+        root = self._registry
+        key = hashlib.sha256(request_id.encode()).hexdigest()
+        with self.sessions_lock:
+            if key not in root.sessions:
+                session = NotesChat(root.path.with_suffix('') / (key + '.json'), _registry=root)
+                if not session.state:
+                    session.state = {'id':uuid.uuid4().hex, 'revision':revision,
+                                     'rotation_reason':'concurrent_call', 'requests':[], 'call_count':0}
+                    session._save()
+                root.sessions[key] = session
+            return root.sessions[key]
+
+    def _save(self, *, durable=False):
+        with self.sessions_lock:
+            self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            temporary = self.path.with_suffix('.tmp')
+            fd = os.open(temporary, os.O_CREAT | os.O_TRUNC | os.O_WRONLY, 0o600)
+            with os.fdopen(fd, 'w') as handle:
+                json.dump(self.state, handle)
+                if durable:
+                    handle.flush()
+                    os.fsync(handle.fileno())
+            temporary.replace(self.path)
+            if durable:
+                directory = os.open(self.path.parent, os.O_RDONLY)
+                try:
+                    os.fsync(directory)
+                finally:
+                    os.close(directory)
 
     def context_status(self):
         s = self.state
         tokens, window = s.get('context_tokens'), s.get('context_window')
-        limit = int(window * .8) if window else 100000
+        # Capacity is not a latency budget. Rotate only between settled callers,
+        # well before a million-token model would force compaction.
+        limit = min(int(window * .8), LATENCY_CONTEXT_TOKENS) if window else LATENCY_CONTEXT_TOKENS
         due = bool(tokens is not None and tokens >= limit)
         # No measured context is not an empty context. Bound unmeasured reuse.
         measured_at = s.get('usage_call_count', 0)
@@ -95,14 +198,19 @@ class NotesChat:
                              and chat_id and call_id and item.get('thread_id')), None)
             if previous is None:
                 raise ValueError('This saved call cannot be resumed. No new call was started.')
-            archived.remove(previous)
-            if s.get('id'):
-                archived.append(self._archive(s))
-            # Deduplication remains global across archived and active sessions.
-            requests = list(dict.fromkeys([*previous.get('requests', []), *s.get('requests', [])]))
-            self.state = {**previous, 'requests': requests, 'archived_sessions': archived}
-            self.verified = False
-            self._save()
+            with self.sessions_lock:
+                # Re-read inside the persistence lease; another call may have
+                # detached an archive without touching this execution lock.
+                archived = list(s.get('archived_sessions', []))
+                if previous not in archived:
+                    raise ValueError('The saved call moved to its own session. Reopen its current context.')
+                archived.remove(previous)
+                if s.get('id'):
+                    archived.append(self._archive(s))
+                requests = list(dict.fromkeys([*previous.get('requests', []), *s.get('requests', [])]))
+                self.state = {**previous, 'requests': requests, 'archived_sessions': archived}
+                self.verified = False
+                self._save()
         finally:
             self.lock.release()
 
@@ -125,14 +233,15 @@ class NotesChat:
             if not separate and (reset or changed or rotate) and (s.get('needs_input') or s.get('attention')):
                 return self.error('Resolve or verify the current call before replacing its XA notes chat.')
             if separate or reset or changed or rotate or not s.get('id'):
-                archived = list(s.get('archived_sessions', []))
-                if s.get('id'):
-                    archived.append(self._archive(s))
-                self.state = s = {'id': uuid.uuid4().hex, 'revision': revision,
-                                 'rotation_reason': 'separate_call' if separate else 'manual' if reset else 'instructions_changed' if changed else 'context_limit' if rotate else 'first_use',
-                                 'call_count': 0, 'requests': list(s.get('requests', [])),
-                                 'archived_sessions': archived}
-                self.verified = False
+                with self.sessions_lock:
+                    archived = list(s.get('archived_sessions', []))
+                    if s.get('id'):
+                        archived.append(self._archive(s))
+                    self.state = s = {'id': uuid.uuid4().hex, 'revision': revision,
+                                     'rotation_reason': 'separate_call' if separate else 'manual' if reset else 'instructions_changed' if changed else 'context_limit' if rotate else 'first_use',
+                                     'call_count': 0, 'requests': list(s.get('requests', [])),
+                                     'archived_sessions': archived}
+                    self.verified = False
             if self.verified:
                 return {'status': 'finished', 'result': 'Ready when you are.', 'notes_chat': self.public(revision)}
             if defer:
@@ -164,21 +273,30 @@ class NotesChat:
         finally:
             self.lock.release()
 
-    def confirm_recorded_post(self, chat_id, call_id, thread_id, receipt, *, resolved_correction=False):
+    @staticmethod
+    def record_confirmed_note(state, call_id, receipt, *, keep_pending=False):
+        """Caller-bound local evidence only; caller must hold both state locks."""
+        saved = {'call_id':call_id, **receipt}
+        if saved not in state.get('post_receipts', []):
+            state['post_receipts'] = [*state.get('post_receipts', []), saved]
+        state.update(attention=keep_pending, post_requested=False,
+                     needs_input=bool(keep_pending and state.get('needs_input')))
+
+    def confirm_recorded_post(self, chat_id, call_id, thread_id, receipt, *, resolved_correction=False,
+                              expected_requests=None):
         """Reconcile a checked runtime receipt, without invoking the workflow."""
-        with self.lock:
+        with self.lock, self.sessions_lock:
             active = self.state
             candidates = [s for s in [active, *active.get('archived_sessions', [])]
                           if (s.get('id'), s.get('call_id'), s.get('thread_id')) == (chat_id, call_id, thread_id)]
             if len(candidates) != 1 or candidates[0].get('running'):
                 raise ValueError('The saved call changed. No saved state was updated.')
             s = candidates[0]
+            if expected_requests is not None and s.get('requests', []) != expected_requests:
+                raise ValueError('The saved call changed during verification. No saved state was updated.')
             if s.get('needs_input') and not resolved_correction:
                 raise ValueError('The call still has an unanswered question; receipt verification cannot dismiss it.')
-            saved = {'call_id': call_id, **receipt}
-            if saved not in s.get('post_receipts', []):
-                s['post_receipts'] = [*s.get('post_receipts', []), saved]
-            s.update(attention=False, post_requested=False, needs_input=False)
+            self.record_confirmed_note(s, call_id, receipt)
             self._save()
             if s is active:
                 return self.public()
@@ -241,8 +359,10 @@ class NotesChat:
                     # or lose the real diagnostic behind a missing-thread error.
                     # Keep request deduplication, but restore the prior caller.
                     requests = s['requests']
-                    self.state = {**previous, 'requests':requests}
-                    self._save()
+                    with self.sessions_lock:
+                        self.state = {**previous, 'requests':requests,
+                                      **({'archived_sessions':s['archived_sessions']} if 'archived_sessions' in s else {})}
+                        self._save()
                     response = {**{k:v for k,v in result.items() if k != 'thread_id'},
                                 'status':'error', 'needs_input':False,
                                 'recovery_action':action, 'task_post_requested':turn_post_requested,

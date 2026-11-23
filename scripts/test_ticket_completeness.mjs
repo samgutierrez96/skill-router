@@ -37,7 +37,7 @@ const server=createServer(async(req,res)=>{
     res.setHeader('Content-Type','application/json');res.end(JSON.stringify(data));return;
   }
   const filename=path==='/'?'index.html':path.slice(1);
-  if(!['index.html','conversation-view.js','history-view.js','sidebar.js','sidebar.css','ticket-review.css'].includes(filename)) {
+  if(!['index.html','conversation-view.js','thread-rail.js','history-view.js','sidebar.js','sidebar.css','ticket-review.css'].includes(filename)) {
     res.writeHead(404);res.end();return;
   }
   res.setHeader('Content-Type',filename.endsWith('.js')?'text/javascript':filename.endsWith('.css')?'text/css':'text/html');
@@ -52,14 +52,14 @@ try {
   await page.evaluate(async number=>{await openTicket(number);},ticket);
   await page.locator('#query').fill(question);
   await page.locator('#submit').click();
-  await page.waitForFunction(()=>document.querySelector('#output').textContent.includes('Revised drafts, not sent'));
+  await page.waitForFunction(()=>document.querySelector('#output').textContent.includes('Customer reply and internal note updated · Saved locally · Not posted'));
   assert.equal(calls.filter(x=>x.path==='/api/run').length,1);
   assert.equal(calls.find(x=>x.path==='/api/run').payload.query,question);
   assert.equal(await page.locator('#output .copy-card').count(),2);
   assert.match(await page.locator('#output .copy-card pre').first().textContent(),/unresolved offer inquiry/);
   assert.match(await page.locator('#output .copy-card pre').nth(1).textContent(),/property type unconfirmed/);
   assert.equal(await page.locator('#ticket-history').evaluate(node=>node.open),false);
-  assert.equal(await page.locator('#output .operator-context pre').isVisible(),true,'Review explanation is printed outside history');
+  assert.equal(await page.locator('#output .operator-context').count(),0,'A completed ticket draft has no redundant Operator context');
   await page.locator('#output .copy-card').first().locator('summary').click();
   await page.locator('#output .copy-card').first().getByRole('button',{name:'Edit',exact:true}).click();
   await page.locator('#output .copy-card textarea').first().fill('Operator-edited fixture reply.');
@@ -73,12 +73,15 @@ try {
   assert.match(await page.locator('[data-incomplete-answer]').textContent(),/missing request/);
   assert.equal(await page.locator('#output .copy-card').count(),2);
   assert.match(await page.locator('#output').textContent(),/Previous|previous saved draft|could not finish/);
+  assert.equal(await page.locator('.copy-card-header h2[data-previous-draft]').count(),2);
   assert.equal(calls.filter(x=>x.path==='/api/run').length,2,'Failed format never auto-retries');
   const beforeReload=calls.filter(x=>x.path==='/api/run').length;
   await page.reload();await page.evaluate(async number=>{await openTicket(number);},ticket);
   assert.equal(await page.locator('#ticket-history').evaluate(node=>node.open),false);
   assert.equal(await page.locator('[data-incomplete-answer] pre').isVisible(),true,'Reload keeps the failed answer visible');
   assert.equal(await page.locator('#output .copy-card').count(),2);
+  assert.equal(await page.locator('.copy-card-header h2[data-previous-draft]').count(),2,
+    'Restoring a failed saved revision still labels the preserved drafts as not revised');
   assert.equal(calls.filter(x=>x.path==='/api/run').length,beforeReload,'Reading saved work never replays it');
   // Recover an older format error with a draft-only revision, not a previous-action replay.
   fail=false;
@@ -88,7 +91,7 @@ try {
       message:'Incomplete legacy response.',result:'The underlying inquiry was missed.'},0);
   },ticket);
   await page.getByRole('button',{name:'Revise reply & internal note',exact:true}).click();
-  await page.waitForFunction(()=>document.querySelector('#output').textContent.includes('Revised drafts, not sent'));
+  await page.waitForFunction(()=>!runInFlight&&document.querySelector('[data-ticket-draft-saved]'));
   const recovery=calls.filter(x=>x.path==='/api/run').at(-1).payload;
   assert.match(recovery.query,/Draft only: do not send, post, update records/);
   assert.match(recovery.query,/Did you catch everything/);

@@ -1,0 +1,156 @@
+# Private macro learning and review
+
+Implemented locally November 20, 2026 after Sam explicitly approved the planned
+system. Activation requires the updated Python service and a safe page refresh;
+maintenance does not restart the running service or reload an active work tab.
+This replaces the earlier deferred status for the bounded learning/review layer.
+
+## Scope
+
+Only completed submitted operator requests in Notes (`xa-notes`) and Escalations
+(`xa-quick-slack`) are considered. This is a deterministic private writing-pattern
+queue, not model training, general language understanding, policy learning or an
+action engine. Generated notes, receipts and connector responses are not used
+as training examples. Zendesk, account merge and verification routes are excluded.
+Owning skills, provenance inventories, approved team sheets and business rules
+are unchanged. A user-approved macro is optional literal writing, not authority
+or proof of any verification, appointment, post, send or account change.
+
+## Collection and privacy boundary
+
+`ChatHistory.finish` has an optional observer called after the normal saved
+result and outside the history lock. It provides operator text and minimal
+route/caller/workflow lineage, not generated note bodies, receipts, traces or
+connector data. Its failure cannot replace a result or replay an action.
+Imports and constructors do not read or write learning state.
+
+`macro_learning.py` splits eligible operator wording into bounded reason,
+concern or reported-action clauses. A conservative vocabulary filter accepts
+only reviewed general grammar and public macro vocabulary. Identifying lines,
+names/unknown words, phone/email/URL/address/number clauses, code values, policy
+or timing rules, instructions, and sensitive action/identity receipts are
+withheld rather than stored as examples. This intentionally misses unfamiliar
+but potentially valid wording; it is not an unrestricted PII-redaction model.
+Only the generalized phrases that pass this filter may enter the queue or an
+approval. Private or unsupported text typed into an approval form is rejected,
+not silently saved. Existing source-derived identity wording stays in the
+owning workflow, not learned as a new standing rule.
+
+The public `macro-learning-catalog.json` is a derived, customer-free export of
+the existing writing catalog, used for vocabulary and exact duplicate checks.
+Its source hash must match `request-macros.js`; drift fails closed rather than
+using stale data. It contains no private learned data. Rebuild/review the export
+with `scripts/build_macro_learning_catalog.mjs` after changing the public macro
+source, then run the builder with `--check`. This is application display data,
+not another business-rule source.
+
+Private state lives only in ignored `STATE_ROOT/macro-learning.json`. It stores
+generalized wording, type, caller restriction, observed/approved route scope,
+version, counts and bounded keyed origin/feedback hashes. Original customer or
+request IDs are not persisted in it. The original conversation history remains
+separate. Atomic writes use a private temporary file and process-wide per-path
+locking. Invalid schema, unrecognized fields, privacy failures, catalog drift
+or unreadable storage stay visibly unavailable and are not reset on read.
+
+## Repetition and proposal states
+
+The same normalized phrase must occur in three separate caller/workflow groups
+to move from `collecting` to `pending`. Unbound old requests are withheld; a
+request ID alone does not prove a separate caller. First-turn Escalations use
+their server-returned workflow handle, so their later follow-ups deduplicate too.
+Repeated requests, retries and a same-call
+Notes/Escalations handoff do not inflate its count. Identical action shorthand
+for different explicitly supplied caller types is kept separate. An exact
+existing-writing duplicate is marked `covered`, not proposed as a new macro.
+Metadata is not evidence of successful customer actions.
+
+Collection defaults on once the updated service is activated. It is bounded to
+500 patterns and 20,000 origin hashes, with no silent eviction/relearning loop.
+At capacity the review shows a concrete limit warning. Pausing stops new
+observations and usage feedback but does not silently remove already-approved writing.
+
+Opening the review or refreshing its metadata is read-only. **Review saved
+work** is a distinct explicit action covering at most the latest 1,000 saved
+requests. It only reads their operator wording, uses the same filter/dedup and
+makes one atomic private learning write. It never resumes those conversations,
+replays tools or scans the vault. The separate one-time vault review does not
+become a continuous data source.
+
+## Approval, use and recovery
+
+The Macro review dialog supports status filters, local search, more-results
+navigation, exact wording review/edit, approve/re-approve, reject, disable and
+forget. Unsaved proposal edits stay in browser memory across ordinary review
+navigation, never in the pattern store until explicitly approved. Stale edits
+cannot silently apply to a newer proposal version.
+
+Mutations bind an exact pattern ID and version. Approval validates the complete
+trigger, label, kind and literal body; existing/private duplicate wording,
+unknown/private/policy text and caller-type changes are rejected. Approved route
+scope is frozen at approval: later observations in another workflow do not
+expand it without a new explicit review. Same-version repeat approval and stale
+reject/disable requests fail rather than overwriting the newer definition.
+
+Only approved generalized macros enter `RequestMacros.setApproved`. Matching
+stays local, needs a strong phrase prefix and the explicitly supplied caller and
+approved workflow scope. Existing pending/busy/ticket/correction/caret guards
+still apply. Ordinary acceptance adds literal wording without deleting any
+operator facts; explicit slash selection replaces only its slash token. The
+current approval version is checked before applying a visible suggestion, and
+undo remains available. Malformed or unavailable learned data clears learned
+suggestions, while built-in macros continue to work.
+
+Optional insertion and explicit “Not this call type” feedback send only an
+approved ID/version, event and random nonce, never the draft or caller identity.
+Recent duplicate feedback is idempotent. Feedback is writing-use information,
+not a posting receipt, automatic global rejection or authorization to promote
+anything. Plain Escape is not negative learning. Periodic visible-page metadata
+refresh and foreground refresh update the badge/approved set; unchanged data
+does not repaint the composer, and the badge has a fixed width.
+
+Rejecting a proposal is not undone by more repetitions. Disable removes an
+approved macro from suggestions. Forget removes its wording and retains only a
+suppression fingerprint so it is not immediately relearned. **Delete learning
+data and pause** requires the typed confirmation `DELETE LEARNING DATA`, clears
+the private patterns, approvals and feedback, rotates the origin salt, and
+pauses collection. It does not delete original chats or alter built-in/team
+macros. Inconsistent/unreadable stores require repair rather than destructive
+automatic recovery.
+
+## API and activation
+
+The same-origin `/api/macro-learning` read and JSON mutations have host/origin,
+content-type, bounded payload and exact-field checks. No action accepts a
+customer destination, tool instruction, arbitrary path or caller draft. The
+existing workflow executor is not an entry point for this feature.
+
+The runtime advertises `private_macro_learning`. Older running services do not
+show an unworking review control or start collection from new static files.
+The feature is implemented and tested locally, not live-activated merely by
+saving code. Obtain action-specific permission before restarting the service;
+preserve active calls, in-flight work and unsent drafts. Never restart/replay
+customer work to seed or test learning.
+
+## Verification
+
+Use `python3 scripts/safe_checks.py unittest` for the complete provider-free
+suite, including `test_macro_learning.py`, `test_macro_learning_http.py` and
+existing history/source/action isolation. The focused Python tests cover privacy,
+threshold/dedup, concurrency, atomic saved review, exact approval versions,
+caller/scope boundaries, duplicate checks, pause/forget/reset, source drift,
+corrupt stores, same-origin protection and observer-failure isolation.
+
+`node scripts/test_learned_macros.mjs` checks the approved-only browser matcher.
+With bundled Playwright on `NODE_PATH`, `test_macro_learning_ui.mjs` exercises
+the actual page and real Python backend in a fresh headless browser. Its bundled
+`fake_macro_learning_server.py` installs safe-check guards before imports, binds
+an allocated loopback port, seeds only synthetic temporary history and forbids
+all model/customer-action routes. It covers explicit saved review, approval,
+insertion/undo, original draft/context preservation, the new-submission hook,
+pending guards, stale saves, disable/pause/reset and responsive themes. Screenshots
+remain outside the repository. Existing macro, readability, adaptive/compact
+composer, submission and routing suites remain applicable.
+
+No production state was populated, no live tab was refreshed, and no service was
+restarted during implementation. Publication stays with the existing 7 p.m.
+America/New_York sync; private learning state never belongs in GitHub.

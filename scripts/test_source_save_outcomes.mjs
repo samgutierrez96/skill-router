@@ -53,6 +53,7 @@ try{
     assert.equal(await page.locator('#output .copy-card').count(),2);
     assert.match(await page.locator('#output .history-notice').innerText(),/Future-use save blocked/);
     assert.match(await page.locator('#correction-receipt').innerText(),/Correction save blocked/);
+    assert.equal((await page.locator('#output').innerText()).includes(blocked.message),false,'Technical save diagnostics stay in correction details, not a second banner');
     assert.equal(await page.locator('[data-source-review-response]').evaluate(node=>node.open),false);
     assert.equal(await page.locator('#output').getByText(claim,{exact:true}).isVisible(),false);
     assert.equal(await page.locator('[data-incomplete-answer]').count(),0);
@@ -78,6 +79,13 @@ try{
     'A verified source-only save must explicitly distinguish unchanged drafts');
   await page.screenshot({path:'/tmp/skill-router-source-only-outcome.png'});
   const corrected='```\nCorrected synthetic reply.\n```\n\n```\nCorrected synthetic note.\n```';
+  await page.evaluate(data=>displayRunResult(data),{...base,result:corrected,
+    response_kind:'maintenance',correction_save:blocked});
+  assert.match(await page.locator('#output .copy-card pre').first().innerText(),/Corrected synthetic reply/,
+    'A native draft pair cannot be discarded because its independent source save was blocked');
+  assert.match(await page.locator('.draft-update-status').innerText(),/Updated drafts, not sent/);
+  assert.doesNotMatch(await page.locator('#output').innerText(),/drafts below have not been revised/);
+  assert.match(await page.locator('#correction-receipt').innerText(),/Correction save blocked/);
   await page.evaluate(data=>displayRunResult(data),{...base,result:corrected,source_save_draft:true,
     reply_check_draft:true,correction_save:{status:'pending',message:'Synthetic save review pending.'}});
   assert.match(await page.locator('.draft-update-status').innerText(),/Future-use save pending/);
@@ -115,6 +123,39 @@ try{
   assert.match(requests[0].query,/Do not save or change instructions/);
   assert.match(requests[0].query,/do not send, post, update records/);
   assert.equal(actions,1,'Recovery updates drafts, never applies or resubmits the source save');
+  reviews.splice(0,reviews.length,
+    {id:'blocked-save',ticketId:ticket,route:'zendesk',state:'finished',createdAt:10,updatedAt:10,
+      data:{status:'finished',correction_save:blocked}},
+    {id:'later-edit',ticketId:ticket,route:'zendesk',state:'finished',createdAt:20,updatedAt:20,
+      data:{status:'finished',draft_edit:true,draft_edit_draft:true,result:corrected}});
+  chat.turns=[{role:'assistant',status:'finished',text:corrected,draft_edit:true,draft_edit_draft:true,at:1}];
+  await page.reload();await page.waitForFunction(()=>requestRuns().has('later-edit'));
+  await page.evaluate(ticket=>openTicket(ticket),ticket);
+  assert.match(await page.locator('#correction-receipt').innerText(),/Correction save blocked/,
+    'Reopening a later draft edit must retain the earlier unresolved save');
+  assert.match(await page.locator('#output .copy-card pre').first().innerText(),/Corrected synthetic reply/);
+  await page.evaluate(data=>displayRunResult(data),{...base,result:corrected,draft_edit:true,draft_edit_draft:true});
+  assert.match(await page.locator('#correction-receipt').innerText(),/Correction save blocked/,
+    'A live draft-only revision also retains its separate source-save blocker');
+  assert.equal(actions,1,'Restoring the unresolved save cannot retry it or send anything');
+  reviews.push({id:'stale-session',ticketId:ticket,route:'zendesk',state:'finished',createdAt:30,updatedAt:30,
+    query:'Save the reusable lesson only.',data:{status:'needs_input',route:'zendesk',ticket_id:ticket,
+      needs_clean_session:true,message:'Synthetic older action session.'}});
+  await page.reload();await page.waitForFunction(()=>requestRuns().has('stale-session'));
+  await page.locator('.conversation-open').filter({hasText:`Ticket #${ticket}`}).click();
+  assert.match(await page.locator('#output .copy-card pre').first().innerText(),/Corrected synthetic reply/,
+    'The normal sidebar path restores the latest draft instead of replaying the newest stale-session response');
+  assert.equal(await page.locator('#ticket-history').evaluate(node=>node.open),false);
+  assert.equal(actions,1,'Sidebar recovery is read-only');
+  assert.deepEqual(await page.evaluate(()=>{
+    const snapshot={messages:[{source:'zendesk',id:'123',body:'Synthetic guest access restriction.'}]};
+    const prior={role:'assistant',status:'finished',text:'```\nOriginal reply\n```\n```\nOriginal note\n```',incoming_id:123,conversation_snapshot:snapshot};
+    const revised={...prior,incoming_id:null,conversation_snapshot:JSON.parse(JSON.stringify(snapshot))};
+    const chat={turns:[prior,revised]};
+    const recovered=savedTicketDraftIncomingId(chat);
+    revised.conversation_snapshot.messages[0].body='A different message.';
+    return [recovered,savedTicketDraftIncomingId(chat),savedTicketDraftIncomingId(null)];
+  }),[123,null,null],'Legacy incoming bindings require exact matching message evidence');
   assert.deepEqual(errors,[]);
   console.log('PASS: receipt-backed save outcomes override unsupported native prose; originals collapse; saved history is read-only; corrected drafts and genuine draft failures remain distinct.');
 }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}

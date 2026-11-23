@@ -1,6 +1,6 @@
 // Synthetic localhost fixtures only. No live customer reads, model calls or writes.
 import assert from 'node:assert/strict';
-import {createServer} from 'node:http';
+import {createServer} from './browser_fixture.mjs';
 import {readFile} from 'node:fs/promises';
 import {createRequire} from 'node:module';
 const {chromium} = createRequire(import.meta.url)('playwright');
@@ -8,6 +8,8 @@ const ids = ['5123456','5123457'];
 const chats = ids.map(ticket_id => ({ticket_id,updated:1,running:false,turns:[]}));
 const calls = [], errors = [];
 let failLoad = false, wrongTicket = false, failRead = false, delay = 0, incomingId = 10;
+let holdRead = false;
+const heldReads = [];
 const text = '```\nSynthetic customer reply.\n```\n\n```\nSynthetic internal note.\n```';
 const server = createServer(async (req,res) => {
   const path = new URL(req.url,'http://localhost').pathname;
@@ -26,6 +28,7 @@ const server = createServer(async (req,res) => {
       if (payload.ticket_id && wrongTicket) data.ticket_chat = chats.find(c => c.ticket_id !== payload.ticket_id);
     }
     if (path === '/api/zendesk-review') {
+      if (holdRead) await new Promise(resolve => heldReads.push({ticket:payload.ticket_id,resolve}));
       if (failRead) data = {status:'error',message:'Synthetic preview unavailable.'};
       else {
         const ticket = {ticket_id:payload.ticket_id,status:'open',requester_id:42,requester_name:'Alex Example',
@@ -43,7 +46,7 @@ const server = createServer(async (req,res) => {
   }
   const file = path === '/' ? 'index.html' : path.slice(1);
   if (!['index.html','theme.js','theme.css','sidebar.js','sidebar.css','ticket-review.js','ticket-review.css',
-    'history-view.js','conversation-view.js','automatic-corrections.js','ticket-submit.js','ticket-submit.css',
+    'history-view.js','conversation-view.js','thread-rail.js','automatic-corrections.js','ticket-submit.js','ticket-submit.css',
     'ticket-note-submit.js'].includes(file)) { res.writeHead(404); res.end(); return; }
   res.setHeader('Content-Type',file.endsWith('.js') ? 'text/javascript' : file.endsWith('.css') ? 'text/css' : 'text/html');
   res.end(await readFile(new URL('../'+file,import.meta.url)));
@@ -51,13 +54,51 @@ const server = createServer(async (req,res) => {
 await new Promise(resolve => server.listen(0,'127.0.0.1',resolve));
 const browser = await chromium.launch({headless:true});
 try {
-  const page = await browser.newPage({viewport:{width:1440,height:900}});
+  let page = await browser.newPage({viewport:{width:1440,height:900}});
   page.on('pageerror',error => errors.push(error.message));
   await page.goto(`http://127.0.0.1:${server.address().port}/`);
   await page.waitForFunction(() => window.TicketReview?.instance);
+  // Slow first reads must not flash a centered CTA that later moves right.
+  holdRead = true;
+  await page.evaluate(id => openTicket(id),ids[0]);
+  await page.waitForFunction(() => document.querySelector('#ticket-review-identity').dataset.loadingTicket);
+  assert.equal(await page.locator('#workspace-empty').isVisible(),false,'No temporary centered Draft reply while the message loads');
+  assert.match(await page.locator('#ticket-review-identity').textContent(),/Loading customer message/);
+  await page.evaluate(id => openTicket(id),ids[1]);
+  await page.waitForFunction(id => document.querySelector('#ticket-review-identity').dataset.loadingTicket === id,ids[1]);
+  for (let attempt = 0; heldReads.length < 2 && attempt < 100; attempt++) await new Promise(resolve => setTimeout(resolve,10));
+  assert.equal(heldReads.length,2,'Both synthetic message reads reached the held fixture');
+  heldReads.find(read => read.ticket === ids[0]).resolve();
+  await page.waitForResponse(response => response.url().endsWith('/api/zendesk-review'));
+  assert.equal(await page.locator('#ticket-review-identity').getAttribute('data-loading-ticket'),ids[1],'A stale read cannot remove the new ticket loading state');
+  heldReads.find(read => read.ticket === ids[1]).resolve();
+  await page.waitForSelector('[data-incoming-draft]');
+  assert.equal(await page.locator('#workspace-empty').isVisible(),false);
+  assert.equal(await page.locator('#ticket-incoming').getAttribute('data-ticket-id'),ids[1]);
+  if (process.env.TICKET_READY_SCREENSHOT) await page.screenshot({path:process.env.TICKET_READY_SCREENSHOT});
+  await page.setViewportSize({width:390,height:900});
+  assert.equal(await page.locator('[data-incoming-draft]').isVisible(),true);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  const action = await page.locator('[data-incoming-draft]').elementHandle();
+  holdRead = false;
+  await page.evaluate(() => TicketReview.instance.refreshCurrent(true));
+  assert.equal(await action.evaluate(node => node === document.querySelector('[data-incoming-draft]')),true,'An unchanged poll preserves the button and focus target');
+  assert.equal(calls.some(c => c.path === '/api/run'),false,'Loading and polling never generate a draft');
+  await page.close();
+  page = await browser.newPage({viewport:{width:1440,height:900}});
+  page.on('pageerror',error => errors.push(error.message));
+  await page.goto(`http://127.0.0.1:${server.address().port}/`);
+  await page.waitForFunction(() => window.TicketReview?.instance);
+  failRead = true;
+  await page.evaluate(id => openTicket(id),ids[0]);
+  await page.waitForFunction(() => document.querySelector('#ticket-live-status').textContent.includes('unavailable'));
+  assert.equal(await page.locator('#ticket-empty-draft').isVisible(),true,'A failed initial message read restores the guarded fallback');
+  assert.equal(await page.locator('#ticket-review-identity').isVisible(),false,'Loading feedback does not get stuck after a failure');
+  failRead = false;
   // Isolate saved-history empty/error behavior; polling has its own live-message suite.
   await page.evaluate(()=>{TicketReview.instance.refreshCurrent=async()=>{};});
   await page.evaluate(id => openTicket(id),ids[0]);
+  await page.waitForFunction(()=>!ticketsLoading);
   assert.equal(await page.locator('#welcome-title').textContent(),`Ticket #${ids[0]} opened.`);
   assert.equal(await page.locator('#ticket-empty-draft').isVisible(),true,'An empty saved ticket has a direct draft action');
   if (process.env.TICKET_EMPTY_SCREENSHOT) await page.screenshot({path:process.env.TICKET_EMPTY_SCREENSHOT});
@@ -81,12 +122,12 @@ try {
   await page.locator('#ticket-load-retry').click();
   await page.waitForFunction(() => document.querySelector('#ticket-load-state').hidden);
   failRead = true;
-  await page.locator('#ticket-empty-draft').click();
+  await page.getByRole('button',{name:'Draft reply',exact:true}).click();
   await page.waitForFunction(() => !document.querySelector('#ticket-draft-status').hidden);
   assert.match(await page.locator('#ticket-draft-status').textContent(),/Nothing was drafted|unavailable/);
   assert.equal(calls.some(c => c.path === '/api/run'),false,'A failed evidence read never starts a draft');
   failRead = false;
-  await page.locator('#ticket-empty-draft').click();
+  await page.getByRole('button',{name:'Draft reply',exact:true}).click();
   await page.waitForFunction(() => document.querySelectorAll('#output .copy-card').length === 2);
   assert.equal(calls.filter(c => c.path === '/api/run').length,1);
   const run = calls.find(c => c.path === '/api/run').payload;
@@ -112,14 +153,14 @@ try {
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   }
   incomingId = null;
-  await page.locator('#ticket-empty-draft').click();
+  await page.getByRole('button',{name:'Draft reply',exact:true}).click();
   await page.waitForFunction(() => document.querySelectorAll('#output .copy-card').length === 2);
   assert.equal(calls.filter(c => c.path === '/api/run').length,2);
   assert.match(await page.locator('.ticket-incoming-footer').textContent(),/Drafts are below/);
   assert.equal(await page.locator('#workspace-empty').isVisible(),false);
   assert.deepEqual(calls.filter(c => /submit|zendesk-notes|apply-correction/.test(c.path) && c.payload.action !== 'options'),[]);
   assert.deepEqual(errors,[]);
-  console.log('PASS: truthful empty/loading/error states, visible retry, guarded Draft reply, preserved drafts, ticket isolation and responsive controls; synthetic requests only.');
+  console.log('PASS: no centered CTA flash during delayed message reads, stale-read isolation, stable polling, failed-read fallback, truthful empty/loading/error states, guarded Draft reply, preserved drafts and responsive controls; synthetic requests only.');
 } finally {
   await browser.close();
   await new Promise(resolve => server.close(resolve));

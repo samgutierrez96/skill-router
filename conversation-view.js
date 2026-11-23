@@ -32,14 +32,15 @@
   }
   function historyTurns(chat, runs = []) {
     const turns = (chat.turns || []).map((turn, index) => ({...turn, index}));
-    for (const run of runs.filter(run => String(run.ticketId) === String(chat.ticket_id))) {
+    for (const run of runs.filter(run => String(run.ticketId) === String(chat.ticket_id)
+        || String(run.ticketThreadId) === String(chat.ticket_id))) {
       const represented = turns.some(turn => turn.request_id === run.id) || turns.some(turn => turn.role === 'user'
         && turn.text === run.query && Math.abs((turn.at || 0) * 1000 - run.createdAt) < 10000);
       if (represented) continue;
-      turns.push({role:'user', text:run.query, at:run.createdAt / 1000, request_id:run.id});
+      turns.push({role:'user', text:run.query, at:run.createdAt / 1000, request_id:run.id, workflow_route:run.route});
       if (run.data?.result || run.data?.message) turns.push({role:'assistant', text:run.data.result || run.data.message,
         at:(run.updatedAt || run.createdAt) / 1000, request_id:run.id, context_only:run.data.context_only,
-        status:run.data.status});
+        status:run.data.status, workflow_route:run.route});
     }
     return turns.sort((a,b) => (a.at || 0) - (b.at || 0));
   }
@@ -55,7 +56,8 @@
       if (turn.index != null) article.id = 'ticket-turn-' + turn.index;
       const isUser = turn.role === 'user';
       const draft = !isUser && (String(turn.text || '').match(/```[^\n]*\n[\s\S]*?```/g) || []).length >= 2;
-      const title = isUser ? 'You' : draft ? `Draft revision ${++revision}` : turn.context_only ? 'Context answer' : 'Response';
+      const baseTitle = isUser ? 'You' : draft ? `Draft revision ${++revision}` : turn.context_only ? 'Context answer' : 'Response';
+      const title = baseTitle + (turn.workflow_route === 'xa-quick-slack' ? ' · Escalation' : '');
       const heading = node('div', null, 'ticket-turn-heading');
       heading.append(node('strong', title), node('time', stamp(turn.at)));
       article.append(heading);

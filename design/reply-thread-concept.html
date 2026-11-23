@@ -1,0 +1,336 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; img-src 'none'; font-src 'none'; form-action 'none'; base-uri 'none'">
+  <title>Skill Router · Reply thread concept (fictional)</title>
+  <style>
+    :root { color-scheme:light; --bg:#FFFFFF; --panel:#FAF8F7; --wash:#ECE9E7; --ink:#21201F; --body:#403E3C; --muted:#736D68; --subtle:#9D9893; --line:#DEDAD7; --soft:#ECE9E7; --blue:#0040E6; --sent:#DFEAF8; --sent-ink:#002F93; --sent-line:#A8C4EF; --strong:#C4BEB9; }
+    :root[data-theme="dark"] { color-scheme:dark; --bg:#21201F; --panel:#292827; --wash:#343230; --ink:#FFFFFF; --body:#ECE9E7; --muted:#B9B4AF; --subtle:#8E8984; --line:#4A4642; --soft:#3A3734; --blue:#709AF1; --sent:#1E3A6B; --sent-ink:#CFE0FF; --sent-line:#31518A; --strong:#6B655F; }
+    * { box-sizing:border-box; } [hidden] { display:none !important; }
+    body { margin:0; background:var(--panel); color:var(--body); font:14px/1.6 Graphik,Inter,'DM Sans',system-ui,sans-serif; }
+    button,input,select { font:inherit; color:inherit; }
+    button,select { min-height:32px; border:1px solid var(--line); border-radius:7px; background:var(--bg); padding:4px 10px; cursor:pointer; }
+    button:hover { background:var(--wash); }
+    button.primary { background:var(--blue); border-color:var(--blue); color:#fff; font-weight:500; }
+    button.primary:hover { filter:brightness(1.08); }
+    button.ghost { border-color:transparent; background:transparent; color:var(--blue); }
+    button.ghost:hover { background:var(--wash); }
+    button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible,.bubble:focus-visible { outline:2px solid var(--blue); outline-offset:3px; }
+    h1,h2,h3,p,ul { margin:0; } h1 { color:var(--ink); font-size:17px; font-weight:500; } h2 { color:var(--ink); font-size:15px; font-weight:500; } h3 { color:var(--ink); font-size:12px; font-weight:500; }
+    small,.muted { color:var(--muted); font-size:11px; }
+    .label { color:var(--subtle); font-size:9px; letter-spacing:1.7px; text-transform:uppercase; }
+    pre { margin:0; font:inherit; white-space:pre-wrap; overflow-wrap:anywhere; }
+
+    .toolbar { display:flex; align-items:center; flex-wrap:wrap; gap:8px 16px; padding:9px 16px; background:var(--wash); border-bottom:1px solid var(--line); font-size:12px; }
+    .toolbar strong { color:var(--ink); font-weight:500; }
+    .toolbar label { display:flex; align-items:center; gap:6px; color:var(--muted); }
+    .toolbar select { min-height:28px; font-size:12px; }
+    .toolbar .spacer { margin-left:auto; }
+
+    .frame { padding:14px; }
+    .shell { display:grid; grid-template-columns:232px minmax(0,1fr); width:100%; max-width:1600px; height:calc(100dvh - 92px); margin:0 auto; border:1px solid var(--line); border-radius:10px; background:var(--bg); overflow:hidden; position:relative; }
+    .shell[data-mode="wide"] { grid-template-columns:232px minmax(0,1fr) var(--rail,372px); }
+
+    aside.sidebar { display:flex; flex-direction:column; min-width:0; padding:18px 12px; background:var(--panel); border-right:1px solid var(--line); }
+    .brand { display:flex; align-items:center; gap:9px; margin:0 6px 18px; color:var(--ink); font-size:15px; font-weight:600; }
+    .brand-mark { display:grid; place-items:center; width:28px; height:30px; border-radius:9px; background:var(--blue); color:#fff; font-size:19px; font-weight:500; letter-spacing:-3px; padding-right:3px; }
+    aside.sidebar button { width:100%; text-align:left; }
+    .convo { padding:9px 10px; margin-bottom:4px; border-radius:8px; border:1px solid transparent; background:transparent; }
+    .convo.selected { background:var(--sent); color:var(--sent-ink); border-color:transparent; }
+    .convo b { display:block; font-size:12px; font-weight:500; }
+    .convo span { display:block; margin-top:2px; font-size:10px; color:var(--muted); }
+    .convo.selected span { color:var(--sent-ink); opacity:.85; }
+
+    main { display:flex; flex-direction:column; min-width:0; min-height:0; }
+    .workspace-header { flex:none; display:flex; align-items:center; gap:12px; padding:14px 22px; border-bottom:1px solid var(--line); }
+    .workspace-header h1 { display:flex; align-items:center; gap:10px; }
+    .tag { padding:2px 7px; border:1px solid var(--line); border-radius:20px; color:var(--muted); font-size:10px; font-weight:400; }
+    .workspace-header .spacer { margin-left:auto; }
+    .reading { min-height:0; flex:1; overflow:auto; overscroll-behavior:contain; padding:18px 22px 8px; }
+    .content { width:100%; max-width:900px; margin:0 auto; }
+    .outcome { display:flex; align-items:flex-start; gap:10px; padding:11px 14px; margin-bottom:16px; border:1px solid var(--line); border-left:3px solid var(--blue); border-radius:7px; background:var(--panel); font-size:12px; }
+    .outcome b { color:var(--ink); font-weight:500; }
+    .outcome.missing { border-left-color:#C08A2E; }
+    .draft-head { display:flex; align-items:center; gap:8px; margin-bottom:10px; }
+    .tabs { display:flex; gap:5px; margin-right:auto; }
+    .tabs button[aria-selected="true"] { background:var(--sent); color:var(--sent-ink); border-color:transparent; font-weight:500; }
+    .draft { padding:16px 18px; border:1px solid var(--line); border-radius:8px; background:var(--bg); }
+    .draft h2 { margin-bottom:10px; padding-bottom:10px; border-bottom:1px solid var(--soft); font-size:12px; color:var(--muted); font-weight:400; }
+    .draft .body { font-size:14px; line-height:1.8; }
+    .supporting { margin:16px 0 0; font-size:12px; color:var(--muted); }
+    .supporting p { padding-top:7px; }
+    .dock { flex:none; border-top:1px solid var(--line); padding:11px 22px 13px; }
+    .action-bar { display:flex; align-items:center; gap:14px; margin-bottom:8px; }
+    .action-bar b { color:var(--ink); font-size:12px; font-weight:500; }
+    .action-bar .buttons { display:flex; gap:8px; margin-left:auto; }
+    .composer { display:flex; gap:8px; align-items:center; padding:9px 12px; border:1px solid var(--line); border-radius:9px; background:var(--panel); color:var(--subtle); font-size:12px; }
+
+    .rail { position:relative; display:flex; flex-direction:column; min-width:0; min-height:0; overflow:hidden; background:var(--panel); border-left:1px solid var(--line); }
+    .shell[data-mode="drawer"] .rail { position:absolute; top:0; right:0; bottom:0; width:min(400px,86%); z-index:20; box-shadow:-12px 0 30px #00000026; }
+    .rail-head { flex:none; padding:13px 14px 11px; border-bottom:1px solid var(--line); }
+    .rail-title { display:flex; align-items:center; gap:8px; }
+    .rail-title h2 { margin-right:auto; }
+    .legend { display:flex; flex-wrap:wrap; gap:5px; margin-top:9px; }
+    .legend span { padding:2px 7px; border:1px solid var(--line); border-radius:20px; font-size:9px; color:var(--muted); }
+    .legend .k-in::before,.legend .k-out::before { content:''; display:inline-block; width:7px; height:7px; margin-right:5px; border-radius:50%; vertical-align:middle; }
+    .legend .k-in::before { background:var(--strong); }
+    .legend .k-out::before { background:var(--sent-line); }
+    .thread { min-height:0; flex:1; overflow:auto; overscroll-behavior:contain; padding:14px; }
+    .thread-note { margin:0 0 12px; font-size:10.5px; line-height:1.5; color:var(--subtle); }
+    .group { display:flex; flex-direction:column; gap:8px; }
+    .group + .group { margin-top:14px; }
+    .bubble { position:relative; max-width:88%; padding:9px 12px 11px; border-radius:14px; }
+    .bubble.in { align-self:flex-start; border:1px solid var(--line); background:var(--wash); border-bottom-left-radius:5px; }
+    .bubble.out { align-self:flex-end; border:1px solid transparent; background:var(--sent); color:var(--sent-ink); border-bottom-right-radius:5px; }
+    .meta { display:flex; align-items:center; gap:6px; margin-bottom:4px; font-size:9.5px; letter-spacing:.02em; color:var(--muted); }
+    .bubble.out .meta { color:var(--sent-ink); opacity:.85; }
+    .meta b { font-weight:500; }
+    .chip { padding:1px 6px; border-radius:20px; border:1px solid currentColor; font-size:9px; }
+    .bubble pre { font-size:12.5px; line-height:1.6; }
+    .bubble .truncated { display:block; margin-top:6px; font-size:10px; opacity:.75; }
+    .gap { display:flex; align-items:center; gap:9px; margin:13px 2px; color:var(--subtle); font-size:10px; }
+    .gap::before,.gap::after { content:''; flex:1; border-top:1px dashed var(--strong); }
+    .rail-foot { flex:none; display:flex; align-items:center; gap:8px; padding:10px 14px; border-top:1px solid var(--line); font-size:10.5px; color:var(--muted); }
+    .rail-foot .spacer { margin-left:auto; }
+    .rail-empty { padding:22px 6px; text-align:center; color:var(--muted); font-size:12px; }
+    .backdrop { position:absolute; inset:0; z-index:15; background:#21201F66; border:0; border-radius:0; cursor:pointer; }
+    .legend-key { margin-top:10px; padding-top:9px; border-top:1px solid var(--soft); font-size:10.5px; color:var(--subtle); }
+  </style>
+</head>
+<body>
+  <div class="toolbar">
+    <strong>Reply thread concept</strong>
+    <small>Fictional ticket · no network, no live data</small>
+    <label class="spacer">Theme
+      <select id="theme"><option value="light">Light</option><option value="dark">Dark</option></select>
+    </label>
+    <label>Window
+      <select id="window-width">
+        <option value="1463">1463 × 697</option>
+        <option value="1200">1200 wide</option>
+        <option value="1000">1000 wide</option>
+        <option value="390">390 (phone)</option>
+      </select>
+    </label>
+    <label>Case
+      <select id="case">
+        <option value="ready">Draft ready</option>
+        <option value="missing">Missing information</option>
+        <option value="noreply">No reply recommended</option>
+        <option value="completed">Completed</option>
+      </select>
+    </label>
+    <label>Rail width
+      <select id="rail-width"><option value="372">Wide</option><option value="330">Compact</option></select>
+    </label>
+  </div>
+
+  <div class="frame" id="frame">
+    <div class="shell" id="shell" data-mode="wide">
+      <aside class="sidebar">
+        <div class="brand"><span class="brand-mark">s<span>r</span></span>Skill Router</div>
+        <button class="convo selected"><b>Ticket #48213 · Marigold St</b><span>Zendesk · draft ready</span></button>
+        <button class="convo"><b>Ticket #48207 · Caldera Way</b><span>Zendesk · posted</span></button>
+        <button class="convo"><b>Call notes · 555-0142</b><span>XA note · saved</span></button>
+      </aside>
+
+      <main>
+        <header class="workspace-header">
+          <h1>Ticket #48213 <span class="tag">1420 Marigold St, Phoenix AZ</span></h1>
+          <div class="spacer"></div>
+          <button class="ghost" id="rail-toggle" hidden>Thread</button>
+          <button class="ghost" id="zendesk-link">Open in Zendesk ↗</button>
+        </header>
+        <div class="reading" id="reading">
+          <div class="content">
+            <div class="outcome" id="outcome">
+              <span aria-hidden="true">●</span>
+              <div><b id="outcome-title">Draft ready for review.</b> Nothing has been sent. Confirm the draft reads as a reply above, then review submission.</div>
+            </div>
+            <div class="draft-head">
+              <div class="tabs" role="tablist">
+                <button role="tab" aria-selected="true" id="tab-reply">Customer reply</button>
+                <button role="tab" aria-selected="false" id="tab-note">Internal note</button>
+              </div>
+              <button id="copy">Copy</button>
+              <button id="edit">Edit</button>
+            </div>
+            <section class="draft" aria-label="Draft">
+              <h2 id="draft-caption">Public reply to the customer · edited 2 min ago</h2>
+              <pre class="body" id="draft-body"></pre>
+            </section>
+            <details class="supporting"><summary>Supporting details</summary><p>Customer message and latest request open here. Both remain unchanged by this concept.</p></details>
+          </div>
+        </div>
+        <footer class="dock">
+          <div class="action-bar">
+            <b id="dock-status">Ready to send · not sent</b>
+            <small id="dock-sub">Bound to ticket #48213</small>
+            <div class="buttons"><button id="review" class="primary">Review submission</button></div>
+          </div>
+          <div class="composer">Ask for a change, or answer a question…</div>
+        </footer>
+      </main>
+
+      <section class="rail" id="rail" aria-label="Reply thread">
+        <div class="rail-head">
+          <div class="rail-title">
+            <h2>Reply thread</h2>
+            <button class="ghost" id="rail-collapse" title="Collapse rail">⟩</button>
+          </div>
+          <small>Ticket #48213 · retrieved conversation, oldest first</small>
+          <div class="legend">
+            <span class="k-in">Customer</span>
+            <span class="k-out">Sent by us</span>
+          </div>
+          <p class="legend-key">Read-only. Drafts and internal notes are not shown; they have their own surface below.</p>
+        </div>
+        <div class="thread" id="thread"></div>
+        <div class="rail-foot">
+          <span id="rail-foot-note">Retrieved just now · attachments open from the source link</span>
+          <span class="spacer"></span>
+          <button class="ghost" id="rail-open">Open in Zendesk ↗</button>
+        </div>
+      </section>
+      <button class="backdrop" id="rail-backdrop" hidden aria-label="Close reply thread"></button>
+    </div>
+  </div>
+
+  <script>
+    const cases = {
+      ready: {
+        outcome:'Draft ready for review.', tone:'ready', dock:'Ready to send · not sent', dockSub:'Bound to ticket #48213',
+        draft:'Hi Marcus,\n\nThanks for the heads up. Friday works — I have moved the assessment to Friday, November 21 at 2:00 pm, and the appointment confirmation is on its way to this email.\n\nIf anything changes before then, just reply here and I will update it.\n\nThanks,\nOpendoor',
+        note:'Assessment moved to Fri Nov 21, 2:00 pm at the seller\'s request. Confirmation email sent from the scheduling tool. No pricing impact.',
+        showDraft:true, showNote:true, gap:true
+      },
+      missing: {
+        outcome:'Needs one answer before the draft is complete.', tone:'missing', dock:'Not ready · waiting on you', dockSub:'Bound to ticket #48213',
+        draft:'Hi Marcus,\n\nThanks for the heads up. I can move the assessment — could you confirm which day works better for you?\n\nThanks,\nOpendoor',
+        note:'Waiting on the seller to choose a day. Draft not final.', showDraft:true, showNote:true, gap:true
+      },
+      noreply: {
+        outcome:'No reply recommended for this ticket.', tone:'ready', dock:'No reply drafted', dockSub:'Bound to ticket #48213',
+        draft:'', note:'', showDraft:false, showNote:false, gap:true
+      },
+      completed: {
+        outcome:'Posted to Zendesk. Receipt recorded.', tone:'ready', dock:'Posted · receipt recorded', dockSub:'Ticket #48213 · 4:12 pm',
+        draft:'Hi Marcus,\n\nThanks for the heads up. Friday works — I have moved the assessment to Friday, November 21 at 2:00 pm, and the appointment confirmation is on its way to this email.\n\nIf anything changes before then, just reply here and I will update it.\n\nThanks,\nOpendoor',
+        note:'Assessment moved to Fri Nov 21, 2:00 pm at the seller\'s request.', showDraft:true, showNote:true, gap:true
+      }
+    };
+
+    const thread = document.getElementById('thread');
+
+    function bubble(kind, meta, text, extra) {
+      const el = document.createElement('article');
+      el.className = 'bubble ' + kind;
+      const m = document.createElement('div'); m.className = 'meta';
+      for (const part of meta) { const s = document.createElement(part.chip ? 'span' : 'b'); if (part.chip) s.className='chip'; s.textContent = part.text; m.append(s); }
+      const body = document.createElement('pre'); body.textContent = text;
+      el.append(m, body);
+      if (extra) { const t = document.createElement('span'); t.className='truncated'; t.textContent = extra; el.append(t); }
+      return el;
+    }
+
+
+    function renderThread(state) {
+      thread.replaceChildren();
+      const note = document.createElement('p');
+      note.className = 'thread-note';
+      note.textContent = 'This ticket\u2019s own conversation, refreshed when the ticket is read. The draft is confirmed in the pane beside it.';
+      thread.append(note);
+      const older = document.createElement('div'); older.className = 'group';
+      older.append(bubble('in', [{text:'Zendesk · email'},{text:'Marcus Delaney'},{text:'Mon 9:41 am'}],
+        'Hi — I need to reschedule the assessment. Something came up on Thursday and I will not be home.'));
+      const gap = document.createElement('div'); gap.className = 'gap';
+      gap.append(document.createTextNode('2 earlier messages not retrieved this pass'));
+      const middle = document.createElement('div'); middle.className = 'group';
+      middle.append(bubble('out', [{text:'Sent by us · public reply'},{text:'Wed 3:04 pm', chip:true}],
+        'Thanks Marcus — no problem. I have you pencilled in for Thursday, November 20 at 10:00 am.'));
+      middle.append(bubble('in', [{text:'Zendesk · email'},{text:'Marcus Delaney'},{text:'Yesterday 6:22 pm'}],
+        'Thursday does not work after all. Could we do Friday afternoon instead?'));
+      const latest = document.createElement('div'); latest.className = 'group';
+      if (!state.showDraft) {
+        const notice = document.createElement('div');
+        notice.className = 'rail-empty';
+        notice.textContent = 'No reply is being drafted for this ticket. The conversation above stays available.';
+        latest.append(notice);
+      }
+      thread.append(older, gap, middle, latest);
+      thread.scrollTop = thread.scrollHeight;
+    }
+
+    function apply() {
+      const name = document.getElementById('case').value;
+      const state = cases[name];
+      document.documentElement.dataset.theme = document.getElementById('theme').value;
+      document.getElementById('shell').style.setProperty('--rail', document.getElementById('rail-width').value + 'px');
+
+      document.getElementById('outcome-title').textContent = state.outcome;
+      document.getElementById('outcome').className = 'outcome' + (state.tone === 'missing' ? ' missing' : '');
+      document.getElementById('dock-status').textContent = state.dock;
+      document.getElementById('dock-sub').textContent = state.dockSub;
+      document.getElementById('draft-body').textContent = state.draft || '—';
+      document.getElementById('review').textContent = name === 'completed' ? 'Next open ticket' : 'Review submission';
+      renderThread(state);
+      layout();
+    }
+
+    function layout() {
+      const width = Number(document.getElementById('window-width').value);
+      document.getElementById('frame').style.maxWidth = width + 'px';
+      const shell = document.getElementById('shell');
+      const wide = width >= 1200;
+      shell.dataset.mode = wide ? 'wide' : 'drawer';
+      document.getElementById('rail-toggle').hidden = wide;
+      if (wide) closeRail();
+      else if (!shell.dataset.railOpen) closeRail();
+    }
+
+    function openRail() {
+      document.getElementById('shell').dataset.railOpen = '1';
+      document.getElementById('rail').hidden = false;
+      document.getElementById('rail-backdrop').hidden = false;
+      const thread = document.getElementById('thread');
+      thread.scrollTop = thread.scrollHeight;
+    }
+    function closeRail() {
+      const shell = document.getElementById('shell');
+      delete shell.dataset.railOpen;
+      document.getElementById('rail').hidden = shell.dataset.mode === 'drawer';
+      document.getElementById('rail-backdrop').hidden = true;
+    }
+
+    document.getElementById('rail-toggle').addEventListener('click', openRail);
+    document.getElementById('rail-collapse').addEventListener('click', () => {
+      document.getElementById('shell').dataset.mode === 'drawer' ? closeRail() : openRail();
+      const shell = document.getElementById('shell');
+      if (shell.dataset.mode === 'wide') { document.getElementById('rail').hidden = true; document.getElementById('rail-toggle').hidden = false; }
+    });
+    document.getElementById('rail-backdrop').addEventListener('click', closeRail);
+    for (const id of ['theme','window-width','case','rail-width']) {
+      document.getElementById(id).addEventListener('change', apply);
+    }
+    document.querySelectorAll('.tabs button').forEach(button => button.addEventListener('click', () => {
+      document.querySelectorAll('.tabs button').forEach(other => other.setAttribute('aria-selected', String(other === button)));
+      document.getElementById('draft-caption').textContent = button.id === 'tab-note'
+        ? 'Private note · not visible to the customer'
+        : 'Public reply to the customer · edited 2 min ago';
+      document.getElementById('draft-body').textContent = button.id === 'tab-note'
+        ? (cases[document.getElementById('case').value].note || '—')
+        : (cases[document.getElementById('case').value].draft || '—');
+    }));
+    // Optional capture state, e.g. #w=390&case=missing&theme=dark&rail=open
+    const params = new URLSearchParams(location.hash.replace(/^#/, ''));
+    if (params.get('theme')) document.getElementById('theme').value = params.get('theme');
+    if (params.get('w')) document.getElementById('window-width').value = params.get('w');
+    if (params.get('case')) document.getElementById('case').value = params.get('case');
+    if (params.get('railWidth')) document.getElementById('rail-width').value = params.get('railWidth');
+    apply();
+    if (params.get('rail') === 'open') openRail();
+  </script>
+</body>
+</html>

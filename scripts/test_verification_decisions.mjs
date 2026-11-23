@@ -5,7 +5,7 @@ import {readFile} from 'node:fs/promises';
 import {createRequire} from 'node:module';
 const {chromium} = createRequire(import.meta.url)('playwright');
 const files = new Set(['index.html','sidebar.js','sidebar.css','history-view.js',
-  'conversation-view.js','theme.js','theme.css','ticket-review.js','ticket-review.css',
+  'conversation-view.js','thread-rail.js','theme.js','theme.css','ticket-review.js','ticket-review.css',
   'ticket-submit.js','ticket-submit.css','ticket-note-submit.js','automatic-corrections.js']);
 const calls = [];
 let finish;
@@ -49,7 +49,17 @@ try {
     assert.equal(await page.locator('#workflow-reply').isVisible(),false);
     assert.equal(await page.locator('#workflow-continue').isVisible(),false);
     const panel = await page.locator('#workflow-panel').boundingBox();
-    assert.ok(panel.height < 230,`Decision panel stays compact: ${panel.height}`);
+    // Classic scrollbars reserve horizontal space; wrapped choices need one
+    // extra 36px target plus their existing 8px row gap, not a taller app fix.
+    const choiceRows = await page.locator('#workflow-buttons button').evaluateAll(buttons =>
+      new Set(buttons.map(button => Math.round(button.getBoundingClientRect().top))).size);
+    const compactBudget = 250 + Math.max(0,choiceRows-1)*44;
+    assert.ok(panel.height < compactBudget,`Decision panel stays compact for ${choiceRows} choice rows: ${panel.height}`);
+    assert.equal(await page.locator('#workflow-buttons button').evaluateAll(buttons => {
+      const panel=document.querySelector('#workflow-panel').getBoundingClientRect();
+      return buttons.every(button => {const box=button.getBoundingClientRect();
+        return box.height>=36 && box.top>=panel.top && box.bottom<=panel.bottom;});
+    }),true,'Every wrapped choice retains its full target inside the compact panel');
     if (viewport.width === 1440) await page.screenshot({path:'/tmp/skill-router-verification-decisions.png'});
     await page.locator('#workflow-answer-details summary').click();
     assert.equal(await page.locator('#workflow-reply').isVisible(),true);

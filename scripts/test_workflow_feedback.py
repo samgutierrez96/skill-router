@@ -19,6 +19,67 @@ class WorkflowFeedbackTests(unittest.TestCase):
     def setUp(self):
         isolate_app_state(self)
 
+    def test_post_typo_keeps_operational_followup_out_of_source_saves(self):
+        for query in (
+            "you dont have to mention their name in that thread, just pst the note with that number..",
+            "You do not have to mention their name. Just post the note with the number.",
+            "Omit the name. Please pst it.",
+        ):
+            self.assertFalse(feedback.is_automatic_draft_correction(query), query)
+            self.assertFalse(feedback.is_ticket_draft_edit(query, allow_source_save=True), query)
+            with patch.object(server, 'saved_workflow_evidence', return_value=(None, [{
+                    'request':'Synthetic retained call', 'answer':'Name unavailable.',
+                    'status':'partial', 'correction_save':{}}])):
+                for route in ('xa-notes', 'xa-quick-slack', 'xa-admin-account-merge', 'agent-verification'):
+                    self.assertFalse(server.source_save_requested(query, route, {
+                        'workflow_action':'reply'}), (route, query))
+        self.assertIn('5 pm pst', feedback.operator_text('Available at 5 PM PST.'))
+        self.assertFalse(feedback.is_note_post_command('The agent said "pst it".'))
+        self.assertFalse(feedback.is_note_post_command('Do not pst it.'))
+        self.assertTrue(feedback.is_note_post_command('Please pst it.'))
+        self.assertTrue(feedback.is_automatic_draft_correction('Omit the redundant heading.'))
+        self.assertTrue(feedback.is_source_correction('Save this correction for future use.'))
+
+    def test_pending_escalation_post_typo_continues_original_without_requiring_a_draft(self):
+        httpd = server.ThreadingHTTPServer(('127.0.0.1', 0), server.Handler)
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        self.addCleanup(httpd.server_close); self.addCleanup(httpd.shutdown)
+        query = 'You dont have to mention their name in that thread, just pst the note with that number.'
+        with patch.object(server, 'execute_source_correction', side_effect=AssertionError('Source editing invoked')), \
+                patch.object(server, 'execute_with_codex', return_value={
+                    'status':'partial', 'needs_input':True, 'workflow_id':'original-flow',
+                    'result':'Synthetic remaining destination question.'}) as run:
+            conn = HTTPConnection('127.0.0.1', httpd.server_port, timeout=5)
+            conn.request('POST', '/api/run', json.dumps({'query':query,
+                'workflow_route':'xa-quick-slack', 'workflow_id':'original-flow',
+                'workflow_action':'reply', 'request_id':'operational-followup'}))
+            response = json.loads(conn.getresponse().read()); conn.close()
+        self.assertEqual(run.call_count, 1)
+        self.assertEqual(run.call_args.kwargs['workflow_id'], 'original-flow')
+        self.assertEqual(run.call_args.kwargs['query'], query, 'Submitted wording is preserved')
+        self.assertNotEqual(response.get('response_kind'), 'maintenance')
+        self.assertNotIn('correction_save', response)
+
+    def test_direct_note_edit_intent_is_not_post_or_repost_authority(self):
+        for query in ('fix the note. refreshed the seller’s offer as well',
+                      'Please correct the posted note.', 'Could you edit the original OpsHub note?',
+                      'Update the note. Seller said they had already completed the assessment.'):
+            self.assertTrue(feedback.is_note_update_command(query),query)
+            self.assertTrue(feedback.is_notes_correction(query),query)
+            self.assertFalse(feedback.is_note_post_command(query),query)
+            self.assertFalse(feedback.is_note_repost_command(query),query)
+        for query in ('Fix the draft.', 'Fix the note. Draft only.', 'Fix the note but do not post.',
+                      'Fix the note without updating OpsHub.', 'Fix the note for future calls.',
+                      'Fix the note in the instructions.', 'Fix the note. Ask me before writing.',
+                      'Why did you fix the note?', 'Could we fix the note?',
+                      'The seller said fix the note.', '"Fix the note."', '> Fix the note.',
+                      '```\nFix the note.\n```', 'Fix the note. Wrong customer.',
+                      'Fix the note. Just show me the result.'):
+            self.assertFalse(feedback.is_note_update_command(query),query)
+        for query in ('Fix the note but do not save.', 'Fix the note after I approve it.',
+                      'Update the note but wait.', 'Edit the note tomorrow.'):
+            self.assertFalse(feedback.is_note_update_command(query),query)
+
     def test_corrected_deliverable_requests_preserve_combined_save_and_draft_intent(self):
         for request in ('give me the corrected draft', 'provide me a corrected reply',
                         'show me the corrected internal note', 'write the corrected reply',
@@ -475,6 +536,28 @@ class WorkflowFeedbackTests(unittest.TestCase):
         self.assertTrue(feedback.is_internal_note_only_edit('Give me an internal note saying I filed it.'))
         self.assertFalse(feedback.is_internal_note_only_edit('Update both the customer reply and internal note.'))
         self.assertFalse(feedback.is_internal_note_only_edit('Update the internal note and post it.'))
+
+    def test_operator_owned_future_actions_do_not_discard_note_only_edits(self):
+        for own_action in ("I'll close the ticket myself", 'I will close it',
+                           'ill go and close this', "I'm going to close it",
+                           'I am going to go ahead and close it',
+                           "I'll post the note myself", "I'll send it myself"):
+            query = 'The profile already reflects the requested preference, so ' + own_action + '. Redraft the internal note please.'
+            with self.subTest(own_action=own_action):
+                self.assertTrue(feedback.is_ticket_draft_edit(query))
+                self.assertTrue(feedback.is_internal_note_only_edit(query))
+                self.assertFalse(feedback.is_source_correction(query, has_workflow_context=True))
+                for action in (' Close the ticket.', ' And post it.', ' Then send it.',
+                               ' You close it.', ' Save this rule.'):
+                    self.assertFalse(feedback.is_ticket_draft_edit(query + action), action)
+        for query in ('Redraft the internal note and close the ticket.',
+                      'I want you to close it. Redraft the internal note.',
+                      "I'll ask you to close it. Redraft the internal note.",
+                      "I'll have you post it. Redraft the internal note.",
+                      "I'll close it and post it. Redraft the internal note.",
+                      "I'll save this rule. Redraft the internal note.",
+                      'The customer wrote "I will close it. Redraft the internal note."'):
+            self.assertFalse(feedback.is_ticket_draft_edit(query), query)
 
     def test_future_use_save_does_not_require_special_rule_nouns_or_a_prior_save(self):
         for query in (

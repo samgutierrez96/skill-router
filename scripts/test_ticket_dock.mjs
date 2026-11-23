@@ -1,7 +1,7 @@
 // Actual app UI with fictional tickets and a fixture-only HTTP server.
 // No real records, model calls, customer sends/posts or production endpoints.
 import assert from 'node:assert/strict';
-import {createServer} from 'node:http';
+import {createServer} from './browser_fixture.mjs';
 import {readFile} from 'node:fs/promises';
 import {createRequire} from 'node:module';
 const {chromium}=createRequire(import.meta.url)('playwright');
@@ -12,7 +12,7 @@ const context=id=>({subject:'Fictional appointment question',ticket_status:liveS
   schema:{form_name:'Fictional support form',conditions:[],statuses:[{id:700,agent_label:'Solved',status_category:'solved',active:true}],
     fields:Array.from({length:12},(_,i)=>({id:100+i,title:i?'Fictional field '+i:'Disposition contact',editable:true,
       type:'tagger',required:false,options:[{value:'agent',name:'Agent'},{value:'seller',name:'Seller'}]}))}});
-const files=new Set(['index.html','sidebar.js','sidebar.css','theme.js','theme.css','history-view.js','conversation-view.js',
+const files=new Set(['index.html','sidebar.js','sidebar.css','theme.js','theme.css','history-view.js','conversation-view.js','thread-rail.js',
   'ticket-review.js','ticket-review.css','ticket-submit.js','ticket-submit.css','ticket-note-submit.js','automatic-corrections.js']);
 const server=createServer(async(req,res)=>{
   const path=new URL(req.url,'http://localhost').pathname;
@@ -64,10 +64,12 @@ try{
   assert.equal(await page.locator('.composer-area > .ticket-submit-panel').count(),1);
   assert.equal(await page.locator('#ticket-disposition').evaluate(el=>el.open),false);
   assert.equal(await page.locator('[data-submit-prepare]').isDisabled(),true,'Missing form values still block review');
+  assert.equal(await page.locator('[data-submit-complete]').count(),0,'No redundant required-fields shortcut in the dock');
   assert.match(await page.locator('[data-submit-review-hint]').textContent(),/Disposition contact/);
   const initialOptions=count('options');
   for(const theme of ['light','dark'])for(const [width,height] of [[1463,697],[900,720],[640,500],[390,640]]){
     await page.setViewportSize({width,height});await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);
+    if(process.env.TICKET_DOCK_SCREENSHOT)await page.screenshot({path:process.env.TICKET_DOCK_SCREENSHOT.replace('.png',`-before-${theme}-${width}.png`)});
     for(const p of [0,.5,1]){
       await page.locator('.conversation-body').evaluate((el,p)=>el.scrollTop=(el.scrollHeight-el.clientHeight)*p,p);
       assert(await visible('[data-ticket-disposition]'),`${theme} ${width}×${height}: disposition is reachable`);
@@ -76,6 +78,7 @@ try{
     assert(await page.locator('.conversation-body').evaluate(el=>el.clientHeight>80),`${theme} ${width}×${height}: Dock leaves reading room`);
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
     await page.locator('[data-ticket-disposition]').click();
+    assert.equal(await page.locator('[data-submit-complete]').count(),0,'Disposition uses the same single review action without a required-fields shortcut');
     assert(await visible('[data-disposition-close]'));
     assert(await visible('[data-submit-prepare]'),'Same review control is pinned in form footer');
     assert.equal(await page.locator('[data-submit-prepare]').count(),1,'No duplicate review path');

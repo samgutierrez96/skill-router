@@ -6,7 +6,7 @@ import {createRequire} from 'node:module';
 const {chromium} = createRequire(import.meta.url)('playwright');
 const files = new Set(['index.html','theme.js','theme.css','sidebar.js','sidebar.css',
   'ticket-review.css','ticket-review.js','ticket-submit.css','ticket-submit.js',
-  'ticket-note-submit.js','history-view.js','conversation-view.js']);
+  'ticket-note-submit.js','history-view.js','conversation-view.js','thread-rail.js']);
 const actions = [];
 let connection = {state:'expired',browser_verified:false,message:'Synthetic expired worker connection. Refreshing this page alone is not a fix.'};
 const server = createServer(async (req,res) => {

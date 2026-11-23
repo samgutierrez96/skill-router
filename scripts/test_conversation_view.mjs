@@ -32,7 +32,7 @@ const server = createServer(async (req,res) => {
       : path === '/api/notes-chat' ? {notes_chat:{ready:true,id:'fixture'}} : {zendesk_project_native:true};
     res.setHeader('Content-Type','application/json'); res.end(JSON.stringify({status:'finished',...data})); return;
   }
-  const files = {'/':'index.html','/history-view.js':'history-view.js','/conversation-view.js':'conversation-view.js','/sidebar.js':'sidebar.js','/sidebar.css':'sidebar.css','/ticket-review.css':'ticket-review.css'};
+  const files = {'/':'index.html','/history-view.js':'history-view.js','/conversation-view.js':'conversation-view.js','/thread-rail.js':'thread-rail.js','/sidebar.js':'sidebar.js','/sidebar.css':'sidebar.css','/ticket-review.css':'ticket-review.css'};
   if (!files[path]) {res.writeHead(404);res.end();return;}
   res.setHeader('Content-Type',path.endsWith('.js')?'text/javascript':path.endsWith('.css')?'text/css':'text/html');
   res.end(await readFile(new URL('../'+files[path],import.meta.url)));

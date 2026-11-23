@@ -7,13 +7,15 @@ import threading
 import time
 from pathlib import Path
 from workflow_feedback import recover_format_error, source_edit_recovery
-from workflow_feedback import is_correction_introduction, is_notes_context_followup
+from workflow_feedback import is_correction_introduction, is_notes_context_followup, is_notes_correction
 from notes_corrections import body as note_body
+import chat_continuity
 
 
 class ChatHistory:
-    def __init__(self, path):
+    def __init__(self, path, *, on_finish=None):
         self.path = Path(path)
+        self.on_finish = on_finish
         self.lock = threading.RLock()
         saved = json.loads(self.path.read_text()) if self.path.exists() else {}
         self.items = saved.get('items', {})
@@ -46,6 +48,7 @@ class ChatHistory:
         with self.lock:
             if request_id in self.items:
                 raise ValueError('This request was already submitted. Open its saved conversation.')
+            selected = chat_continuity.selected(self, payload['chat_binding']) if payload.get('chat_binding') else None
             now = time.time() * 1000
             context = payload.get('notes_chat_context') or {}
             # A follow-up belongs to the existing caller even before a result.
@@ -57,6 +60,16 @@ class ChatHistory:
                 notesCallId=call_id, state='running', data=None, seenAt=None)
             if call_id and context.get('id'):
                 self.items[request_id]['notesChatId'] = context['id']
+            if selected:
+                self.items[request_id]['origin_workflow_id'] = chat_continuity.original_workflow(self, selected)
+            anchor_id = payload.get('review_context_id')
+            anchor = self.items.get(anchor_id) if isinstance(anchor_id, str) else None
+            if (anchor and not payload.get('new_chat') and not payload.get('ticket_id')
+                    and anchor.get('route') == payload.get('workflow_route')
+                    and context.get('action') != 'new_call'
+                    and (is_notes_correction(query) or is_notes_context_followup(query))):
+                # Display lineage only. Never copy the anchor's execution handles.
+                self.items[request_id]['displayParentKey'] = self.display_key(anchor)
             self._save()
 
     def checkpoint(self, request_id, response):
@@ -85,6 +98,35 @@ class ChatHistory:
                 state='cancelled' if data.get('status') == 'cancelled' else
                       'finished' if data.get('status') in {'finished', 'partial', 'needs_input'} else 'error')
             self._save()
+            updated = item['updatedAt']
+            # The optional learner gets submitted operator wording and minimal
+            # lineage only, never generated notes, receipts or connector data.
+            observation = self.learning_row(item)
+        if self.on_finish is not None:
+            try:
+                self.on_finish(observation)
+            except Exception:
+                pass  # Learning cannot change a caller result or cause a replay.
+        return updated
+
+    @staticmethod
+    def learning_row(item):
+        data=item.get('data') if isinstance(item.get('data'),dict) else {}
+        observation={k:copy.deepcopy(item.get(k)) for k in ('id','query','route','state','notesCallId','workflowId')}
+        observation['data']={k:copy.deepcopy(data.get(k)) for k in ('status','response_kind','workflow_id')}
+        notes=data.get('notes_chat') if isinstance(data.get('notes_chat'),dict) else {}
+        observation['data']['notes_chat']={'call_id':notes.get('call_id')}
+        return observation
+
+    def learning_rows(self, limit=1000):
+        """Bounded read-only operator projection; no generated bodies or recovery."""
+        if type(limit) is not int or not 1<=limit<=1000:
+            raise ValueError('Choose a bounded saved-work review.')
+        with self.lock:
+            rows=sorted((row for row in self.items.values()
+                         if isinstance(row.get('route'),str) and row['route'] in {'xa-notes','xa-quick-slack'} and row.get('state')=='finished'),
+                        key=lambda row:row.get('createdAt',0))[-limit:]
+            return [self.learning_row(row) for row in rows]
 
     def mark_read(self, request_id):
         if not isinstance(request_id, str) or not request_id:
@@ -132,6 +174,23 @@ class ChatHistory:
                 recovered = recover_format_error(row['query'], row.get('data') or {})
                 if recovered:
                     row.update(data=recovered, state='finished')
+            for row in rows:
+                row['historyDisplayKey'] = self.display_key(row)
+                display = row.get('replyChoiceDisplay')
+                if display:
+                    data = row.get('data') or {}
+                    question = data.get('input_question') if data.get('needs_input') else (
+                        (data.get('workflow') or {}).get('question')
+                        if (data.get('workflow') or {}).get('stage') == 'needs_input' else None)
+                    key = self.conversation_key(row)
+                    if (row.get('state') != 'finished' or display.get('request_id') != row['id']
+                            or display.get('updated_at') != row.get('updatedAt')
+                            or display.get('question') != question
+                            or any(self.conversation_key(other) == key and (
+                                other.get('state') == 'running'
+                                or other.get('updatedAt', 0) > row.get('updatedAt', 0)
+                                or other.get('createdAt', 0) > row.get('createdAt', 0)) for other in rows)):
+                        row.pop('replyChoiceDisplay', None)
             return rows
 
     def attach_notes_correction(self, correction_id, note_id):
@@ -166,25 +225,128 @@ class ChatHistory:
             self._save()
             return len(members)
 
+    def set_reply_choices(self, request_id, expected_updated_at, question, options):
+        """Operator-supplied display options for one unchanged pending question.
+
+        This does not edit the assistant response, action state, caller facts or
+        receipts. No source lookup, model turn or connector operation is involved.
+        """
+        if (not isinstance(request_id, str) or not request_id
+                or type(expected_updated_at) not in (int, float)
+                or not isinstance(question, str) or not question.strip() or len(question) > 500
+                or any(char in question for char in '\r\n') or question.count('?') > 1
+                or not isinstance(options, list) or not 1 <= len(options) <= 6
+                or any(not isinstance(option, str) or not option.strip() or len(option) > 120
+                       or any(char in option for char in '\r\n?') for option in options)
+                or len({option.strip().casefold() for option in options}) != len(options)):
+            raise ValueError('Choose one saved question and distinct, short answer labels.')
+        with self.lock:
+            row = self.items.get(request_id)
+            if not row or row.get('updatedAt') != expected_updated_at:
+                raise ValueError('The saved question changed. Reopen it before updating its options.')
+            data = row.get('data') or {}
+            workflow = data.get('workflow') or {}
+            pending = data.get('input_question') if data.get('needs_input') else (
+                workflow.get('question') if workflow.get('stage') == 'needs_input' else None)
+            if (row.get('state') != 'finished' or row.get('ticketId') or pending != question
+                    or data.get('route', row.get('route')) not in
+                       {'xa-notes', 'xa-admin-account-merge', 'xa-quick-slack', 'agent-verification'}):
+                raise ValueError('Only an unchanged, finished pending workflow question can have display options.')
+            key = self.conversation_key(row)
+            members = [item for item in self.items.values() if self.conversation_key(item) == key]
+            if any(item.get('state') == 'running' or item.get('updatedAt', 0) > expected_updated_at
+                   or item.get('createdAt', 0) > row.get('createdAt', 0) for item in members):
+                raise ValueError('This caller has newer or running work. Reopen the current question.')
+            previous = row.get('replyChoiceDisplay')
+            row['replyChoiceDisplay'] = {'request_id':request_id, 'updated_at':expected_updated_at,
+                'question':question, 'options':[option.strip() for option in options]}
+            try:
+                self._save()
+            except OSError:
+                if previous is None:
+                    row.pop('replyChoiceDisplay', None)
+                else:
+                    row['replyChoiceDisplay'] = previous
+                raise
+            return copy.deepcopy(row['replyChoiceDisplay'])
+
     def display_preferences(self):
         with self.lock:
             return copy.deepcopy(self.preferences)
 
-    def update_display(self, key, *, title=None, pinned=None, tickets=()):
+    def display_key(self, item):
+        key = item.get('origin_workflow_id') or item.get('displayParentKey') or self.conversation_key(item)
+        visited = set()
+        while key not in visited:
+            visited.add(key)
+            target = self.preferences.get(key, {}).get('combinedInto')
+            if not target:
+                return key
+            key = target
+        raise ValueError('Conversation display links contain a cycle.')
+
+    def combine_display(self, key, target):
+        """Explicit operator grouping, not a customer/account/session merge."""
+        if any(not isinstance(value, str) or not value or len(value) > 180 for value in (key, target)):
+            raise ValueError('Choose two saved conversations.')
+        with self.lock:
+            groups = {}
+            for row in self.items.values():
+                groups.setdefault(self.display_key(row), []).append(row)
+            if key == target or key not in groups or target not in groups:
+                raise ValueError('Choose two different saved conversations.')
+            members = groups[key] + groups[target]
+            if len({chat_continuity.original_workflow(self, row) for row in members}) != 1:
+                raise ValueError('Only chats with the same original workflow ID can be linked.')
+            if any(row.get('ticketId') for row in members):
+                raise ValueError('Ticket conversations remain attached to their own ticket.')
+            if any(row['state'] == 'running' for row in members):
+                raise ValueError('Wait for both conversations to finish.')
+            self.preferences.setdefault(key, {})['combinedInto'] = target
+            self.preferences.setdefault(target, {})['handled'] = {
+                'at':time.time()*1000,
+                'requests':{row['id']:row['updatedAt'] for row in members}}
+            self._save()
+
+    def update_display(self, key, *, title=None, pinned=None, handled=None, handled_reply=None, tickets=()):
         if not isinstance(key, str) or not key or len(key) > 180:
             raise ValueError('Choose a saved conversation.')
         if title is not None and (not isinstance(title, str) or len(title) > 120):
             raise ValueError('Use a conversation title of 120 characters or fewer.')
         if pinned is not None and not isinstance(pinned, bool):
             raise ValueError('Invalid pin preference.')
+        if handled is not None and not isinstance(handled, bool):
+            raise ValueError('Invalid handled preference.')
+        if handled_reply is not None and handled_reply is not False and (type(handled_reply) is not int
+                or not 0 < handled_reply <= 9007199254740991):
+            raise ValueError('Choose one verified customer reply to mark handled.')
         with self.lock:
-            allowed = {self.conversation_key(item) for item in self.items.values()}
+            allowed = {self.display_key(item) for item in self.items.values()}
             allowed.update('ticket:' + item['ticket_id'] for item in tickets)
             if key not in allowed:
                 raise ValueError('This saved conversation is unavailable.')
+            members = [row for row in self.items.values() if self.display_key(row) == key]
+            if handled is not None and (key.startswith('ticket:') or any(row['state'] == 'running' for row in members)):
+                raise ValueError('Only a finished non-ticket conversation can be marked handled.')
+            if handled_reply is not None and (not key.startswith('ticket:')
+                    or any(row['state'] == 'running' for row in members)
+                    or any(ticket.get('running') for ticket in tickets if 'ticket:' + ticket['ticket_id'] == key)):
+                raise ValueError('Only a saved ticket that is not working can have its follow-up marked handled.')
             preference = self.preferences.setdefault(key, {})
             if title is not None: preference['title'] = title.strip()
             if pinned is not None: preference['pinned'] = pinned
+            if handled is True:
+                preference['handled'] = {'at':time.time()*1000,
+                    'requests':{row['id']:row['updatedAt'] for row in members}}
+            elif handled is False:
+                preference.pop('handled', None)
+                preference.pop('closed', None)
+            if handled_reply is False:
+                preference.pop('handledReplyId', None)
+            elif handled_reply is not None:
+                # Local display disposition, bound to one message, not a send,
+                # escalation receipt, read flag, or permission for any action.
+                preference['handledReplyId'] = handled_reply
             self._save()
             return copy.deepcopy(preference)
 
@@ -197,9 +359,10 @@ class ChatHistory:
         if item.get('ticketId'): return 'ticket:' + str(item['ticketId'])
         data = item.get('data') or {}
         if item.get('route') == 'xa-notes':
-            return 'notes:' + str((data.get('notes_chat') or {}).get('call_id') or item.get('notesCallId') or item['id'])
+            call = (data.get('notes_chat') or {}).get('call_id') or item.get('notesCallId')
+            return 'notes:' + str(call) if call else item.get('origin_workflow_id') or 'notes:' + item['id']
         workflow = data.get('workflow_id') or data.get('task_workflow_id') or item.get('workflowId')
-        return 'workflow:' + str(workflow).removeprefix('task:') if workflow else 'request:' + item['id']
+        return 'workflow:' + str(workflow).removeprefix('task:') if workflow else item.get('origin_workflow_id') or 'request:' + item['id']
 
     def visible_ticket(self, ticket):
         with self.lock:
@@ -210,7 +373,7 @@ class ChatHistory:
         if not isinstance(key, str) or not key or len(key) > 180:
             raise ValueError('Choose a saved conversation.')
         with self.lock:
-            matching = [item for item in self.items.values() if self.conversation_key(item) == key]
+            matching = [item for item in self.items.values() if self.display_key(item) == key]
             ticket = next((item for item in tickets if 'ticket:' + item['ticket_id'] == key), None)
             if not matching and (ticket is None or not self.visible_ticket(ticket)):
                 raise ValueError('This saved conversation is unavailable.')
@@ -220,7 +383,10 @@ class ChatHistory:
                 del self.items[item['id']]
             if ticket:
                 self.hidden_tickets[ticket['ticket_id']] = ticket['updated']
-            self.preferences.pop(key, None)
+            removed_keys = {self.conversation_key(item) for item in matching} | {key}
+            for source in list(self.preferences):
+                if source in removed_keys or self.preferences[source].get('combinedInto') in removed_keys:
+                    self.preferences.pop(source, None)
             self._save()
             return len(matching)
 

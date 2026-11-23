@@ -7,7 +7,7 @@ const {chromium} = createRequire(import.meta.url)('playwright');
 const root = new URL('../', import.meta.url);
 const files = new Set(['index.html','theme.js','theme.css','sidebar.css','sidebar.js',
   'ticket-review.css','ticket-review.js','ticket-submit.css','ticket-submit.js',
-  'ticket-note-submit.js','history-view.js','conversation-view.js']);
+  'ticket-note-submit.js','history-view.js','conversation-view.js','thread-rail.js']);
 const runs = [];
 const server = createServer(async (req, res) => {
   const path = new URL(req.url, 'http://localhost').pathname;

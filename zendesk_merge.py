@@ -1,0 +1,288 @@
+"""Reviewed UI merge transport. Workflow matching rules stay in the owning skill.
+
+Uses the existing guarded MCP tools, not another merge API implementation.
+Local review tokens bind the selected saved chat, exact direction, note and
+operator snapshot. Neither rendering, preview nor recovery submits a merge.
+"""
+from contextlib import contextmanager
+import json
+import os
+from pathlib import Path
+import re
+import sqlite3
+import time
+import uuid
+
+from merge_connector import MergeConnector, MergeConnectionChanged
+from zendesk_review import ReviewUnavailable, ticket_id
+
+
+def choice(current, source, target, note, version):
+    current, source, target = map(ticket_id, (current, source, target))
+    if source == target or current not in {source, target}:
+        raise ReviewUnavailable('Choose two different tickets, including the currently selected ticket.')
+    if not isinstance(note, str) or not note.strip() or len(note) > 8000 or '\x00' in note:
+        raise ReviewUnavailable('Enter a private merge reason of 1–8,000 characters.')
+    if not isinstance(version, str) or not re.fullmatch(r'[a-f0-9]{20}', version):
+        raise ReviewUnavailable('Open the saved ticket before reviewing its merge.')
+    return {'ticket_id':current, 'source_ticket_id':source, 'target_ticket_id':target,
+            'internal_note':note.strip(), 'context_version':version}
+
+
+class MergeActions:
+    def __init__(self, path, connector_factory=MergeConnector, validate_context=None):
+        self.path, self.connector_factory = Path(path), connector_factory
+        self.validate_context = validate_context or (lambda number, version: None)
+
+    @contextmanager
+    def _connect(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        fd = os.open(self.path, os.O_CREAT | os.O_RDWR | getattr(os, 'O_NOFOLLOW', 0), 0o600)
+        os.close(fd); self.path.chmod(0o600)
+        db = sqlite3.connect(self.path, timeout=5)
+        db.row_factory = sqlite3.Row
+        db.execute('PRAGMA synchronous=FULL')
+        db.execute('CREATE TABLE IF NOT EXISTS merges (id TEXT PRIMARY KEY, ticket TEXT NOT NULL, '
+                   'source TEXT NOT NULL, state TEXT NOT NULL, data TEXT NOT NULL, target TEXT)')
+        if 'target' not in {entry[1] for entry in db.execute('PRAGMA table_info(merges)')}:
+            db.execute('ALTER TABLE merges ADD COLUMN target TEXT')
+        try:
+            with db:
+                yield db
+        finally:
+            db.close()
+
+    @staticmethod
+    def _save(db, row):
+        db.execute('INSERT OR REPLACE INTO merges (id,ticket,source,state,data,target) VALUES (?, ?, ?, ?, ?, ?)',
+                   (row['id'], row['selection']['ticket_id'], row['selection']['source_ticket_id'],
+                    row['state'], json.dumps(row),row['selection']['target_ticket_id']))
+
+    @staticmethod
+    def _load(db, ident, current):
+        if not isinstance(ident, str) or not re.fullmatch(r'[a-f0-9]{32}', ident):
+            raise ReviewUnavailable('Choose a saved merge review.')
+        raw = db.execute('SELECT data FROM merges WHERE id=? AND ticket=?', (ident,current)).fetchone()
+        if not raw:
+            raise ReviewUnavailable('This merge review belongs to a different ticket or is unavailable.')
+        return json.loads(raw['data'])
+
+    @staticmethod
+    def _public(row):
+        return {'status':'finished', 'approval_id':row['id'], 'state':row['state'],
+                'selection':row['selection'], 'preview':row.get('preview'),
+                'result':row.get('result'), 'expires_at':row['created']+600,
+                **({'follow_up':{key:value for key,value in row['follow_up'].items()
+                    if key not in {'retained_draft'}}} if row.get('follow_up') else {}),
+                'message':{'ready':'Review both tickets and the private note before confirming.',
+                    'submitting':'Merge accepted locally; completion is not verified.',
+                    'pending':'Zendesk is processing this merge. Check its result; do not submit again.',
+                    'completed':'Merge verified. Continue on the destination ticket.',
+                    'stale':'This review changed or expired. Preview again before confirming.',
+                    'not_applied':'Zendesk rejected this attempt. Review again before a new attempt.',
+                    'blocked':'The tickets could not be approved for this merge.',
+                    'unconfirmed':'The result is not fully verified. Check result; do not submit again.'
+                }.get(row['state'],'Review the saved result before taking another action.')}
+
+    @staticmethod
+    def _tool_args(selected):
+        return {'source_ticket_id':int(selected['source_ticket_id']),
+                'target_ticket_id':int(selected['target_ticket_id']),
+                'internal_note':selected['internal_note']}
+
+    def prepare(self, current, source, target, note, version, *, draft=None, followup=False):
+        selected = choice(current, source, target, note, version)
+        self.validate_context(selected['ticket_id'], version)
+        retained = None
+        if followup:
+            if (not isinstance(draft,dict) or set(draft) != {'customer_reply','internal_note'}
+                    or any(not isinstance(value,str) or len(value)>24000 or '\x00' in value for value in draft.values())):
+                raise ReviewUnavailable('The current reply and note drafts could not be retained. Nothing was submitted.')
+            retained = dict(draft)
+        # Previously accepted attempts remain discoverable after reload. Do not
+        # create a fresh approval to bypass an in-flight or uncertain operation.
+        with self._connect() as db:
+            existing = db.execute("SELECT data FROM merges WHERE source=? AND state IN "
+                "('submitting','pending','unconfirmed','completed') ORDER BY rowid DESC LIMIT 1",
+                (selected['source_ticket_id'],)).fetchone()
+        if existing:
+            row = json.loads(existing['data'])
+            if row['selection']['ticket_id'] != selected['ticket_id']:
+                raise ReviewUnavailable('This source already has a saved attempt in its original ticket. Open that ticket to verify it.')
+            if followup and not row.get('follow_up'):
+                with self._connect() as db:
+                    db.execute('BEGIN IMMEDIATE');row=self._load(db,row['id'],selected['ticket_id'])
+                    if not row.get('follow_up'):
+                        row['follow_up']={'state':'decision' if row['state']=='completed' else 'waiting_merge',
+                            'retained_draft':retained,'destination_ticket_id':row['selection']['target_ticket_id']}
+                        self._save(db,row)
+            return self._public(row)
+        connector = self.connector_factory()
+        response = connector.call('merge_tickets', {**self._tool_args(selected),'include_conversation':True})
+        preview = response['result']
+        if preview.get('status') == 'preview' and (
+                not isinstance(preview.get('source'),dict) or not isinstance(preview.get('target'),dict)
+                or str(preview['source'].get('id')) != selected['source_ticket_id']
+                or str(preview['target'].get('id')) != selected['target_ticket_id']
+                or not preview.get('expected_source_updated_at')
+                or not preview.get('expected_target_updated_at')):
+            raise ReviewUnavailable('The connector returned an incomplete or different ticket preview. Nothing was submitted.')
+        row = {'id':uuid.uuid4().hex, 'state':'ready' if preview.get('status') == 'preview' and not preview.get('errors') else 'blocked',
+               'selection':selected, 'preview':preview, 'created':time.time(),
+               'connection_id':response['connection_id']}
+        if followup:
+            row['follow_up']={'state':'waiting_merge','retained_draft':retained,
+                             'destination_ticket_id':selected['target_ticket_id']}
+        if preview.get('status') == 'previous_attempt':
+            row['result'] = preview
+            row['state'] = 'unconfirmed'
+        self.validate_context(selected['ticket_id'], version)
+        with self._connect() as db:
+            if followup:
+                db.execute('BEGIN IMMEDIATE')
+                concurrent=db.execute("SELECT data FROM merges WHERE source=? AND state IN ('submitting','pending','unconfirmed','completed') LIMIT 1",(selected['source_ticket_id'],)).fetchone()
+                if concurrent:return self._public(json.loads(concurrent['data']))
+                for prior in db.execute("SELECT data FROM merges WHERE source=? AND state='ready'",(selected['source_ticket_id'],)).fetchall():
+                    old=json.loads(prior['data'])
+                    if old.get('follow_up'):
+                        old['state']='dismissed';old['follow_up']['state']='cancelled';self._save(db,old)
+            self._save(db, row)
+        return self.verify(row['id'], selected['ticket_id']) if row['state'] == 'unconfirmed' else self._public(row)
+
+    def submit(self, ident, selected, confirmed):
+        if not isinstance(selected,dict) or set(selected) != {
+                'ticket_id','source_ticket_id','target_ticket_id','internal_note','context_version'}:
+            raise ReviewUnavailable('Review only the exact ticket direction and private note.')
+        selected = choice(selected.get('ticket_id'), selected.get('source_ticket_id'),
+                          selected.get('target_ticket_id'), selected.get('internal_note'),
+                          selected.get('context_version'))
+        if confirmed is not True:
+            raise ReviewUnavailable('Confirm this exact irreversible merge after reviewing it.')
+        with self._connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            row = self._load(db, ident, selected['ticket_id'])
+            if selected != row['selection']:
+                raise ReviewUnavailable('The direction, note or saved conversation changed. Preview again.')
+            if row['state'] != 'ready':
+                return self._public(row)
+            self.validate_context(selected['ticket_id'], selected['context_version'])
+            if time.time() > row['created']+600:
+                row['state'] = 'stale'; self._save(db, row)
+                return self._public(row)
+            # Block two distinct ready approvals for the same source, including
+            # parallel tabs/processes. The connector adds its own durable guard.
+            other = db.execute("SELECT id FROM merges WHERE source=? AND id!=? AND state IN "
+                "('submitting','pending','unconfirmed','completed') LIMIT 1",
+                (selected['source_ticket_id'],ident)).fetchone()
+            if other:
+                raise ReviewUnavailable('Another saved merge attempt owns this source. Verify it; do not submit another.')
+            row['state'] = 'submitting'; self._save(db, row)
+        try:
+            response = self.connector_factory().call('merge_tickets', {
+                **self._tool_args(selected), 'confirmed':True,
+                'expected_source_updated_at':row['preview']['expected_source_updated_at'],
+                'expected_target_updated_at':row['preview']['expected_target_updated_at'],
+            }, row['connection_id'])
+            self._apply(row, response['result'])
+        except MergeConnectionChanged:
+            # The bridge proves this rejection happened before tool startup,
+            # unlike a timeout where a live merge may already have happened.
+            row['state'] = 'stale'
+        except ReviewUnavailable:
+            row['state'] = 'unconfirmed'
+        return self._persist_result(row)
+
+    def _persist_result(self, row):
+        with self._connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            prior = self._load(db,row['id'],row['selection']['ticket_id'])
+            if prior['state'] == 'completed':
+                return self._public(prior)
+            if row['state']=='completed' and row.get('follow_up',{}).get('state')=='waiting_merge':
+                row['follow_up']['state']='decision'
+            self._save(db,row)
+        return self._public(row)
+
+    @staticmethod
+    def _apply(row, result):
+        row['result'] = result
+        if (result.get('source_ticket_id') is not None and
+                (str(result['source_ticket_id']) != row['selection']['source_ticket_id']
+                 or str(result.get('target_ticket_id')) != row['selection']['target_ticket_id'])):
+            row['state'] = 'unconfirmed'
+            return
+        row['state'] = {'submitted':'pending', 'pending':'pending', 'completed':'completed',
+            'not_applied':'not_applied', 'stale_or_missing_preview':'stale',
+            'blocked':'blocked', 'dry_run':'blocked'}.get(result.get('status'), 'unconfirmed')
+
+    def verify(self, ident, current):
+        current = ticket_id(current)
+        with self._connect() as db:
+            row = self._load(db, ident, current)
+        if row['state'] in {'ready','stale','blocked','not_applied'}:
+            return self._public(row)
+        try:
+            connector = self.connector_factory()
+            operation = (row.get('result') or {}).get('operation_id')
+            if not operation:
+                # Recover a lost response through the connector's read-only
+                # source lookup. Never call confirmed=True during recovery.
+                found = connector.call('merge_tickets', self._tool_args(row['selection']), row['connection_id'])['result']
+                operation = found.get('operation_id') if found.get('status') == 'previous_attempt' else None
+            if operation:
+                result = connector.call('get_merge_status', {'operation_id':operation}, row['connection_id'])['result']
+                self._apply(row, result)
+            else:
+                row['state'] = 'unconfirmed'
+        except ReviewUnavailable:
+            row['state'] = 'unconfirmed'
+        return self._persist_result(row)
+
+    def gate(self, number, submission_id=None):
+        """Local-only hold; no customer lookup and no model invocation."""
+        if not self.path.exists():return None
+        number=ticket_id(number)
+        with self._connect() as db:
+            rows=db.execute('SELECT data FROM merges WHERE source=? OR target=?',(number,number)).fetchall()
+        for raw in rows:
+            row=json.loads(raw['data']);follow=row.get('follow_up')
+            if not follow:continue  # Existing, pre-handoff clients retain their own behavior.
+            state=row['state'];target=row['selection']['target_ticket_id']
+            if state in {'stale','blocked','not_applied','dismissed'}:continue
+            if state=='ready' and time.time()>row['created']+600:continue
+            message=None
+            if state=='completed' and number==row['selection']['source_ticket_id']:
+                message=f'This source was merged. Continue on ticket #{target}; do not post on the closed source.'
+            elif state=='completed' and submission_id in follow.get('retired_submission_ids',[]):
+                message='That prepared submission was retired by the no-response choice. Review a new action explicitly instead.'
+            elif state=='completed' and follow['state']=='done_no_response' and submission_id and follow.get('submission_id')==submission_id:
+                message='No further response was selected. A previously prepared handoff submission cannot be sent; review a new action explicitly.'
+            elif state=='completed' and follow['state'] in {'ready','done_no_response','done'}:continue
+            else:
+                message=f'Finish the merge and its follow-up choice first. Continue on ticket #{target}; nothing was sent or posted by this review.'
+            return {'approval_id':row['id'],'ticket_id':number,'destination_ticket_id':target,'message':message}
+        return None
+
+    def assert_can_submit(self, number, submission_id=None):
+        held=self.gate(number,submission_id)
+        if held:raise ReviewUnavailable(held['message'])
+
+    def latest_followup(self, number):
+        if not self.path.exists():return None
+        with self._connect() as db:
+            rows=db.execute("SELECT data FROM merges WHERE target=? AND state='completed' ORDER BY rowid DESC",(ticket_id(number),)).fetchall()
+        for raw in rows:
+            row=json.loads(raw['data'])
+            if row.get('follow_up',{}).get('state') not in {None,'done','done_no_response','cancelled'}:
+                return self._public(row)
+        return None
+
+    def dismiss(self, ident, current):
+        with self._connect() as db:
+            db.execute('BEGIN IMMEDIATE');row=self._load(db,ident,ticket_id(current))
+            if row['state'] not in {'ready','stale','blocked','dismissed'}:
+                raise ReviewUnavailable('An accepted merge must be verified, not cancelled or repeated.')
+            row['state']='dismissed'
+            if row.get('follow_up'):row['follow_up']['state']='cancelled'
+            self._save(db,row)
+        return self._public(row)

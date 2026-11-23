@@ -16,6 +16,34 @@ class ProjectParityTests(unittest.TestCase):
     def setUp(self):
         isolate_app_state(self)
 
+    def test_shared_lookup_owner_reaches_every_native_workflow_without_a_router_overlay(self):
+        for route in server.source_catalog.ROUTES:
+            source = server.resolve_source(next(row['source'] for row in server.load_registry() if row['id'] == route))
+            with self.subTest(route=route), patch.dict('os.environ', {'SKILL_ROUTER_CODEX_TRANSPORT':'app-server'}), \
+                    patch.object(server, 'run_project', return_value={'status':'finished','result':'Synthetic result'}) as run:
+                server.run_owned_project('Exact operator continuation', server.workflow_workspace(route), source,
+                    owner_route=route, project_native=True, retain_session=True, resume_thread='original-'+route)
+                self.assertEqual(run.call_args.args[0], 'Exact operator continuation')
+                self.assertEqual(run.call_args.kwargs['resume_thread'], 'original-'+route)
+                self.assertEqual(run.call_args.kwargs['native_shared_sources'], tuple(server.lookup_runtime_sources()))
+                self.assertNotIn('adapter_context', run.call_args.kwargs)
+
+    def test_retained_merge_and_verification_adapters_share_the_same_lookup_owner(self):
+        for route in server.taskflows.ROUTES:
+            with self.subTest(route=route), patch.object(server, 'run_project', return_value={
+                    'status':'finished','result':'Which synthetic record should be used?',
+                    'thread_id':'original-'+route}) as run:
+                response = server.execute_with_codex('unused wrapper', route,
+                    query='Exact operator request',request_id='shared-'+route)
+                self.assertIn('shared_sources',run.call_args.kwargs)
+                self.assertEqual(run.call_args.kwargs['shared_sources'],tuple(server.lookup_runtime_sources()))
+                self.assertNotIn('native_shared_sources',run.call_args.kwargs)
+                workflow = response['task_workflow_id']
+                server.execute_with_codex('unused wrapper', route,query='I created the account, try again',
+                    request_id='shared-followup-'+route,task_workflow_id=workflow)
+                self.assertEqual(run.call_args.args[0],'I created the account, try again')
+                self.assertEqual(run.call_args.kwargs['resume_thread'],'original-'+route)
+
     def test_html_is_fresh_even_with_old_browser_validators(self):
         httpd = server.ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
         threading.Thread(target=httpd.serve_forever, daemon=True).start()
@@ -35,6 +63,15 @@ class ProjectParityTests(unittest.TestCase):
         for query in ("seller called. do not post", "don't post it", "Draft only; post wording included in call", "never post this"):
             self.assertFalse(server.is_explicit_xa_post(query))
         self.assertTrue(server.is_explicit_xa_post("seller called. post it"))
+
+    def test_unretained_native_notes_wait_only_for_explicit_posts(self):
+        for query, required in [('Synthetic seller call. Post it.',True),
+                                ('Synthetic seller call. Draft only. Do not post.',False)]:
+            with self.subTest(query=query), patch.object(server,'run_owned_project',
+                    return_value={'status':'finished','result':'Synthetic draft'}) as native:
+                server.execute_with_codex(query,'xa-notes',query=query)
+                self.assertEqual(native.call_args.kwargs.get('ready_mcp'), 'opshub' if required else None)
+                self.assertEqual(native.call_args.kwargs.get('reasoning_effort'), 'low')
 
     def test_unrecognized_dictation_defaults_to_xa_note(self):
         self.assertEqual(server.search("They asked where things stand. I refreshed it for them.")[0]["id"], "xa-notes")

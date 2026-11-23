@@ -10,7 +10,7 @@ const runs = new Map();
 const requestRuns = () => runs;
 let calls = [], fail = false;
 const context = vm.createContext({
-  Date, requestRuns, conversationKey:HistoryView.key, isCurrentRun:run => Boolean(run.current),
+  Date, HistoryView, requestRuns, conversationKey:HistoryView.key, isCurrentRun:run => Boolean(run.current),
   activeTicket:null, document:{visibilityState:'visible', hasFocus:() => true},
   renderRequestActivity() {},
   saveRequest:async (endpoint, payload) => {
@@ -74,6 +74,32 @@ assert.ok(runs.get('old').seenAt, 'An old polling response cannot bring back New
 context.saveRequest = async () => ({runs:[{...old, updatedAt:2, seenAt:null}], preferences:{}, ticket_history:[]});
 await context.restoreHistory();
 assert.equal(runs.get('old').seenAt, null, 'A genuinely newer saved result remains unread');
+
+// A server-verified receipt repairs only its exact saved result, without
+// reopening the conversation, clearing the composer or replacing local edits.
+const warning = add('note-warning',{route:'xa-notes',ticketId:null,current:true,restored:false,
+  data:{status:'partial',result:'Synthetic note',notes_chat:{id:'session',call_id:'call',attention:true}}});
+const confirmed = {...warning,updatedAt:3,data:{...warning.data,status:'finished',post_status:'posted',
+  verified_request_id:warning.id,post_receipt:{note_id:'synthetic-note'},
+  notes_chat:{...warning.data.notes_chat,attention:false}}};
+let renderedConfirmations=0, reopened=0;
+Object.assign(context,{runInFlight:false,notesBusy:false,outputHasEdits:false,
+  notesChat:{id:'session',call_id:'call'},
+  output:{querySelector:()=>null},
+  displayRunResult:()=>renderedConfirmations++,renderRequestRecovery() {},renderNotesChat() {},
+  showRequest:()=>reopened++});
+context.saveRequest=async()=>({runs:[confirmed],preferences:{},ticket_history:[]});
+await context.restoreHistory();
+assert.equal(renderedConfirmations,1);
+assert.equal(warning.data.post_status,'posted');
+assert.equal(reopened,0,'Receipt refresh must not navigate or clear the composer');
+for(const guard of ['runInFlight','notesBusy','outputHasEdits']) {
+  warning.data={...confirmed.data,status:'partial',post_receipt:null};
+  context[guard]=true;
+  await context.restoreHistory();
+  context[guard]=false;
+  assert.equal(renderedConfirmations,1,`${guard} protects current unsent work`);
+}
 
 assert.match(html, /markConversationRead\(conversationKey\(run\), false\);\s*renderRequestRecovery/, 'Opening a sidebar run batches conversation read rendering');
 assert.match(html, /await refreshTickets\(number, true\);\s*if \(activeTicket === number\) markConversationRead/, 'Opening saved ticket transcripts uses the same read receipts');

@@ -1,9 +1,8 @@
 // Real page, synthetic transport only. Never executes a model or customer action.
 import assert from 'node:assert/strict';
-import {createServer} from 'node:http';
-import {readFile, mkdir} from 'node:fs/promises';
+import {createServer,artifactPath} from './browser_fixture.mjs';
+import {readFile} from 'node:fs/promises';
 import {createRequire} from 'node:module';
-import {fileURLToPath} from 'node:url';
 const {chromium}=createRequire(import.meta.url)('playwright');
 const root=new URL('../',import.meta.url);
 const calls=[];
@@ -81,8 +80,7 @@ try {
   assert.deepEqual(menuStyle,{background:'rgb(255, 255, 255)',weight:'400',width:140,transform:'none'},'Edit uses a quiet menu row, not the Copy button styling');
   await editAction.hover();
   await page.waitForFunction(() => getComputedStyle(document.querySelector('.card-menu-action')).backgroundColor === 'rgb(250, 248, 247)');
-  await mkdir(new URL('.runtime/test-artifacts/',root),{recursive:true});
-  await page.screenshot({path:fileURLToPath(new URL('.runtime/test-artifacts/edit-menu.png',root)),fullPage:true});
+  await page.screenshot({path:await artifactPath('edit-menu.png'),fullPage:true});
   await page.getByRole('button',{name:'Edit',exact:true}).first().click();
   await page.getByRole('button',{name:'Done',exact:true}).click();
   assert.equal(await action.innerText(),'Suggest a correction','Opening Edit and clicking Done without changes is not a correction');
@@ -119,8 +117,7 @@ try {
   await page.locator('#correction-preview > details > summary').click();
   assert.match(await page.locator('#correction-preview').innerText(),/synthetic\/owner\/AGENTS.md/);
   await page.locator('#correction-preview > details > summary').click();
-  await mkdir(new URL('.runtime/test-artifacts/',root),{recursive:true});
-  await page.screenshot({path:fileURLToPath(new URL('.runtime/test-artifacts/inline-correction.png',root)),fullPage:true});
+  await page.screenshot({path:await artifactPath('inline-correction.png'),fullPage:true});
   await page.locator('#apply-correction').evaluate(node=>{node.click();node.click();});
   await page.waitForFunction(()=>document.querySelector('#save-status').textContent.includes('Saved locally and verified'));
   assert.equal(count('/api/apply-correction'),1,'Double click saves once');
@@ -217,7 +214,7 @@ try {
   await page.setViewportSize({width:390,height:844});
   await page.locator('#apply-correction').scrollIntoViewIfNeeded();
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true,'Inline review fits a phone viewport');
-  await page.screenshot({path:fileURLToPath(new URL('.runtime/test-artifacts/inline-correction-mobile.png',root)),fullPage:true});
+  await page.screenshot({path:await artifactPath('inline-correction-mobile.png'),fullPage:true});
 
   // Changing A -> B -> A still invalidates the in-flight proposal for A.
   let releaseChanged;
@@ -257,7 +254,7 @@ try {
   assert.equal(await page.locator('#output .copy-card').count(),2);
   assert.equal(count('/api/apply-correction'),beforeCoveredWrites);
   assert.equal(count('/api/run'),beforeCoveredRuns);
-  await page.screenshot({path:fileURLToPath(new URL('.runtime/test-artifacts/correction-already-covered-mobile.png',root)),fullPage:true});
+  await page.screenshot({path:await artifactPath('correction-already-covered-mobile.png'),fullPage:true});
 
   // An empty transport response reproduces the parser failure without exposing it.
   invalidTransport=true;
@@ -270,7 +267,7 @@ try {
   assert.equal(await page.locator('#correction-refresh-option').isVisible(),false);
   assert.equal(await page.locator('#correction-options').evaluate(node=>node.open),false,'Failure does not ask for the correction again');
   assert.equal(await page.locator('#retry-correction').evaluate(node=>node.getBoundingClientRect().bottom<=document.querySelector('.composer-area').getBoundingClientRect().top),true,'Retry remains above the sticky composer');
-  await page.screenshot({path:fileURLToPath(new URL('.runtime/test-artifacts/correction-verification-failed-mobile.png',root)),fullPage:true});
+  await page.screenshot({path:await artifactPath('correction-verification-failed-mobile.png'),fullPage:true});
   invalidTransport=false;
   await page.locator('#retry-correction').evaluate(node=>{node.click();node.click();});
   await page.waitForFunction(()=>document.querySelector('#save-status').textContent.includes('Already covered.'));

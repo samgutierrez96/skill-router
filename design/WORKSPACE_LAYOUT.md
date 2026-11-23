@@ -1,5 +1,81 @@
 # Less-scrolling workspace — November 11, 2026
 
+November 19 reply-thread rail: the selected ticket's conversation now has its own
+reading surface instead of living folded inside the draft's Details card. At
+1200px and wider one chain renders in a third column beside the workspace; below
+that width the same chain renders in place exactly as before and the rail waits
+behind a `Thread` control. The rail is read-only and shows the retrieved
+conversation only. A first pass also repeated the pending draft as an extra
+bubble with its private note pinned below, and an internal note from the ticket;
+all three were removed after review because the draft and its note already have
+their own surface directly below and a private note is not part of what the
+customer received. The message being answered stays in the main column when the
+rail takes the conversation away, so draft evidence never depends on the rail
+being open. See `design/reply-thread.md`. Saved locally on `codex/work`; the
+browser suites still need a run where Playwright is installed, so no publication
+claim is made here.
+
+November 19 sidebar motion: the conversation sidebar now collapses with the same
+motion as the reply thread. The navigation column animates between the full
+panel and the 60px icon rail while the panel itself fades and clips, in place of
+the old swap where the panel vanished with `display:none` and the workspace
+jumped 260px sideways in one frame. Both panels declare the same 200ms duration
+and easing. Two defects surfaced while doing it and are fixed: the rail's column
+rule had been overriding the sidebar's own collapse width, so with a ticket open
+the left panel no longer shrank to the icon rail at all; and the reduced-motion
+override was losing to the state rules, so the icon rail kept animating. The two
+files now share one `--shell-columns` value, and a single reduced-motion switch
+at the end of the stylesheet disables every panel transition. Measured on a local
+fixture at 1463 × 813: expanded `260px 831px 372px` with the transition on
+`grid-template-columns`; collapsed `60px 1031px 372px` with the panel at opacity
+0 and inert while the icon rail is visible. See `design/reply-thread.md`.
+
+November 19 follow-up: the rail now comes in and out on `⌘⌥B` or the `Thread`
+control, animating its own grid track to zero so the draft takes the reclaimed
+width, and remembering the choice across reloads. It is also offered at every
+window width: previously the control only existed where the rail could be shown
+beside the workspace, so a narrower window left the conversation unreachable
+entirely. Measured on a local fixture at 1463 × 813: collapsed columns resolve
+to `264px 1199px 0px` with the control still offered, and the panel stands by
+behind a drawer below 1200px. The bottom dock measures 235px there, which is
+where the remaining narrow-window crowding comes from; that area is untouched
+pending a decision.
+
+November 18 next-step polish: preserve the existing red outcome, white note and
+blue reply surfaces, using brand-aligned typography, outlined choices and a
+clear “Your next step” heading. Every pending reply now keeps its original
+guarded answer form outside the question scroller, including single-question
+Notes, retained tasks/Account Merge and Escalations. Short prompts expose choices
+without scrolling at the recorded 1463 × 697 desktop size; narrow windows can
+scroll long choices without hiding the answer field or Submit answer. Single
+pending tasks no longer hide custom entry behind an extra disclosure. Timing,
+saved-time and Latest request remain available below the result, so secondary
+metadata does not displace the outcome. No action semantics or source policy
+changed, and no live tab, request or service was touched. Extended synthetic
+coverage is in `scripts/test_workflow_dock.mjs`; source is saved locally on
+`codex/work`, with publication deferred to the existing 7 p.m. sync.
+Validation: 817 isolated Python tests, 26 routing/fast-path cases, submission,
+workflow dock, supporting details, pending outcomes, adaptive composer, hierarchy,
+theme and whitespace checks passed. An additional compatibility-only check in
+`test_confirmation_decisions.mjs` fails its single-option-list expectation
+(“Only one”); the parser was not edited by this presentation change. That separate
+test discrepancy remains unresolved; this is not a claim that every suite passes.
+
+November 17 supporting-details follow-up: completed Zendesk draft pairs no longer
+render the redundant Operator context disclosure. The original response remains
+in retained history; required questions, blockers, merge recommendations and
+save/delivery status keep their existing separate surfaces. One collapsed
+Details card below the draft groups Customer message and Latest request into
+keyboard-accessible tabs. Selecting either panel shows its actual content with
+no nested disclosure. The request tab appears only when a retained request is
+available. Existing message/request nodes and handlers are moved, not cloned;
+new/unmatched messages, stale output and other workflows restore their original
+positions. A different ticket resets the Details view. Remaining supporting
+disclosures use full-row targets, right-aligned chevrons and warm-grey surfaces;
+motion respects reduced-motion preferences. No live browser/restart/reload or
+customer action is part of this change. Synthetic coverage lives in
+`scripts/test_supporting_details.mjs` alongside the existing draft/dock suites.
+
 Status: passes 1 and 2 implemented in the local app after layout review. The standalone
 HTML remains a fictional concept, not a live app or a production receipt.
 Pass 1 implements docked review/disposition/completion controls and a retained

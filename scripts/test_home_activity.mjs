@@ -1,6 +1,6 @@
 // Synthetic navigation/activity only. No live model, customer data, sends or posts.
 import assert from 'node:assert/strict';
-import {createServer} from 'node:http';
+import {createServer} from './browser_fixture.mjs';
 import {readFile} from 'node:fs/promises';
 import {createRequire} from 'node:module';
 const {chromium} = createRequire(import.meta.url)('playwright');
@@ -15,7 +15,7 @@ runs.push({id:'solved',ticketId:'5123459',route:'zendesk',state:'finished',creat
   updatedAt:now-3,seenAt:now,query:'Ticket #5123459',data:{status:'finished',route:'zendesk',result:'Synthetic solved result'}});
 const requests = [];
 const files = new Set(['index.html','sidebar.js','sidebar.css','theme.js','theme.css','history-view.js',
-  'conversation-view.js','ticket-review.js','ticket-review.css','ticket-submit.js','ticket-submit.css','ticket-note-submit.js']);
+  'conversation-view.js','thread-rail.js','ticket-review.js','ticket-review.css','ticket-submit.js','ticket-submit.css','ticket-note-submit.js']);
 const server = createServer(async (req,res) => {
   const path = new URL(req.url,'http://localhost').pathname;
   if (path.startsWith('/api/')) {
@@ -45,7 +45,7 @@ try {
   assert.equal(await page.locator('.conversation-row.selected').count(),0,'Working does not imply viewing');
   assert.equal(await page.locator('[data-activity="working"] .conversation-activity').count(),2);
   assert.equal(await page.locator('[data-activity="ready"] .conversation-activity').textContent(),'Ready');
-  await page.locator('.conversation-open').first().click();
+  await page.locator('[data-conversation-key="ticket:5123456"] .conversation-open').click();
   // History painting waits until the pointer click finishes before reordering rows.
   await page.waitForFunction(() => document.querySelectorAll('.conversation-row.selected').length === 1);
   assert.equal(await page.locator('.conversation-row.selected').count(),1);
@@ -68,7 +68,7 @@ try {
   });
   assert.equal(await page.locator('.conversation-row.selected').count(),0,'Background completion does not pull focus');
   assert.equal(await page.locator('[data-activity="ready"]').count(),2);
-  await page.locator('.conversation-open').first().click();
+  await page.locator('[data-conversation-key="ticket:5123456"] .conversation-open').click();
   // History painting waits until the pointer click finishes before reordering rows.
   await page.waitForFunction(() => document.querySelectorAll('.conversation-row.selected').length === 1);
   assert.equal(await page.locator('[data-activity="ready"]').count(),1,'Viewing consumes the ready cue');
@@ -100,6 +100,29 @@ try {
     if (process.env.ACTIVITY_SCREENSHOT) await page.locator('#workspace-sidebar').screenshot({path:process.env.ACTIVITY_SCREENSHOT.replace('.png',`-${theme}.png`)});
   }
   if (process.env.ACTIVITY_SCREENSHOT) await page.screenshot({path:process.env.ACTIVITY_SCREENSHOT});
+  const selectedBefore=await page.evaluate(()=>activeTicket);
+  await page.locator('#query').fill('Preserve this unsent follow-up.');
+  await page.evaluate(()=>{
+    const recent=Date.now()+10000;
+    requestRuns().set('recent-call',{id:'recent-call',route:'xa-notes',state:'finished',updatedAt:recent,
+      query:'Synthetic recent caller',data:{status:'finished',result:'Synthetic recent note'}});
+    renderRequestActivity();
+  });
+  const firstKey=()=>page.locator('#request-list .conversation-row').first().getAttribute('data-conversation-key');
+  assert.equal(await firstKey(),'ticket:5123458','Verified waiting ticket work stays ahead of a newer completed call');
+  await page.evaluate(()=>{
+    const run=requestRuns().get('solved');
+    run.updatedAt=Date.now()+20000;
+    renderRequestActivity();
+  });
+  assert.equal(await firstKey(),'ticket:5123458','A local run completion cannot reorder a ticket; its own Zendesk activity time does');
+  await page.evaluate(()=>{
+    requestRuns().get('recent-call').updatedAt=Date.now()+30000;
+    renderRequestActivity();
+  });
+  assert.equal(await firstKey(),'ticket:5123458','A newer completed call does not displace the longest-waiting ticket');
+  assert.equal(await page.evaluate(()=>activeTicket),selectedBefore,'Reordering cannot select a different conversation');
+  assert.equal(await page.locator('#query').inputValue(),'Preserve this unsent follow-up.');
   await page.setViewportSize({width:390,height:700});
   await page.locator('#mobile-toggle').click();
   await page.locator('.sidebar .brand').click();

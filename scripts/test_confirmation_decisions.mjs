@@ -7,6 +7,12 @@ const context = vm.createContext({});
 vm.runInContext(html.slice(html.indexOf('      function listedReplyDecisions('),
   html.indexOf('      function renderConfirmationDecisions(')), context);
 const decisions = question => JSON.parse(JSON.stringify(context.confirmationDecisions(question)));
+for (const label of ['Enter corrected email','Paste the permalink','Specify the address']) {
+  assert.equal(context.needsListedValue({label}), true);
+}
+for (const label of ['Send and post it','Post the note','Provide access','Use alex@example.invalid']) {
+  assert.equal(context.needsListedValue({label}), false, 'an action choice is not a value-entry request');
+}
 const combined = 'Not posted yet. The phone matches Alex Example and an unnamed profile. Are both Alex’s, and should primary@example.invalid be the primary email?';
 assert.deepEqual(decisions(combined).map(d => d.question), [
   'Are both Alex’s?', 'should primary@example.invalid be the primary email?',
@@ -65,6 +71,15 @@ for (const question of [
 console.log('PASS: Generic explicit confirmations split independent decisions, retain exact question scope and reject unsafe inference.');
 
 const listed = question => JSON.parse(JSON.stringify(context.listedReplyDecisions(question)));
+const bulleted = '- Was Alex the caller, using primary@example.invalid?\n- Is this number legitimately shared with Taylor, or incorrectly attached to their account?';
+assert.deepEqual(decisions(bulleted).map(item => item.options.map(option => option.label)), [
+  ['Yes','No'], ['this number legitimately shared with Taylor','incorrectly attached to their account'],
+]);
+assert.doesNotMatch(decisions(bulleted)[0].options[0].answer, /Taylor|shared|merge/);
+assert.doesNotMatch(decisions(bulleted)[1].options[0].answer, /primary@example.invalid|merge/);
+for (const prefix of ['- ', '* ', '• ', '1. ', '2) ']) {
+  assert.equal(decisions(prefix+'Was Alex the caller, using primary@example.invalid?').length, 1);
+}
 const listQuestion = 'Which email should remain primary?\n\n- primary@example.invalid\n- alternate@example.invalid\n\nDoes this account belong to the verified caller?\n\n- Same person\n- Separate customer\n- I’m not sure';
 assert.deepEqual(listed(listQuestion).map(item => item.options.map(option => option.label)), [
   ['primary@example.invalid','alternate@example.invalid'], ['Same person','Separate customer','I’m not sure'],
@@ -86,9 +101,22 @@ assert.equal(listed(conditional)[1].options[0].answer,
 assert.doesNotMatch(listed(conditional)[1].options[0].answer,/Yes|merge them|belong to the same/);
 assert.equal(listed(conditional.replaceAll('\n\n', '\n')).length, 2);
 assert.equal(listed(conditional.replace('If they are the same person, which', 'If those records match, which')).length, 2);
+const singleEmail = 'Alex Example’s profile and an unnamed phone-only profile match the caller’s number. Which email should be kept as primary? Posting is pending.\n- Alex Example — primary@example.invalid';
+for (const text of [singleEmail, singleEmail.replace(' Posting is pending.', '\n\nPosting is pending.'),
+  singleEmail.replace('Posting is pending.', 'Saving remains blocked. Verification is still pending.')]) {
+  assert.equal(listed(text)[0]?.question, 'Which email should be kept as primary?');
+  assert.deepEqual(listed(text)[0].options.map(option => option.label), ['Alex Example — primary@example.invalid']);
+  assert.doesNotMatch(listed(text)[0].options[0].answer, /same person|merge them|Confirm/);
+}
+assert.equal(listed('Which answer?\n\n- Only one')[0].options[0].label, 'Only one');
+assert.equal(listed(singleEmail+'\n\nDo these profiles belong to the same person?\n- Yes\n- No').length, 2);
+for (const between of ['Do not use the following list.', 'Use a different email.', 'The customer said: Which email?',
+  'If identity is verified, proceed.', 'Instead, which name should be kept?']) {
+  const found = listed(`Which email should be kept as primary? ${between}\n- Alex Example — primary@example.invalid`);
+  assert.ok(!found.some(item => item.question === 'Which email should be kept as primary?'), between);
+}
 for (const question of [
   'Completed work\n\n- Same person\n- Separate customer',
-  'Which answer?\n\n- Only one',
   'Which answer?\n\n- Duplicate\n- Duplicate',
   'Which answer?\n\n- Is this a question?\n- Separate customer',
   '```\nWhich answer?\n\n- Same person\n- Separate customer\n```',
@@ -120,3 +148,41 @@ for (const prompt of [
   'Choose: '+Array.from({length:7},(_,i)=>`Option ${i}`).join(', ')+'.',
 ]) assert.deepEqual(listed(prompt),[],prompt);
 console.log('PASS: Inline choice lists retain explicit scope, parenthetical details and independent decisions without parsing quoted or ambiguous alternatives.');
+
+// A numbered ask that offers its own slash/or answers must become real controls,
+// so an operator answers inside the page instead of retyping the ask in prose.
+const detail = pending => context.pendingDisplayDetail(pending);
+const numberedAsks = [
+  '1. Edited/caller profile: “Stephanie Or Paul” / “Paul” / another profile—provide its CONTACT link.',
+  '2. Submitted lost-lockbox ticket: provide its Slack permalink / keep pending. The previously supplied links concern Home X-Ray and HOA access, not the shipment.',
+].join('\n');
+const screenshot = 'Choose an answer to continue the original request.\n\n'+numberedAsks;
+assert.deepEqual(listed(screenshot).map(item => [item.question, item.options.map(option => option.label)]), [
+  ['Edited/caller profile', ['Stephanie Or Paul','Paul','another profile — provide its CONTACT link']],
+  ['Submitted lost-lockbox ticket', ['provide its Slack permalink','keep pending']],
+]);
+// A capital "Or" inside a name is part of that name, never a separator.
+assert.equal(listed(screenshot)[0].options.length,3);
+// Each ask stays independent; its own answers never confirm the other ask.
+assert.equal(listed(screenshot).filter(item => item.ask).length,2);
+assert.doesNotMatch(listed(screenshot)[0].options[0].answer,/lockbox|permalink|pending/);
+assert.doesNotMatch(listed(screenshot)[1].options[0].answer,/profile|CONTACT/);
+// The blocker keeps the trailing explanation that the controls do not show.
+const kept = detail({detail:screenshot,question:screenshot});
+assert.match(kept,/Home X-Ray and HOA access/);
+assert.doesNotMatch(kept,/provide its Slack permalink\s*\/\s*keep pending/);
+// A bulleted ask list behaves the same way.
+assert.deepEqual(listed('- Primary email: primary@example.invalid or alternate@example.invalid\n- Follow-up: send the link or keep pending')
+  .map(item => item.options.map(option => option.label)),
+  [['primary@example.invalid','alternate@example.invalid'],['send the link','keep pending']]);
+// Items answering a preceding question are still that question's options.
+assert.deepEqual(listed('Which applies?\n\n- Deny (provide reason): fraud or duplicate\n- Allow')
+  .map(item => [item.question, item.options.map(option => option.label)]),
+  [['Which applies?',['Deny (provide reason): fraud or duplicate','Allow']]]);
+assert.equal(listed('Which applies?\n\n- Deny (provide reason): fraud or duplicate\n- Allow')[0].ask,undefined);
+// An option label alone is never promoted into a new question.
+for (const text of [
+  'Nothing sent yet.\n\n- Deny (provide reason): fraud or duplicate\n- Allow',
+  'Completed work\n\n- Same person\n- Separate customer',
+]) assert.deepEqual(listed(text),[],text);
+console.log('PASS: Numbered and bulleted asks with slash- or or-separated offers become real controls; trailing explanation, options of a prior question and option labels stay out.');

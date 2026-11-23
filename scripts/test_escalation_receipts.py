@@ -47,6 +47,31 @@ class EscalationReceiptTests(unittest.TestCase):
         self.assertEqual(calls[0][1], 'post_note')
         self.assertEqual(done['workflow']['stage'], 'complete')
 
+    def test_draft_retains_the_operator_caller_and_composed_property(self):
+        # A blocked draft must not make a later turn ask the operator again for
+        # the caller and property they already supplied.
+        note = ('```\nProperty Address: 123 Example Lane, Example City, SC 29000\n\n'
+                'Reason for Call: Seller called.\n\nCustomer Concerns: Considering cancelling.\n\n'
+                'Solution Offered: Prepared an escalation to Bill Kellogg.\n\nFollow Up Link:\n```')
+        flows = escalations.Workflows()
+        first = flows.execute(
+            '+1 202-555-0123\n123 Example Lane, Example City, SC 29000\nseller called, escalate to Bill Kellogg',
+            lambda *args: {'status':'finished','session_id':'native','result':note},
+            request_id='draft-identity')
+        item = flows.items[first['workflow_id']]
+        self.assertEqual(item.get('caller_contact'), {'phone':'+12025550123'})
+        self.assertEqual(item.get('case_address'), '123 Example Lane, Example City, SC 29000')
+        # A later recovery turn carries both, so identity is reused not re-asked.
+        prompts = []
+        flows.execute('verify the existing outcome',
+            lambda *args: prompts.append(args[0]) or {'status':'finished','session_id':'native','result':note},
+            workflow_id=first['workflow_id'], action='verify', request_id='followup-identity')
+        self.assertTrue(prompts, 'the recovery turn ran')
+        self.assertIn('+12025550123', str(prompts[-1]))
+        self.assertIn('123 Example Lane', str(prompts[-1]))
+        # Inventory is context only: it never becomes an action receipt.
+        self.assertNotIn('posted_note', flows.items[first['workflow_id']].get('state', {}))
+
     def test_draft_receipt_survives_plain_followup_then_manual_send_completes(self):
         draft = send()
         draft.update(server='codex_apps', tool='slack.slack_send_message_draft')
@@ -87,7 +112,72 @@ class EscalationReceiptTests(unittest.TestCase):
         value = send()
         value.update(server='codex_apps', tool='slack.slack_send_message')
         value['result']['content'][0]['text'] = json.dumps({'message_link':URL, 'message_context':{}})
-        self.assertEqual(escalation_receipts.from_item(value), {'slack_urls':[URL]})
+        self.assertEqual(escalation_receipts.from_item(value), {'slack_urls':[URL], 'sent_slack_urls':[URL]})
+
+    def test_case_identity_is_read_only_from_the_composed_message(self):
+        caller = 'https://opshub.apps.opendoor.com/customers/synthetic-caller'
+        prop = 'https://opshub.apps.opendoor.com/property/synthetic-property'
+        draft = send()
+        draft.update(server='codex_apps', tool='slack.slack_send_message_draft')
+        draft['arguments'] = {'channel_id':'CFAKE', 'message':
+            '<@UFAKE> [123 Example St](' + prop + ')\nSeller <' + caller + '|Synthetic Caller> called.'}
+        draft['result']['content'][0]['text'] = json.dumps({'draft_id':'saved-draft'})
+        self.assertEqual(escalation_receipts.from_item(draft)['case_links'], [caller, prop])
+        # A lookup hit carries no case identity, even when its body names the
+        # same records; only a message the workflow composed itself binds it.
+        search = {**send(), 'server':'codex_apps', 'tool':'slack.slack_search_public_and_private'}
+        search['arguments'] = {'keywords':['synthetic']}
+        search['result']['content'][0]['text'] = json.dumps({'results':
+            '### Result 1 of 1\nPermalink: [Open](' + URL + ')\nText: \n<' + caller + '|Caller>'})
+        evidence = escalation_receipts.from_item(search)
+        self.assertEqual(evidence.get('slack_urls'), [URL])
+        self.assertNotIn('case_links', evidence)
+        for malformed in ('https://opshub.apps.opendoor.com/customer/synthetic-caller',
+                          'http://opshub.apps.opendoor.com/customers/synthetic-caller'):
+            self.assertEqual(escalation_receipts.case_links_in(malformed), [], malformed)
+
+    def test_research_link_does_not_confirm_delivery_of_pending_workflow_ticket(self):
+        ticket = ('--- WORKFLOW TICKET ---\n\nSynthetic ticket fields.\n\n'
+                  'Ticket prepared, not submitted; OpsHub note not posted.')
+        for marker in ('', '\nROUTER_STATE: ' + json.dumps({'stage':'slack_sent', 'slack_url':URL})):
+            flows = escalations.Workflows()
+            response = flows.execute('escalate to synthetic', lambda *args: {
+                'status':'finished', 'session_id':'synthetic-ticket', 'result':ticket + marker,
+                'escalation_evidence':{'slack_urls':[URL]}}, request_id='ticket')
+            self.assertEqual(response['workflow']['stage'], 'prepared')
+            self.assertFalse(response['workflow'].get('slack_send_confirmed'))
+            self.assertFalse(response['workflow'].get('slack_url'))
+            calls = []
+            done = flows.execute('', lambda *args: calls.append(args) or native(),
+                workflow_id=response['workflow_id'], action='post_note', request_id='post-ticket')
+            self.assertEqual(calls[0][0], 'post it')
+            self.assertEqual(calls[0][1], 'post_note')
+            self.assertEqual(done['workflow']['stage'], 'complete')
+
+    def test_search_alone_does_not_confirm_send_without_a_matching_posted_note(self):
+        response = escalations.Workflows().execute('escalate to synthetic', lambda *args: {
+            'status':'finished', 'session_id':'synthetic-search', 'result':'Research complete.',
+            'escalation_evidence':{'slack_urls':[URL]}}, request_id='search-only')
+        self.assertEqual(response['workflow']['stage'], 'uncertain')
+
+    def test_lockbox_field_pack_is_prepared_not_sent_or_posted(self):
+        ticket = ('--- WORKFLOW TICKET ---\n\nOpen **Lockbox Helper** in **#lockbox-help**.\n\n'
+                  'Flip Token or Address\n```\n123 Example Ln, Example, SC 29000\n```\n\n'
+                  'Context\n```\nAgent called requesting lockbox code help after closing.\n```\n\n'
+                  'Ticket prepared, not submitted; OpsHub note not posted. '
+                  'The What do you need help with? dropdown requires manual selection in Slack; options are not verified.')
+        calls = []
+        response = escalations.Workflows().execute('agent called for lockbox code after closing. escalate to lockbox help',
+            lambda *args: calls.append(args) or {'status':'finished','session_id':'synthetic-lockbox','result':ticket},
+            request_id='lockbox-form')
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(response['result'], ticket)
+        state = response['workflow']
+        self.assertEqual(state['stage'], 'prepared')
+        self.assertFalse(state.get('slack_send_confirmed'))
+        self.assertFalse(state.get('slack_url'))
+        self.assertFalse(state.get('posted_note'))
+        self.assertFalse(state.get('note_id'))
 
     def test_thread_reply_link_confirms_both_actions(self):
         threaded = URL + '?thread_ts=1234567800.000001&cid=CTEST'
@@ -105,6 +195,63 @@ class EscalationReceiptTests(unittest.TestCase):
         self.assertIn(threaded, response['result'], 'Keep the actual posted note unchanged')
         sent['result']['content'][0]['text'] = json.dumps({'ok':False, 'message_link':threaded})
         self.assertEqual(escalation_receipts.from_item(sent), {})
+
+    def test_manual_form_reminder_is_not_a_pending_answer_and_post_continues(self):
+        reminder = 'What do you need help with?: Select the appropriate dropdown option manually.'
+        pack = '--- WORKFLOW TICKET ---\n\nSynthetic fields.\n\n' + reminder
+        for explicit in ({}, {'needs_input':True, 'input_question':reminder}):
+            with self.subTest(explicit=explicit):
+                flows = escalations.Workflows()
+                first = flows.execute('escalate to synthetic workflow', lambda *args: {
+                    'status':'finished', 'session_id':'retained-form', 'result':pack, **explicit}, request_id='prepare')
+                self.assertEqual(first['workflow']['stage'], 'prepared')
+                self.assertTrue(first['workflow']['workflow_ticket'])
+                # Existing saved views may still have the old, false question.
+                flows.items[first['workflow_id']]['state'].update(stage='needs_input', question=reminder)
+                calls = []
+                done = flows.execute('', lambda *args: calls.append(args) or native(),
+                    workflow_id=first['workflow_id'], action='post_note', request_id='post')
+                self.assertEqual(calls[0][:3], ('post it', 'post_note', 'retained-form'))
+                self.assertEqual(done['workflow']['stage'], 'complete')
+                flows.execute('', lambda *args:self.fail('Duplicate post'),
+                    workflow_id=first['workflow_id'], action='post_note', request_id='duplicate')
+                self.assertEqual(len(calls), 1)
+
+    def test_form_reminder_cannot_hide_real_caller_question_or_choices(self):
+        reminder = 'Category: Select the appropriate dropdown option manually.'
+        question = 'Please provide the calling agent phone number, email, or customer link.'
+        for real in (question, 'Which caller is this?\n\n- Alex Example\n- Separate customer'):
+            flows = escalations.Workflows()
+            pack = '--- WORKFLOW TICKET ---\n\n' + reminder + '\n\n' + real
+            first = flows.execute('escalate to synthetic workflow', lambda *args: {
+                'status':'finished','session_id':'retained-form','result':pack}, request_id='prepare')
+            self.assertEqual(first['workflow']['stage'], 'needs_input')
+            self.assertIn(real.replace('\n\n', '\n'), first['workflow']['question'])
+            self.assertNotIn(reminder, first['workflow']['question'])
+            blocked = flows.execute('', lambda *args:self.fail('Identity bypassed'),
+                workflow_id=first['workflow_id'], action='post_note', request_id='blocked')
+            self.assertEqual(blocked['workflow']['stage'], 'needs_input')
+        # Outside an external form handoff, do not rewrite explicit questions.
+        self.assertIn(reminder, escalations.native_question(reminder))
+        for actual in (reminder+'\n\n- Verified option A\n- Verified option B',
+                       'Which caller is this? '+reminder):
+            self.assertIn(actual.replace('\n\n', '\n'), escalations.native_question(
+                '--- WORKFLOW TICKET ---\n\n'+actual))
+
+    def test_form_marker_survives_a_later_missing_identity_response(self):
+        flows = escalations.Workflows()
+        first = flows.execute('draft it', lambda *args:{'status':'finished', 'session_id':'retained-form',
+            'result':'--- WORKFLOW TICKET ---\n\nSynthetic field pack.'}, request_id='prepare')
+        pending = flows.execute('', lambda *args:{'status':'finished','session_id':'retained-form',
+            'result':'Submitted ticket found. What is the calling agent phone number?'},
+            workflow_id=first['workflow_id'], action='post_note', request_id='post')
+        self.assertEqual(pending['workflow']['stage'], 'needs_input')
+        self.assertTrue(pending['workflow']['workflow_ticket'])
+        calls = []
+        done = flows.execute('+1 202-555-0112', lambda *args:calls.append(args) or native(),
+            workflow_id=first['workflow_id'], action='reply', request_id='answer')
+        self.assertEqual(calls[0][1:3], ('post_note', 'retained-form'))
+        self.assertEqual(done['workflow']['stage'], 'complete')
 
     def test_threaded_search_metadata_matches_message_without_query(self):
         search = send()

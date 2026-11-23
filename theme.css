@@ -1,4 +1,111 @@
-/* Light colors remain in their existing declarations as token fallbacks. */
+/* Workflow hierarchy uses separate reading, warning and next-step surfaces. */
+#note-status-panel:not([hidden]) { display:block; padding:4px 12px; border:0; background:transparent; color:var(--text-muted,#736D68); }
+#note-status-message { margin:0; }
+/* Small closed control; request text appears only in the user-opened bubble. */
+#feedback-context-bar { position:relative; z-index:6; flex:none; display:flex; align-items:center; gap:8px; width:auto; max-width:100%; padding:0; margin:0; }
+#request-bubble { position:relative; flex:none; min-width:0; border:1px solid var(--border-strong,#DEDAD7); border-radius:16px; background:var(--card-surface,#FFFFFF); color:var(--text-body,#403E3C); }
+#request-bubble > summary { position:relative; list-style:none; cursor:pointer; padding:6px 28px 6px 11px; font-size:11px; line-height:18px; font-weight:500; white-space:nowrap; }
+#request-bubble > summary::-webkit-details-marker { display:none; }
+#request-bubble > summary::after { content:'⌄'; position:absolute; right:10px; top:6px; }
+#request-bubble[open] > summary::after { content:'⌃'; }
+.request-bubble-popover { position:absolute; bottom:calc(100% + 8px); left:0; width:min(420px,calc(100vw - 48px)); max-height:min(240px,36dvh); overflow:auto; padding:10px 12px; background:var(--channel-surface,#DFEAF8); color:var(--channel-ink,#002F93); border:1px solid var(--channel-border,#A8C4EF); border-radius:12px 12px 12px 4px; box-shadow:0 4px 16px #00000014; }
+#request-bubble-text { margin:0; white-space:pre-wrap; overflow-wrap:anywhere; font-size:13px; line-height:1.5; font-family:inherit; }
+#feedback-context-bar button { flex:none; min-height:32px; padding:6px 10px; border:1px solid var(--border-strong,#DEDAD7); border-radius:8px; background:var(--card-surface,#FFFFFF); color:var(--link-color,#0040E6); font-size:11px; font-weight:500; transform:none; box-shadow:none; }
+#feedback-context-bar #copy-feedback-context { min-height:24px; padding:2px 5px; border:0; border-radius:4px; background:transparent; color:var(--text-muted,#736D68); font-size:10px; line-height:18px; }
+#feedback-context-bar #copy-feedback-context:hover { color:var(--link-color,#0040E6); background:var(--surface-warm,#FAF8F7); }
+#feedback-context-bar summary:focus-visible,#feedback-context-bar button:focus-visible { outline:2px solid var(--focus-accent,#0040E6); outline-offset:3px; }
+#feedback-copy-status { position:absolute; left:0; bottom:calc(100% + 8px); z-index:1; border-radius:4px; padding:2px 5px; color:var(--text-muted,#736D68); background:var(--surface-wash,#F2F4F7); font-size:10px; pointer-events:none; }
+#feedback-copy-status:empty { display:none; }
+/* Retain the original source node and ticket Details, without a second Notes disclosure. */
+.conversation-body > #submitted-request { display:none; }
+#feedback-copy-fallback { width:min(720px,calc(100% - 32px)); border:1px solid var(--border-strong,#DEDAD7); border-radius:14px; background:var(--card-surface,#FFFFFF); color:var(--text-body,#403E3C); }
+#feedback-copy-fallback::backdrop { background:#21201F66; }
+#feedback-copy-fallback h2 { margin:0; font-size:18px; }
+#feedback-copy-fallback p { font-size:13px; }
+#feedback-copy-text { display:block; width:100%; height:40dvh; max-height:none; border:1px solid var(--border-strong,#DEDAD7); border-radius:8px; font-size:13px; }
+#feedback-copy-fallback form { margin-top:12px; text-align:right; }
+.composer-heading { flex-wrap:wrap; justify-content:flex-start; gap:4px 12px; min-height:32px; }
+.composer-heading:has(#feedback-context-bar:not([hidden])) > .composer-label { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+.composer-heading > #composer-guide-open { margin-left:auto; }
+.composer-heading > #macro-library-open { margin-left:auto; }
+.composer-heading:has(#macro-library-open) > #composer-guide-open { margin-left:0; }
+#macro-library-open { flex:none; min-height:28px; padding:3px 8px; border:0; border-radius:6px; background:transparent; color:var(--text-muted,#736D68); font-size:11px; font-weight:400; box-shadow:none; transform:none; }
+#macro-library-open:hover { background:var(--surface-warm,#FAF8F7); color:var(--link-color,#0040E6); }
+.composer-area > p:empty { display:none; }
+.composer-heading:has(#feedback-context-bar:not([hidden])) > #view-current-thread { margin-left:auto; }
+.composer-heading:has(#view-current-thread:not([hidden])) > #composer-guide-open { margin-left:0; }
+/* A ticket keeps the same toolbar slots while its next request is loading. */
+.workspace:has(#ticket-header-link:not([hidden])) > footer.composer-area > .composer-heading { order:1; grid-column:1 / -1; }
+.workspace:has(#ticket-header-link:not([hidden])) .composer-heading > .composer-label { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+.workspace:has(#ticket-header-link:not([hidden])) .composer-heading > #feedback-context-bar { min-height:32px; }
+.workspace:has(#ticket-header-link:not([hidden])) .composer-heading > #feedback-context-bar[hidden] { display:flex; visibility:hidden; pointer-events:none; }
+/* Keep receipts truthful but quiet. Only an explicit expansion shows source
+   diagnostics; unsent/uncertain posting outcomes keep their own visible alerts. */
+.correction-receipt { margin:8px 0; }
+.correction-receipt > details > summary { display:flex; align-items:center; gap:8px; width:fit-content; max-width:100%; min-height:28px; padding:3px 0; list-style:none; color:var(--text-muted,#736D68); }
+.correction-receipt > details > summary::-webkit-details-marker { display:none; }
+.correction-receipt > details > summary::after { content:'⌄'; color:var(--text-muted,#736D68); }
+.correction-receipt > details[open] > summary::after { content:'⌃'; }
+.correction-receipt > details > summary strong { color:inherit; font-size:12px; }
+.correction-receipt > details > summary:focus-visible { outline:2px solid var(--focus-accent,#0040E6); outline-offset:3px; border-radius:3px; }
+.correction-receipt > details[open] { padding:8px 12px; border:1px solid var(--border-soft,#ECE9E7); border-radius:8px; background:var(--surface,#FFFFFF); }
+/* The eligible macro strip keeps its space even when it has no match. Its
+   shared stylesheet owns visibility; hiding it here makes the input jump. */
+/* Ticket utilities share one line instead of a second full-height header.
+   The escalation action remains selectable before any handoff. */
+.workspace:has(#ticket-header-link:not([hidden])) > .conversation-context { display:flex; flex-wrap:wrap; align-items:center; gap:6px 12px; padding-top:8px; padding-bottom:8px; }
+.workspace:has(#ticket-header-link:not([hidden])) .conversation-context > #ticket-context { order:2; margin:0 0 0 auto; padding:0; }
+.workspace:has(#ticket-header-link:not([hidden])) .conversation-context > #escalation-controls { order:1; margin:0; gap:6px; }
+.workspace:has(#ticket-header-link:not([hidden])) #escalation-help { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+.workspace:has(#ticket-header-link:not([hidden])) .conversation-context > .history-notice { order:-1; flex-basis:100%; }
+@media(max-width:540px) {
+  .composer-heading { gap:4px 8px; }
+  .composer-area > .hint { display:none; }
+  .composer-heading > #composer-guide-open { font-size:0; gap:0; }
+  #composer-guide-open .guide-help-icon { font-size:11px; }
+  /* Ticket utilities keep fixed rows while request/thread controls settle.
+     Optional controls must not move Help or the input during a ticket read. */
+  .workspace:has(#ticket-header-link:not([hidden])) .composer-heading {
+    display:grid; grid-template-columns:minmax(0,1fr) auto auto auto;
+    grid-template-rows:32px 28px; gap:2px 8px;
+  }
+  .workspace:has(#ticket-header-link:not([hidden])) .composer-heading > #feedback-context-bar { grid-area:1 / 1 / 2 / 4; min-width:0; }
+  .workspace:has(#ticket-header-link:not([hidden])) .composer-heading > #view-current-thread { grid-area:1 / 4; justify-self:end; margin-left:0; }
+  .workspace:has(#ticket-header-link:not([hidden])) .composer-heading > #macro-library-open { grid-area:2 / 1; justify-self:start; margin-left:0; }
+  .workspace:has(#ticket-header-link:not([hidden])) .composer-heading > #call-wording-open { grid-area:2 / 2; justify-self:start; }
+  .workspace:has(#ticket-header-link:not([hidden])) .composer-heading > #macro-learning-open { grid-area:3 / 1 / 4 / -1; justify-self:end; }
+  .workspace:has(#ticket-header-link:not([hidden])) .composer-heading > #composer-guide-open { grid-area:2 / 4; justify-self:end; margin-left:0; }
+}
+/* Session information stays by the workflow title, not in the reader. */
+.workspace-header > .notes-context-details { position:relative; flex:none; margin-right:auto; color:var(--muted); font-size:11px; }
+.workspace-header > .notes-context-details > summary { min-height:28px; display:flex; align-items:center; gap:6px; list-style:none; }
+.workspace-header > .notes-context-details > summary::after { content:'⌄'; }
+.workspace-header > .notes-context-details > summary::-webkit-details-marker { display:none; }
+.workspace-header > .notes-context-details p { position:absolute; top:100%; left:0; z-index:7; width:min(340px,calc(100vw - 48px)); max-height:30dvh; overflow:auto; margin:6px 0 0; padding:14px; border:1px solid var(--line); border-radius:10px; background:var(--panel); box-shadow:0 4px 16px #00000014; line-height:1.6; }
+.workspace:not(:has(#notes-chat:not([hidden]))) .workspace-header > .notes-context-details { display:none; }
+.workspace-utilities { display:flex; flex-direction:column; align-items:center; gap:0; margin-left:auto; flex:none; }
+.workspace-utilities .chat-options > summary { width:32px; height:28px; }
+@media(max-height:600px) {
+  .workspace > .workspace-header { padding-top:6px; padding-bottom:6px; }
+}
+@media(max-width:540px) {
+  .workspace-header { flex-wrap:wrap; }
+  .workspace-header > .notes-context-details { margin-right:0; }
+  .workspace-header > .notes-context-details p { left:auto; right:0; width:min(280px,calc(100vw - 32px)); }
+}
+:root {
+  --card-surface:#FFFFFF;
+  --card-heading:#FAF8F7;
+  --channel-surface:#DFEAF8;
+  --channel-ink:#002F93;
+  --channel-border:#A8C4EF;
+  --action-surface:#F0F5FD;
+  --action-border:#B7CCED;
+  --attention-surface:#FFF5F4;
+  --attention-border:#E9C2C2;
+  --attention-accent:#C34143;
+  --attention-heading:#9D3032;
+}
 html[data-theme="dark"] {
   color-scheme:dark;
   --ink:var(--text-strong);
@@ -30,24 +137,172 @@ html[data-theme="dark"] {
   --success-surface:#223B32;
   --warning-text:#F1CB78;
   --warning-surface:#40351F;
+  --card-surface:#2D2C2A;
+  --card-heading:#363431;
+  --channel-surface:#263F6B;
+  --channel-ink:#D9E8FF;
+  --channel-border:#527AB7;
+  --action-surface:#202E45;
+  --action-border:#46618A;
+  --attention-surface:#35282A;
+  --attention-border:#72464B;
+  --attention-accent:#EE9296;
+  --attention-heading:#FFBFC1;
+}
+
+/* Specificity keeps these consistent with the compact layout in index.html. */
+#output .copy-card {
+  background:var(--card-surface);
+  border-color:var(--border-soft,#DEDAD7);
+  box-shadow:0 2px 5px #00000006;
+}
+#output .copy-card-header {
+  background:var(--card-heading);
+  border-bottom-color:var(--border-soft,#ECE9E7);
+}
+#output .copy-card[data-card-type="opshub-note"] .copy-card-header {
+  box-shadow:inset 3px 0 var(--text-subtle,#9D9893);
+}
+#output .copy-card[data-card-type="slack-message"] .copy-card-header {
+  background:var(--action-surface);
+  box-shadow:inset 3px 0 var(--focus-accent,#0040E6);
+}
+#output .copy-card[data-card-type="slack-message"] h2 {
+  color:var(--channel-ink);
+}
+#output [data-workflow-blocker] {
+  background:var(--attention-surface);
+  border:1px solid var(--attention-border);
+  border-left:3px solid var(--attention-accent);
+  border-radius:10px;
+  padding:14px 16px;
+  margin-bottom:16px;
+}
+#output [data-workflow-blocker] > strong {
+  display:flex;
+  align-items:center;
+  gap:8px;
+  color:var(--attention-heading);
+  font-size:13px;
+  font-weight:500;
+}
+#output [data-workflow-blocker] > strong::before {
+  content:'!';
+  display:inline-grid;
+  place-items:center;
+  flex:none;
+  width:17px;
+  height:17px;
+  border:1px solid currentColor;
+  border-radius:50%;
+  font-size:11px;
+  font-weight:600;
+}
+#output [data-workflow-blocker] pre {
+  margin:8px 0 0;
+  color:var(--text-body,#403E3C);
+  font-size:14px;
+  line-height:1.85;
+}
+.channel-chip {
+  padding:2px 6px;
+  border:1px solid var(--channel-border);
+  border-radius:5px;
+  background:var(--channel-surface);
+  color:var(--channel-ink);
+  font-weight:500;
+  font-size:.94em;
+  overflow-wrap:anywhere;
+  -webkit-box-decoration-break:clone;
+  box-decoration-break:clone;
+}
+.composer-area > #workflow-panel {
+  background:var(--action-surface);
+  border:1px solid var(--action-border);
+  border-left:3px solid var(--focus-accent,#0040E6);
+  box-shadow:0 2px 8px #00000008;
+}
+.composer-area > #workflow-panel > h2 {
+  color:var(--channel-ink);
+  font-weight:500;
+}
+/* A recognizable next-step card, separate from the red outcome and white note. */
+.composer-area > #workflow-panel[data-layout="reply"] > h2::before {
+  content:'Your next step';
+  display:block;
+  margin-bottom:3px;
+  color:var(--channel-ink);
+  font-size:10px;
+  font-weight:500;
+  letter-spacing:.09em;
+  text-transform:uppercase;
+}
+.composer-area > #workflow-panel[data-layout="reply"] > h2 { font-size:14px; }
+#workflow-panel #workflow-buttons > button.secondary {
+  border:1px solid var(--action-border);
+  background:var(--card-surface);
+  color:var(--text-strong,#21201F);
+  box-shadow:0 1px 2px #00000006;
+}
+#workflow-panel #workflow-buttons > button.secondary:hover {
+  background:var(--surface-selected,#DFEAF8);
+  border-color:var(--focus-accent,#0040E6);
+}
+#workflow-panel #workflow-buttons > button.secondary[aria-pressed="true"] {
+  background:#0040E6;
+  color:#FFFFFF;
+  border-color:#0040E6;
+}
+#workflow-panel #workflow-buttons > button:focus-visible {
+  outline:2px solid var(--focus-accent,#0040E6);
+  outline-offset:2px;
+}
+#workflow-panel .workflow-scroll-hint {
+  font-size:11px;
+  color:var(--channel-ink);
+}
+#workflow-panel #workflow-context { font-size:11px; }
+#workflow-panel #workflow-form { border-color:var(--action-border); }
+#workflow-panel[data-layout="reply"]:not([data-decisions="true"]) #workflow-form label {
+  position:absolute;
+  width:1px;
+  height:1px;
+  overflow:hidden;
+  clip-path:inset(50%);
+}
+@media (max-width:640px) {
+  .composer-area > #workflow-panel[data-layout="reply"] { gap:8px; }
+  #workflow-panel[data-layout="reply"]:not([data-decisions="true"]) > #workflow-form { gap:6px 8px; }
+}
+@media (max-height:600px) {
+  .composer-area > #workflow-panel[data-layout="reply"] > h2::before { display:inline; margin-right:8px; }
+}
+#workflow-context > summary { color:var(--text-muted,#57524E); }
+#output .workflow-ticket-destination {
+  padding:10px 12px;
+  border:1px solid var(--action-border);
+  border-radius:8px;
+  background:var(--action-surface);
+  line-height:1.9;
 }
 
 .theme-toggle {
   display:inline-flex; align-items:center; justify-content:center; gap:7px;
-  flex:none; min-height:36px; padding:6px 10px; margin-left:auto;
-  border:1px solid var(--line); border-radius:8px;
+  flex:none; width:32px; height:28px; min-height:28px; padding:4px; margin:0;
+  border:0; border-radius:8px;
   background:var(--panel); color:var(--ink); font-size:12px;
   box-shadow:none; transform:none; transition:none;
 }
 .theme-toggle:hover { background:var(--surface-raised,#ECE9E7); box-shadow:none; transform:none; }
 .theme-toggle:focus-visible { outline:2px solid var(--focus-accent,#0040E6); outline-offset:3px; }
 .theme-toggle svg { width:17px; height:17px; fill:none; stroke:currentColor; stroke-width:1.6; stroke-linecap:round; stroke-linejoin:round; }
+.theme-toggle [data-theme-label] { display:none; }
 .theme-sun { display:none; }
 html[data-theme="dark"] .theme-moon { display:none; }
 html[data-theme="dark"] .theme-sun { display:block; }
 html[data-theme="dark"] input,
 html[data-theme="dark"] select { background-color:var(--surface); color:var(--text-strong); }
 @media (max-width:640px) {
-  .theme-toggle { min-height:36px; padding:6px 8px; }
+  .theme-toggle { min-height:28px; padding:4px; }
   .theme-toggle [data-theme-label] { display:none; }
 }

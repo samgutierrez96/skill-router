@@ -22,11 +22,13 @@ class StatusTests(unittest.TestCase):
         return api
 
     def test_reads_exact_ids_and_reports_solved_without_thread_or_model(self):
-        api = self.api([{'id':5123456, 'status':'solved', 'subject':'Do not expose'}])
+        api = self.api([{'id':5123456, 'status':'solved', 'subject':'Do not expose',
+                        'updated_at':'2026-11-18T22:13:00Z'}])
         result = status.read_statuses(['5123456', '5123456'], lambda:api)
         api._request.assert_called_once_with('GET', '/api/v2/tickets/show_many.json?ids=5123456')
         self.assertTrue(result['read_only'])
         self.assertEqual(result['tickets'][0]['label'], 'Solved')
+        self.assertEqual(result['tickets'][0]['updated_at'], '2026-11-18T22:13:00Z')
         self.assertNotIn('subject', result['tickets'][0])
 
     def test_custom_requested_action_label_and_closed_category(self):
@@ -108,10 +110,12 @@ class StatusTests(unittest.TestCase):
         api = object.__new__(NoteAPI)
         api.headers = {}
         api.opener = MagicMock()
-        api.opener.open.return_value.__enter__.return_value = io.BytesIO(b'{"tickets":[]}')
+        response=io.BytesIO(b'{"tickets":[]}');response.headers={};response.status=200
+        api.opener.open.return_value.__enter__.return_value = response
         self.assertEqual(api._request('GET', '/api/v2/tickets/show_many.json?ids=5123456'), {'tickets':[]})
         self.assertEqual(api.opener.open.call_args.args[0].method, 'GET')
-        api.opener.open.return_value.__enter__.return_value = io.BytesIO(b'{"users":[]}')
+        response=io.BytesIO(b'{"users":[]}');response.headers={};response.status=200
+        api.opener.open.return_value.__enter__.return_value = response
         api._request('GET', '/api/v2/users/show_many.json?ids=42,43')
         for path in ['/api/v2/tickets/show_many.json?ids=5123456&include=users',
                      '/api/v2/users/show_many.json?ids=42&include=organizations',

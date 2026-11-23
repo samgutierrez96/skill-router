@@ -1,6 +1,6 @@
 // Real UI, held synthetic save stream. No models, connectors or customer actions.
 import assert from 'node:assert/strict';
-import {createServer} from 'node:http';
+import {createServer} from './browser_fixture.mjs';
 import {readFile} from 'node:fs/promises';
 import {createRequire} from 'node:module';
 const {chromium}=createRequire(import.meta.url)('playwright');
@@ -77,6 +77,7 @@ try{
     await page.waitForFunction(()=>runInFlight&&[...requestRuns().values()].some(run=>run.sourceEdit));
     await page.getByRole('button',{name:'Review submission',exact:true}).waitFor();
     assert.equal(await page.getByRole('button',{name:'Review submission',exact:true}).isDisabled(),true,'A source-save label alone cannot release an unfinished rewrite');
+    assert.equal(await page.getByRole('button',{name:'Edit customer reply draft',exact:true}).isDisabled(),true,'An unfinished rewrite cannot offer a silent or unsafe Edit action');
     releaseDraft();
     await page.waitForFunction(()=>runInFlight&&document.querySelector('#output').textContent.includes('Corrected supported note.'));
     assert.equal(await page.locator('#output .copy-card').count(),2);
@@ -100,12 +101,17 @@ try{
   });
   assert.match(await page.locator('#output').textContent(),/Corrected supported note/,'A pending checkpoint retains both tabbed drafts');
   await page.locator('#output .card-menu > summary').first().click();
-  await page.getByRole('button',{name:'Edit',exact:true}).first().click();
-  await page.locator('#output .output-editor').first().fill('Operator edit made while save was pending.');
-  await page.getByRole('button',{name:'Done',exact:true}).first().click();
+  const edit=page.getByRole('button',{name:'Edit customer reply draft',exact:true});
+  assert.equal(await edit.isDisabled(),true,'A pending request makes the existing edit restriction explicit');
+  assert.match(await edit.getAttribute('title'),/when this request finishes/);
+  assert.equal(await page.locator('[data-draft-edit-wait]').first().isVisible(),true,'The restriction is explained without needing a tooltip');
+  await page.getByRole('button',{name:'Edit',exact:true}).first().dispatchEvent('click');
+  assert.equal(await page.locator('#output .output-editor').first().isVisible(),false,'Even a stale/programmatic click cannot bypass the busy-request guard');
   release();await page.waitForFunction(()=>!runInFlight);
   assert.equal(await page.getByRole('button',{name:'Review submission',exact:true}).isEnabled(),true,'Save settlement cannot leave Review disabled');
-  assert.match(await page.locator('#output').innerText(),/Operator edit made while save was pending/);
+  assert.equal(await edit.isEnabled(),true,'Edit becomes available when the owning request settles');
+  assert.equal(await page.locator('[data-draft-edit-wait]').first().isVisible(),false);
+  assert.match(await page.locator('#output').innerText(),/Corrected supported reply/);
   assert.match(await page.locator('#correction-receipt').innerText(),/Saved locally and verified/);
   assert.equal(runs,1,'Save completion must not regenerate the drafts');
 
@@ -119,15 +125,16 @@ try{
   assert.match(await page.locator('#output').innerText(),/Corrected supported reply/);
   assert.match(await page.locator('#output').textContent(),/Corrected supported note/);
   assert.match(await page.locator('#correction-receipt').innerText(),/Correction save blocked/);
-  assert.match(await page.locator('#correction-receipt').innerText(),/Policy conflict remains unresolved/);
+  assert.match(await page.locator('#correction-receipt').textContent(),/Policy conflict remains unresolved/,'Technical save details are retained, initially collapsed');
   assert.equal(await page.locator('#correction-receipt').evaluate(el=>Boolean(el.compareDocumentPosition(document.querySelector('#output'))&Node.DOCUMENT_POSITION_FOLLOWING)),true,'Save blocker appears before the drafts');
   assert.equal(await page.locator('.composer-area #submitted-request').count(),0,'Expanded request cannot crowd the fixed composer');
   await page.keyboard.press('Escape');
   await page.setViewportSize({width:1463,height:697});
   const footerHeight=await page.locator('.composer-area').evaluate(el=>el.getBoundingClientRect().height);
-  await page.locator('#submitted-request > summary').click();
+  await page.locator('#ticket-draft-context > summary').click();
+  await page.getByRole('tab',{name:'Latest request',exact:true}).click();
   assert.equal(await page.locator('.composer-area').evaluate(el=>el.getBoundingClientRect().height),footerHeight,'Request disclosure only scrolls in the reading pane');
-  await page.locator('#submitted-request > summary').click();
+  await page.locator('#ticket-draft-context > summary').click();
   await page.locator('.conversation-body').evaluate(el=>el.scrollTop=0);
   if(process.env.DRAFT_SAVE_SCREENSHOT)await page.screenshot({path:process.env.DRAFT_SAVE_SCREENSHOT});
 
@@ -155,5 +162,5 @@ try{
   release();await page.waitForFunction(id=>requestRuns().get(id).state!=='running',backgroundId);
   assert.match(await page.locator('#output').innerText(),/Another chat reply/);
   assert.deepEqual(errors,[]);
-  console.log('PASS: Copy boxes arrive before a held save; save/connection failures and local edits preserve drafts; inline review is reused; no extra generation or cross-chat overwrite.');
+  console.log('PASS: early drafts stay copyable/reviewable; busy Edit is explained and guarded, then enabled on settlement; save/connection failures preserve drafts; inline review is reused; no extra generation or cross-chat overwrite.');
 }finally{if(releaseDraft)releaseDraft();if(release)release();await browser.close();await new Promise(resolve=>server.close(resolve));}

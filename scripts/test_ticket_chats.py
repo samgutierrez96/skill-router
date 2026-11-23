@@ -37,7 +37,11 @@ class TicketChatTests(unittest.TestCase):
                 'result':'```\nSynthetic reply.\n```\n\n```\nSynthetic internal note.\n```'}
         def execute(incoming, request):
             return self.chats.execute('5123456',reply_check_query('5123456'),draft,request_id=request,
-                reply_check=True,metadata={'review_incoming_id':incoming})
+                reply_check=True,metadata={'review_incoming_id':incoming},
+                instruction_mode='native-test',source_revision='revision-a',
+                review_snapshot={'ticket_id':'5123456','incoming_id':incoming,'requester_id':42,
+                    'latest_customer_message':{'id':incoming,'author_id':42},'checked_at':time.time(),
+                    'draft_reuse_eligible':True,'evidence_fingerprint':f'{incoming:064x}'})
         first=execute(70,'incoming-70')
         self.assertEqual(first['ticket_chat']['turns'][-1]['incoming_id'],70)
         reused=execute(70,'another-tab-70')
@@ -51,12 +55,52 @@ class TicketChatTests(unittest.TestCase):
         restored=TicketChats(self.path)
         no_call=lambda *_:self.fail('A restored matching draft must not call the agent')
         result=restored.execute('5123456',reply_check_query('5123456'),no_call,request_id='reload-71',
-            reply_check=True,metadata={'review_incoming_id':71})
+            reply_check=True,metadata={'review_incoming_id':71},
+            instruction_mode='native-test',source_revision='revision-a',
+            review_snapshot={'ticket_id':'5123456','incoming_id':71,'requester_id':42,
+                'latest_customer_message':{'id':71,'author_id':42},'checked_at':time.time(),
+                'draft_reuse_eligible':True,'evidence_fingerprint':f'{71:064x}'})
         self.assertTrue(result['draft_reused'])
         self.assertEqual(result['ticket_chat']['turns'][-1]['incoming_id'],71)
 
     def submit(self, number='5123456', text='Draft the reply', request='first'):
         return self.chats.execute(number, text, self.runner, request_id=request)
+
+    def test_inbox_discovery_is_durable_idempotent_and_never_drafts(self):
+        rows = [{'ticket_id':'5123456', 'status':'open', 'subject':'Synthetic inbox question',
+                 'created_at':'2026-11-19T20:00:00Z'}]
+        self.chats.remember_inbox(rows + [{'ticket_id':'5123457', 'status':'solved'}])
+        chat = self.chats.open('5123456')
+        self.assertEqual(chat['turns'], [])
+        self.assertFalse(chat['has_session'])
+        self.assertFalse(chat['running'])
+        self.assertEqual(chat['inbox_summary']['created_at'], rows[0]['created_at'])
+        self.assertEqual(len(self.chats.list()), 1)
+        before = self.path.read_bytes()
+        self.chats.remember_inbox(rows)
+        self.assertEqual(self.path.read_bytes(), before)
+        self.assertEqual(TicketChats(self.path).open('5123456'), chat)
+        self.assertEqual(self.calls, [])
+
+    def test_inbox_metadata_preserves_drafts_versions_and_deleted_history(self):
+        import chat_history
+        self.submit()
+        self.chats.items['5123456']['ticket_review'] = {'ticket_id':'5123456', 'checked_at':100}
+        before = self.chats.open('5123456')
+        history = chat_history.ChatHistory(self.path.with_name('history.json'))
+        history.delete_conversation('ticket:5123456', self.chats.list())
+        self.chats.remember_inbox([{'ticket_id':'5123456', 'status':'open', 'subject':'Updated subject'}])
+        after = self.chats.open('5123456')
+        for field in ('turns', 'context_version', 'updated', 'ticket_review', 'has_session'):
+            self.assertEqual(after[field], before[field])
+        self.assertFalse(history.visible_ticket(self.chats.list()[0]))
+        self.assertEqual(len(self.calls), 1)
+
+    def test_inbox_invalid_batch_does_not_partially_save(self):
+        with self.assertRaises(ValueError):
+            self.chats.remember_inbox([{'ticket_id':'5123456', 'status':'open'},
+                                       {'ticket_id':'bad-id', 'status':'open'}])
+        self.assertEqual(self.chats.list(), [])
 
     def test_production_ticket_prompt_keeps_exact_index_and_loads_playbook_on_demand(self):
         import codex_runner
@@ -566,6 +610,42 @@ class TicketChatTests(unittest.TestCase):
         self.assertEqual(item['session_id'], original_session)
         self.assertEqual(item['instruction_mode'], 'legacy')
         self.assertEqual(item['source_revision'], 'old')
+
+    def test_operator_owned_closure_updates_only_note_and_persists_without_replay(self):
+        from ticket_chats import latest_draft
+        self.submit()
+        item = self.chats.items['5123456']
+        original = '```\n[No reply recommended.]\n```\n\n```\nPreference update remains pending.\n```'
+        item['turns'][-1]['text'] = original
+        item.update(instruction_mode='legacy', source_revision='old')
+        original_session = item['session_id']
+        query = 'The profile already reflects the requested preference so ill go and close this. redraft the internal note please'
+        answer = '```\nVerified the requested preference is already recorded in Admin.\n```'
+        with patch.object(server, '_ticket_chats', self.chats), \
+             patch.object(server, 'project_revision', return_value='current'), \
+             patch.object(server, 'run_project', return_value={
+                 'status':'finished', 'result':answer, 'thread_id':'isolated-note'}) as native:
+            result = server.execute_ticket_chat(query, '5123456', 'own-close-note')
+            self.assertEqual(result['status'], 'finished')
+            self.assertTrue(result['internal_note_only'])
+            self.assertTrue(result['draft_edit_draft'])
+            self.assertTrue(result['customer_reply_preserved'])
+            self.assertIn('[No reply recommended.]', result['result'])
+            self.assertIn('already recorded in Admin.', result['result'])
+            self.assertNotIn('remains pending', result['result'])
+            self.assertEqual(native.call_args.kwargs['runtime_scope'], 'zendesk:5123456:draft-edit')
+            self.assertIn(json.dumps(query), native.call_args.args[0])
+            self.assertIn('do not send, post, update records, save instructions, or replay actions', native.call_args.args[0])
+            restored = TicketChats(self.path)
+            self.assertEqual(latest_draft(restored.open('5123456')['turns'])['text'], result['result'])
+            self.assertEqual(restored.items['5123456']['session_id'], original_session)
+            server._ticket_chats = restored
+            repeated = server.execute_ticket_chat(query, '5123456', 'own-close-note')
+            self.assertEqual(repeated['result'], result['result'])
+            for action in ('Close the ticket.', 'Redraft the internal note and close the ticket.'):
+                blocked = server.execute_ticket_chat(action, '5123456', 'blocked-' + action)
+                self.assertTrue(blocked['needs_clean_session'])
+            self.assertEqual(native.call_count, 1, 'No replay, fresh read, closure, post or second generation')
 
     def test_reply_check_carries_prior_corrections_not_only_original_ticket(self):
         self.submit(text='Ticket #5123456')

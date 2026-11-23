@@ -87,6 +87,69 @@ class SourceSaveTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'disagree'):
             SourceCatalog(self.repository,self.home,broken).snapshot('zendesk')
 
+    def test_shared_lookup_dependency_requires_registered_matching_source_and_hash(self):
+        with self.assertRaisesRegex(ValueError, 'not registered'):
+            self.catalog().runtime_snapshot('opshub-context')
+        source = self.home / 'shared-context' / 'SKILL.md'
+        source.parent.mkdir()
+        source.write_text('Synthetic exact shared identity guidance')
+        destination = 'skills/opshub-context/SKILL.md'
+        canonical = self.repository / destination
+        canonical.parent.mkdir(parents=True)
+        canonical.write_text(source.read_text())
+        inventory = json.loads(self.inventory.read_text())
+        inventory['files'].append({'source':str(source.relative_to(self.home)), 'destination':destination,
+            'sha256':hashlib.sha256(canonical.read_bytes()).hexdigest()})
+        self.inventory.write_text(json.dumps(inventory))
+        self.assertEqual(self.catalog().runtime_snapshot('opshub-context')[str(source)]['text'], source.read_text())
+        canonical.write_text('Conflicting copy')
+        with self.assertRaisesRegex(ValueError, 'Conflicting'):
+            self.catalog().runtime_snapshot('opshub-context')
+        source.write_text('Conflicting copy')
+        with self.assertRaisesRegex(ValueError, 'hash is stale'):
+            self.catalog().runtime_snapshot('opshub-context')
+
+    def test_operator_guide_is_inventory_owned_and_fails_closed(self):
+        source = self.sources['zendesk'].parent / 'recipes/ticket-merge.md'
+        source.parent.mkdir()
+        source.write_text('Private agent instructions.\n<!-- operator-guide:start -->\nSynthetic read-only steps.\n<!-- operator-guide:end -->\nOther instructions.\n')
+        destination = 'skills/zendesk-record-retrieval/recipes/ticket-merge.md'
+        canonical = self.repository / destination
+        canonical.parent.mkdir()
+        canonical.write_text(source.read_text())
+        inventory = json.loads(self.inventory.read_text())
+        inventory['files'].append({'source':str(source.relative_to(self.home)), 'destination':destination,
+                                  'sha256':hashlib.sha256(canonical.read_bytes()).hexdigest()})
+        self.inventory.write_text(json.dumps(inventory))
+        self.assertEqual(self.catalog().operator_guide('zendesk','ticket-merge'),
+                         {'guide':'Synthetic read-only steps.', 'source_verified':True})
+        httpd = server.ThreadingHTTPServer(('127.0.0.1',0),server.Handler)
+        threading.Thread(target=httpd.serve_forever,daemon=True).start()
+        self.addCleanup(httpd.server_close); self.addCleanup(httpd.shutdown)
+        with patch.object(server,'owning_source_catalog',side_effect=self.catalog), \
+             patch.object(server,'run_owned_project',side_effect=AssertionError('Guide must not run a model')):
+            connection = HTTPConnection('127.0.0.1',httpd.server_port,timeout=5)
+            connection.request('GET','/api/operator-guide?route=zendesk&guide=ticket-merge')
+            response = connection.getresponse()
+            self.assertEqual(response.status,200)
+            self.assertEqual(json.loads(response.read()),{'guide':'Synthetic read-only steps.','source_verified':True})
+            connection.request('GET','/api/operator-guide?route=zendesk&guide=../../secret')
+            response = connection.getresponse()
+            self.assertEqual(response.status,409)
+            self.assertNotIn('guide',json.loads(response.read()))
+            connection.close()
+        for route, guide in [('xa-notes','ticket-merge'),('zendesk','../../secret')]:
+            with self.assertRaises(ValueError):
+                self.catalog().operator_guide(route,guide)
+        source.write_text(source.read_text()+'Unreconciled change.\n')
+        with self.assertRaisesRegex(ValueError,'Conflicting'):
+            self.catalog().operator_guide('zendesk','ticket-merge')
+        source.write_text(canonical.read_text())
+        inventory['files'][-1]['sha256']='stale'
+        self.inventory.write_text(json.dumps(inventory))
+        with self.assertRaisesRegex(ValueError,'hash is stale'):
+            self.catalog().operator_guide('zendesk','ticket-merge')
+
     def test_shared_browser_runtime_versions_scripts_and_rejects_divergent_copies(self):
         with self.assertRaisesRegex(ValueError, 'ownership is not registered'):
             self.catalog().runtime_snapshot('browser-navigation')
@@ -1348,7 +1411,7 @@ class SourceSaveTests(unittest.TestCase):
             self.assertEqual(self.sources[route].read_text(),
                 (self.repository/'skills'/ROUTES[route]/'SKILL.md').read_text())
         self.catalog().company_snapshot('zendesk')  # All updated hashes verify.
-        self.assertEqual(corrections.saved_receipt(saved['save_id'],self.root/'.runtime/correction-backups')['save_id'],saved['save_id'])
+        self.assertEqual(corrections.saved_receipt(saved['save_id'],server.STATE_ROOT/'correction-backups')['save_id'],saved['save_id'])
 
     def test_company_review_requires_shared_owner_and_complete_dependency_review(self):
         self.register_company_sources(); snapshots=self.catalog().company_snapshot('zendesk')

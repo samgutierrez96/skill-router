@@ -17,6 +17,29 @@ import run_metrics
 
 
 class PersistentTransportTests(unittest.TestCase):
+    def test_explicit_effort_applies_to_new_and_loaded_turns_only(self):
+        client = app_server.AppServer('/fixture/codex', self.workspace)
+        self.addCleanup(client.close)
+        with patch.object(client, 'call', wraps=client.call) as calls:
+            first = client.run('Synthetic note', retain_session=True, reasoning_effort='low')
+            resumed = client.run('Synthetic follow-up', retain_session=True,
+                resume_thread=first['thread_id'], reasoning_effort='low')
+            default = client.run('Different workflow', retain_session=True)
+        starts = [c.args[1] for c in calls.call_args_list if c.args[0] == 'turn/start']
+        self.assertEqual([r.get('effort') for r in starts], ['low', 'low', None])
+        self.assertEqual(first['runtime_details']['reasoning_effort'], 'low')
+        self.assertEqual(resumed['runtime_details']['reasoning_effort'], 'low')
+        self.assertEqual(default['runtime_details']['reasoning_effort'], 'medium')
+        self.assertEqual(first['thread_id'], resumed['thread_id'])
+        self.assertEqual(sum(c.args[0] == 'thread/resume' for c in calls.call_args_list), 0)
+
+    def test_invalid_effort_cannot_start_runtime_or_turn(self):
+        client = app_server.AppServer('/fixture/codex', self.workspace)
+        with patch.object(client, 'ensure_started') as start:
+            with self.assertRaises(ValueError):
+                client.run('Synthetic request', reasoning_effort='unsupported')
+        start.assert_not_called()
+
     def setUp(self):
         self.folder = tempfile.TemporaryDirectory()
         self.addCleanup(self.folder.cleanup)
@@ -41,6 +64,134 @@ class PersistentTransportTests(unittest.TestCase):
         self.binary = patch('codex_runner.shutil.which', return_value='/fixture/codex')
         self.binary.start()
         self.addCleanup(self.binary.stop)
+
+    def test_closed_browser_reconnects_on_one_explicit_continuation_without_replay(self):
+        client = app_server.AppServer('/fixture/codex', self.workspace)
+        self.addCleanup(client.close)
+        with patch.object(client, 'call', wraps=client.call) as first_calls:
+            first = client.run('BROWSER_TRANSPORT_CLOSED', retain_session=True)
+        self.assertTrue(client._browser_transport_closed)
+        self.assertEqual(sum(c.args[0] == 'turn/start' for c in first_calls.call_args_list), 1)
+        self.assertNotIn('config/mcpServer/reload', [c.args[0] for c in first_calls.call_args_list])
+        process = client._process
+        with patch.object(client, 'wait_for_mcp', return_value='ready') as ready, \
+             patch.object(client, 'call', wraps=client.call) as calls:
+            second = client.run('proceed', resume_thread=first['thread_id'], retain_session=True)
+        self.assertEqual(second['thread_id'], first['thread_id'])
+        self.assertIs(client._process, process)
+        self.assertEqual(second['runtime_details']['browser_connection_recovery'], 'ready')
+        methods = [c.args[0] for c in calls.call_args_list]
+        self.assertEqual(methods.count('config/mcpServer/reload'), 1)
+        self.assertEqual(methods.count('turn/start'), 1)
+        self.assertLess(methods.index('config/mcpServer/reload'), methods.index('turn/start'))
+        self.assertNotIn('mcpServer/tool/call', methods)
+        self.assertNotIn('turn/interrupt', methods)
+        ready.assert_called_once()
+        body = json.loads(codex_runner.parse_events(second['stdout'])['result'])
+        self.assertEqual(body, {'history':['BROWSER_TRANSPORT_CLOSED'], 'current':'proceed'})
+        self.assertFalse(client._browser_transport_closed)
+
+    def test_overnight_saved_browser_call_keeps_history_and_reconnects_before_proceed(self):
+        client = app_server.AppServer('/fixture/codex', self.workspace)
+        self.addCleanup(client.close)
+        first = client.run('BROWSER_USED', retain_session=True)
+        client._thread_completed_at[first['thread_id']] = time.monotonic() - 24 * 3600
+        with patch.object(client, 'wait_for_mcp', return_value='ready'), \
+             patch.object(client, 'call', wraps=client.call) as calls:
+            second = client.run('proceed', resume_thread=first['thread_id'], retain_session=True)
+        methods = [c.args[0] for c in calls.call_args_list]
+        self.assertEqual(methods.count('config/mcpServer/reload'), 1)
+        self.assertEqual(methods.count('turn/start'), 1)
+        self.assertEqual(second['thread_id'], first['thread_id'])
+        self.assertEqual(json.loads(codex_runner.parse_events(second['stdout'])['result'])['history'], ['BROWSER_USED'])
+
+    def test_recent_browser_and_non_browser_calls_do_not_reload_connections(self):
+        for prompt in ('BROWSER_USED', 'Plain synthetic note'):
+            with self.subTest(prompt=prompt):
+                client = app_server.AppServer('/fixture/codex', self.workspace)
+                self.addCleanup(client.close)
+                first = client.run(prompt, retain_session=True)
+                if prompt != 'BROWSER_USED':
+                    client._thread_completed_at[first['thread_id']] = time.monotonic() - 24 * 3600
+                with patch.object(client, 'call', wraps=client.call) as calls:
+                    client.run('proceed', resume_thread=first['thread_id'], retain_session=True)
+                self.assertNotIn('config/mcpServer/reload', [c.args[0] for c in calls.call_args_list])
+
+    def test_failed_browser_recovery_starts_no_turn_and_keeps_original_worker(self):
+        for failure in ('reload_unavailable', 'connection_failed', 'startup_timeout', 'cancelled'):
+            with self.subTest(failure=failure):
+                client = app_server.AppServer('/fixture/codex', self.workspace)
+                self.addCleanup(client.close)
+                first = client.run('BROWSER_TRANSPORT_CLOSED', retain_session=True)
+                process = client._process
+                actual = client.call
+                def call(method, params, **kwargs):
+                    if method == 'config/mcpServer/reload' and failure == 'reload_unavailable':
+                        raise app_server.RpcError('synthetic private connector error')
+                    return actual(method, params, **kwargs)
+                with patch.object(client, 'call', side_effect=call) as calls, \
+                     patch.object(client, 'wait_for_mcp', return_value=failure):
+                    result = client.run('proceed', resume_thread=first['thread_id'], retain_session=True)
+                self.assertFalse(result['turn_submitted'])
+                self.assertFalse(result['recovery_required'])
+                self.assertEqual(result['thread_id'], first['thread_id'])
+                self.assertIs(client._process, process)
+                self.assertTrue(client._browser_transport_closed)
+                self.assertNotIn('private', result['message'])
+                methods = [c.args[0] for c in calls.call_args_list]
+                self.assertEqual(methods.count('config/mcpServer/reload'), 1)
+                self.assertTrue(all(m not in methods for m in ('turn/start', 'turn/interrupt', 'mcpServer/tool/call')))
+
+    def test_browser_transport_observer_rejects_prose_other_servers_and_non_connection_errors(self):
+        client = app_server.AppServer('/fixture/codex', self.workspace)
+        event = {'type':'item.completed', 'item':{'type':'mcp_tool_call', 'server':'browser-mcp',
+                 'tool':'browser_list_tabs', 'status':'failed', 'error':{'message':'Transport closed'}}}
+        for changes in ({'type':'agent_message'}, {'server':'other'}, {'status':'completed'},
+                        {'error':{'message':'Element not found'}}):
+            client.observe_browser_transport({**event,'item':{**event['item'],**changes}}, 'original')
+            self.assertFalse(client._browser_transport_closed)
+        client.observe_browser_transport(event, 'original')
+        self.assertTrue(client._browser_transport_closed)
+        client.close()
+        self.assertFalse(client._browser_transport_closed)
+        self.assertEqual(client._browser_threads, set())
+
+    def test_browser_recovery_cancellation_reloads_nothing(self):
+        client = app_server.AppServer('/fixture/codex', self.workspace)
+        client._browser_transport_closed = True
+        cancel = threading.Event()
+        cancel.set()
+        with patch.object(client, 'call') as calls:
+            self.assertEqual(client.recover_browser_connection('original',timeout=1,cancel_event=cancel), 'cancelled')
+        calls.assert_not_called()
+
+    def test_direct_mcp_uses_existing_thread_without_starting_a_model_turn(self):
+        settings={'approvalPolicy':'never','approvalsReviewer':'user','sandbox':'danger-full-access'}
+        allowed={('opshub','call_operation'),('codex_apps','slack.slack_search_public_and_private')}
+        with patch.object(app_server,'permission_settings',return_value=settings), patch.dict(os.environ,{'FAKE_APP_SERVER_DIRECT_TOOLS':'1'}):
+            client=app_server.get_client('/fixture/codex',self.workspace)
+            first=client.run('Synthetic prepare',retain_session=True)
+            with patch.object(client,'call',wraps=client.call) as calls:
+                with client.direct_tools(first['thread_id'],allowed) as invoke:
+                    result=invoke('opshub','call_operation',{'synthetic':True})
+                    with self.assertRaises(app_server.RpcError):invoke('codex_apps','slack.slack_send_message',{})
+            self.assertIn('content',result)
+            self.assertNotIn('turn/start',[entry.args[0] for entry in calls.call_args_list])
+            direct=[entry.args[1] for entry in calls.call_args_list if entry.args[0]=='mcpServer/tool/call']
+            self.assertEqual(len(direct),1)
+            self.assertEqual(direct[0]['threadId'],first['thread_id'])
+
+    def test_direct_mcp_does_not_bypass_review_or_interactive_restrictions(self):
+        client=app_server.get_client('/fixture/codex',self.workspace)
+        with self.assertRaises(app_server.RpcError):
+            with client.direct_tools('synthetic-thread',{('opshub','call_operation')}):self.fail('Auto review bypassed')
+        self.assertEqual(self.popen.call_count,0)
+        settings={'approvalPolicy':'never','approvalsReviewer':'user','sandbox':'danger-full-access'}
+        with patch.object(app_server,'permission_settings',return_value=settings), patch.dict(os.environ,{'FAKE_APP_SERVER_DIRECT_TOOLS':'1'}):
+            first=client.run('Synthetic prepare',retain_session=True)
+            with self.assertRaises(app_server.RpcError):
+                with client.direct_tools(first['thread_id'],{('opshub','call_operation')}) as invoke:
+                    invoke('opshub','call_operation',{'synthetic_interactive':True})
 
     def test_separate_ticket_runtimes_execute_at_the_same_time(self):
         cancel_a, cancel_b = threading.Event(), threading.Event()
@@ -133,12 +284,17 @@ class PersistentTransportTests(unittest.TestCase):
         with app_server.client_lease('/fixture/codex', self.workspace) as client:
             with patch.object(client, 'call', wraps=client.call) as calls:
                 first = codex_runner.run_project('ready', self.workspace, self.source,
-                    project_native=True, attach_source=True, retain_session=True)
+                    project_native=True, attach_source=True, retain_session=True,
+                    reasoning_effort='low')
                 codex_runner.run_project('Exact caller shorthand', self.workspace, self.source,
-                    project_native=True, resume_thread=first['thread_id'], retain_session=True)
+                    project_native=True, resume_thread=first['thread_id'], retain_session=True,
+                    reasoning_effort='low')
             turns = [call.args[1] for call in calls.call_args_list if call.args[0] == 'turn/start']
         self.assertEqual(turns[0]['input'][0]['text'], 'ready')
-        self.assertIn(self.source.read_text(), turns[0]['input'][1]['text'])
+        self.assertEqual(len(turns[0]['input']), 2, 'One request plus one complete exact source')
+        self.assertEqual(turns[0]['input'][1]['text'],
+            f'<skill>\n<path>{self.source.resolve()}</path>\n{self.source.read_text()}\n</skill>')
+        self.assertEqual([turn.get('effort') for turn in turns], ['low', 'low'])
         self.assertEqual(len(turns[1]['input']), 1, 'Do not attach or reread the source for later callers')
         self.assertEqual(turns[1]['input'][0]['text'], 'Exact caller shorthand')
         self.assertTrue(first['source_attachment_sha256'])
@@ -165,6 +321,92 @@ class PersistentTransportTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             codex_runner.run_project('No implicit refresh', self.workspace, self.source,
                 project_native=True, native_refresh_sources=(merge,))
+
+    def test_shared_identity_source_refreshes_independently_without_replaying_or_rewriting_query(self):
+        shared = self.workspace / 'shared-context.md'
+        shared.write_text('Original shared lookup instructions')
+        with app_server.client_lease('/fixture/codex', self.workspace) as client:
+            with patch.object(client, 'call', wraps=client.call) as calls:
+                first = codex_runner.run_project('Synthetic original authorized request', self.workspace, self.source,
+                    project_native=True, attach_source=True, retain_session=True, native_shared_sources=(shared,))
+                second = codex_runner.run_project('No email available', self.workspace, self.source,
+                    project_native=True, retain_session=True, resume_thread=first['thread_id'], native_shared_sources=(shared,))
+                shared.write_text('Current shared recovery instructions after a record changes')
+                third = codex_runner.run_project('I created the account, try again', self.workspace, self.source,
+                    project_native=True, retain_session=True, resume_thread=first['thread_id'], native_shared_sources=(shared,))
+            turns = [call.args[1] for call in calls.call_args_list if call.args[0] == 'turn/start']
+        self.assertEqual(len(turns), 3, 'Exactly one turn per operator request; never auto-poll or replay')
+        self.assertEqual([len(turn['input']) for turn in turns], [3, 1, 2])
+        self.assertEqual(turns[2]['input'][0]['text'], 'I created the account, try again')
+        self.assertEqual(turns[2]['input'][1]['text'],
+            f'<skill>\n<path>{shared.resolve()}</path>\n{shared.read_text()}\n</skill>')
+        self.assertNotIn(self.source.read_text(), turns[2]['input'][1]['text'])
+        self.assertEqual({r['thread_id'] for r in (first,second,third)}, {first['thread_id']})
+
+    def test_shared_dependency_is_loaded_into_each_new_workflow_and_missing_source_fails_before_turn(self):
+        shared = self.workspace / 'shared-context.md'
+        shared.write_text('Shared current identity instructions')
+        with app_server.client_lease('/fixture/codex', self.workspace) as client:
+            with patch.object(client, 'call', wraps=client.call) as calls:
+                for query in ('Synthetic Notes', 'Synthetic Escalations', 'Synthetic verification'):
+                    codex_runner.run_project(query, self.workspace, self.source,
+                        project_native=True, retain_session=True, native_shared_sources=(shared,))
+                count = len(calls.call_args_list)
+                shared.unlink()
+                with self.assertRaises(FileNotFoundError):
+                    codex_runner.run_project('Cannot start', self.workspace, self.source,
+                        project_native=True, native_shared_sources=(shared,))
+                self.assertEqual(len(calls.call_args_list), count)
+        turns = [call.args[1] for call in calls.call_args_list if call.args[0] == 'turn/start']
+        self.assertEqual(len(turns), 3)
+        self.assertTrue(all('Shared current identity instructions' in turn['input'][1]['text'] for turn in turns))
+
+    def test_changed_shared_source_preserves_receipt_and_never_repeats_turn(self):
+        shared = self.workspace / 'shared-context.md'
+        shared.write_text('Current shared source')
+        receipt = {'type':'mcp_tool_call', 'server':'opshub', 'tool':'call_operation', 'status':'completed',
+            'arguments':{'operation_name':'CreateCustomerNote','variables':{'contextType':'CONTACT',
+                'contextIdentifier':'synthetic-caller', 'body':'Synthetic retained body'}},
+            'result':{'content':[{'type':'text','text':json.dumps({'notes':{'createNote':{'note':{'id':'synthetic-note'}}}})}]}}
+        def completed(*args, **kwargs):
+            shared.write_text('Changed shared source')
+            return {'thread_id':'shared-race-synthetic', 'turn_submitted':True, 'stdout':'\n'.join(json.dumps(row) for row in (
+                {'type':'item.completed','item':receipt},
+                {'type':'item.completed','item':{'type':'agent_message','text':'Synthetic completion'}}, {'type':'turn.completed'}))}
+        with app_server.client_lease('/fixture/codex', self.workspace) as client:
+            with patch.object(client, 'run', side_effect=completed) as run:
+                result = codex_runner.run_project('Synthetic original request', self.workspace, self.source,
+                    project_native=True, retain_session=True, native_shared_sources=(shared,))
+        self.assertEqual(run.call_count, 1)
+        self.assertTrue(result['source_refresh_required'])
+        self.assertEqual(result['note_receipts'][0]['note_id'], 'synthetic-note')
+        self.assertEqual(result['result'], 'Synthetic completion')
+
+    def test_first_native_turn_attaches_shared_decisions_without_browser_reference_or_extra_turn(self):
+        merge = self.workspace / 'merge' / 'SKILL.md'
+        merge.parent.mkdir()
+        merge.write_text('Synthetic caller identity and independent email decisions')
+        reference = merge.parent / 'references' / 'browser-execution.md'
+        reference.parent.mkdir()
+        reference.write_text('SYNTHETIC_ON_DEMAND_BROWSER_PROCEDURES')
+        with app_server.client_lease('/fixture/codex', self.workspace) as client:
+            with patch.object(client, 'call', wraps=client.call) as calls:
+                first = codex_runner.run_project('Synthetic caller. Post it.', self.workspace, self.source,
+                    project_native=True, attach_source=True, retain_session=True,
+                    native_refresh_sources=(merge,))
+                second = codex_runner.run_project('Synthetic identity answer', self.workspace, self.source,
+                    project_native=True, retain_session=True, resume_thread=first['thread_id'])
+        turns = [call.args[1] for call in calls.call_args_list if call.args[0] == 'turn/start']
+        self.assertEqual(len(turns), 2, 'One model turn per operator request, no merge preparation turn')
+        self.assertEqual(turns[0]['input'][0]['text'], 'Synthetic caller. Post it.')
+        self.assertEqual(len(turns[0]['input']), 3)
+        self.assertEqual(turns[0]['input'][1]['text'],
+                         f'<skill>\n<path>{self.source.resolve()}</path>\n{self.source.read_text()}\n</skill>')
+        self.assertEqual(turns[0]['input'][2]['text'],
+                         f'<current_project_source path="{merge.resolve()}">\n{merge.read_text()}\n</current_project_source>')
+        self.assertNotIn(reference.read_text(), json.dumps(turns))
+        self.assertEqual(turns[1]['input'], [{'type':'text', 'text':'Synthetic identity answer', 'text_elements':[]}])
+        self.assertEqual(first['thread_id'], second['thread_id'])
 
     def test_source_race_preserves_completed_output_and_actual_receipts(self):
         for change_owner in (False, True):
@@ -443,6 +685,30 @@ class PersistentTransportTests(unittest.TestCase):
                 self.assertEqual(self.popen.call_count, count + 1)
                 self.assertIsNone(client._process)
 
+    def test_timeout_keeps_provider_token_telemetry(self):
+        # A failed turn is exactly the run whose cost we need to attribute, so the
+        # provider's counters must survive the timeout path instead of reading 0.
+        client = app_server.AppServer('/fixture/codex', self.workspace)
+        self.addCleanup(client.close)
+        result = client.run('WAIT_USAGE', timeout=.2)
+        self.assertEqual(result['status'],'timeout')
+        usage = result.get('usage') or {}
+        self.assertEqual(usage['total']['inputTokens'],4000)
+        self.assertEqual(usage['total']['outputTokens'],321)
+        self.assertEqual(usage['total']['reasoningOutputTokens'],40)
+        self.assertTrue(result['recovery_required'])
+
+    def test_failure_before_the_turn_still_reports_usage_key(self):
+        # An exception before the counters are assigned must not raise UnboundLocalError
+        # or silently omit the key; callers read it to record cost.
+        client = app_server.AppServer('/fixture/codex', self.workspace)
+        self.addCleanup(client.close)
+        with patch.object(client,'call',side_effect=app_server.RpcError('Synthetic pre-turn failure')):
+            result = client.run('Synthetic request', timeout=.2)
+        self.assertEqual(result['status'],'error')
+        self.assertIn('usage',result)
+        self.assertIsNone(result['usage'])
+
     def test_default_runner_preserves_full_skill_and_sanitized_activity(self):
         progress = []
         # The server pins its production model at import; this fixture tests
@@ -510,6 +776,108 @@ class PersistentTransportTests(unittest.TestCase):
         restored = client.run('Third')
         self.assertEqual(restored['runtime_details']['approval_review'], 'auto_review')
         self.assertEqual(restored['runtime_details']['sandbox'], 'workspaceWrite')
+
+    def test_opshub_startup_waits_for_tools_before_exactly_one_original_turn(self):
+        client = app_server.AppServer('/fixture/codex', self.workspace)
+        self.addCleanup(client.close)
+        actual, calls = client.call, []
+        replies = iter([
+            {'data':[]},
+            {'data':[{'name':'unrelated','runtimeStatus':'connected','tools':{'other':{}}}]},
+            {'data':[{'name':'opshub','runtimeStatus':'starting','tools':{}}]},
+            {'data':[{'name':'opshub','runtimeStatus':'connected','tools':{}}]},
+            {'data':[{'name':'opshub','runtimeStatus':'connected','tools':{'call_operation':{}}}]},
+        ])
+        def call(method, params, **kwargs):
+            calls.append((method, params))
+            if method == 'mcpServerStatus/list':
+                self.assertEqual(params['threadId'], next(iter(client._loaded)))
+                self.assertEqual(params['serverName'], 'opshub')
+                return next(replies)
+            return actual(method, params, **kwargs)
+        with patch.object(client, 'call', side_effect=call), patch.object(app_server,'MCP_READY_POLL_SECONDS',.001):
+            result = client.run('Synthetic note. Post it.', ready_mcp='opshub', retain_session=True, project_native=True)
+        self.assertNotIn('status', result)
+        self.assertEqual(result['runtime_details']['connector_readiness'], 'ready')
+        self.assertIn('connector_ready_ms', result['runtime_timing'])
+        methods = [method for method, _ in calls]
+        self.assertEqual(methods.count('mcpServerStatus/list'), 5)
+        self.assertLess(max(i for i, method in enumerate(methods) if method=='mcpServerStatus/list'), methods.index('turn/start'))
+        turns = [params for method, params in calls if method=='turn/start']
+        self.assertEqual(len(turns), 1)
+        self.assertEqual(turns[0]['input'], [{'type':'text','text':'Synthetic note. Post it.','text_elements':[]}])
+        self.assertNotIn('mcpServer/tool/call', methods, 'Readiness never invokes an OpsHub tool')
+
+    def test_opshub_failed_startup_is_preflight_only_and_retains_worker_and_thread(self):
+        scenarios = [
+            ('startup_timeout', {'data':[]}),
+            ('startup_timeout', {'data':[{'name':'opshub','runtimeStatus':'connected','tools':{}}]}),
+            ('startup_timeout', {'data':None}),
+            ('connection_failed', {'data':[{'name':'opshub','runtimeStatus':'failed','tools':{}}]}),
+            ('readiness_unavailable', app_server.RpcError('Synthetic private diagnostic')),
+        ]
+        for code, reply in scenarios:
+            with self.subTest(code=code, reply=reply):
+                client = app_server.AppServer('/fixture/codex', self.workspace)
+                self.addCleanup(client.close)
+                first = client.run('Synthetic preparation', retain_session=True)
+                worker = client._process
+                actual = client.call
+                def call(method, params, **kwargs):
+                    if method == 'mcpServerStatus/list':
+                        if isinstance(reply, Exception): raise reply
+                        return reply
+                    return actual(method, params, **kwargs)
+                with patch.object(client, 'call', side_effect=call) as calls, \
+                     patch.object(app_server,'MCP_READY_TIMEOUT_SECONDS',.01), \
+                     patch.object(app_server,'MCP_READY_POLL_SECONDS',.001):
+                    blocked = client.run('Synthetic post', ready_mcp='opshub',
+                        resume_thread=first['thread_id'], retain_session=True)
+                self.assertEqual(blocked['runtime_details']['connector_readiness'], code)
+                self.assertFalse(blocked['turn_submitted'])
+                self.assertFalse(blocked['recovery_required'])
+                self.assertIn('No note was posted', blocked['message'])
+                self.assertNotIn('private', blocked['message'])
+                self.assertEqual(blocked['thread_id'], first['thread_id'])
+                self.assertIs(client._process, worker)
+                self.assertIsNone(worker.poll())
+                self.assertTrue(all(call.args[0] not in {'turn/start','turn/interrupt','mcpServer/tool/call'} for call in calls.call_args_list))
+                # A later explicit request rechecks readiness, not a background replay.
+                ready={'data':[{'name':'opshub','runtimeStatus':'connected','tools':{'call_operation':{}}}]}
+                with patch.object(client,'call',side_effect=lambda method, params, **kwargs:
+                        ready if method=='mcpServerStatus/list' else actual(method,params,**kwargs)):
+                    finished=client.run('Synthetic explicit continuation', ready_mcp='opshub',
+                        resume_thread=first['thread_id'], retain_session=True)
+                self.assertNotIn('status', finished)
+                self.assertEqual(json.loads(codex_runner.parse_events(finished['stdout'])['result'])['history'], ['Synthetic preparation'])
+
+    def test_opshub_wait_cancellation_and_request_timeout_never_start_a_turn(self):
+        for cancel in (False, True):
+            with self.subTest(cancel=cancel):
+                client=app_server.AppServer('/fixture/codex', self.workspace)
+                self.addCleanup(client.close)
+                actual, event = client.call, threading.Event()
+                def call(method, params, **kwargs):
+                    if method=='mcpServerStatus/list':
+                        if cancel: event.set()
+                        return {'data':[]}
+                    return actual(method,params,**kwargs)
+                with patch.object(client,'call',side_effect=call) as calls:
+                    result=client.run('Synthetic post',ready_mcp='opshub',retain_session=True,
+                        cancel_event=event,timeout=2 if cancel else .03)
+                self.assertFalse(result['turn_submitted'])
+                self.assertEqual(result['status'], 'cancelled' if cancel else 'error')
+                self.assertTrue(all(entry.args[0] not in {'turn/start','mcpServer/tool/call'} for entry in calls.call_args_list))
+
+    def test_opshub_preflight_reaches_adapter_without_false_action_uncertainty(self):
+        with patch.object(app_server.AppServer,'wait_for_mcp',return_value='connection_failed'):
+            result=codex_runner.run_project('Synthetic post',self.workspace,self.source,
+                ready_mcp='opshub',project_native=True,retain_session=True)
+        self.assertFalse(result['request_started'])
+        self.assertFalse(result['turn_submitted'])
+        self.assertFalse(result['recovery_required'])
+        self.assertEqual(result['status'],'error')
+        self.assertIn('No note was posted',result['message'])
 
     def test_connector_readiness_precedes_turn_and_preserves_fallback(self):
         for unsupported in (False, True):

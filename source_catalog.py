@@ -6,6 +6,7 @@ never in this adapter. Unknown ownership or divergent copies fail closed.
 import copy
 import hashlib
 import json
+import re
 import time
 import uuid
 from pathlib import Path
@@ -52,14 +53,40 @@ class SourceCatalog:
     def snapshot(self, route):
         return self._snapshot(route, ROUTES.get(route))
 
+    def operator_guide(self, route, guide):
+        """Serve a read-only excerpt from the verified workflow owner, not Router rules."""
+        if (route, guide) != ('zendesk', 'ticket-merge'):
+            raise ValueError('Unknown operator guide.')
+        sources = self.snapshot(route)
+        matches = [item for item in sources.values() if item['record'].get('destination') ==
+                   'skills/zendesk-record-retrieval/recipes/ticket-merge.md']
+        if len(matches) != 1:
+            raise ValueError('The operator guide owner is unavailable.')
+        match = re.search(r'^<!-- operator-guide:start -->\n(.*?)\n<!-- operator-guide:end -->$',
+                          matches[0]['text'], re.M | re.S)
+        if not match or not match[1].strip():
+            raise ValueError('The owning workflow has no operator guide.')
+        return {'guide':match[1].strip(), 'source_verified':True}
+
     def runtime_snapshot(self, package):
         """Version shared runtime dependencies without inventing editable owners."""
-        if package not in {'browser-navigation', 'agent-verification'}:
+        if package not in {'browser-navigation', 'agent-verification', 'opshub-context'}:
             raise ValueError('Unknown shared runtime dependency.')
         result = self._snapshot(package, package, include_code=True)
         if not any(item['record'].get('destination') == f'skills/{package}/SKILL.md'
                    for item in result.values()):
-            raise ValueError('Shared browser ownership is not registered.')
+            raise ValueError('Shared runtime ownership is not registered.')
+        return result
+
+    def completion_snapshot(self, route):
+        """Read code only for this explicitly registered workflow runtime role."""
+        if route != 'xa-quick-slack':
+            raise ValueError('Unknown completion workflow.')
+        result = self._snapshot(route, ROUTES[route], include_code=True)
+        entries = [row for row in result.values()
+                   if row['record'].get('runtime_role') == 'post-completion-v1']
+        if len(entries) != 1:
+            raise ValueError('The note-completion owner is not registered unambiguously.')
         return result
 
     def _snapshot(self, route, package, *, include_code=False):
