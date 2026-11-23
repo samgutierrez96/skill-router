@@ -1,6 +1,6 @@
 // Actual app, synthetic data and isolated HTTP only. No model/customer actions.
 import assert from 'node:assert/strict';
-import {createServer} from 'node:http';
+import {createServer} from './browser_fixture.mjs';
 import {readFile} from 'node:fs/promises';
 import {createRequire} from 'node:module';
 const {chromium}=createRequire(import.meta.url)('playwright');
@@ -10,16 +10,20 @@ const pair=(reply,note)=>'```\n'+reply+'\n```\n\n```\n'+note+'\n```';
 const original=pair(long('Customer reply'),long('Internal note'));
 const sources=new Map(ids.map(id=>[id,original]));
 let messageId=20;
+let expandedChain=false;
 let connectionVisible=!!process.env.DRAFT_TABS_PREVIEW;
 const ticket=id=>({ticket_id:id,status:'open',requester_id:42,requester_name:'Alex Example',incoming_id:messageId,
   latest_customer_message:{id:messageId,author_id:42,public:true,
     body:'Fictional appointment question <script>not executable</script>. '+
       'Please explain the next steps for this fictional appointment and how the assessment works. '.repeat(6),
-    created_at:'2026-11-11T14:00:00Z'},comments:[]});
+    created_at:'2026-11-11T14:00:00Z'},comments:expandedChain?Array.from({length:8},(_,i)=>({
+      id:messageId-7+i,author_id:i%2?42:43,public:true,
+      body:`Fictional earlier conversation message ${i+1}. Preserve this reading position during unchanged refreshes.`,
+      created_at:'2026-11-11T13:00:00Z'})):[]});
 const chat=id=>({ticket_id:id,has_session:true,instruction_mode:'project-native-v1',running:false,
   updated:1,turns:[{role:'assistant',status:'finished',text:sources.get(id),incoming_id:messageId}]});
 const files=new Set(['index.html','sidebar.js','sidebar.css','theme.js','theme.css','ticket-review.js','ticket-review.css',
-  'ticket-submit.js','ticket-submit.css','ticket-note-submit.js','history-view.js','conversation-view.js','automatic-corrections.js']);
+  'ticket-submit.js','ticket-submit.css','ticket-note-submit.js','history-view.js','conversation-view.js','thread-rail.js','automatic-corrections.js']);
 const server=createServer(async(req,res)=>{
   const path=new URL(req.url,'http://localhost').pathname;
   if(path.startsWith('/api/')){
@@ -62,27 +66,65 @@ try{
   const select=name=>page.getByRole('tab',{name,exact:true}).click();
   const scroll=()=>page.locator('.conversation-body').evaluate(el=>el.scrollTop);
   const setScroll=value=>page.locator('.conversation-body').evaluate((el,value)=>el.scrollTop=value,value);
-  const visible=selector=>page.locator(selector).evaluate(el=>{const r=el.getBoundingClientRect();return r.width>0&&r.height>0&&r.top>=0&&r.bottom<=innerHeight&&el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));});
+  const settleViewport=async()=>{
+    // Resizing deliberately re-places the conversation after a bounded timer.
+    // Open its disclosure only once that move is done, not on the old node.
+    await page.waitForFunction(()=>Boolean(document.querySelector('#ticket-incoming .ticket-chat'))
+      === !matchMedia('(min-width:1200px)').matches);
+    await page.evaluate(()=>Promise.all(document.querySelector('main.app-shell').getAnimations()
+      .filter(animation=>animation.effect.getTiming().iterations!==Infinity)
+      .map(animation=>animation.finished.catch(()=>{}))));
+  };
+  const visible=selector=>page.locator(selector).evaluate(el=>{const r=el.getBoundingClientRect();return r.width>0&&r.height>0&&r.top>=-1&&r.bottom<=innerHeight+1&&el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));});
   await open(ids[0]);
-  await page.locator('#ticket-view-message').click();await page.locator('#ticket-reply-close').click();
+  await page.evaluate(()=>TicketReview.instance.refreshCurrent(true));
   await page.waitForFunction(()=>document.querySelector('.ticket-incoming-context'));
-  assert.equal(await page.locator('.ticket-incoming-context').evaluate(el=>el.open),false,'Matching drafted messages start compact');
+  assert.equal(await page.locator('.ticket-incoming-context').evaluate(el=>el.open),true,'The message panel needs no nested expansion');
   assert.equal(await page.locator('#ticket-incoming script').count(),0,'Customer text stays inert');
-  await page.locator('.ticket-incoming-summary').click();
-  assert.equal(await page.locator('.ticket-incoming-message').isVisible(),true);
-  await page.locator('.ticket-incoming-summary').click();
+  assert.equal(await page.locator('#ticket-draft-context').evaluate(el=>el.open),false,'Settled message and activity do not displace the draft');
+  await page.locator('#ticket-draft-context > summary').click();
+  assert.equal(await page.locator('.ticket-chat').isVisible(),true);
+  await page.locator('#ticket-draft-context > summary').click();
+  await page.evaluate(()=>renderCorrectionSave({status:'saved',source_verified:true,
+    message:'Synthetic guidance saved locally and verified.',paths:['/synthetic/owner/SKILL.md']}));
+  await page.waitForFunction(()=>document.querySelector('#correction-receipt').dataset.compactDraftReceipt==='true');
+  assert.equal(await page.locator('#correction-receipt > details').evaluate(el=>el.open),false);
+  assert.equal(await page.locator('#correction-receipt .save-outcome').isVisible(),false,'Do not repeat a successful receipt headline');
+  assert.equal(await page.locator('#correction-receipt').evaluate(el=>Boolean(el.compareDocumentPosition(document.querySelector('#output'))&Node.DOCUMENT_POSITION_PRECEDING)),true,'Verified future-use receipt follows the draft in reading order');
+  await page.locator('#correction-receipt > details > summary').click();
+  assert.match(await page.locator('#correction-receipt').innerText(),/GitHub sync is separate/,'Expanded receipt keeps local-versus-GitHub scope explicit');
+  await page.locator('#correction-receipt > details > summary').click();
+  await page.evaluate(()=>{
+    const status=document.querySelector('#ticket-live-status');
+    status.textContent='Synthetic customer-message refresh unavailable.';status.hidden=false;status.dataset.refreshState='unavailable';
+  });
+  await page.waitForFunction(()=>document.querySelector('#ticket-live-status').parentNode===draftReader);
+  assert.equal(await page.locator('#ticket-live-status').isVisible(),true,'Refresh failures cannot disappear inside settled activity');
+  await page.evaluate(()=>document.querySelector('#ticket-live-status').dataset.refreshState='current');
+  await page.waitForFunction(()=>document.querySelector('#ticket-live-status').parentNode.id==='ticket-draft-context-body');
   for(const theme of ['light','dark'])for(const [width,height] of [[1463,697],[900,720],[640,500],[390,640]]){
-    await page.setViewportSize({width,height});await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);
+    await page.setViewportSize({width,height});await settleViewport();await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);
     await select('Customer reply');
     assert.equal(await page.locator('#output [role="tabpanel"]:visible').count(),1);
     const card=await page.locator('#draft-panel-customer-reply').boundingBox(),out=await page.locator('#output').boundingBox();
     assert(Math.abs(card.width-out.width)<2,'Active draft uses the full output width');
     await setScroll(500);const replyPosition=await scroll();
     assert(await visible('#draft-tab-internal-note'),'Tabs remain reachable in a long draft');
+    const pinned = await page.locator('.draft-pair-nav').evaluate(nav => {
+      const reader = document.querySelector('.conversation-body'), edge = reader.getBoundingClientRect();
+      const bounds = nav.getBoundingClientRect();
+      return {overlap:bounds.bottom-edge.top,insideReader:reader.contains(nav),
+        stationary:getComputedStyle(nav).position!=='sticky'};
+    });
+    assert(!pinned.insideReader && pinned.stationary && pinned.overlap<=1,
+      `${theme} ${width}: draft navigation has its own row above, never over, the scrolling reader: ${JSON.stringify(pinned)}`);
+    if(process.env.DRAFT_TABS_SCREENSHOT && width===1463){
+      await page.screenshot({path:process.env.DRAFT_TABS_SCREENSHOT.replace('.png',`-scrolled-${theme}.png`)});
+    }
     await select('Internal note');await setScroll(900);const notePosition=await scroll();
     await select('Customer reply');assert(Math.abs(await scroll()-replyPosition)<3,'Reply reading position restored');
     await select('Internal note');assert(Math.abs(await scroll()-notePosition)<3,'Note has independent reading position');
-    const contrast=await page.locator('[role="tab"][aria-selected="true"]').evaluate(el=>{
+    const contrast=await page.locator('.draft-tabs [role="tab"][aria-selected="true"]').evaluate(el=>{
       const s=getComputedStyle(el),lum=rgb=>rgb.match(/[\d.]+/g).slice(0,3).map(Number).map(v=>{v/=255;return v<=.04045?v/12.92:((v+.055)/1.055)**2.4;}).reduce((a,v,i)=>a+v*[.2126,.7152,.0722][i],0);
       const values=[lum(s.color),lum(s.backgroundColor)].sort((a,b)=>b-a);return (values[0]+.05)/(values[1]+.05);
     });
@@ -91,16 +133,86 @@ try{
     await page.locator('#composer-guide-open').scrollIntoViewIfNeeded();
     assert(await visible('#composer-guide-open'),`${width}×${height}: composer help remains reachable without clipping`);
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+    await setScroll(0);
+    const draftTop=await page.evaluate(()=>({
+      reader:document.querySelector('.conversation-body').getBoundingClientRect().top,
+      draft:document.querySelector('.draft-pair-nav').getBoundingClientRect().top,
+      context:document.querySelector('#ticket-draft-context').getBoundingClientRect().top,
+      receipt:document.querySelector('#correction-receipt').getBoundingClientRect().top,
+      card:document.querySelector('#draft-panel-internal-note').getBoundingClientRect().top,
+    }));
+    assert(draftTop.draft<draftTop.reader,'Draft navigation precedes, rather than overlays, the reading area');
+    assert(draftTop.card<draftTop.receipt&&draftTop.receipt<draftTop.context,'Secondary receipt and customer context follow the actual draft');
     if(process.env.DRAFT_TABS_SCREENSHOT&&(width===1463||width===390)){
       await setScroll(0);await page.screenshot({path:process.env.DRAFT_TABS_SCREENSHOT.replace('.png',`-${theme}-${width}.png`)});
     }
   }
+  // Recording-shaped case: short drafts followed by an expanded, long Details
+  // card, on two different tickets. Exercise actual wheel events as well as
+  // the full scroll range, including the output's former sticky boundary.
+  for(const id of ids){
+    expandedChain=id===ids[1];
+    sources.set(id,pair('Fictional short reply for '+id+'.','Fictional short note for '+id+'.'));
+    await open(id);await page.evaluate(id=>refreshTickets(id,true),id);
+    await page.evaluate(()=>TicketReview.instance.refreshCurrent(true));
+    await page.evaluate(()=>TicketReview.instance.refreshCurrent(true));
+    for(const theme of ['light','dark'])for(const [width,height] of [[1463,697],[740,830],[640,500],[390,640]]){
+      await page.setViewportSize({width,height});await settleViewport();await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);
+      await select('Customer reply');
+      if(!await page.locator('#ticket-draft-context').evaluate(el=>el.open))await page.locator('#ticket-draft-context > summary').click();
+      // The reply rail shows the whole conversation; only the narrower in-place
+      // chain folds earlier messages behind a summary.
+      if(expandedChain&&await page.locator('.ticket-chat-earlier').count()&&!await page.locator('.ticket-chat-earlier').evaluate(el=>el.open))await page.locator('.ticket-chat-earlier > summary').click();
+      await page.locator('#query').fill('Unsent fictional follow-up for '+id);
+      const box=()=>page.locator('.draft-pair-nav').evaluate(el=>{const r=el.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height};});
+      const fixed=await box();
+      if(await page.locator('.ticket-chat-earlier').count())assert(await page.locator('.conversation-body').evaluate(el=>el.scrollHeight>el.clientHeight),'Expanded short-draft context really scrolls');
+      for(const fraction of [0,.4,1,.4,0]){
+        await page.locator('.conversation-body').evaluate((el,p)=>el.scrollTop=(el.scrollHeight-el.clientHeight)*p,fraction);
+        assert.deepEqual(await box(),fixed,`${id} ${theme} ${width}: neither Details nor the end of a short draft moves the tabs`);
+        assert(await visible('#draft-tab-customer-reply'));assert(await visible('#draft-tab-internal-note'));
+        assert.equal(await page.locator('.draft-pair-nav').evaluate(el=>el.getBoundingClientRect().bottom<=document.querySelector('.conversation-body').getBoundingClientRect().top),true,'No tab/reader overlap at any scroll position');
+        assert.equal(await page.locator('#query').inputValue(),'Unsent fictional follow-up for '+id);
+        const refresh=await page.evaluate(async()=>{
+          const reader=document.querySelector('.conversation-body'),message=document.querySelector('.ticket-incoming-context');
+          const before=reader.scrollTop;
+          TicketReview.instance.refreshActions();
+          const stayedOpen=message.open;
+          // The sidebar's ordinary geometry read must not commit a transient
+          // message collapse and clamp the main reader's available scroll range.
+          renderRequestActivity(true);
+          await new Promise(resolve=>requestAnimationFrame(resolve));
+          return {before,after:reader.scrollTop,stayedOpen};
+        });
+        assert(refresh.stayedOpen,`${id} ${theme} ${width}: refreshing actions must never close grouped customer content`);
+        assert.equal(refresh.after,refresh.before,`An unchanged refresh must not jump at ${fraction} of the reader`);
+        await page.evaluate(()=>TicketReview.instance.refreshCurrent(true));
+        assert.equal(await scroll(),refresh.before,'An unchanged network poll preserves the same reader position');
+        if(expandedChain&&await page.locator('.ticket-chat-earlier').count())assert.equal(await page.locator('.ticket-chat-earlier').evaluate(el=>el.open),true,'Earlier public messages stay expanded while reading');
+        if(process.env.DRAFT_TABS_SCREENSHOT && id===ids[1] && width===740 && fraction===1){
+          await page.screenshot({path:process.env.DRAFT_TABS_SCREENSHOT.replace('.png',`-details-scrolled-${theme}.png`)});
+        }
+      }
+      const reader=await page.locator('.conversation-body').boundingBox();
+      await page.mouse.move(reader.x+reader.width-10,reader.y+reader.height/2);
+      await page.mouse.wheel(0,240);await page.waitForFunction(()=>document.querySelector('.conversation-body').scrollTop>0);
+      const down=await scroll();assert.deepEqual(await box(),fixed,'Wheel down cannot float tabs over correction/details');
+      await page.mouse.wheel(0,-240);await page.waitForFunction(down=>document.querySelector('.conversation-body').scrollTop<down,down);
+      assert.deepEqual(await box(),fixed,'Wheel up cannot float tabs over draft text');
+      if(process.env.DRAFT_TABS_SCREENSHOT && id===ids[1] && width===740){
+        await page.screenshot({path:process.env.DRAFT_TABS_SCREENSHOT.replace('.png',`-details-${theme}.png`)});
+      }
+    }
+    sources.set(id,original);
+  }
+  expandedChain=false;
+  await open(ids[0]);await page.evaluate(id=>refreshTickets(id,true),ids[0]);
   connectionVisible=true;
   await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
   await page.locator('#native-connection-notice').waitFor({state:'visible'});
   assert.equal(await page.locator('#native-connection-notice details').evaluate(el=>el.open),false);
   for(const theme of ['light','dark'])for(const [width,height] of [[1463,697],[900,720],[640,500],[390,640]]){
-    await page.setViewportSize({width,height});await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);
+    await page.setViewportSize({width,height});await settleViewport();await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);
     await select('Customer reply');await setScroll(0);
     await page.locator('.workspace').evaluate(el=>el.scrollTop=0);
     const readingSpace=await page.evaluate(()=>{
@@ -112,7 +224,7 @@ try{
     assert(readingSpace.height>=318,`${width}×${height}: a real reading area survives the warning: ${JSON.stringify(readingSpace)}`);
     assert(readingSpace.notice<90,`${width}×${height}: connection warning is compact`);
     assert(readingSpace.visibleText>=60,`${width}×${height}: reply text, not only its heading, is visible: ${JSON.stringify(readingSpace)}`);
-    await page.locator('#query').scrollIntoViewIfNeeded();
+    await page.locator('.composer-area').scrollIntoViewIfNeeded();
     assert(await visible('#query'),'In a short window the frame scrolls to the composer instead of clipping it');
     assert(await visible('[data-submit-prepare]'),'Review stays together with the composer');
     assert(await visible('#composer-guide-open'),'Composer help stays reachable with a warning');
@@ -129,6 +241,7 @@ try{
   await page.locator('#native-connection-notice summary').click();
   assert.equal(await page.locator('#native-connection-message').isVisible(),true,'Full original failure details remain accessible');
   await page.locator('#query').scrollIntoViewIfNeeded();
+  await page.waitForFunction(()=>{const el=document.querySelector('#query'),r=el.getBoundingClientRect();return r.width>0&&r.height>0&&r.top>=-1&&r.bottom<=innerHeight+1&&el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));},{},{timeout:3000});
   assert(await visible('#query'),'Opening warning details keeps the composer reachable');
   await page.locator('#native-connection-notice summary').click();
   connectionVisible=false;await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
@@ -153,9 +266,13 @@ try{
   assert.equal(await page.getByLabel('Edit internal note',{exact:true}).inputValue(),'Unfinished fictional note edit.');
   assert.equal(await page.locator('#query').inputValue(),'Unsent request for ticket A');
   await page.getByRole('button',{name:'Done',exact:true}).click();
-  assert.match(await page.evaluate(()=>currentOutput(true)),/Unfinished fictional note edit/,'Done keeps its existing explicit completion meaning');
+  await page.waitForFunction(()=>document.querySelector('#draft-panel-internal-note [data-draft-persistence]')?.textContent.includes('Draft save not confirmed'));
+  assert.match(await page.evaluate(()=>currentOutput()),/Unfinished fictional note edit/,'An unavailable save preserves the visible edit');
+  assert.doesNotMatch(await page.evaluate(()=>currentOutput(true)),/Unfinished fictional note edit/,'Done without a verified receipt is not a completed saved draft');
   await open(ids[1]);await open(ids[0]);
-  assert.match(await page.locator('#draft-panel-internal-note > pre').textContent(),/Unfinished fictional note edit/,'Completed local edits survive same-source navigation');
+  assert.match(await page.locator('#draft-panel-internal-note > pre').textContent(),/Unfinished fictional note edit/,'Unconfirmed local edits survive same-source navigation');
+  assert.doesNotMatch(await page.evaluate(()=>currentOutput(true)),/Unfinished fictional note edit/,'Navigation never promotes a failed save into verified draft evidence');
+  assert.equal(await page.locator('#draft-panel-internal-note [data-draft-persistence]').isVisible(),true,'The unconfirmed-save warning survives navigation');
   sources.set(ids[0],pair('New fictional source reply.','New fictional source note.'));
   await page.evaluate(id=>refreshTickets(id,true),ids[0]);
   assert.equal(await page.locator('#draft-panel-customer-reply > pre').textContent(),'New fictional source reply.','A changed source is not overwritten by stale cached edits');
@@ -165,16 +282,21 @@ try{
   assert.equal(await page.locator('#draft-tab-internal-note').getAttribute('aria-selected'),'true','No-reply placeholders default to the note');
   assert.equal(await page.locator('.draft-no-reply-notice').isVisible(),true);
   await select('Customer reply');assert.equal(await page.getByRole('button',{name:'Copy customer reply',exact:true}).isVisible(),true);
-  // Expanding context persists for this exact message, not a later inbound one.
-  await page.locator('#ticket-view-message').click();await page.locator('#ticket-reply-close').click();
-  await page.locator('.ticket-incoming-summary').click();
+  // Grouped message content is directly readable; new inbound work stays prominent.
+  await page.evaluate(()=>TicketReview.instance.refreshCurrent(true));
+  if(!await page.locator('#ticket-draft-context').evaluate(el=>el.open))await page.locator('#ticket-draft-context > summary').click();
   await open(ids[1]);await open(ids[0]);
-  assert.equal(await page.locator('.ticket-incoming-context').evaluate(el=>el.open),true,'Manual context expansion survives ticket navigation');
-  messageId=21;await page.locator('#ticket-view-message').click();await page.locator('#ticket-reply-close').click();
-  assert.equal(await page.locator('.ticket-incoming-context').evaluate(el=>el.open),true,'New incoming message without a matching draft is expanded');
+  assert.equal(await page.locator('.ticket-incoming-context').evaluate(el=>el.open),true,'Grouped messages remain directly readable after navigation');
+  messageId=21;await page.evaluate(()=>TicketReview.instance.refreshCurrent(true));
+  assert.equal(await page.locator('.ticket-incoming-context').evaluate(el=>el.open),false,'New incoming message retains the compact preview with explicit expansion');
   assert.match(await page.locator('[data-incoming-help]').textContent(),/No draft for this message|New customer reply/);
+  assert.equal(await page.locator('#ticket-draft-context').isVisible(),false,'New unmatched messages leave the settled-context disclosure');
+  assert.equal(await page.locator('#ticket-incoming').isVisible(),true,'New customer messages remain front and center');
+  await page.evaluate(()=>renderCorrectionSave({status:'blocked',message:'Synthetic source verification blocker.'}));
+  assert.equal(await page.locator('#correction-receipt').evaluate(el=>Boolean(el.compareDocumentPosition(document.querySelector('#output'))&Node.DOCUMENT_POSITION_FOLLOWING)),true,'A source-save failure returns above the draft');
+  assert.match(await page.locator('#correction-receipt').textContent(),/Synthetic source verification blocker/,'Technical blocker remains available on expansion');
   assert(calls.filter(c=>c.path==='/api/zendesk-submit').every(c=>c.payload.action==='options'));
   assert.equal(calls.some(c=>c.path==='/api/run'||/correction/.test(c.path)),false);
   assert.deepEqual(errors,[]);
-  console.log('PASS: full-width draft tabs, keyboard/copy/edit/serialization, per-tab position, exact-source ticket isolation, unfinished/completed edit retention, no-reply defaults, compact/new-message context, compact warning with expandable details, readable reply text and reachable guarded controls, both themes/four sizes and no customer/source-save actions.');
+  console.log('PASS: separate non-overlapping draft-navigation row; long drafts and short-draft/expanded-Details scroll boundaries, real wheel up/down across two tickets, both themes/four sizes; keyboard/copy/edit/serialization, per-tab position, ticket isolation, unfinished/unconfirmed edits, no-reply defaults, stale/new-message context, readable warning and reachable guarded controls; no customer/source-save actions.');
 }finally{await browser.close();server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}

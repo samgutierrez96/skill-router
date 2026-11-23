@@ -20,6 +20,57 @@ class AutomaticCorrectionTests(unittest.TestCase):
     def setUp(self):
         isolate_app_state(self)
 
+    def test_bound_save_always_returns_ticket_draft_unless_source_only(self):
+        ticket='5123456'
+        server._ticket_chats.execute(ticket,'Synthetic draft request',
+            lambda *args: {'status':'finished','result':PAIR},request_id='before')
+        with patch.object(server,'owning_source_catalog'), \
+                patch.object(server,'execute_ticket_chat',return_value={
+                    'status':'finished','result':FRESH,'reply_check_draft':True}) as draft, \
+                patch.object(server,'preview_source_correction',return_value={
+                    'edits':[],'classification':'case_only','save_status':'not_saved','summary':'Case wording.'}):
+            result=server.execute_source_correction('Save this correction.','zendesk',
+                {'ticket_id':ticket,'request_id':'save'},draft_first=True)
+        draft.assert_called_once()
+        self.assertEqual(result['result'],FRESH)
+        self.assertTrue(result['reply_check_draft'])
+        for query in ('Please save what I just wrote.','Make sure this is saved where it belongs.',
+                      'Svae this correction.','Please remember that for future use.'):
+            self.assertTrue(feedback.correction_returns_selected_draft(query),query)
+        for query in ('Only save this correction.','Save this. Keep the existing drafts unchanged.',
+                      'Save for source only.','Do not revise the note. Save this correction.'):
+            self.assertFalse(feedback.correction_returns_selected_draft(query),query)
+        for query in ('"Save this correction."','> Save this correction.',
+                      'Should we save this correction?','Customer said save this correction.'):
+            self.assertFalse(feedback.correction_returns_selected_draft(query),query)
+
+    def test_misspelled_draft_does_not_drop_combined_correction(self):
+        for noun in ('drfat', 'darft'):
+            query = f'They said the opposite. Save this where it needs to be saved and correct the {noun}.'
+            self.assertTrue(feedback.source_correction_updates_ticket_draft(query))
+            self.assertTrue(feedback.is_ticket_draft_edit(query, allow_source_save=True))
+            for refusal in (f'Do not update the {noun}. Save this for future use only.',
+                            f'"Correct the {noun}"', f'> Correct the {noun}'):
+                self.assertFalse(feedback.source_correction_updates_ticket_draft(refusal), refusal)
+
+    def test_typo_combined_request_retains_draft_when_privacy_review_blocks_save(self):
+        ticket = '5123456'
+        query = 'Save this where it needs to be saved and correct the drfat.'
+        server._ticket_chats.execute(ticket, 'Synthetic draft request',
+            lambda *args: {'status':'finished','result':PAIR}, request_id='before')
+        with patch.object(server, 'owning_source_catalog'), \
+                patch.object(server, 'execute_ticket_chat', return_value={
+                    'status':'finished','result':FRESH,'reply_check_draft':True}) as draft, \
+                patch.object(server, 'preview_source_correction', side_effect=ValueError(
+                    'Possible customer phone/address data cannot enter standing instructions.')):
+            result = server.execute_source_correction(query, 'zendesk',
+                {'ticket_id':ticket,'request_id':'typo'}, draft_first=True)
+        self.assertEqual(draft.call_args.kwargs['draft_change'], query)
+        self.assertEqual(result['result'], FRESH)
+        self.assertTrue(result['reply_check_draft'])
+        self.assertEqual(result['correction_save']['status'], 'blocked')
+        self.assertNotIn('post_status', result)
+
     def test_corrections_do_not_need_save_words(self):
         for query in ('Make it shorter.', 'Revise the draft.', 'Remove that last question.',
                       'Please include the missing next action.', 'Use the concise wording instead.',

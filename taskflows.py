@@ -9,6 +9,17 @@ import workflow_checkpoints
 
 ROUTES = {"agent-verification", "xa-admin-account-merge"}
 SESSION_ROUTES = ROUTES | {"xa-notes"}
+# Retained browser workflows run at low effort like their XA siblings. Without an
+# explicit value the most tool-heavy workflow silently inherited Codex's global
+# high default and spent its whole budget on per-call model latency.
+WORKFLOW_REASONING_EFFORT = 'low'
+# Hard ceiling for retained browser workflows: 4 minutes. The 2026-11-20 timeout
+# was not a too-short limit, it was work that never got small enough (high
+# reasoning effort plus a per-step polling loop). With effort pinned low and
+# bounded in-page waits the run must finish well inside this; the ceiling only
+# bounds a genuinely stalled workflow. A validated checkpoint still ends a
+# successful run early.
+WORKFLOW_TIMEOUT_SECONDS = 240
 
 
 class Sessions:
@@ -80,10 +91,12 @@ class Sessions:
                 raise ValueError("This XA workflow session is unavailable. Verify existing records before starting another run.")
             return item["route"]
 
-    def execute(self, route, query, runner, *, request_id, workflow_id=None, metadata=None, instruction_mode=None):
+    def execute(self, route, query, runner, *, request_id, workflow_id=None, metadata=None, instruction_mode=None, resume=False, scoped_runner=False):
         if route not in SESSION_ROUTES or not request_id or len(request_id) > 100:
             return {"status": "error", "message": "Start this XA workflow from the updated Skill Router page."}
-        request_scope = (route, query, workflow_id)
+        if resume and not workflow_id:
+            return {'status':'error', 'message':'Resume requires the original retained workflow.'}
+        request_scope = (route, query, workflow_id, True) if resume else (route, query, workflow_id)
         with self.lock:
             if request_id in self.requests:
                 if self.requests[request_id]["scope"] != request_scope:
@@ -101,15 +114,25 @@ class Sessions:
                 workflow_id = uuid.uuid4().hex
                 item = {"created": time.time(), "route": route, "session_id": None, "metadata": metadata or {}, "instruction_mode": instruction_mode}
                 self.items[workflow_id] = item
-            if item.get('interrupted'):
+            if item.get('interrupted') and not resume:
                 return {'status':'error', 'message':'This workflow was interrupted. Verify existing records before starting another request.'}
+            if resume:
+                item.pop('interrupted', None)
             item["running"] = True
             self.requests[request_id] = {"created": time.time(), "scope": request_scope, 'workflow_id':workflow_id}
             self._save()
         try:
-            result = dict(runner(query, item["session_id"]))
+            original_session = item['session_id']
+            # Runtime isolation is keyed by the stable, server-owned workflow
+            # handle, including the first turn before a native session exists.
+            result = dict(runner(query, item["session_id"], workflow_id=workflow_id)
+                          if scoped_runner else runner(query, item["session_id"]))
             session_id = result.pop("session_id", None)
-            if session_id:
+            if resume and session_id and session_id != original_session:
+                result = {'status':'error', 'recovery_required':True,
+                    'message':'The retained workflow thread changed unexpectedly. Verify its outcome before continuing; no completion receipt was accepted.',
+                    'task_workflow_id':workflow_id, 'task_route':route}
+            elif session_id:
                 item["session_id"] = session_id
             # A returned response is not proof that an external action completed.
             # The authoritative skill reports verified completion or its blocker.

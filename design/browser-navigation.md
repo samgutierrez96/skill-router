@@ -1,5 +1,32 @@
 # Browser preference rollout — November 12, 2026
 
+## Saved-call connection recovery — November 19, 2026
+
+Saved attention items retain their caller, thread, action intent and receipts
+across days. A date change is not a reason to start a different caller or ask
+for the same posting instruction again. Connection health is separate from
+workflow completion: a failed connection neither proves an action failed nor
+authorizes repeating it.
+
+The persistent transport records only fixed connection state from actual
+`browser-mcp` tool failures, not assistant prose. On the next explicit retained
+continuation, a closed browser transport—or a browser-using thread idle for at
+least 15 minutes—gets one supported `config/mcpServer/reload` followed by bounded
+connection-metadata readiness before any model turn. The installed protocol
+reload takes null parameters and reloads this idle worker's MCP connections;
+it does not restart Router, change permissions, open a page, or retry a tool or
+turn. The runtime lease prevents recovery during another turn in that worker.
+Fresh workers and recent healthy or connector-only calls skip this recovery.
+
+A failed recovery returns before turn submission, preserves the saved caller
+and pending intent, and reports the connection blocker. Readiness metadata is
+not proof of browser/task success. The owning workflow still verifies uncertain
+merges, contact saves, messages and notes before continuing; no completed action
+is replayed. Synthetic tests cover next-day continuation, exact retained history,
+one reload/one turn, cancellation, unavailable recovery and non-browser/prose
+false positives. Activation in the already-running Router process requires an
+explicitly authorized service restart; saving source alone does not activate it.
+
 ## Current state: Agent 360 restored
 
 Sam explicitly requested Agent 360 re-enablement later on November 12, 2026.
@@ -213,6 +240,57 @@ be presented as matched browser comparisons. No telemetry/UI feature is claimed
 here; recording is performed by the browser workflow using the shared logger.
 
 ## Local validation and publication
+
+### Background pointer delivery investigation — November 19, 2026
+
+The installed Agent 360 1.31.0 guarded click path intentionally returns an
+uncertain outcome when no pointer event reaches its bound target. That branch
+does not run a second synthetic click. Preserve this duplicate-action safeguard;
+neither a retry loop nor a success-label rewrite repairs delivery.
+
+The opt-in `scripts/probe_background_focus.mjs` launches a fresh headless
+Chromium profile and synthetic data pages only. It never connects to working
+Chrome or a retained profile. Its direct CDP experiment compares focus emulation
+on/off, checks a single synthetic activation and preserves a sentinel input.
+Headless Chrome did not reproduce the desktop window-focus condition, so these
+results do not verify a background-click fix. A visible-window experiment also
+did not establish a non-focus-stealing result; the saved diagnostic deliberately
+has no visible-window mode. No focus-emulation workaround is installed.
+
+The current vendor package and extension are read-only investigation sources,
+not Router-owned files to patch in place. A maintained extension-level change,
+its isolated validation and any subsequent shared-extension reload require an
+explicitly approved scope. No customer action is part of this diagnostic, and
+the existing foreground workaround is not a claimed permanent solution.
+
+### Staged extension-level candidate — November 19, 2026
+
+After approval to work on the extension-level repair, Router-owned source lives
+in `browser-transport/agent360-background-focus.js` and its wrapper. The helper
+uses temporary CDP page-focus emulation only for the exact active, visible task
+tab in an unfocused window. It invokes no foreground/window/tab activation API,
+verifies setup before input, and wraps one call to the unmodified vendor click
+guard. Original blocked, unknown, sent and successful outcomes are preserved.
+Emulation cleanup runs after success or failure; failed cleanup cannot erase an
+already-delivered click and prevents later input on that tab. No click is retried.
+
+`scripts/build_agent360_background.py` stages a new ignored copy only after
+checking the vendor repository, version and exact background-source hash.
+It refuses existing/out-of-runtime outputs and does not install, reload, update
+configuration or change extension permissions. The current reviewed input is
+Agent 360 1.31.0, SHA-256
+`621182a937c32c073bdf103624ee9bb77165b3c91bd016aa17411b723ee78cd0`.
+Vendor/npm caches and the current installed extension remain unchanged.
+
+Controller/build tests cover setup failure before pointer input, overlapping
+tab leases, one original invocation, unchanged uncertain/sent flags, cleanup
+failure, provenance, no vendor writes and no permission expansion. These checks
+do not prove background event delivery in the working browser. The staged
+candidate is **not activated or live-validated**. Shared-extension activation
+and an explicitly authorized synthetic-only background test remain pending.
+Never use a customer merge/post/send as the test, answer an unknown password
+prompt, or bypass managed-extension policy. Isolated test launches use a fresh
+profile with basic/mock credential storage, not the user's keychain or profile.
 
 Run shared timing tests and skill validation, verify source/mirror inventory
 hashes, and run focused source-catalog/project-parity checks. No live customer

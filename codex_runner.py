@@ -32,6 +32,7 @@ def project_revision(workspace, source):
 
 _instruction_versions = {}
 _shared_versions = {}
+_native_dependency_versions = {}
 _instruction_lock = threading.Lock()
 
 
@@ -150,11 +151,19 @@ def parse_events(stdout):
                 evidence = escalation_receipts.from_item(item)
                 if evidence.get("posted_note"):
                     escalation_evidence["posted_notes"].append(evidence["posted_note"])
+                if evidence.get('note_target'):
+                    escalation_evidence.setdefault('note_targets', []).append(evidence['note_target'])
                 if evidence.get('observed_notes'):
                     escalation_evidence.setdefault('observed_notes', []).extend(evidence['observed_notes'])
                 escalation_evidence["slack_urls"].extend(evidence.get("slack_urls", []))
+                if evidence.get('sent_slack_urls'):
+                    escalation_evidence.setdefault('sent_slack_urls', []).extend(evidence['sent_slack_urls'])
                 if evidence.get('slack_message_keys'):
                     escalation_evidence.setdefault('slack_message_keys', []).extend(evidence['slack_message_keys'])
+                if evidence.get('case_links'):
+                    escalation_evidence.setdefault('case_links', []).extend(evidence['case_links'])
+                if evidence.get('customer_profiles'):
+                    escalation_evidence.setdefault('customer_profiles', []).extend(evidence['customer_profiles'])
                 if evidence.get('draft'):
                     escalation_evidence['draft'] = evidence['draft']
                 receipt = note_receipts.from_item(item)
@@ -276,6 +285,8 @@ def activity_label(event):
     kind = event.get("type")
     if kind == "runtime.queued":
         return "Waiting for an available processing slot"
+    if kind == "runtime.connector_wait":
+        return "Waiting for the OpsHub connection"
     if kind == "thread.started":
         return "Codex started"
     if kind == "turn.started":
@@ -354,12 +365,15 @@ def stream_process(args, prompt, timeout, on_event):
 
 
 def run_project(query, workspace, source, *, post=False, timeout=240, on_progress=None, preload_source=False,
-                retain_session=False, resume_thread=None, adapter_context="", cancel_event=None, shared_sources=(), entry_source=None, runtime_scope=None, ready_mcp=None, project_native=False, attach_source=False, native_refresh_sources=(), checkpoint_observer=None):
+                retain_session=False, resume_thread=None, adapter_context="", cancel_event=None, shared_sources=(), entry_source=None, runtime_scope=None, ready_mcp=None, project_native=False, attach_source=False, native_refresh_sources=(), native_shared_sources=(), checkpoint_observer=None, reasoning_effort=None):
+    if reasoning_effort is not None and reasoning_effort not in {'low', 'medium', 'high'}:
+        raise ValueError('Unsupported explicit workflow reasoning effort')
     cancel_event = cancel_event or getattr(request_context, "cancel_event", None)
     binary = os.environ.get("SKILL_ROUTER_CODEX_BIN") or shutil.which("codex")
     if not binary:
         return {"status": "configuration_error", "message": "Codex CLI is unavailable. Open Skill Router from a terminal with Codex installed and signed in."}
-    # Keep the user's Codex model, reasoning, plugins, MCPs and project AGENTS.
+    # Keep the user's model, plugins, MCPs and project AGENTS. An owning
+    # workflow may explicitly select effort without changing global settings.
     # A fresh run is the equivalent of a new project chat for each request.
     revision = None
     if preload_source:
@@ -410,6 +424,16 @@ def run_project(query, workspace, source, *, post=False, timeout=240, on_progres
         raise ValueError('Instruction refresh requires a native source attachment.')
     refreshed = {str(Path(path).resolve()): Path(path).read_text(encoding='utf-8')
                  for path in native_refresh_sources if Path(path).resolve() != Path(source).resolve()}
+    if native_shared_sources and (not project_native or transport != 'app-server'):
+        raise ValueError('Native shared sources require the native app-server.')
+    dependencies = {str(Path(path).resolve()): Path(path).read_text(encoding='utf-8')
+                    for path in native_shared_sources}
+    if any(not content.strip() for content in dependencies.values()):
+        raise ValueError('A native shared instruction source is empty.')
+    dependency_revision = hashlib.sha256(json.dumps(sorted(dependencies.items())).encode()).hexdigest() if dependencies else None
+    with _instruction_lock:
+        attach_dependencies = bool(dependencies and (not resume_thread
+            or _native_dependency_versions.get(resume_thread) != dependency_revision))
     if transport == "app-server":
         started = time.perf_counter()
         activity = []
@@ -438,6 +462,8 @@ def run_project(query, workspace, source, *, post=False, timeout=240, on_progres
                 return {'status':'cancelled', 'message':'Stopped before a processing slot became available.',
                         'thread_id':resume_thread, 'turn_submitted':False, 'input_prompt_chars':len(prompt)}
             native_options = {'project_native': True} if project_native else {}
+            if reasoning_effort is not None:
+                native_options['reasoning_effort'] = reasoning_effort
             if checkpoint_observer is not None:
                 native_options['checkpoint_observer'] = checkpoint_observer
             if attach_source:
@@ -448,11 +474,24 @@ def run_project(query, workspace, source, *, post=False, timeout=240, on_progres
                 native_options['extra_inputs'].extend({'type':'text', 'text':
                     f'<current_project_source path="{path}">\n{content}\n</current_project_source>',
                     'text_elements':[]} for path, content in refreshed.items())
+            if attach_dependencies:
+                # Exact inventory-owned instructions, not a Router-authored
+                # recovery policy. Refresh shared sources independently of the
+                # main skill so retained workflows cannot pin stale guidance.
+                native_options.setdefault('extra_inputs', []).extend({'type':'text', 'text':
+                    f'<skill>\n<path>{path}</path>\n{content}\n</skill>', 'text_elements':[]}
+                    for path, content in dependencies.items() if path not in refreshed
+                    and not (attach_source and path == str(Path(source).resolve())))
             outcome = client.run(prompt, resume_thread=resume_thread,
                 retain_session=retain_session, timeout=timeout, on_event=report_event, cancel_event=cancel_event, ready_mcp=ready_mcp, **native_options)
             outcome.setdefault('runtime_timing', {})['pool_queue_ms'] = pool_wait_ms
         parsed = parse_events(outcome["stdout"])
         session_id = outcome.get("thread_id") or resume_thread
+        if dependency_revision and session_id and outcome.get('turn_submitted', False):
+            with _instruction_lock:
+                _native_dependency_versions[session_id] = dependency_revision
+                if len(_native_dependency_versions) > 2048:
+                    del _native_dependency_versions[next(iter(_native_dependency_versions))]
         if shared_revision and session_id and outcome.get('turn_submitted', False):
             with _instruction_lock:
                 _shared_versions[session_id] = shared_revision
@@ -461,6 +500,7 @@ def run_project(query, workspace, source, *, post=False, timeout=240, on_progres
                   "input_prompt_chars": outcome.get('submitted_prompt_chars', len(prompt)),
                   "thread_id": session_id, "runtime_details": outcome.get("runtime_details", {}),
                   "recovery_required": outcome.get("recovery_required", False), "runtime_timing": outcome.get("runtime_timing", {}), "turn_submitted": outcome.get("turn_submitted", True),
+                  **({'request_started':False} if outcome.get('turn_submitted') is False else {}),
                   "durationMs": round((time.perf_counter() - started) * 1000), "blockers": parsed["blockers"], "escalation_evidence": parsed["escalation_evidence"], "note_receipts": parsed["note_receipts"], "note_updates":parsed['note_updates'],
                   "conversation_evidence":parsed["conversation_evidence"], "tool_receipts":parsed["tool_receipts"],
                   "source_edit_paths":parsed["source_edit_paths"]}
@@ -482,6 +522,14 @@ def run_project(query, workspace, source, *, post=False, timeout=240, on_progres
         if any(Path(path).read_text(encoding='utf-8') != content for path, content in refreshed.items()):
             return {**completed, 'status':'error', 'source_refresh_required':True, 'recovery_required':True,
                     'message':'Project instructions changed during this continuation. Verify existing action outcomes before continuing.'}
+        try:
+            dependency_changed = any(Path(path).read_text(encoding='utf-8') != content
+                                     for path, content in dependencies.items())
+        except OSError:
+            dependency_changed = True  # A removed source cannot erase action evidence.
+        if dependency_changed:
+            return {**completed, 'status':'error', 'source_refresh_required':True, 'recovery_required':True,
+                    'message':'Shared instructions changed during this request. Verify existing action outcomes before continuing.'}
         return workflow_checkpoints.apply({**common, "status": "finished", "result": parsed["result"], "usage": parsed["usage"], "trace": parsed["trace"],
                 **({'source_attachment_sha256':source_digest} if attach_source else {})}, outcome.get('workflow_checkpoint'))
     # Standard Codex automatic approval review; never bypass sandbox/approval.
@@ -494,6 +542,8 @@ def run_project(query, workspace, source, *, post=False, timeout=240, on_progres
     model = os.environ.get("SKILL_ROUTER_CODEX_MODEL")
     if model:
         args += ["--model", model]
+    if reasoning_effort is not None:
+        args += ['-c', 'model_reasoning_effort="' + reasoning_effort + '"']
     if resume_thread:
         args += ["resume", resume_thread]
     args.append("-")

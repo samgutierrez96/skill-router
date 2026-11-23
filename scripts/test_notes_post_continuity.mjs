@@ -69,5 +69,16 @@ try{
   await page.reload();await page.waitForFunction(()=>requestRuns().has('failed'));
   assert.equal(await page.evaluate(()=>conversationRows().length),1,'Reload preserves one posted conversation');
   assert.equal(calls.length,1,'Reload never repeats the post');assert.deepEqual(errors,[]);
+  await page.evaluate(()=>showRequest('failed'));
+  await page.locator('#query').fill('Could you edit the original OpsHub note? Seller said the assessment was complete.');
+  await page.locator('#query').press('Enter');
+  await page.waitForFunction(()=>!runInFlight);
+  assert.equal(calls.length,2,'A direct note edit submits once');
+  assert.deepEqual(calls[1].notes_chat_context,{id:call.id,call_id:call.call_id,action:'follow_up'});
+  assert.equal(calls[1].new_chat,false,'Direct edit with caller facts cannot start a new caller');
+  assert.equal(await page.evaluate(()=>conversationRows().length),1);
+  await page.reload();await page.waitForFunction(()=>requestRuns().has('failed'));
+  assert.equal(calls.length,2,'Reload after editing never replays it');
+  assert.deepEqual(errors,[]);
   console.log('PASS: failed saved-note identity, unrelated active caller, exact post wording, one sidebar row before/during/after submit and reload; no live actions.');
 }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}

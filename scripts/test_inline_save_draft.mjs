@@ -1,11 +1,13 @@
 // Synthetic transport only: source save plus draft-only refresh, never live actions.
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
-import {readFile, mkdir} from 'node:fs/promises';
+import {readFile, mkdtemp} from 'node:fs/promises';
 import {createRequire} from 'node:module';
-import {fileURLToPath} from 'node:url';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 const {chromium}=createRequire(import.meta.url)('playwright');
 const root=new URL('../',import.meta.url);
+const artifacts=await mkdtemp(join(tmpdir(),'router-inline-save-'));
 const ticket='5123456', saveId='a'.repeat(32);
 const old='```\nOriginal synthetic reply.\n```\n\n```\nOriginal synthetic internal note.\n```';
 const fresh='```\nCorrected synthetic reply after saving.\n```\n\n```\nCorrected synthetic internal note after saving.\n```';
@@ -91,11 +93,10 @@ try {
   await preview();
   assert.equal(await page.locator('#correction-refresh-draft').isChecked(),true);
   assert.equal(await page.locator('#apply-correction').innerText(),'Save & update drafts');
-  await mkdir(new URL('.runtime/test-artifacts/',root),{recursive:true});
   await page.setViewportSize({width:390,height:844});
   await page.locator('#apply-correction').scrollIntoViewIfNeeded();
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true);
-  await page.screenshot({path:fileURLToPath(new URL('.runtime/test-artifacts/inline-save-review-mobile.png',root)),fullPage:true});
+  await page.screenshot({path:join(artifacts,'inline-save-review-mobile.png'),fullPage:true});
   await page.setViewportSize({width:1280,height:1000});
   await page.evaluate(()=>{inlineCorrectionDraftsAvailable=false;});
   await page.locator('#apply-correction').click();
@@ -122,10 +123,9 @@ try {
   assert.match(await page.locator('#output').innerText(),/Corrected synthetic reply after saving/);
   assert.match(await page.locator('#output').textContent(),/Corrected synthetic internal note after saving/);
   assert.doesNotMatch(await page.locator('#output').innerText(),/Original synthetic reply/);
-  assert.match(await page.locator('#output').innerText(),/Updated drafts, not sent/);
+  assert.match(await page.locator('[data-ticket-draft-saved]').innerText(),/Customer reply and internal note updated · Saved locally · Not posted/);
   assert.equal(await page.locator('#query').inputValue(),'Unsent next request stays here.');
-  await mkdir(new URL('.runtime/test-artifacts/',root),{recursive:true});
-  await page.screenshot({path:fileURLToPath(new URL('.runtime/test-artifacts/inline-save-draft.png',root)),fullPage:true});
+  await page.screenshot({path:join(artifacts,'inline-save-draft.png'),fullPage:true});
   await selectDraft();
   assert.match(await page.locator('#output').innerText(),/Corrected synthetic reply after saving/,'The new pair survives reopening');
   assert.equal(await page.locator('[data-source-correction-action]').count(),0,'A restored verified save needs no second source save');
@@ -156,9 +156,8 @@ try {
   assert.match(await page.locator('#correction-receipt').innerText(),/Saved locally and verified/);
   assert.equal(await page.locator('#query').inputValue(),'Unsent composer during a failed update.');
   assert.equal(count('/api/apply-correction'),3);
-  await page.locator('#retry-request').click();await settle();
-  const recovery=calls.filter(call=>call.path==='/api/run').at(-1).payload;
-  assert.equal(recovery.saved_correction_id,undefined,'Outcome verification must not regenerate drafts or replay the source save');
+  assert.equal(await page.locator('#retry-request').isVisible(),false,'Draft-only failures do not offer unrelated outcome verification');
+  assert.equal(await page.getByRole('button',{name:'Revise reply & internal note',exact:true}).count(),1,'The useful recovery is a draft-only revision');
   assert.equal(count('/api/apply-correction'),3);
 
   // A disconnected draft response must not erase the pair or verified source save.
@@ -208,11 +207,11 @@ try {
   assert.equal(calls.filter(call=>call.path==='/api/run').at(-1).payload.reviewed_correction_id,'fixture-proposal');
   assert.match(await page.locator('#output').innerText(),/Corrected synthetic reply after saving/);
   assert.match(await page.locator('#output').textContent(),/Corrected synthetic internal note after saving/);
-  assert.match(await page.locator('#output').innerText(),/Existing instructions applied · Updated drafts, not sent/);
+  assert.match(await page.locator('[data-ticket-draft-saved]').innerText(),/Saved locally · Not posted/);
   assert.doesNotMatch(await page.locator('#output').innerText(),/Saved for future replies/);
   assert.match(await page.locator('#correction-receipt').innerText(),/Already covered by existing source — verified/);
   assert.equal(await page.locator('#query').inputValue(),'Unsent composer during an existing-rule update.');
-  await page.screenshot({path:fileURLToPath(new URL('.runtime/test-artifacts/existing-rule-draft-updated.png',root)),fullPage:true});
+  await page.screenshot({path:join(artifacts,'existing-rule-draft-updated.png'),fullPage:true});
 
   // A failed existing-rule update does not falsely claim a new save or corrected draft.
   failed=true;turns=[];await selectDraft();await preview();
@@ -222,8 +221,8 @@ try {
   assert.match(await page.locator('#output').innerText(),/Original synthetic reply/);
   assert.match(await page.locator('#output').innerText(),/draft update did not finish/);
   assert.doesNotMatch(await page.locator('#correction-receipt').innerText(),/Saved locally and verified/);
-  await page.locator('#retry-request').click();await settle();
-  assert.equal(calls.filter(call=>call.path==='/api/run').at(-1).payload.reviewed_correction_id,undefined);
+  assert.equal(await page.locator('#retry-request').isVisible(),false,'A failed existing-rule draft update needs no action-outcome check');
+  assert.equal(await page.getByRole('button',{name:'Revise reply & internal note',exact:true}).count(),1);
   assert.equal(calls.filter(call=>call.path==='/api/notes-chat'&&call.payload.action!=='status').length,0);
   assert.deepEqual(errors,[]);
   console.log('PASS: Inline save returns both fresh drafts once, persists the pair, preserves composer/local edits and verified receipt on failure, honors source-only choice, blocks unverified saves, and never replays sources/actions or overwrites another conversation.');

@@ -1,0 +1,906 @@
+{
+  "format": 1,
+  "source_sha256": "de771dc4581035b18b9706322200d1852cbc262aeecf8d7113bcfe717cc43307",
+  "macros": [
+    {
+      "id": "fo-discuss",
+      "label": "Discuss Final Offer",
+      "body": "seller called to discuss their final offer",
+      "aliases": "final offer fo seller agent offer questions",
+      "kind": "reason"
+    },
+    {
+      "id": "fo-pending",
+      "label": "Final Offer pending",
+      "body": "seller called to check on their final offer",
+      "aliases": "seller agent fo final offer pending waiting assessment complete",
+      "kind": "reason"
+    },
+    {
+      "id": "assessment-seller",
+      "label": "Seller assessment next steps",
+      "body": "seller called about assessment next steps",
+      "aliases": "seller assessment next steps complete completing key app",
+      "kind": "reason",
+      "caller": "seller"
+    },
+    {
+      "id": "assessment-agent",
+      "label": "Agent assessment next steps",
+      "body": "agent called about assessment next steps",
+      "aliases": "agent assessment next steps complete completing key app",
+      "kind": "reason",
+      "caller": "agent"
+    },
+    {
+      "id": "assessment-next-steps",
+      "label": "Assessment next steps",
+      "body": "caller called for next steps to complete the assessment",
+      "aliases": "caller assessment next steps complete completing help",
+      "kind": "reason"
+    },
+    {
+      "id": "assessment-status",
+      "label": "Assessment completion status",
+      "body": "caller called to check whether the assessment is complete",
+      "aliases": "caller seller agent assessment complete completed finished status check",
+      "kind": "reason"
+    },
+    {
+      "id": "hodw-next-steps",
+      "label": "How Opendoor works and next steps",
+      "body": "caller called to ask how Opendoor works and about next steps",
+      "aliases": "caller seller agent buyer hodw how opendoor works next steps assessment complete completing",
+      "kind": "reason"
+    },
+    {
+      "id": "hodw-assessment",
+      "label": "How Opendoor works and assessment next steps",
+      "body": "caller called to ask how Opendoor works and about assessment next steps",
+      "aliases": "caller seller agent buyer hodw how opendoor works assessment next steps complete completing",
+      "kind": "reason"
+    },
+    {
+      "id": "offer-check-in",
+      "label": "Check on an offer",
+      "body": "caller called to check on their offer",
+      "aliases": "caller seller agent buyer offer check checking status update in",
+      "kind": "reason"
+    },
+    {
+      "id": "iwt-schedule",
+      "label": "Schedule walkthrough",
+      "body": "seller called to schedule a walkthrough",
+      "aliases": "iwt schedule walkthrough appointment",
+      "kind": "reason"
+    },
+    {
+      "id": "iwt-reschedule",
+      "label": "Reschedule walkthrough",
+      "body": "seller called to reschedule their walkthrough",
+      "aliases": "iwt reschedule walkthrough change appointment",
+      "kind": "reason"
+    },
+    {
+      "id": "showami-no-show",
+      "label": "Showami visit not completed",
+      "body": "caller reported a Showami visit was not completed",
+      "aliases": "showami no show denied entry compensation",
+      "kind": "reason"
+    },
+    {
+      "id": "showami-appointment",
+      "label": "Showami appointment information",
+      "body": "caller called about the Showami appointment",
+      "aliases": "caller seller agent showami appt appointment visit instructions information escalation",
+      "kind": "reason"
+    },
+    {
+      "id": "agent-attached",
+      "label": "Confirm agent attachment",
+      "body": "agent called to confirm they are attached to the property",
+      "aliases": "agent attached confirm property link",
+      "kind": "reason"
+    },
+    {
+      "id": "agent-add",
+      "label": "Agent or listing-agreement request",
+      "body": "caller asked about adding an agent or a listing agreement",
+      "aliases": "add agent listing agreement primary contact",
+      "kind": "reason"
+    },
+    {
+      "id": "dashboard",
+      "label": "Dashboard or property-link help",
+      "body": "caller needs help with their dashboard or property link",
+      "aliases": "dashboard login link cant see access",
+      "kind": "reason"
+    },
+    {
+      "id": "access",
+      "label": "Property access request",
+      "body": "caller requested property access",
+      "aliases": "access appraiser inspector buyer agent vendor viewing showing",
+      "kind": "reason"
+    },
+    {
+      "id": "access-problem",
+      "label": "Key, code or door problem",
+      "body": "caller reported a key, code or door problem",
+      "aliases": "key lockbox code failed missing not working door remote unlock",
+      "kind": "reason"
+    },
+    {
+      "id": "property-info",
+      "label": "Property information",
+      "body": "caller requested property information",
+      "aliases": "buyer agent property information info listing details place offer",
+      "kind": "reason"
+    },
+    {
+      "id": "offer-submit",
+      "label": "How to place an offer",
+      "body": "caller asked how to place an offer on the property",
+      "aliases": "caller agent buyer place make submit offer property submission instructions",
+      "kind": "reason"
+    },
+    {
+      "id": "offer-request",
+      "label": "How to get an offer",
+      "body": "caller asked how to get an offer",
+      "aliases": "caller agent seller buyer get request receive offer",
+      "kind": "reason"
+    },
+    {
+      "id": "offer-view",
+      "label": "Where to view an offer",
+      "body": "caller asked where to view an offer",
+      "aliases": "caller agent seller buyer where view find locate offer dashboard portal",
+      "kind": "reason"
+    },
+    {
+      "id": "offer-availability",
+      "label": "Any offers on the property?",
+      "body": "caller asked whether there are any offers on the property",
+      "aliases": "caller agent buyer seller any offer offers property available availability received competing multiple",
+      "kind": "reason"
+    },
+    {
+      "id": "listing-agent-info",
+      "label": "Listing agent contact information",
+      "body": "caller requested listing agent contact information",
+      "aliases": "agent buyer caller requested listing agent information info contact details phone number email",
+      "kind": "reason"
+    },
+    {
+      "id": "contact-info",
+      "label": "Check or update caller contact information",
+      "body": "caller asked to check or update their contact information",
+      "aliases": "caller agent seller buyer contact information profile account phone email check update",
+      "kind": "reason"
+    },
+    {
+      "id": "offer-status",
+      "label": "Offer or counteroffer status",
+      "body": "caller asked about their submitted offer or counteroffer",
+      "aliases": "agent offer status counteroffer response submitted",
+      "kind": "reason"
+    },
+    {
+      "id": "inspection-results",
+      "label": "Inspection or diligence results",
+      "body": "caller asked about inspection or diligence results and next steps",
+      "aliases": "agent seller inspection diligence dv results next steps",
+      "kind": "reason"
+    },
+    {
+      "id": "disclosure",
+      "label": "Disclosure or property documents",
+      "body": "caller requested disclosures or property documents",
+      "aliases": "seller disclosure sd property documents systems age",
+      "kind": "reason"
+    },
+    {
+      "id": "closing-date",
+      "label": "Closing date change or confirmation",
+      "body": "caller asked about changing or confirming their closing date",
+      "aliases": "coe closing date change extend move confirm",
+      "kind": "reason"
+    },
+    {
+      "id": "closing-docs",
+      "label": "Missing or incorrect signing documents",
+      "body": "caller reported missing or incorrect signing documents",
+      "aliases": "missing signing email closing documents docs name correction amendment",
+      "kind": "reason"
+    },
+    {
+      "id": "rental-scam",
+      "label": "Possible rental scam",
+      "body": "caller reported a possible rental scam",
+      "aliases": "rental scam rsv facebook money sent",
+      "kind": "reason"
+    },
+    {
+      "id": "thread-followup",
+      "label": "Existing escalation thread update",
+      "body": "update the selected existing escalation thread",
+      "aliases": "thread follow up continue update escalation post",
+      "kind": "reason"
+    },
+    {
+      "id": "hodw",
+      "label": "How Opendoor works",
+      "body": "caller asked how Opendoor works",
+      "aliases": "hodw how opendoor works process seller agent caller",
+      "kind": "reason"
+    },
+    {
+      "id": "listing-agreement-received",
+      "label": "Listing agreement received",
+      "body": "agent called about the listing agreement",
+      "aliases": "listing agreement received attached agent not yet added",
+      "kind": "reason"
+    },
+    {
+      "id": "checkout",
+      "label": "Code to return keys",
+      "body": "agent called for the code to return the keys",
+      "aliases": "checkout returning return keys agent code",
+      "kind": "reason"
+    },
+    {
+      "id": "digital-checkout",
+      "label": "Digital checkout photos",
+      "body": "seller called about their digital checkout photos",
+      "aliases": "dco digital checkout photos received uploaded seller",
+      "kind": "reason"
+    },
+    {
+      "id": "incident",
+      "label": "Property incident",
+      "body": "caller reported an incident at the property",
+      "aliases": "incident report break in broken lock damage locksmith patrol",
+      "kind": "reason"
+    },
+    {
+      "id": "home-issue",
+      "label": "Home issue",
+      "body": "caller reported a home issue",
+      "aliases": "home issue hqi ticket mold damage neighbor property",
+      "kind": "reason"
+    },
+    {
+      "id": "commission",
+      "label": "Agent commission question",
+      "body": "agent called about commission",
+      "aliases": "agent buyer seller commission concession compensation",
+      "kind": "reason"
+    },
+    {
+      "id": "cnml-second-half",
+      "label": "Cash Now, More Later second half",
+      "body": "seller called about the Cash Now, More Later second half",
+      "aliases": "cnml second half 2nd cash now more later cash plus seller",
+      "kind": "reason"
+    },
+    {
+      "id": "vendor-work",
+      "label": "Vendor wants to work with Opendoor",
+      "body": "vendor called about working with Opendoor",
+      "aliases": "vendor contractor partnership work opendoor services provider",
+      "kind": "reason"
+    },
+    {
+      "id": "lennar-trade-in",
+      "label": "Lennar trade in question",
+      "body": "agent called about the Lennar trade in program",
+      "aliases": "lennar trade in program agent buying partner",
+      "kind": "reason"
+    },
+    {
+      "id": "hoa-documents",
+      "label": "HOA document request",
+      "body": "caller requested HOA documents",
+      "aliases": "hoa documents contact information resale package",
+      "kind": "reason"
+    },
+    {
+      "id": "tenant-vacancy",
+      "label": "Selling with tenants",
+      "body": "seller asked about selling with tenants in the home",
+      "aliases": "tenants tenant occupied renters vacancy selling seller",
+      "kind": "reason"
+    },
+    {
+      "id": "walk-cancellation",
+      "label": "Contract cancellation question",
+      "body": "seller called about cancelling their contract",
+      "aliases": "seller walk cancel cancellation contract",
+      "kind": "reason"
+    },
+    {
+      "id": "offer-withdrawn",
+      "label": "Withdrawn offer question",
+      "body": "seller called about their withdrawn offer",
+      "aliases": "withdrawn offer refresh seller",
+      "kind": "reason"
+    },
+    {
+      "id": "offer-expired",
+      "label": "Expired offer question",
+      "body": "seller called about their expired offer",
+      "aliases": "expired offer refresh seller",
+      "kind": "reason"
+    },
+    {
+      "id": "walkthrough-existing",
+      "label": "Already-scheduled walkthrough",
+      "body": "seller called about an already-scheduled walkthrough",
+      "aliases": "already scheduled existing walkthrough iwt vacant seller appointment",
+      "kind": "reason"
+    },
+    {
+      "id": "late-checkout",
+      "label": "Late checkout request",
+      "body": "caller asked about late checkout",
+      "aliases": "caller seller agent late checkout lco request extra time move out",
+      "kind": "reason"
+    },
+    {
+      "id": "vendor-payment",
+      "label": "Vendor invoice or payment issue",
+      "body": "caller asked about a vendor invoice or payment issue",
+      "aliases": "caller vendor contractor invoice payment unpaid status issue",
+      "kind": "reason"
+    },
+    {
+      "id": "property-boundary",
+      "label": "Property line or boundary concern",
+      "body": "caller reported a property line or boundary concern",
+      "aliases": "caller seller buyer agent neighbor property line boundary lot fence dispute encroachment",
+      "kind": "reason"
+    },
+    {
+      "id": "wire-funds",
+      "label": "Wire transfer or disbursement status",
+      "body": "caller asked about wire transfer or disbursement status",
+      "aliases": "caller seller wire transfer funds disbursement payment status",
+      "kind": "reason"
+    },
+    {
+      "id": "propane-postclose",
+      "label": "Propane question after closing",
+      "body": "caller asked about propane at a home after closing",
+      "aliases": "caller seller buyer propane closed home after closing post close",
+      "kind": "reason"
+    },
+    {
+      "id": "opshub-problem",
+      "label": "OpsHub or tool problem",
+      "body": "caller reported an OpsHub or tool problem",
+      "aliases": "caller opshub tool system broken failure error issue problem",
+      "kind": "reason"
+    },
+    {
+      "id": "escalation-status",
+      "label": "Existing escalation update, status or callback",
+      "body": "caller asked for an update on an existing escalation",
+      "aliases": "caller seller agent existing escalation update status callback follow up",
+      "kind": "reason"
+    },
+    {
+      "id": "hoa-concern",
+      "label": "HOA concerns (not a document request)",
+      "body": "caller called with concerns about homeowners association issues",
+      "aliases": "caller seller hoa homeowners association issues concerns problems",
+      "kind": "reason"
+    },
+    {
+      "id": "resale-use-concern",
+      "label": "Home use after sale",
+      "body": "caller asked how the home would be used after the sale",
+      "aliases": "caller seller home use rent renting rental after sale sold concerns",
+      "kind": "reason"
+    },
+    {
+      "id": "offer-clarification",
+      "label": "Clarify where the offer stands",
+      "body": "caller asked for clarification on the current offer status",
+      "aliases": "caller seller agent offer status clarity clarification where stand stands",
+      "kind": "reason"
+    },
+    {
+      "id": "fo-scheduled",
+      "label": "Scheduled final offer call",
+      "body": "scheduled a final offer call with their HSA",
+      "aliases": "scheduled scheduling booked set up seller agent final offer fo hsa advisor appt appointment",
+      "kind": "solution"
+    },
+    {
+      "id": "fo-refreshed",
+      "label": "Refreshed seller’s offer",
+      "body": "refreshed the seller’s offer",
+      "aliases": "refreshed refresh seller offer final fo",
+      "kind": "solution"
+    },
+    {
+      "id": "iwt-scheduled",
+      "label": "Scheduled walkthrough",
+      "body": "scheduled the in-home walkthrough",
+      "aliases": "scheduled scheduling booked set up iwt walkthrough assessment appointment appt",
+      "kind": "solution"
+    },
+    {
+      "id": "iwt-rescheduled",
+      "label": "Rescheduled walkthrough",
+      "body": "rescheduled the in-home walkthrough",
+      "aliases": "rescheduled rescheduling moved changed iwt walkthrough assessment appointment appt",
+      "kind": "solution"
+    },
+    {
+      "id": "assessment-canceled",
+      "label": "Canceled assessment",
+      "body": "canceled the assessment as requested",
+      "aliases": "canceled cancelled cancel assessment walkthrough iwt",
+      "kind": "solution"
+    },
+    {
+      "id": "hodw-explained",
+      "label": "Explained how Opendoor works",
+      "body": "explained how Opendoor works",
+      "aliases": "explained hodw how opendoor works process",
+      "kind": "solution"
+    },
+    {
+      "id": "assessment-next-steps-reviewed",
+      "label": "Reviewed assessment next steps",
+      "body": "went over the next steps to complete the assessment",
+      "aliases": "reviewed explained went over assessment next steps complete completing",
+      "kind": "solution"
+    },
+    {
+      "id": "hodw-next-steps-reviewed",
+      "label": "Explained how Opendoor works and next steps",
+      "body": "explained how Opendoor works and went over the next steps",
+      "aliases": "explained reviewed went over hodw how opendoor works next steps",
+      "kind": "solution"
+    },
+    {
+      "id": "key-app-explained",
+      "label": "Explained assessment in the Key app",
+      "body": "explained how to complete the assessment in the Opendoor Key app",
+      "aliases": "explained reviewed showed complete completing assessment opendoor key app process",
+      "kind": "solution"
+    },
+    {
+      "id": "agreement-received",
+      "label": "Received listing agreement (no add claim)",
+      "body": "received the listing agreement from the agent",
+      "aliases": "received listing agreement from agent on file",
+      "kind": "solution"
+    },
+    {
+      "id": "agreement-received-agent-added",
+      "label": "Received agreement and added agent",
+      "body": "received the listing agreement from the agent and added them to the property",
+      "aliases": "received listing agreement added agent property account",
+      "kind": "solution"
+    },
+    {
+      "id": "appointment-confirmed",
+      "label": "Confirmed existing appointment (not a new booking)",
+      "body": "confirmed the existing appointment",
+      "aliases": "confirmed existing already scheduled access appointment appt showing",
+      "kind": "solution"
+    },
+    {
+      "id": "remote-unlock-failed",
+      "label": "Remote unlock did not work",
+      "body": "the remote unlock did not work",
+      "aliases": "remote remotely unlock unlocked door failed not working didnt work unable",
+      "kind": "solution"
+    },
+    {
+      "id": "access-code-failed",
+      "label": "Access code did not work",
+      "body": "the provided access code did not work",
+      "aliases": "access code failed incorrect wrong not working didnt work unable",
+      "kind": "solution"
+    },
+    {
+      "id": "appointment-scheduled",
+      "label": "Scheduled access appointment",
+      "body": "scheduled the appointment",
+      "aliases": "scheduled scheduling booked set up access appointment appt showing visit buyer agent appraiser inspector",
+      "kind": "solution"
+    },
+    {
+      "id": "access-code-provided",
+      "label": "Provided lockbox code",
+      "body": "provided the lockbox code",
+      "aliases": "provided gave shared lockbox code access key",
+      "kind": "solution"
+    },
+    {
+      "id": "access-code-confirmed",
+      "label": "Confirmed lockbox code",
+      "body": "confirmed the lockbox code",
+      "aliases": "confirmed verified lockbox code access key",
+      "kind": "solution"
+    },
+    {
+      "id": "identity-verified",
+      "label": "Verified identity only",
+      "body": "verified identity",
+      "aliases": "verified verify caller identity only seller buyer agent inspector appraiser",
+      "kind": "solution"
+    },
+    {
+      "id": "license-verified",
+      "label": "Verified agent identity and license only",
+      "body": "verified identity and license",
+      "aliases": "verified verify agent identity license only",
+      "kind": "solution",
+      "caller": "agent"
+    },
+    {
+      "id": "agent-verified-scheduled",
+      "label": "Agent: verified and scheduled (no code claim)",
+      "body": "Verified identity and license, and scheduled the appointment.",
+      "aliases": "agent verified info identity license scheduled appointment",
+      "kind": "solution",
+      "caller": "agent"
+    },
+    {
+      "id": "buyer-verified-scheduled",
+      "label": "Buyer: verified and scheduled",
+      "body": "Verified identity and scheduled the appointment.",
+      "aliases": "buyer verified info identity scheduled appointment",
+      "kind": "solution",
+      "caller": "buyer"
+    },
+    {
+      "id": "appraiser-verified-scheduled",
+      "label": "Appraiser: verified, participants, code and appointment",
+      "body": "Verified identity, confirmed participants, provided the lockbox code, and scheduled the appointment.",
+      "aliases": "appraiser verified info identity participants lockbox code scheduled appointment",
+      "kind": "solution",
+      "caller": "appraiser"
+    },
+    {
+      "id": "inspector-verified-scheduled",
+      "label": "Inspector: verified, participants, code and appointment",
+      "body": "Verified identity, confirmed participants, provided the lockbox code, and scheduled the appointment.",
+      "aliases": "inspector verified info identity participants lockbox code scheduled appointment",
+      "kind": "solution",
+      "caller": "inspector"
+    },
+    {
+      "id": "access-verified-scheduled",
+      "label": "Agent: verified, scheduled and provided lockbox code",
+      "body": "Verified identity and license, scheduled the appointment, and provided the lockbox code.",
+      "aliases": "verified identity license agent scheduled appointment appt provided lockbox code",
+      "kind": "solution",
+      "caller": "agent"
+    },
+    {
+      "id": "access-not-granted",
+      "label": "Could not verify · Access not granted",
+      "body": "unable to verify the caller; access was not granted",
+      "aliases": "unable could not verify unverified denied access info identity",
+      "kind": "solution"
+    },
+    {
+      "id": "key-app-escalated",
+      "label": "Escalated Key app issue",
+      "body": "escalated the Key app issue",
+      "aliases": "escalated key app assessment issue status completed not started",
+      "kind": "solution"
+    },
+    {
+      "id": "agent-attachment-confirmed",
+      "label": "Confirmed agent attachment",
+      "body": "confirmed the agent is attached to the property",
+      "aliases": "confirmed verified agent attached attachment property",
+      "kind": "solution"
+    },
+    {
+      "id": "agreement-instructions",
+      "label": "Provided listing-agreement instructions",
+      "body": "provided listing-agreement submission instructions",
+      "aliases": "provided advised explained listing agreement submission agent instructions",
+      "kind": "solution"
+    },
+    {
+      "id": "seller-agent-directed",
+      "label": "Directed seller to their agent",
+      "body": "advised the seller to contact their agent",
+      "aliases": "advised directed seller contact their agent",
+      "kind": "solution"
+    },
+    {
+      "id": "buyer-listing-directed",
+      "label": "Directed buyer to listing agent",
+      "body": "directed the buyer to the listing agent",
+      "aliases": "advised directed buyer contact listing agent property information",
+      "kind": "solution"
+    },
+    {
+      "id": "property-info-provided",
+      "label": "Provided property information",
+      "body": "provided the requested property information",
+      "aliases": "provided answered property information info listing questions details",
+      "kind": "solution"
+    },
+    {
+      "id": "offer-submission-explained",
+      "label": "Explained how to place an offer",
+      "body": "explained how to place an offer",
+      "aliases": "explained place make submit offer property submission instructions",
+      "kind": "solution"
+    },
+    {
+      "id": "offer-request-explained",
+      "label": "Explained how to get an offer",
+      "body": "explained how to get an offer",
+      "aliases": "explained get request receive offer",
+      "kind": "solution"
+    },
+    {
+      "id": "offer-view-explained",
+      "label": "Explained where to view an offer",
+      "body": "explained where to view an offer",
+      "aliases": "explained where view find locate offer dashboard portal",
+      "kind": "solution"
+    },
+    {
+      "id": "offer-availability-reviewed",
+      "label": "Discussed offer availability",
+      "body": "discussed the caller’s question about offer availability",
+      "aliases": "discussed reviewed any offer offers property available availability competing multiple",
+      "kind": "solution"
+    },
+    {
+      "id": "listing-agent-info-provided",
+      "label": "Provided listing agent contact information",
+      "body": "provided the listing agent’s contact information",
+      "aliases": "provided gave shared listing agent contact information info details phone number email",
+      "kind": "solution"
+    },
+    {
+      "id": "contact-info-confirmed",
+      "label": "Confirmed caller contact information",
+      "body": "confirmed the caller’s contact information",
+      "aliases": "confirmed verified caller contact information phone email profile",
+      "kind": "solution"
+    },
+    {
+      "id": "contact-info-updated",
+      "label": "Updated caller contact information",
+      "body": "updated the caller’s contact information",
+      "aliases": "updated changed corrected caller contact information phone email profile",
+      "kind": "solution"
+    },
+    {
+      "id": "dashboard-link-sent",
+      "label": "Sent agent’s property/dashboard link",
+      "body": "sent the agent the link to view the property in their dashboard",
+      "aliases": "sent shared agent property dashboard link",
+      "kind": "solution",
+      "caller": "agent"
+    },
+    {
+      "id": "issue-escalated",
+      "label": "Escalated the issue",
+      "body": "escalated the issue",
+      "aliases": "escalated routed forwarded issue team",
+      "kind": "solution"
+    },
+    {
+      "id": "thread-updated",
+      "label": "Updated existing escalation thread",
+      "body": "added an update to the existing escalation thread",
+      "aliases": "updated added update existing escalation slack thread follow up",
+      "kind": "solution"
+    },
+    {
+      "id": "ticket-submitted",
+      "label": "Submitted support ticket",
+      "body": "submitted a support ticket",
+      "aliases": "submitted filed created support ticket escalation",
+      "kind": "solution"
+    },
+    {
+      "id": "callback-requested",
+      "label": "Caller requested a callback",
+      "body": "the caller requested a callback",
+      "aliases": "requested caller callback call back",
+      "kind": "solution"
+    },
+    {
+      "id": "caller-will-call-back",
+      "label": "Seller will call back to schedule",
+      "body": "the seller will call back once they know a time to schedule",
+      "aliases": "caller seller will call back ready schedule renters time",
+      "kind": "solution",
+      "caller": "seller"
+    },
+    {
+      "id": "access-code-generic",
+      "label": "Provided access code (not specified as lockbox)",
+      "body": "provided the access code",
+      "aliases": "provided gave shared access code generic",
+      "kind": "solution"
+    },
+    {
+      "id": "gate-code-provided",
+      "label": "Provided gate code",
+      "body": "provided the gate code",
+      "aliases": "provided gave shared gate code vendor",
+      "kind": "solution"
+    },
+    {
+      "id": "door-remotely-unlocked",
+      "label": "Unlocked door remotely",
+      "body": "unlocked the door remotely to give access",
+      "aliases": "unlocked unlock remote remotely door gave access",
+      "kind": "solution"
+    },
+    {
+      "id": "agent-added",
+      "label": "Added agent to property",
+      "body": "added the agent to the property",
+      "aliases": "added agent account property listing agreement",
+      "kind": "solution"
+    },
+    {
+      "id": "agreement-shared-thread",
+      "label": "Shared agreement in property thread (agent not added)",
+      "body": "Shared the listing agreement in the Slack thread on the property.",
+      "aliases": "shared listing agreement slack thread property not added",
+      "kind": "solution"
+    },
+    {
+      "id": "attachment-link-sent",
+      "label": "Confirmed attachment and sent property link",
+      "body": "Confirmed the agent is attached to the property and sent them the link to view it in their dashboard.",
+      "aliases": "confirmed agent attached attachment sent dashboard property link",
+      "kind": "solution",
+      "caller": "agent"
+    },
+    {
+      "id": "digital-photos-confirmed",
+      "label": "Confirmed digital checkout photos received",
+      "body": "confirmed receipt of the seller’s digital checkout photos",
+      "aliases": "confirmed received digital checkout dco photos uploaded seller",
+      "kind": "solution"
+    },
+    {
+      "id": "results-review-explained",
+      "label": "Explained results are being reviewed",
+      "body": "let the caller know we are reviewing the results",
+      "aliases": "explained reviewing results inspection diligence pending",
+      "kind": "solution"
+    },
+    {
+      "id": "incident-filed",
+      "label": "Filed incident report",
+      "body": "filed an incident report",
+      "aliases": "filed submitted created incident report break in property",
+      "kind": "solution"
+    },
+    {
+      "id": "home-issue-filed",
+      "label": "Filed home issue ticket",
+      "body": "filed a home issue ticket",
+      "aliases": "filed submitted created home issue hqi ticket report neighbor damage",
+      "kind": "solution"
+    },
+    {
+      "id": "disclosure-requested",
+      "label": "Requested seller’s disclosure (not yet sent)",
+      "body": "requested the seller’s disclosure",
+      "aliases": "requested seller disclosure sd documents not yet sent",
+      "kind": "solution"
+    },
+    {
+      "id": "disclosure-sent",
+      "label": "Sent seller’s disclosure",
+      "body": "sent the seller’s disclosure",
+      "aliases": "sent shared emailed seller disclosure sd documents",
+      "kind": "solution"
+    },
+    {
+      "id": "closing-change-requested",
+      "label": "Requested closing-date change (not confirmed)",
+      "body": "requested a closing-date change",
+      "aliases": "requested coe closing date change not confirmed",
+      "kind": "solution"
+    },
+    {
+      "id": "closing-date-confirmed",
+      "label": "Confirmed closing date",
+      "body": "confirmed the closing date",
+      "aliases": "confirmed coe closing date",
+      "kind": "solution"
+    },
+    {
+      "id": "signing-docs-requested",
+      "label": "Requested missing signing documents",
+      "body": "requested the missing signing documents",
+      "aliases": "requested missing signing closing documents paperwork",
+      "kind": "solution"
+    },
+    {
+      "id": "signing-docs-correction-requested",
+      "label": "Requested corrected signing documents",
+      "body": "requested corrected signing documents",
+      "aliases": "requested corrected correction signing closing documents amendment paperwork",
+      "kind": "solution"
+    },
+    {
+      "id": "scam-transfer-completed",
+      "label": "Transferred caller for rental-scam report",
+      "body": "transferred the caller to report the rental scam",
+      "aliases": "transferred caller rental scam rsv report completed",
+      "kind": "solution"
+    },
+    {
+      "id": "scam-transfer-incomplete",
+      "label": "Caller hung up before scam-report transfer",
+      "body": "the caller hung up before the rental-scam transfer was completed",
+      "aliases": "caller hung up rental scam rsv transfer incomplete",
+      "kind": "solution"
+    },
+    {
+      "id": "cancellation-discussed",
+      "label": "Discussed cancellation process (not canceled)",
+      "body": "went over the cancellation process with the seller",
+      "aliases": "discussed explained cancellation cancel contract process not canceled",
+      "kind": "solution"
+    },
+    {
+      "id": "escalation-requested",
+      "label": "Escalation requested (sending unconfirmed)",
+      "body": "an escalation was requested; sending is unconfirmed",
+      "aliases": "escalation requested request pending sending unconfirmed",
+      "kind": "solution"
+    },
+    {
+      "id": "escalation-drafted",
+      "label": "Escalation draft prepared (not sent)",
+      "body": "prepared an escalation draft; it has not been sent",
+      "aliases": "escalation draft drafted prepared not sent",
+      "kind": "solution"
+    },
+    {
+      "id": "escalation-sent",
+      "label": "Escalation sent (no note-post claim)",
+      "body": "sent the escalation",
+      "aliases": "escalation sent sending completed",
+      "kind": "solution"
+    },
+    {
+      "id": "viewing-scheduling-blocked",
+      "label": "Unable to schedule another viewing",
+      "body": "caller could not schedule another viewing",
+      "aliases": "caller buyer agent unable cannot cant book schedule another viewing appointment appt",
+      "kind": "concern"
+    },
+    {
+      "id": "hoa-issues-concern",
+      "label": "Concern about HOA issues",
+      "body": "caller was concerned about homeowners association issues",
+      "aliases": "caller seller hoa homeowners association issues concerns problems",
+      "kind": "concern"
+    },
+    {
+      "id": "post-sale-use-concern",
+      "label": "Concern about home use after sale",
+      "body": "caller was concerned about how the home would be used after the sale",
+      "aliases": "caller seller worried afraid concerned rent renting rental home use after sale sold",
+      "kind": "concern"
+    }
+  ]
+}

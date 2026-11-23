@@ -141,6 +141,8 @@ class AttachmentTests(unittest.TestCase):
         item={**self.stage(), 'data':b'Synthetic attachment only.'}
         api=object.__new__(submit.SubmitAPI);api.headers={'Cookie':'synthetic'}
         class Response:
+            headers={}
+            status=200
             def __enter__(self):return self
             def __exit__(self,*args):pass
             def read(self,limit):return json.dumps({'upload':{'token':'safe-token','attachment':{'id':99,'file_name':item['name'],'size':item['size']}}}).encode()

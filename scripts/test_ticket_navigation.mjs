@@ -1,6 +1,6 @@
 // Synthetic saved tickets only: no model calls, customer lookups, sends or posts.
 import assert from 'node:assert/strict';
-import {createServer} from 'node:http';
+import {createServer} from './browser_fixture.mjs';
 import {readFile} from 'node:fs/promises';
 import {createRequire} from 'node:module';
 const {chromium} = createRequire(import.meta.url)('playwright');
@@ -30,13 +30,16 @@ const server = createServer(async (req,res) => {
     if (path === '/api/ticket-chats' && payload.ticket_id === delayTicket) await new Promise(resolve=>setTimeout(resolve,250));
     const data = path === '/api/chat-history' ? {runs,preferences:{},ticket_history:chats}
       : path === '/api/ticket-chats' ? {tickets:chats,ticket_chat:chats.find(chat => chat.ticket_id === payload.ticket_id)}
+      : path === '/api/zendesk-review' && payload.action === 'read' ? {ticket:{
+        ...runs.find(run=>run.ticketId===payload.ticket_id)?.data.ticket_review,
+        requester_id:42,latest_customer_message:null,incoming_id:null,comments:[],checked_at:Date.now()}}
       : path === '/api/notes-chat' ? {notes_chat:{ready:true,id:'fixture'}} : {zendesk_project_native:true};
     res.setHeader('Content-Type','application/json');
     res.end(JSON.stringify({status:'finished',...data})); return;
   }
   const file = path === '/' ? 'index.html' : path.slice(1);
   if (!['index.html','sidebar.css','ticket-review.css','sidebar.js','ticket-review.js',
-    'history-view.js','conversation-view.js','ticket-note-submit.js','theme.js','theme.css',
+    'history-view.js','conversation-view.js','thread-rail.js','ticket-note-submit.js','theme.js','theme.css',
     'ticket-submit.js','ticket-submit.css'].includes(file)) {
     res.writeHead(404); res.end(); return;
   }
@@ -76,27 +79,30 @@ try {
   assert.equal(popup.url(),'https://opendoor.zendesk.com/agent/tickets/5123456');
   await popup.close();
   assert.equal(await page.locator('#ticket-review-identity').isVisible(),false,'Saved drafts have no redundant ticket-details panel');
-  assert.ok((await page.locator('#output .copy-card').first().boundingBox()).y < 300,'Draft is above the fold');
+  assert.ok(await page.locator('#draft-panel-customer-reply > pre').evaluate(el=>{const r=el.getBoundingClientRect(),reader=document.querySelector('.conversation-body').getBoundingClientRect();return Math.min(r.bottom,reader.bottom)-Math.max(r.top,reader.top)>=60;}),'At least 60px of the draft text is readable above the actual reader fold');
   assert.match(await page.locator('.draft-update-status').textContent(),/Not sent or posted/);
   assert.ok((await page.locator('.draft-update-status').boundingBox()).height < 40,'Draft-ready cue stays small');
   // Same-ticket restoration must not bring the removed panel back.
   await page.evaluate(ticket => TicketReview.instance.showIdentity(ticket),runs[0].data.ticket_review);
   assert.equal(await page.locator('#ticket-review-identity').isVisible(),false);
-  // Transient read failures still have a visible, accessible status area.
+  // Legacy preview notices live inside the saved draft's context disclosure.
+  // Explicit draft/preflight failures have their separate workspace status.
+  await page.locator('#ticket-draft-context').evaluate(el=>el.open=true);
   await page.evaluate(ticket => TicketReview.instance.showIdentity(ticket,'Synthetic message read failed. No draft was started.'),runs[0].data.ticket_review);
   assert.equal(await page.locator('#ticket-review-identity').isVisible(),true);
   assert.match(await page.locator('#ticket-review-identity').textContent(),/Synthetic message read failed/);
   await page.evaluate(ticket => TicketReview.instance.showIdentity(ticket),runs[0].data.ticket_review);
   assert.equal(await page.locator('#ticket-review-identity').isVisible(),false,'Successful restoration clears transient feedback');
+  await page.locator('#ticket-draft-context').evaluate(el=>el.open=false);
   await page.evaluate(() => document.querySelector('.conversation-body').scrollTop = 650);
   const before = await page.evaluate(() => ({scroll:document.querySelector('.conversation-body').scrollTop,
-    composer:document.querySelector('.composer-area').getBoundingClientRect().top,
+    composer:document.querySelector('#search-form').getBoundingClientRect().top,
     header:document.querySelector('.workspace-header').getBoundingClientRect().height}));
   assert.equal(before.scroll,650);
   assert.equal((await ticketLink.boundingBox()).y,linkTop,'Ticket link stays at the top while the draft scrolls');
   await row(ids[1]).click();
   const after = await page.evaluate(() => ({scroll:document.querySelector('.conversation-body').scrollTop,
-    composer:document.querySelector('.composer-area').getBoundingClientRect().top,
+    composer:document.querySelector('#search-form').getBoundingClientRect().top,
     header:document.querySelector('.workspace-header').getBoundingClientRect().height,window:scrollY}));
   assert.equal(after.scroll,0,'Unvisited ticket opens at its top');
   assert.equal(after.window,0,'Whole page never jumps');

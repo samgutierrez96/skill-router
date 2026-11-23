@@ -1,7 +1,7 @@
 // Synthetic page only. Help examples must never submit requests or switch callers.
 import assert from 'node:assert/strict';
-import {createServer} from 'node:http';
-import {readFile, mkdir} from 'node:fs/promises';
+import {createServer,artifactPath} from './browser_fixture.mjs';
+import {readFile} from 'node:fs/promises';
 import {createRequire} from 'node:module';
 import {fileURLToPath} from 'node:url';
 import {execFileSync} from 'node:child_process';
@@ -107,13 +107,12 @@ try {
   await page.getByRole('button',{name:'Close message guide',exact:true}).click();
   await page.evaluate(()=>{selectedXaRoute=null;workflowMode.value='xa-quick-slack';activeTicket=null;syncXaTools();});
   await opener.click();
-  await mkdir(new URL('.runtime/test-artifacts/',root),{recursive:true});
-  await page.screenshot({path:fileURLToPath(new URL('.runtime/test-artifacts/composer-guide-desktop.png',root)),fullPage:true});
+  await page.screenshot({path:await artifactPath('composer-guide-desktop.png'),fullPage:true});
   await page.setViewportSize({width:390,height:844});
   await page.getByRole('tab',{name:'Corrections',exact:true}).click();
   assert.equal(await dialog.evaluate(node=>node.scrollWidth<=node.clientWidth),true,'No horizontal overflow on phone');
   assert.equal(await dialog.evaluate(node=>node.getBoundingClientRect().height<=window.innerHeight),true);
-  await page.screenshot({path:fileURLToPath(new URL('.runtime/test-artifacts/composer-guide-mobile.png',root)),fullPage:true});
+  await page.screenshot({path:await artifactPath('composer-guide-mobile.png'),fullPage:true});
   await page.getByRole('button',{name:'Close message guide',exact:true}).click();
   assert.equal(await page.locator('#query').evaluate(node=>node.getBoundingClientRect().bottom<=window.innerHeight),true,'Compact opener keeps the composer visible');
 

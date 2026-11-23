@@ -163,8 +163,8 @@ class NativeProjectTests(unittest.TestCase):
 
     def test_live_events_are_fixed_labels_not_private_payloads(self):
         labels = []
-        script = "import sys,json,time; sys.stdin.read(); print(json.dumps({'type':'item.started','item':{'type':'mcp_tool_call','tool':'private name','arguments':'secret'}}),flush=True); time.sleep(.05); print(json.dumps({'type':'turn.completed'}),flush=True)"
-        result = codex_runner.stream_process([sys.executable, '-u', '-c', script], 'prompt', 2, labels.append)
+        script = str(Path(__file__).with_name('fake_stream_process.py'))
+        result = codex_runner.stream_process([sys.executable, '-u', script], 'prompt', 2, labels.append)
         self.assertEqual(result.returncode, 0)
         self.assertEqual(labels, ['Running a workflow tool'])
         self.assertNotIn('secret', str(labels))
@@ -172,7 +172,7 @@ class NativeProjectTests(unittest.TestCase):
     def test_stream_timeout_terminates_process(self):
         started = time.perf_counter()
         with self.assertRaises(subprocess.TimeoutExpired):
-            codex_runner.stream_process([sys.executable, '-c', 'import time; time.sleep(10)'], '', .1, lambda _: None)
+            codex_runner.stream_process([sys.executable, str(Path(__file__).with_name('fake_stream_process.py')), 'wait'], '', .1, lambda _: None)
         self.assertLess(time.perf_counter() - started, 2)
 
     def test_streaming_adapter_keeps_final_contract(self):

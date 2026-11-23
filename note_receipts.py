@@ -14,7 +14,8 @@ def from_item(item):
             or item.get('status') != 'completed' or item.get('error')):
         return None
     arguments = item.get('arguments') or {}
-    if not isinstance(arguments, dict) or arguments.get('operation_name') != 'CreateCustomerNote':
+    if (not isinstance(arguments, dict) or arguments.get('operation_name') != 'CreateCustomerNote'
+            or arguments.get('dry_run') is True):
         return None
     variables = arguments.get('variables') or {}
     if not isinstance(variables, dict) or variables.get('contextType') != 'CONTACT':
@@ -34,7 +35,7 @@ def from_item(item):
             continue
         try:
             data = json.loads(block.get('text', ''))
-            if not isinstance(data, dict) or data.get('errors'):
+            if not isinstance(data, dict) or data.get('errors') or data.get('_dry_run') or data.get('_error'):
                 continue
             note_id = data['notes']['createNote']['note']['id']
             if isinstance(note_id, str) and re.fullmatch(r'[A-Za-z0-9_-]{1,200}', note_id):

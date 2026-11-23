@@ -17,8 +17,12 @@ def validate_choice(value):
         raise ReviewUnavailable('Choose a verified group and assignee, or explicitly choose Unassigned.')
 
 
-def catalog(api):
-    def pages(path, key):
+def catalog(api, selected=None):
+    # Options need the complete directory. Review/submit need fresh evidence
+    # only for the exact chosen pair, not every other employee and membership.
+    if selected is not None:
+        validate_choice(selected)
+    def pages(path, key, stop=None):
         rows = []
         for page in range(1, 21):
             data = api._request('GET', f'{path}?per_page=100&page={page}')
@@ -26,17 +30,22 @@ def catalog(api):
             if not isinstance(batch, list) or any(not isinstance(v, dict) for v in batch):
                 raise ReviewUnavailable('Assignment choices could not be verified. Keep the current assignment or use Zendesk.')
             rows.extend(batch)
-            if not data.get('next_page'):
+            if (stop is not None and any(stop(row) for row in batch)) or not data.get('next_page'):
                 return rows
         raise ReviewUnavailable('Assignment choices were incomplete. Keep the current assignment or use Zendesk.')
 
     groups = {v['id']: {'id': v['id'], 'name': v['name']}
-              for v in pages('/api/v2/groups.json', 'groups')
+              for v in pages('/api/v2/groups.json', 'groups',
+                             (lambda row: row.get('id') == selected['group_id']) if selected else None)
               if positive_id(v.get('id')) and isinstance(v.get('name'), str) and v['name'].strip()
-              and v.get('deleted') is not True}
-    memberships = pages('/api/v2/group_memberships/assignable.json', 'group_memberships')
+              and v.get('deleted') is not True and (selected is None or v['id'] == selected['group_id'])}
+    matches = lambda row: (positive_id(row.get('group_id')) and positive_id(row.get('user_id'))
+                           and row['group_id'] == selected['group_id'] and row['user_id'] == selected['assignee_id'])
+    memberships = ([] if selected is not None and selected['assignee_id'] is None else
+                   pages('/api/v2/group_memberships/assignable.json', 'group_memberships', matches if selected else None))
     pairs = {(v.get('group_id'), v.get('user_id')) for v in memberships
-             if positive_id(v.get('group_id')) and positive_id(v.get('user_id')) and v['group_id'] in groups}
+             if positive_id(v.get('group_id')) and positive_id(v.get('user_id')) and v['group_id'] in groups
+             and (selected is None or matches(v))}
     user_ids = sorted({user for _, user in pairs})
     users = {}
     for start in range(0, len(user_ids), 100):

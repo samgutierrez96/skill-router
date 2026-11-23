@@ -27,7 +27,7 @@ class ReviewSignInRequired(ReviewUnavailable):
     code = 'sign_in_required'
 
 
-READ_TOOLS = {'list_view_tickets', 'get_ticket', 'get_ticket_comments'}
+READ_TOOLS = {'list_view_tickets', 'get_ticket', 'get_ticket_comments', 'get_users'}
 
 
 class ReviewSnapshots:
@@ -88,8 +88,9 @@ def decode_result(result):
 
 class ReadClient:
     """Persistent newline JSON-RPC stdio connection; read requests only."""
-    def __init__(self, config_path=None, timeout=25):
+    def __init__(self, config_path=None, timeout=25, *, server_name='zendesk'):
         self.config_path = config_path
+        self.server_name = server_name
         self.timeout = timeout
         self.lock = threading.RLock()
         self.pending_lock = threading.Lock()
@@ -155,7 +156,7 @@ class ReadClient:
         path = Path(self.config_path or os.environ.get('SKILL_ROUTER_MCP_CONFIG', Path.home()/'.cursor/mcp.json'))
         try:
             raw = path.read_bytes()
-            config = json.loads(raw).get('mcpServers', {}).get('zendesk', {})
+            config = json.loads(raw).get('mcpServers', {}).get(self.server_name, {})
             if (not isinstance(config.get('command'), str) or not config['command']
                     or config.get('disabled') or config.get('url')
                     or not isinstance(config.get('args', []), list)
@@ -184,6 +185,10 @@ class ReadClient:
     def call(self, name, arguments):
         if name not in READ_TOOLS:
             raise ReviewUnavailable('Ticket review permits reads only. Submission is not enabled.')
+        if self.server_name == 'zendesk':
+            import zendesk_operator
+            if zendesk_operator.settings():
+                return zendesk_operator.read(name, arguments)
         with self.lock:
             try:
                 self._start()
@@ -208,9 +213,11 @@ def summary(ticket):
     # Never infer a destination from property participants, names or body text.
     return {'ticket_id':number, 'subject':_text(ticket.get('subject')),
         'status':_text(ticket.get('status'), 40), 'updated_at':_text(ticket.get('updated_at'), 60),
+        'created_at':_text(ticket.get('created_at'), 60),
         'requester_id':ticket.get('requester_id') or requester.get('id'),
         'requester_name':_text(requester.get('name'), 150),
         'requester_email':_text(requester.get('email'), 254),
+        'requester_phone':_text(requester.get('phone'), 40),
         'channel':_text(via.get('channel') or ticket.get('channel'), 40),
         'url':f'https://opendoor.zendesk.com/agent/tickets/{number}'}
 
@@ -236,6 +243,51 @@ def list_tickets(page=1, reader=None):
         'submission_enabled':False}
 
 
+def name_key(value):
+    return re.sub(r'\s+', ' ', str(value or '').strip()).casefold()
+
+
+def requester_author_ids(ticket, comments, requester_name='', resolve_users=None):
+    """Author ids whose public comment belongs to the ticket's requester side.
+
+    Strict identity is `author_id == requester_id`. A Zendesk user merge breaks
+    that for messages already posted: the surviving record becomes the ticket's
+    requester while the existing comment keeps the deactivated duplicate as its
+    author. Accept one extra record only when it resolves to an end-user whose
+    normalized name matches the requester's and who is not this ticket's
+    assignee. An unavailable or contradictory roster keeps the strict rule, so an
+    unverifiable identity never widens what counts as the customer's message.
+    """
+    requester = (ticket or {}).get('requester_id')
+    accepted = {requester} if type(requester) is int and requester > 0 else set()
+    public = [row for row in (comments if isinstance(comments, list) else []) if isinstance(row, dict)
+        and row.get('public') is True and type(row.get('author_id')) is int and row['author_id'] > 0]
+    authors = {row['author_id'] for row in public}
+    unknown = authors - accepted
+    # Comment order is not guaranteed here, so the newest public message is the
+    # one with the highest id. It alone decides the reply and draft fields, and
+    # when it already belongs to the requester no roster read is needed at all.
+    latest = max(public, key=lambda row: row['id'] if type(row.get('id')) is int else 0, default=None)
+    if (not accepted or not unknown or not callable(resolve_users)
+            or latest is None or latest['author_id'] in accepted):
+        return accepted
+    try:
+        users = resolve_users(sorted(accepted | unknown)[:100])
+    except Exception:
+        return accepted
+    roster = {user.get('id'): user for user in users if isinstance(user, dict)} if isinstance(users, list) else {}
+    expected = name_key(requester_name) or name_key((roster.get(requester) or {}).get('name'))
+    if not expected:
+        return accepted
+    assignee = (ticket or {}).get('assignee_id')
+    for author in sorted(unknown):
+        user = roster.get(author)
+        if (isinstance(user, dict) and user.get('role') == 'end-user' and author != assignee
+                and name_key(user.get('name')) == expected):
+            accepted.add(author)
+    return accepted
+
+
 def read_ticket(number, reader=None):
     number = ticket_id(number)
     read = reader or client.call
@@ -254,6 +306,9 @@ def read_ticket(number, reader=None):
     if not isinstance(rows, list):
         raise ReviewUnavailable('The ticket conversation could not be read. Nothing was drafted or submitted.')
     item = summary(ticket)
+    # Local import avoids the read-transport/status module dependency cycle.
+    import zendesk_status
+    item.update(zendesk_status.draft_access(number, ticket=ticket))
     comments, remaining = [], 24000
     for row in reversed(rows[-12:]):
         if not isinstance(row, dict) or remaining <= 0:
@@ -266,7 +321,16 @@ def read_ticket(number, reader=None):
     comments.reverse()
     public = [row for row in rows if isinstance(row, dict) and row.get('public') is True]
     requester = item.get('requester_id')
-    customer = next((row for row in reversed(public) if type(requester) is int and row.get('author_id') == requester), None)
+
+    def resolve_users(user_ids):
+        # One allowlisted roster read, and only when a public author already
+        # failed the strict requester-id check.
+        data = read('get_users', {'user_ids': list(user_ids)})
+        users = data.get('users') if isinstance(data, dict) else None
+        return users if isinstance(users, list) else []
+
+    requester_ids = requester_author_ids(ticket, rows, item.get('requester_name'), resolve_users)
+    customer = next((row for row in reversed(public) if row.get('author_id') in requester_ids), None)
     latest_customer = None
     if customer is not None:
         body = _text(customer.get('body'), 6000)
@@ -274,11 +338,25 @@ def read_ticket(number, reader=None):
             'body':body, 'created_at':_text(customer.get('created_at'), 60),
             'truncated':len(str(customer.get('body') or '')) > len(body)}
     incoming = public[-1] if public else {}
-    incoming_id = incoming.get('id') if type(requester) is int and incoming.get('author_id') == requester else None
-    item.update(latest_customer_message=latest_customer,
+    incoming_id = incoming.get('id') if incoming.get('author_id') in requester_ids else None
+    # customer_author_ids carries the accepted requester-side records so the
+    # interface never has to re-derive (or widen) this identity decision.
+    item.update(latest_customer_message=latest_customer, customer_author_ids=sorted(requester_ids),
         incoming_id=incoming_id if type(incoming_id) is int and incoming_id > 0 else None)
     item.update(comments=comments, tags=[_text(tag, 80) for tag in ticket.get('tags', [])[:40]] if isinstance(ticket.get('tags'), list) else [],
         omitted_comments=len(rows)-len(comments),
         coverage='Partial preview: at most 12 recent comments and 24,000 body characters. Truncation is marked. Other channels and property context are not included.',
         checked_at=time.time(), read_only=True, submission_enabled=False)
+    # Hash the original read, not its clipped display preview. New internal
+    # notes, edited bodies and requester/status changes also invalidate reuse.
+    item['evidence_fingerprint'] = hashlib.sha256(json.dumps(
+        {'ticket':ticket, 'thread':thread}, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+    pagination = [thread.get(key, {}) for key in ('meta', 'pagination')]
+    item['draft_reuse_eligible'] = bool(incoming_id and len(comments) == len(rows)
+        and not any(row['truncated'] for row in comments)
+        and type(thread.get('count', len(rows))) is int and thread.get('count', len(rows)) == len(rows)
+        and not any(thread.get(key) for key in ('next_page', 'next_cursor', 'has_more', 'hasMore', 'truncated', '_truncated'))
+        and not any(record.get(key) for key in ('truncated', '_truncated'))
+        and all(isinstance(page, dict) and not any(page.get(key) for key in
+                ('has_more', 'hasMore', 'next_page', 'next_cursor')) for page in pagination))
     return {'status':'finished', 'ticket':item, 'review_id':snapshots.put(item)}

@@ -14,6 +14,7 @@ import subprocess
 import threading
 import time
 import native_connection
+import zendesk_operator
 
 
 class TransportError(Exception):
@@ -28,8 +29,11 @@ class ActiveWriterError(RpcError):
     pass
 
 
-PERMISSIONS_PATH = Path(__file__).parent / '.runtime' / 'permissions.json'
+PERMISSIONS_PATH = Path(os.environ.get('SKILL_ROUTER_STATE_DIR', Path(__file__).parent / '.runtime')) / 'permissions.json'
 CHECKPOINT_WRAP_UP_SECONDS = 8
+MCP_READY_TIMEOUT_SECONDS = 20
+MCP_READY_POLL_SECONDS = .1
+BROWSER_IDLE_RECONNECT_SECONDS = 15 * 60
 
 
 def permission_settings():
@@ -46,6 +50,10 @@ def config_revision(workspace):
     """Restart an idle runtime when its user/project configuration changes."""
     home = Path(os.environ.get("CODEX_HOME", Path.home() / ".codex"))
     paths = {home / "config.toml", home / "od-ai.config.toml", PERMISSIONS_PATH}
+    state = Path(os.environ.get('SKILL_ROUTER_STATE_DIR', Path(__file__).parent/'.runtime'))
+    paths.add(state/'zendesk-operator.json')
+    if zendesk_operator.settings():
+        paths.add(Path(os.environ.get('SKILL_ROUTER_ZENDESK_ENV_FILE', state/'zendesk.env')))
     root = Path(workspace).resolve()
     for folder in (root, *root.parents):
         paths.add(folder / ".codex" / "config.toml")
@@ -134,6 +142,9 @@ class AppServer:
         self._loaded = set()
         self._thread_details = {}
         self._events = queue.Queue()
+        self._browser_threads = set()
+        self._thread_completed_at = {}
+        self._browser_transport_closed = False
 
     def close(self):
         process, self._process = self._process, None
@@ -152,6 +163,9 @@ class AppServer:
                     stream.close()
         self._loaded.clear()
         self._thread_details.clear()
+        self._browser_threads.clear()
+        self._thread_completed_at.clear()
+        self._browser_transport_closed = False
 
     def _read(self, process, events):
         try:
@@ -186,7 +200,7 @@ class AppServer:
         except (OSError, ValueError):
             raise TransportError() from None
 
-    def call(self, method, params, timeout=30):
+    def call(self, method, params, timeout=30, attend_requests=False):
         response = queue.Queue()
         with self._pending_lock:
             self._next_id += 1
@@ -195,7 +209,20 @@ class AppServer:
         try:
             self._send({"id": request_id, "method": method, "params": params})
             try:
-                message = response.get(timeout=max(.001, timeout))
+                deadline = time.monotonic() + max(.001, timeout)
+                while True:
+                    try:
+                        message = response.get(timeout=min(.05, max(.001, deadline - time.monotonic())))
+                        break
+                    except queue.Empty:
+                        if attend_requests:
+                            while not self._events.empty():
+                                event = self._events.get_nowait()
+                                if 'id' in event and 'method' in event:
+                                    self._decline_request(event)
+                                    raise RpcError('Direct tool requires operator attention')
+                        if time.monotonic() >= deadline:
+                            raise
             except queue.Empty:
                 raise TimeoutError() from None
             if message.get("transport_closed"):
@@ -211,6 +238,56 @@ class AppServer:
             with self._pending_lock:
                 self._pending.pop(request_id, None)
 
+    @contextmanager
+    def direct_tools(self, thread_id, allowed, cancel_event=None):
+        """Use the installed v2 MCP RPC, never start a model turn or bypass review.
+
+        Only an explicit full-access operator setting supports direct mutation.
+        Auto-review continues through the ordinary approval-aware model path.
+        The caller owns an exact, server-bound action and durable write journal.
+        """
+        if permission_settings()['approvalPolicy'] != 'never' or not thread_id:
+            raise RpcError('Direct tools require explicit full access and a retained thread')
+        while not self.lock.acquire(timeout=.1):
+            if cancel_event and cancel_event.is_set():
+                raise RpcError('Stopped before direct connector access')
+        try:
+            self.ensure_started()
+            settings = {'cwd':self.workspace, **permission_settings()}
+            if thread_id not in self._loaded:
+                details = self.call('thread/resume', {**settings, 'threadId':thread_id, 'excludeTurns':True})
+                if (details.get('thread', {}).get('id') != thread_id
+                        or details.get('approvalPolicy') != 'never'
+                        or details.get('approvalsReviewer') != settings['approvalsReviewer']
+                        or details.get('sandbox', {}).get('type') != 'dangerFullAccess'):
+                    raise RpcError('Retained direct-tool permissions changed')
+                self._loaded.add(thread_id)
+                self._thread_details[thread_id] = details
+            details = self._thread_details.get(thread_id, {})
+            if details.get('approvalPolicy') != 'never' or details.get('sandbox', {}).get('type') != 'dangerFullAccess':
+                raise RpcError('Retained thread requires approval-aware execution')
+            for server in sorted({server for server, tool in allowed}):
+                status = self.call('mcpServerStatus/list', {'threadId':thread_id,
+                    'serverName':server, 'detail':'toolsAndAuthOnly', 'limit':10})
+                rows = [row for row in status.get('data', []) if row.get('name') == server
+                        and row.get('runtimeStatus') == 'connected']
+                if len(rows) != 1 or any(tool not in rows[0].get('tools', {})
+                        for name, tool in allowed if name == server):
+                    raise RpcError('Required direct connector tool is unavailable')
+
+            def invoke(server, tool, arguments):
+                if (server, tool) not in allowed:
+                    raise RpcError('Tool is outside the retained action')
+                if cancel_event and cancel_event.is_set():
+                    raise RpcError('Stopped before the next connector call')
+                if permission_settings() != {key:value for key,value in settings.items() if key != 'cwd'}:
+                    raise RpcError('Operator permissions changed')
+                return self.call('mcpServer/tool/call', {'threadId':thread_id,
+                    'server':server, 'tool':tool, 'arguments':arguments}, timeout=20, attend_requests=True)
+            yield invoke
+        finally:
+            self.lock.release()
+
     def ensure_started(self):
         revision = config_revision(self.workspace)
         if self._process is not None and self._process.poll() is None and revision == self._revision:
@@ -218,6 +295,7 @@ class AppServer:
         self.close()
         self._events = queue.Queue()
         command = [self.binary, "app-server", "--stdio"]
+        command += zendesk_operator.worker_overrides()
         if native_connection.agent360_configured():
             # Router's configured MCP transport is independent of the desktop
             # native channel. Do not expose an unusable competing surface to
@@ -275,7 +353,96 @@ class AppServer:
             # handing off; persisted native threads retain their full history.
             self.close()
 
-    def run(self, prompt, *, resume_thread=None, retain_session=False, timeout=240, on_event=None, cancel_event=None, ready_mcp=None, project_native=False, extra_inputs=(), checkpoint_observer=None):
+    def wait_for_mcp(self, thread_id, server_name, *, timeout, cancel_event=None):
+        """Read this thread's startup status; never probe a customer or run a tool.
+
+        A created thread is not proof its configured MCP tools are available.
+        Retry only metadata reads while startup is pending, never a model turn.
+        Keep diagnostics to fixed codes, without connector errors/credentials.
+        """
+        deadline = time.monotonic() + max(0, timeout)
+        while True:
+            if cancel_event and cancel_event.is_set():
+                return 'cancelled'
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return 'startup_timeout'
+            try:
+                status = self.call('mcpServerStatus/list', {'threadId':thread_id,
+                    'serverName':server_name, 'detail':'toolsAndAuthOnly', 'limit':10},
+                    timeout=min(2, remaining), attend_requests=True)
+            except TimeoutError:
+                continue
+            except (RpcError, TransportError):
+                return 'readiness_unavailable'
+            rows = status.get('data', []) if isinstance(status, dict) else []
+            for row in rows if isinstance(rows, list) else []:
+                if not isinstance(row, dict) or row.get('name') != server_name:
+                    continue
+                state = row.get('runtimeStatus')
+                if state == 'connected' and isinstance(row.get('tools'), dict) and row['tools']:
+                    return 'ready'
+                if state in {'failed', 'disconnected', 'disabled', 'error'}:
+                    return 'connection_failed'
+            delay = min(MCP_READY_POLL_SECONDS, max(0, deadline - time.monotonic()))
+            if cancel_event:
+                cancel_event.wait(delay)
+            else:
+                time.sleep(delay)
+
+    def observe_browser_transport(self, event, thread_id):
+        """Fixed health state from actual tool events, never response prose/data."""
+        item = event.get('item', {})
+        if (event.get('type') != 'item.completed' or item.get('type') != 'mcp_tool_call'
+                or item.get('server') != 'browser-mcp'):
+            return
+        self._browser_threads.add(thread_id)
+        error = item.get('error')
+        message = error.get('message', '') if isinstance(error, dict) else ''
+        result = item.get('result')
+        failed = item.get('status') == 'failed'
+        if isinstance(result, dict) and result.get('isError') is True:
+            failed = True
+            blocks = result.get('content', [])
+            if isinstance(blocks, list):
+                message += '\n' + '\n'.join(block.get('text', '') for block in blocks
+                    if isinstance(block, dict) and isinstance(block.get('text'), str))
+        if failed and 'Transport closed' in message:
+            self._browser_transport_closed = True
+
+    def recover_browser_connection(self, thread_id, *, timeout, cancel_event=None):
+        """Reload this idle worker's MCP connections once, never rerun a turn.
+
+        Called with the runtime lease held, on an explicit retained continuation.
+        No customer/browser tool, page reload, permission change or service
+        restart. The retained thread and uncertain-action evidence stay intact.
+        """
+        last = self._thread_completed_at.get(thread_id)
+        idle_browser = (thread_id in self._browser_threads and last is not None
+                        and time.monotonic() - last >= BROWSER_IDLE_RECONNECT_SECONDS)
+        if not self._browser_transport_closed and not idle_browser:
+            return 'not_needed'
+        if cancel_event and cancel_event.is_set():
+            return 'cancelled'
+        self._browser_transport_closed = True
+        started = time.monotonic()
+        try:
+            # Installed app-server protocol: config/mcpServer/reload has null
+            # params and reloads connections only. It starts no model/workflow.
+            self.call('config/mcpServer/reload', None,
+                      timeout=min(10, max(.001, timeout)), attend_requests=True)
+        except (RpcError, TransportError, TimeoutError):
+            return 'reload_unavailable'
+        readiness = self.wait_for_mcp(thread_id, 'browser-mcp',
+            timeout=max(0, timeout - (time.monotonic() - started)), cancel_event=cancel_event)
+        if readiness == 'ready':
+            self._browser_transport_closed = False
+            self._thread_completed_at[thread_id] = time.monotonic()
+        return readiness
+
+    def run(self, prompt, *, resume_thread=None, retain_session=False, timeout=240, on_event=None, cancel_event=None, ready_mcp=None, project_native=False, extra_inputs=(), checkpoint_observer=None, reasoning_effort=None):
+        if reasoning_effort is not None and reasoning_effort not in {'low', 'medium', 'high'}:
+            raise ValueError('Unsupported explicit workflow reasoning effort')
         started = time.perf_counter()
         def milliseconds():
             return round((time.perf_counter() - started) * 1000)
@@ -295,6 +462,7 @@ class AppServer:
             timing = {"queue_ms": milliseconds()}
             thread_id, turn_id, submitted = resume_thread, None, False
             lines, tools, approvals = [], {}, {}
+            usage = None  # Bound before the try so a failure still reports telemetry.
             meta = {}
             checkpoint = None
             completion_deadline = None
@@ -303,6 +471,7 @@ class AppServer:
                 if event is not None:
                     event = {**event, 'elapsed_ms': milliseconds()}
                     native_connection.observe(event)
+                    self.observe_browser_transport(event, thread_id)
                 lines.append(json.dumps(event))
                 if on_event:
                     on_event(event)
@@ -359,7 +528,50 @@ class AppServer:
                 self._thread_details[thread_id] = details
                 emit({"type": "thread.started", "thread_id": thread_id})
                 timing["thread_ready_ms"] = milliseconds()
-                if ready_mcp:
+                if resume_thread:
+                    recovery = self.recover_browser_connection(thread_id,
+                        timeout=min(MCP_READY_TIMEOUT_SECONDS,
+                            max(0, timeout - (time.perf_counter() - execution_started))),
+                        cancel_event=cancel_event)
+                    if recovery != 'not_needed':
+                        meta['browser_connection_recovery'] = recovery
+                    if recovery not in {'not_needed', 'ready'}:
+                        blocker = {
+                            'reload_unavailable':'Router could not reload the saved browser connection through its installed runtime.',
+                            'connection_failed':'Agent 360 reports that the worker connection is failed, disconnected or disabled.',
+                            'startup_timeout':'Agent 360 did not become ready before the connection recovery timed out.',
+                            'readiness_unavailable':'Router could not read Agent 360 connection status after reconnecting.',
+                            'cancelled':'Stopped during browser connection recovery.',
+                        }[recovery]
+                        return {'status':'cancelled' if recovery == 'cancelled' else 'error',
+                            'message':blocker + ' The saved call and posting intent are retained. No workflow was run or action repeated.',
+                            'turn_submitted':False, 'recovery_required':False,
+                            'thread_id':thread_id, 'stdout':'\n'.join(lines),
+                            'runtime_details':meta, 'runtime_timing':timing}
+                if ready_mcp == 'opshub':
+                    ready_started = milliseconds()
+                    emit({'type':'runtime.connector_wait'})
+                    readiness = self.wait_for_mcp(thread_id, ready_mcp,
+                        timeout=min(MCP_READY_TIMEOUT_SECONDS,
+                            max(0, timeout - (time.perf_counter() - execution_started))),
+                        cancel_event=cancel_event)
+                    timing['connector_ready_ms'] = milliseconds() - ready_started
+                    meta['connector_readiness'] = readiness
+                    if readiness != 'ready':
+                        message = {
+                            'startup_timeout':'OpsHub tools did not become available before the connection check timed out.',
+                            'connection_failed':'The OpsHub connection failed or is disabled in this Router session.',
+                            'readiness_unavailable':'Router could not verify the OpsHub connection in this session.',
+                            'cancelled':'Stopped while waiting for the OpsHub connection.',
+                        }[readiness]
+                        # No turn/start, tool call, worker restart, or automatic
+                        # retry. Preserve the original caller and retained thread.
+                        return {'status':'cancelled' if readiness == 'cancelled' else 'error',
+                            'message':message + ' No note was posted and no workflow was run. Your saved work is unchanged.',
+                            'turn_submitted':False, 'recovery_required':False,
+                            'thread_id':thread_id, 'stdout':'\n'.join(lines),
+                            'runtime_details':meta, 'runtime_timing':timing}
+                elif ready_mcp:
                     # Thread creation returns before MCP startup finishes. Wait
                     # on this thread's own connection before the model discovers
                     # tools, rather than spending model rounds on an empty list.
@@ -380,7 +592,12 @@ class AppServer:
                     return {**cancelled_before_start(), "thread_id":thread_id}
                 submitted = True  # Even a lost response might have started the turn.
                 turn = self.call("turn/start", {"threadId": thread_id,
+                    **({'effort':reasoning_effort} if reasoning_effort is not None else {}),
                     "input": [{"type": "text", "text": prompt, "text_elements": []}, *extra_inputs]}, timeout=30)["turn"]
+                if reasoning_effort is not None:
+                    # Report the requested turn setting, not the inherited
+                    # thread default (including already-loaded continuations).
+                    meta['reasoning_effort'] = reasoning_effort
                 turn_id = turn["id"]
                 timing["turn_ack_ms"] = milliseconds()
                 deadline = time.monotonic() + max(0, timeout - (time.perf_counter() - execution_started))
@@ -445,6 +662,7 @@ class AppServer:
                         if normalized and normalized["type"] == "turn.completed":
                             normalized["usage"] = usage
                         emit(normalized)
+                        self._thread_completed_at[thread_id] = time.monotonic()
                         timing["completed_ms"] = milliseconds()
                         cancelled = params["turn"].get("status") == "interrupted"
                         return {**({"status":"cancelled", "message":"Stopped. Your conversation is preserved. Actions already completed are not undone."} if cancelled else {}),
@@ -473,6 +691,10 @@ class AppServer:
                     message = "This notes or ticket chat is still open in another Skill Router runtime. Close the older instance before reconnecting. No turn was submitted."
                 return {"status": status, "message": message, "thread_id": thread_id, "turn_submitted":submitted, "recovery_required":submitted,
                         'workflow_checkpoint':checkpoint,
+                        # Keep the provider's token counters on a failed turn. Without
+                        # them the runs we most need to optimise are the only ones with
+                        # no telemetry at all, so time and token cost cannot be attributed.
+                        "usage": usage,
                         "stdout": "\n".join(lines), "runtime_details": meta, "runtime_timing": timing}
             finally:
                 if not retain_session and thread_id and self._process is not None:

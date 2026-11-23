@@ -45,13 +45,115 @@ class CorrectionTests(unittest.TestCase):
              patch.object(server,'execute_with_codex',side_effect=lambda *args,**kwargs: {
                  'status':'finished','result':text,**({'note_receipts':[posted_receipt]}
                     if kwargs.get('mode')=='opshub-post' and posted_receipt else {})}) as transport, \
-             patch.object(server,'preview_source_correction',return_value=review):
+             patch.object(server,'preview_source_correction',return_value=review) as planner:
             catalog.return_value.snapshot.return_value=files
             catalog.return_value.company_snapshot.return_value=files
             result=server.execute_source_correction(query,'xa-notes',payload,draft_first=True)
         server._chat_history.finish(request_id,{**result,'route':'xa-notes'})
         self.transport_calls=transport.call_args_list
+        self.planner_calls=planner.call_args_list
         return result
+
+    def test_direct_fix_updates_original_with_one_draft_and_no_source_planning(self):
+        revised=OLD.replace('Directed caller to old.example.invalid.', 'Refreshed the offer.')
+        receipt={**self.original_receipt,'body_sha256':note_receipts.body_hash(notes_corrections.body(revised))}
+        result=self.corrected(text=revised,query='fix the note. refreshed the seller’s offer as well',
+                              posted_receipt=receipt)
+        self.assertEqual(result['note_action'],'updated')
+        self.assertEqual(result['post_receipt'],receipt)
+        self.assertTrue(result['note_correction']['posted'])
+        self.assertEqual([call.kwargs['mode'] for call in self.transport_calls],['correction-plan','opshub-post'])
+        self.assertEqual(self.transport_calls[-1].kwargs['payload']['update_receipt'],self.original_receipt)
+        self.assertEqual(self.planner_calls,[],'A case-only edit is not a reusable-source planning task')
+        prompt=self.transport_calls[0].args[0]
+        self.assertIn('project overrides over template defaults',prompt)
+        self.assertIn('not evidence the operator stated it',prompt)
+
+    def test_direct_fix_without_original_receipt_corrects_draft_only(self):
+        server._chat_history.items['before']['data'].pop('post_receipt')
+        result=self.corrected(query='Fix the note. I refreshed the offer.')
+        self.assertEqual(result['note_correction']['state'],'ready')
+        self.assertFalse(result['note_correction']['posted'])
+        self.assertNotIn('post_status',result)
+        self.assertEqual(len(self.transport_calls),1)
+        self.assertEqual(self.planner_calls,[])
+
+    def test_direct_fix_reverting_earlier_wording_updates_latest_version(self):
+        first={**self.original_receipt,'body_sha256':note_receipts.body_hash(notes_corrections.body(NEW))}
+        self.corrected(query='Fix the note.',posted_receipt=first)
+        result=self.corrected(text=OLD,query='Fix the note. Restore the original wording.',
+                              request_id='restore-wording',posted_receipt=self.original_receipt)
+        self.assertEqual(result['note_action'],'updated')
+        self.assertEqual(result['post_status'],'posted')
+        self.assertEqual(self.transport_calls[-1].kwargs['mode'],'opshub-post')
+        self.assertEqual(self.transport_calls[-1].kwargs['payload']['update_receipt'],first)
+        self.assertEqual(result['post_receipt'],self.original_receipt)
+
+    def test_direct_fix_respects_preview_negation_and_source_maintenance(self):
+        for i,query in enumerate(('Fix the note. Draft only.', 'Correct the note but do not post.',
+                'Update the note as a preview.', 'Fix the note for future use. Save this correction.')):
+            with self.subTest(query=query):
+                result=self.corrected(query=query,request_id='draft-'+str(i))
+                self.assertNotIn('post_status',result)
+                self.assertEqual([call.kwargs['mode'] for call in self.transport_calls],['correction-plan'])
+
+    def test_direct_fix_cannot_change_property_or_link(self):
+        for i,text in enumerate((NEW.replace('Property Address: N/A','Property Address: 123 Example Lane'),
+                                NEW.replace('Follow Up Link: N/A','Follow Up Link: https://opshub.apps.opendoor.com/property/other'))):
+            with self.subTest(text=text):
+                result=self.corrected(text=text,query='Fix the note.',request_id='target-'+str(i))
+                self.assertEqual(result['status'],'partial')
+                self.assertIn('Verify the selected caller/property',result['message'])
+                self.assertEqual(len(self.transport_calls),1)
+                self.assertNotIn('post_status',result)
+
+    def test_direct_fix_with_multiple_originals_stops_before_update(self):
+        server._chat_history.start('other-note','Post it again.',{'workflow_route':'xa-notes'})
+        server._chat_history.finish('other-note',{'status':'finished','route':'xa-notes','result':OLD,
+            'notes_chat':self.chat,'post_receipt':{**self.original_receipt,'note_id':'second-original'}})
+        result=self.corrected(query='Fix the note.')
+        self.assertEqual(result['status'],'partial')
+        self.assertIn('which note',result['message'])
+        self.assertEqual(len(self.transport_calls),1)
+
+    def test_direct_fix_does_not_unlock_uncertain_update(self):
+        self.gate.begin('call','pending');self.gate.settle('call','pending',NEW,True)
+        self.gate.start_post('call','uncertain',NEW)
+        with self.assertRaisesRegex(ValueError,'verification'):
+            self.corrected(query='Fix the note.')
+
+    def test_http_direct_fix_uses_saved_caller_not_unrelated_active_session(self):
+        archived=dict(server._notes_chat.state)
+        server._notes_chat.state={'id':'unrelated','call_id':'unrelated-call','thread_id':'unrelated-thread',
+            'revision':'rev','call_count':1,'requests':[],'archived_sessions':[archived]}
+        httpd=server.ThreadingHTTPServer(('127.0.0.1',0),server.Handler)
+        threading.Thread(target=httpd.serve_forever,daemon=True).start()
+        self.addCleanup(httpd.server_close);self.addCleanup(httpd.shutdown)
+        source=server.STATE_ROOT/'SKILL.md';source.write_text('Synthetic note guidance.')
+        receipt={**self.original_receipt,'body_sha256':note_receipts.body_hash(notes_corrections.body(NEW))}
+        with patch.object(server,'owning_source_catalog') as catalog, \
+             patch.object(server,'resolve_source',return_value=source), \
+             patch.object(server,'notes_revision',return_value='rev'), \
+             patch.object(server,'prepare_notes_chat',side_effect=AssertionError('Caller rotated')), \
+             patch.object(server,'run_owned_project',side_effect=AssertionError('Action session resumed')), \
+             patch.object(server,'preview_source_correction',side_effect=AssertionError('Unneeded source planning')), \
+             patch.object(server,'execute_with_codex',side_effect=lambda *args,**kwargs: {
+                 'status':'finished','result':NEW,
+                 **({'note_receipts':[receipt]} if kwargs.get('mode')=='opshub-post' else {})}) as worker:
+            catalog.return_value.snapshot.return_value={str(source):{'text':source.read_text(),'route':'xa-notes'}}
+            payload={**self.payload,'query':'Fix the note. I refreshed the offer.',
+                'notes_chat_enabled':True,'notes_chat_context':{'id':'chat','call_id':'call','action':'new_call'}}
+            conn=HTTPConnection('127.0.0.1',httpd.server_port,timeout=5)
+            conn.request('POST','/api/run',json.dumps(payload))
+            result=json.loads(conn.getresponse().read());conn.close()
+            self.assertEqual(result['status'],'finished',result)
+            self.assertEqual(result['note_action'],'updated')
+            self.assertEqual(result['post_receipt'],receipt)
+            self.assertEqual(result['notes_chat']['call_id'],'call')
+            self.assertEqual([call.kwargs['mode'] for call in worker.call_args_list],['correction-plan','opshub-post'])
+        self.assertEqual(server._notes_chat.state['call_id'],'unrelated-call')
+        self.assertEqual(notes_corrections.Gate(self.gate.path).get('call')['state'],'posted')
+        self.assertEqual({server._chat_history.conversation_key(row) for row in server._chat_history.list()},{'notes:call'})
 
     def post(self, worker=None, query='Post it.', request_id='post'):
         payload={'notes_chat_id':'chat','notes_call_id':'call','notes_action':'follow_up','request_id':request_id}
@@ -128,6 +230,85 @@ class CorrectionTests(unittest.TestCase):
         checked,transport=self.post(query='Check the correction.')
         transport.assert_not_called()
         self.assertNotIn('post_status',checked)
+
+    def test_plain_save_returns_complete_note_without_a_separate_redraft_request(self):
+        for index,query in enumerate(('Save this correction.', 'Save where it needs to be saved.',
+                      'Treat the two command phrasings the same. Save this for future use.')):
+            with self.subTest(query=query):
+                result=self.corrected(query=query,request_id='save-'+str(index))
+                self.assertEqual(result['result'],NEW)
+                self.assertTrue(result['draft_edit_draft'])
+                self.assertEqual(result['note_correction']['state'],'ready')
+                self.assertNotIn('post_status',result)
+                self.assertEqual(len(self.transport_calls),1)
+                self.assertEqual(self.transport_calls[0].kwargs['mode'],'correction-plan')
+
+    def test_plain_save_already_covered_still_returns_draft_not_coverage_prose(self):
+        result=self.corrected(query='Save this correction.',preview={
+            'edits':[],'classification':'execution_issue','save_status':'already_covered',
+            'evidence':[{'path':'/synthetic/owner/AGENTS.md','text':'Existing instruction.'}],
+            'summary':'Existing guidance already covers the correction.'})
+        self.assertEqual(result['result'],NEW)
+        self.assertEqual(result['correction_save']['status'],'already_covered')
+        self.assertEqual(result['note_correction']['state'],'ready')
+
+    def test_http_plain_save_keeps_caller_and_persists_draft_with_independent_receipt(self):
+        source=server.STATE_ROOT/'SKILL.md';source.write_text('Synthetic note instructions.')
+        files={str(source):{'text':source.read_text(),'route':'xa-notes'}}
+        httpd=server.ThreadingHTTPServer(('127.0.0.1',0),server.Handler)
+        threading.Thread(target=httpd.serve_forever,daemon=True).start()
+        self.addCleanup(httpd.server_close);self.addCleanup(httpd.shutdown)
+        with patch.object(server,'owning_source_catalog') as catalog, \
+             patch.object(server,'resolve_source',return_value=source), \
+             patch.object(server,'notes_revision',return_value='rev'), \
+             patch.object(server,'run_owned_project',side_effect=AssertionError('Operational session resumed')), \
+             patch.object(server,'execute_with_codex',return_value={'status':'finished','result':NEW}) as worker, \
+             patch.object(server,'preview_source_correction',return_value={
+                 'edits':[],'classification':'execution_issue','save_status':'already_covered',
+                 'summary':'Existing source covers it.','evidence':[{'path':str(source),'text':'Synthetic instruction.'}]}):
+            catalog.return_value.snapshot.return_value=files
+            payload={**self.payload,'query':'Save this correction.','notes_chat_enabled':True,
+                'notes_chat_context':{'id':'chat','call_id':'call','action':'new_call'}}
+            conn=HTTPConnection('127.0.0.1',httpd.server_port,timeout=5)
+            conn.request('POST','/api/run',json.dumps(payload))
+            response=conn.getresponse();result=json.loads(response.read());conn.close()
+            self.assertEqual(response.status,200)
+            self.assertEqual(result['status'],'finished',result)
+            self.assertEqual(result['result'],NEW)
+            self.assertEqual(result['notes_chat']['call_id'],'call')
+            self.assertEqual(result['correction_save']['status'],'already_covered')
+            self.assertEqual(worker.call_count,1)
+        saved=server._chat_history.items['change']['data']
+        self.assertEqual(saved['result'],NEW)
+        self.assertEqual(saved['note_correction']['state'],'ready')
+        self.assertNotIn('post_status',saved)
+
+    def test_combined_post_and_save_reaches_guarded_post_without_resuming_old_session(self):
+        query='Treat the command phrasing the same. Now post it. Save this where it belongs.'
+        with patch.object(server,'execute_corrected_notes_post',side_effect=lambda query,payload,gate: {
+                'status':'partial','result':NEW,'note_correction':{**gate,'message':'Synthetic identity blocker.'}}) as post:
+            result=self.corrected(query=query)
+        post.assert_called_once()
+        self.assertEqual(post.call_args.args[1]['notes_call_id'],'call')
+        self.assertEqual(post.call_args.args[2]['state'],'ready')
+        self.assertEqual(result['result'],NEW)
+        self.assertEqual(result['note_correction']['message'],'Synthetic identity blocker.')
+
+    def test_combined_unverified_target_keeps_draft_and_visible_blocker_not_a_save_only_success(self):
+        server._chat_history.items['before']['data'].pop('post_receipt')
+        server._chat_history.items['before']['data'].pop('post_status')
+        result=self.corrected(query='Now post it. Save this correction.')
+        self.assertEqual(result['result'],NEW)
+        self.assertEqual(result['status'],'partial')
+        self.assertIn('Verify the original customer',result['note_correction']['message'])
+        self.assertNotIn('post_status',result)
+        self.assertEqual(len(self.transport_calls),1,'No target guessed and no operational worker resumed')
+
+    def test_explicit_source_only_save_preserves_opt_out(self):
+        result=self.corrected(query='Only save this correction. Keep the current drafts unchanged.')
+        self.assertEqual(len(self.transport_calls),0)
+        self.assertNotIn('draft_edit_draft',result)
+        self.assertNotIn('note_correction',result)
 
     def test_save_from_pending_question_also_produces_current_note(self):
         question = 'What guidance did you give the caller?'

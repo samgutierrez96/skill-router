@@ -34,6 +34,8 @@ const server = createServer(async (req,res) => {
           res.end(JSON.stringify({status:'error',message:'Zendesk sign-in has expired. Reconnect, then refresh.'})); return;
         }
         data={...data,tickets:[{...ticket(5123456),status:solved?'solved':'open'},{...ticket(5123457),channel:'api'}],scope:'Connected synthetic account',has_more:body.page===1};
+      } else if (body.action==='opshub-thread') {
+        data={status:'error',message:'OpsHub history is unavailable in this isolated inbox fixture.'};
       } else if (body.action==='activity') {
         if(activityDelay)await new Promise(resolve=>setTimeout(resolve,activityDelay));
         data={...data,tickets:body.ticket_ids.map(ticket_id=>({ticket_id,available:!activityFailure,
@@ -69,7 +71,7 @@ const server = createServer(async (req,res) => {
   }
   const files={'/':'index.html','/ticket-review.js':'ticket-review.js','/ticket-review.css':'ticket-review.css',
     '/theme.js':'theme.js','/theme.css':'theme.css',
-    '/sidebar.js':'sidebar.js','/sidebar.css':'sidebar.css','/history-view.js':'history-view.js','/conversation-view.js':'conversation-view.js'};
+    '/sidebar.js':'sidebar.js','/sidebar.css':'sidebar.css','/history-view.js':'history-view.js','/conversation-view.js':'conversation-view.js','/thread-rail.js':'thread-rail.js'};
   if (!files[pathname]) {res.writeHead(404);res.end();return;}
   res.setHeader('Content-Type',pathname.endsWith('.js')?'text/javascript':pathname.endsWith('.css')?'text/css':'text/html');
   res.end(await readFile(new URL(files[pathname],root)));
@@ -79,6 +81,8 @@ let browser;
 try {
   browser=await chromium.launch({channel:'chrome',headless:true});
   const page=await browser.newPage({viewport:{width:1280,height:900}});
+  const origin=`http://127.0.0.1:${server.address().port}`;
+  await page.route('**/*',route=>route.request().url().startsWith(origin+'/')?route.continue():route.abort());
   const openInbox = async () => {
     if (await page.locator('#ticket-inbox').evaluate(el=>el.open)) return;
     // Media-query change events settle after viewport changes. Wait for the
@@ -121,6 +125,15 @@ try {
   const errors=[]; page.on('pageerror',error=>{errors.push(error.message);console.error('Page error:',error.message);});
   await page.goto(`http://127.0.0.1:${server.address().port}/`);
   await page.waitForFunction(()=>window.TicketReview?.instance);
+  assert.equal(await page.locator('#ticket-view-message').count(),0,'Duplicate message shortcut is removed');
+  const viewMessageFromDetails=async()=>{
+    await page.evaluate(()=>TicketReview.instance.refreshCurrent(true));
+    const details=page.locator('#ticket-draft-context');
+    if(await details.isVisible()&&!await details.evaluate(node=>node.open))await details.locator(':scope > summary').click();
+    const message=page.locator('#ticket-incoming .ticket-incoming-context');
+    if(await message.isVisible()&&!await message.evaluate(node=>node.open))await message.locator(':scope > summary').click();
+    await page.getByRole('button',{name:'View full message',exact:true}).click();
+  };
   assert.equal(requests.filter(r=>r.path==='/api/zendesk-review').length,0,'No queue fetch until the operator opens it');
   await openInbox();
   await page.getByRole('button',{name:'Draft ticket 5123456'}).waitFor();
@@ -153,7 +166,7 @@ try {
   assert.equal(await page.getByRole('button',{name:'Draft ticket 5123456',exact:true}).isEnabled(),true,'Background list refresh does not disable existing ticket actions');
   chatDelay=400;
   await page.evaluate(()=>{const b=document.querySelector('#ticket-inbox-list [data-ticket-action="draft"]');b.click();b.click();});
-  assert.equal(await page.getByRole('button',{name:'Checking draft… ticket 5123456',exact:true}).isDisabled(),true,'Draft clicks acknowledge the durable-state check immediately');
+  assert.equal(await page.getByRole('button',{name:'Reading ticket 5123456',exact:true}).isDisabled(),true,'Draft clicks reserve only their ticket before the preflight finishes');
   await page.waitForFunction(()=>document.querySelector('#output').textContent.includes('Synthetic private note.'));
   chatDelay=0;listDelay=0;
   const runs=requests.filter(r=>r.path==='/api/run');
@@ -166,7 +179,7 @@ try {
   await page.getByRole('button',{name:'View ticket 5123456',exact:true}).click();
   await assertDismissed('View completed draft');
   assert.equal(await page.locator('#ticket-review-identity').isVisible(),false);
-  await page.locator('#ticket-view-message').click();
+  await viewMessageFromDetails();
   await page.getByRole('link',{name:'Open full ticket in Zendesk'}).waitFor();
   assert.equal(await page.getByRole('link',{name:'Open full ticket in Zendesk'}).getAttribute('href'),'https://opendoor.zendesk.com/agent/tickets/5123456');
   await page.evaluate(()=>document.querySelector('#ticket-reply').close());
@@ -229,8 +242,11 @@ try {
   mismatch=false;readDelay=100;
   await page.getByRole('button',{name:'Draft ticket 5123456'}).click();
   await page.evaluate(()=>{clearForm();activeTicket='5123457';workflowMode.value='zendesk';});
-  await page.waitForFunction(()=>document.querySelector('#ticket-inbox-status').textContent.includes('changed conversations'));
-  assert.equal(requests.filter(r=>r.path==='/api/run').length,1,'Switching ticket during a read must not start a draft');
+  await page.waitForFunction(()=>[...requestRuns().values()].some(run=>run.ticketId==='5123456'&&run.state==='finished'));
+  assert.equal(requests.filter(r=>r.path==='/api/run').length,2,'An accepted draft continues on its original ticket after navigation');
+  assert.equal(await page.evaluate(()=>activeTicket),'5123457','A late preflight cannot steal the selected conversation');
+  chats.clear();
+  await page.evaluate(()=>{requestRuns().clear();requestRuns.ticketHistory=[];requestRuns.tickets=[];clearForm();});
 
   readDelay=0;signInRequired=true;
   await page.locator('#ticket-inbox-refresh').click();
@@ -255,7 +271,7 @@ try {
   solved=false;
   await page.evaluate(()=>window.inboxTimers.at(-1).callback());
   await page.getByRole('button',{name:'Draft ticket 5123456'}).waitFor();
-  assert.equal(requests.filter(r=>r.path==='/api/run').length,1,'Automatic refresh never drafts');
+  assert.equal(requests.filter(r=>r.path==='/api/run').length,2,'Automatic refresh never drafts');
   solved=true;
   await Promise.all([
     page.waitForResponse(response=>response.url().endsWith('/api/zendesk-review')&&response.request().postDataJSON().action==='list'),
@@ -267,8 +283,9 @@ try {
   await page.getByRole('button',{name:'Draft ticket 5123456'}).waitFor();
   readStatus='solved';
   await page.getByRole('button',{name:'Draft ticket 5123456'}).click();
-  await page.waitForFunction(()=>document.querySelector('#ticket-inbox-status').textContent.includes('no longer active'));
-  assert.equal(requests.filter(r=>r.path==='/api/run').length,1,'A ticket solved after listing is not drafted');
+  await page.waitForFunction(()=>document.querySelector('#ticket-inbox-status').textContent.includes('marked Solved in Zendesk'));
+  assert.match(await page.locator('#ticket-inbox-status').innerText(),/does not confirm any saved submission/);
+  assert.equal(requests.filter(r=>r.path==='/api/run').length,2,'A ticket solved after listing is not drafted');
   assert.equal(await page.getByRole('button',{name:'Draft ticket 5123456'}).count(),0);
   readStatus='open';
   // A late response after close cannot resurrect cached actionable rows.
@@ -389,17 +406,21 @@ try {
   await page.waitForFunction(()=>document.querySelector('#output').textContent.includes('New internal note for incoming 70'));
   assert.equal(await page.locator('#ticket-reply').evaluate(el=>el.open),false,'Draft reply moves straight to the new drafts');
   assert.equal(requests.filter(r=>r.path==='/api/run').length,beforeReplyRuns+1,'Explicit Draft reply generates once despite an older saved draft');
-  assert.equal(await page.locator('#ticket-incoming').isVisible(),true,'The incoming message stays visible in the ticket, outside collapsed history');
-  assert.match(await page.locator('#ticket-incoming-message, .ticket-incoming-message').textContent(),/Synthetic inbound message/);
+  assert.equal(await page.locator('#ticket-draft-context').isVisible(),true,'The drafted message is available in its separate context disclosure');
+  assert.equal(await page.locator('#ticket-draft-context #ticket-incoming').count(),1,'Customer evidence stays separate from ticket history');
+  // The conversation moved to the reply rail; the message being answered is
+  // rendered beside the draft so its evidence never depends on the rail.
+  assert.match(await page.locator('#thread-rail-scroll .ticket-chat-customer .ticket-chat-text').last().textContent(),/Synthetic inbound message/);
+  assert.match(await page.locator('#ticket-incoming .ticket-incoming-message').textContent(),/Synthetic inbound message/,'The answered message stays in the main column');
   assert.equal(await page.locator('#ticket-incoming script').count(),0,'Customer content remains inert text');
   assert.equal(await page.locator('#ticket-incoming [data-incoming-draft]').textContent(),'View draft');
   assert.equal(await page.locator('#ticket-review-identity').isVisible(),false,'Drafting does not restore the removed details panel');
   assert.equal(await page.locator('#output [role="tabpanel"]:visible').count(),1,'One full-width draft is shown on desktop');
   assert.equal(await page.locator('#draft-panel-customer-reply').isVisible(),true);
-  assert.equal(await page.locator('#output .draft-pair-nav button').count(),2,'Both drafts have direct navigation controls');
+  assert.equal(await page.locator('#draft-navigation .draft-pair-nav button').count(),2,'Both drafts have direct navigation controls');
   await page.setViewportSize({width:390,height:844});
-  assert.equal(await page.locator('#output .draft-pair-nav button').first().isVisible(),true,'Narrow layouts keep draft tabs reachable');
-  await page.locator('#output .draft-pair-nav button').last().click();
+  assert.equal(await page.locator('#draft-navigation .draft-pair-nav button').first().isVisible(),true,'Narrow layouts keep draft tabs reachable');
+  await page.locator('#draft-navigation .draft-pair-nav button').last().click();
   assert.equal(await page.locator('#output').evaluate(el=>el.scrollWidth>el.clientWidth),false,'Drafts fit the narrow workspace');
   await page.setViewportSize({width:1280,height:900});
   if(process.env.ROUTER_TEST_SCREENSHOT)await page.screenshot({path:process.env.ROUTER_TEST_SCREENSHOT.replace('.png','-drafts.png')});
@@ -408,15 +429,15 @@ try {
   await page.getByRole('button',{name:'View draft for ticket 5123456',exact:true}).click();
   await page.waitForFunction(()=>!ticketsLoading);
   assert.equal(requests.filter(r=>r.path==='/api/run').length,beforeReplyRuns+1,'The same incoming message opens its saved draft, without regeneration');
-  assert.equal(await page.locator('#ticket-incoming').isVisible(),true,'Saved ticket navigation restores the incoming card');
-  await page.locator('#ticket-view-message').click();
+  assert.equal(await page.locator('#ticket-draft-context #ticket-incoming').count(),1,'Saved ticket navigation restores settled customer context');
+  await viewMessageFromDetails();
   await page.waitForFunction(()=>!document.querySelector('#ticket-reply-draft').disabled);
   assert.match(await page.locator('#ticket-reply-body').textContent(),/Synthetic inbound message/);
   assert.equal(requests.filter(r=>r.path==='/api/run').length,beforeReplyRuns+1,'Viewing the message inside a ticket is read-only');
   await page.locator('#ticket-reply-close').click();
   incomingId=71;listStamp++;
   // The inline card can draft a new incoming message without reopening inbox.
-  await page.locator('#ticket-view-message').click();
+  await viewMessageFromDetails();
   await page.waitForFunction(()=>!document.querySelector('#ticket-reply-draft').disabled);
   await page.locator('#ticket-reply-close').click();
   await page.locator('#ticket-incoming [data-incoming-draft]').click();
@@ -425,7 +446,7 @@ try {
   await page.reload();
   await page.waitForFunction(()=>requestRuns.ticketHistory?.some(chat=>chat.ticket_id==='5123456'));
   await page.evaluate(()=>openTicket('5123456'));
-  assert.equal(await page.locator('#ticket-incoming').isVisible(),true,'A page reload restores saved customer-message evidence');
+  assert.equal(await page.locator('#ticket-draft-context #ticket-incoming').count(),1,'A page reload restores saved customer-message evidence below the draft');
   assert.equal(requests.filter(r=>r.path==='/api/run').length,beforeReplyRuns+2,'Reloading never redrafts');
   incomingId=72;listStamp++;
   await openInbox();
@@ -493,7 +514,7 @@ try {
   assert.notEqual(await page.locator('#ticket-review-identity').getAttribute('data-ticket-id'),'5123456','Late reply reads cannot restore another ticket preview');
   assert.equal(await page.locator('#ticket-reply-draft').isDisabled(),true,'A stale reply view cannot enable generation for another ticket');
   assert.deepEqual(errors,[]);
-  assert.ok(requests.filter(r=>r.path==='/api/zendesk-review').every(r=>['list','read','activity'].includes(r.body.action)));
+  assert.ok(requests.filter(r=>r.path==='/api/zendesk-review').every(r=>['list','read','activity','opshub-thread'].includes(r.body.action)));
   console.log('PASS: focused incoming-message preview without redundant ticket details, retained full-ticket access, Draft reply in preview/inbox despite older drafts, matching-message View draft and other-tab/double-click guards; desktop draft pair/mobile jumps, delayed/stale reads, parallel runs, inactive filtering and responsive cards.');
 } finally {
   for (const resolve of heldRuns.values()) resolve();

@@ -40,6 +40,12 @@ class ReceiptTests(unittest.TestCase):
         self.assertIsNone(note_receipts.matching(NOTE, [value, {**value, 'note_id':'another-note'}]))
 
     def test_failure_wrong_context_and_prose_do_not_confirm_a_post(self):
+        dry=item(); dry['arguments']['dry_run']=True
+        self.assertIsNone(note_receipts.from_item(dry))
+        import escalation_receipts
+        self.assertNotIn('note_target',escalation_receipts.from_item(dry))
+        dry=item(); dry['result']['content'][0]['text']=json.dumps({'_dry_run':True,'notes':{'createNote':{'note':{'id':'fake-note'}}}})
+        self.assertIsNone(note_receipts.from_item(dry))
         for change in [{'server':'other'}, {'tool':'list_customers'}, {'status':'failed'},
                        {'error':{'message':'failed'}}, {'result':{'isError':True}},
                        {'result':{'content':[{'type':'text','text':'Posted successfully.'}]}}]:

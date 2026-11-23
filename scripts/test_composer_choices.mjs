@@ -50,8 +50,8 @@ try {
   await page.getByRole('button',{name:'alternate@example.invalid',exact:true}).click();
   await page.waitForFunction(() => runInFlight);
   assert.equal(await page.locator('#submitted-request').getAttribute('open'),null,'Submission starts collapsed');
-  await page.locator('#submitted-label').click();
-  assert.equal(await page.locator('#submitted-request').getAttribute('open'),'','Operator can click to expand during processing');
+  await page.locator('#request-bubble > summary').click();
+  assert.equal(await page.locator('#request-bubble').getAttribute('open'),'','Operator can click Latest request to expand during processing');
   const composer = page.locator('#query');
   assert.equal(await composer.isEnabled(),true);
   assert.equal(await page.locator('#submit').isDisabled(),true);
@@ -282,7 +282,7 @@ try {
   // Explicit lists do not rely on recognized business wording. Several missing
   // decisions remain independent instead of flattening their answers together.
   for (const mode of ['notes','task','escalation']) {
-    const question = 'Which email should remain primary?\n\n- primary@example.invalid\n- alternate@example.invalid\n\nDoes this account belong to the verified caller?\n\n- Same person\n- Separate customer\n- I’m not sure';
+    const question = 'Which email should remain primary?\n\n- primary@example.invalid\n- alternate@example.invalid\n\nDoes this account belong to the verified caller?\n\n- Same person\n- Separate customer\n- I’m not sure\n\nWhich name should the merged profile use?\n\n- Alex Morgan — first name: Alex; last name: Morgan\n- Alexandra Morgan — first name: Alexandra; last name: Morgan';
     const before = calls.length;
     await page.evaluate(({mode,question}) => {
       chooseWorkspace(mode === 'notes' ? 'xa-notes' : 'xa-quick-slack');
@@ -291,23 +291,227 @@ try {
         : mode === 'task' ? {task_workflow_id:'listed-decisions-task',task_route:'xa-admin-account-merge',needs_input:true,input_question:question}
         : {workflow_id:'listed-decisions-escalation',workflow:{stage:'needs_input',question}});
     },{mode,question});
-    assert.equal(await page.locator('#workflow-buttons fieldset').count(),2);
+    assert.equal(await page.locator('#workflow-buttons fieldset').count(),3);
+    await page.getByRole('group',{name:'Which name should the merged profile use?',exact:true})
+      .getByRole('button',{name:'Alex Morgan — first name: Alex; last name: Morgan',exact:true}).click();
+    assert.equal(calls.length,before,'A surviving-name choice does not confirm identity or select a primary email');
+    assert.doesNotMatch(await page.locator('#workflow-reply').inputValue(),/Same person|primary@example/);
     await page.getByRole('group',{name:'Which email should remain primary?',exact:true})
       .getByRole('button',{name:'primary@example.invalid',exact:true}).click();
     assert.equal(calls.length,before,'An individual choice must not answer another required decision');
-    assert.doesNotMatch(await page.locator('#workflow-reply').inputValue(),/same person|Same person|merge/);
+    assert.doesNotMatch(await page.locator('#workflow-reply').inputValue(),/same person|Same person|Regarding “Does this account belong to the verified caller/);
     await page.getByRole('group',{name:'Does this account belong to the verified caller?',exact:true})
       .getByRole('button',{name:'I’m not sure',exact:true}).click();
-    assert.equal(calls.length,before,'Independent choices wait for the combined answer submission');
-    await page.getByRole('button',{name:'Submit answer',exact:true}).click();
     await page.waitForFunction(() => runInFlight);
     assert.equal(calls.length,before+1);
-    assert.equal(calls.at(-1).query,'Regarding “Which email should remain primary?”: primary@example.invalid\nRegarding “Does this account belong to the verified caller?”: I’m not sure');
+    assert.equal(calls.at(-1).query,'Regarding “Which email should remain primary?”: primary@example.invalid\nRegarding “Does this account belong to the verified caller?”: I’m not sure\nRegarding “Which name should the merged profile use?”: Alex Morgan — first name: Alex; last name: Morgan');
     if (mode === 'notes') assert.deepEqual(calls.at(-1).notes_chat_context,{id:'synthetic-notes',call_id:'listed-decisions-call',action:'follow_up'});
     else if (mode === 'task') assert.equal(calls.at(-1).task_workflow_id,'listed-decisions-task');
     else assert.equal(calls.at(-1).workflow_id,'listed-decisions-escalation');
     complete();
     await page.waitForFunction(() => !runInFlight);
+  }
+  // Confirmed identity is retained: a lone supported name correction is still
+  // a button, and a click resumes only the originating workflow, once.
+  for (const mode of ['notes','task','escalation']) {
+    const name = 'Alex Morgan — first name: Alex; last name: Morgan';
+    const question = `These profiles are already confirmed as the same person.\n\nWhich name should the merged profile use?\n\n- ${name}`;
+    const before = calls.length;
+    await page.evaluate(({mode,question}) => {
+      chooseWorkspace(mode === 'notes' ? 'xa-notes' : 'xa-quick-slack');
+      notesChat = {id:'synthetic-notes',call_id:'name-choice-call',ready:true,needs_input:true};
+      renderWorkflow(mode === 'notes' ? {notes_chat:notesChat,needs_input:true,input_question:question}
+        : mode === 'task' ? {task_workflow_id:'name-choice-task',task_route:'xa-admin-account-merge',needs_input:true,input_question:question}
+        : {workflow_id:'name-choice-escalation',workflow:{stage:'needs_input',question}});
+    },{mode,question});
+    assert.equal(calls.length,before,'Opening a name choice performs no action');
+    assert.deepEqual(await page.locator('#workflow-buttons button').allTextContents(),[name]);
+    assert.equal(await page.locator('#workflow-reply').isEnabled(),true,'Another name can still be typed');
+    const button = await page.getByRole('button',{name,exact:true}).elementHandle();
+    await button.click();
+    await page.waitForFunction(() => runInFlight);
+    await button.evaluate(element => element.click());
+    assert.equal(calls.length,before+1);
+    assert.equal(calls.at(-1).query,name,'Name answer does not synthesize a same-person confirmation');
+    if (mode === 'notes') assert.deepEqual(calls.at(-1).notes_chat_context,{id:'synthetic-notes',call_id:'name-choice-call',action:'follow_up'});
+    else if (mode === 'task') assert.equal(calls.at(-1).task_workflow_id,'name-choice-task');
+    else assert.equal(calls.at(-1).workflow_id,'name-choice-escalation');
+    complete();
+    await page.waitForFunction(() => !runInFlight);
+    await button.evaluate(element => element.click());
+    assert.equal(calls.length,before+1,'A completed name answer cannot replay the merge');
+  }
+  // A formatting-recovery entry option requests a value, never the literal
+  // button text. The same controls bind to Notes, retained tasks and Escalations.
+  for (const mode of ['notes','task','escalation']) {
+    let question = 'The primary email has a misplaced dot. The merge is verified; cleanup and posting remain pending.\n\nWhich email should this profile use?\n\n- Use alex@example.invalid\n- Enter corrected email';
+    const before = calls.length;
+    const render = () => page.evaluate(({mode,question}) => {
+      chooseWorkspace(mode === 'notes' ? 'xa-notes' : 'xa-quick-slack');
+      notesChat = {id:'synthetic-notes',call_id:'email-format-call',ready:true,needs_input:true};
+      const data = {status:'partial',result:question,needs_input:true,input_question:question};
+      displayRunResult(mode === 'notes' ? {...data,route:'xa-notes',notes_chat:notesChat}
+        : mode === 'task' ? {...data,route:'xa-admin-account-merge',task_workflow_id:'email-format-task',task_route:'xa-admin-account-merge'}
+        : {...data,route:'xa-quick-slack',workflow_id:'email-format-escalation',workflow:{stage:'needs_input',question}},1);
+    },{mode,question});
+    await render();
+    assert.equal(calls.length,before,'Showing a correction question cannot replay the merge or note');
+    await page.getByRole('button',{name:'Enter corrected email',exact:true}).click();
+    assert.equal(calls.length,before,'An entry button must not submit its instruction text');
+    const entry = page.getByRole('textbox',{name:'Corrected email',exact:true});
+    assert.equal(await entry.isVisible(),true);
+    await page.locator('#workflow-continue').click();
+    assert.equal(calls.length,before,'An empty correction cannot continue');
+    await entry.fill('alex+work@example.invalid');
+    await page.locator('#workflow-continue').click();
+    await page.waitForFunction(() => runInFlight);
+    assert.equal(calls.length,before+1);
+    assert.equal(calls.at(-1).query,'Which email should this profile use?\nEnter corrected email: alex+work@example.invalid');
+    if (mode === 'notes') assert.deepEqual(calls.at(-1).notes_chat_context,{id:'synthetic-notes',call_id:'email-format-call',action:'follow_up'});
+    else if (mode === 'task') assert.equal(calls.at(-1).task_workflow_id,'email-format-task');
+    else assert.equal(calls.at(-1).workflow_id,'email-format-escalation');
+    complete(); await page.waitForFunction(() => !runInFlight);
+    await render();
+    await page.getByRole('button',{name:'Use alex@example.invalid',exact:true}).click();
+    assert.equal(calls.length,before+1,'A suggested correction is selected explicitly before submitting');
+    await page.locator('#workflow-continue').click();
+    await page.waitForFunction(() => runInFlight);
+    assert.equal(calls.length,before+2);
+    assert.equal(calls.at(-1).query,'Which email should this profile use?\nUse alex@example.invalid');
+    complete(); await page.waitForFunction(() => !runInFlight);
+    question = question.replace('- Use alex@example.invalid\n', '');
+    await render();
+    await page.getByRole('button',{name:'Enter corrected email',exact:true}).click();
+    assert.equal(calls.length,before+2,'No safe suggestion still exposes entry without submitting');
+    assert.equal(await page.getByRole('textbox',{name:'Corrected email',exact:true}).isVisible(),true);
+  }
+  // Merge names come from both inspected profiles; manual entry is a real
+  // choice, not a submitted name. Exercise the shared controls in every scope.
+  for (const mode of ['notes','task','escalation']) {
+    const first = 'Alex Morgan — first name: Alex; last name: Morgan';
+    const second = 'Alexandra Morgan — first name: Alexandra; last name: Morgan';
+    const custom = 'Enter a different name (provide first and last name)';
+    for (const names of [[first,second],[first],[],['Alex Morgan Lee (provide first and last name)']]) {
+      const context = names.length === 1 && names[0] === first
+        ? 'The phone-only profile has no usable personal name. '
+        : names.length === 0 ? 'Neither profile has a usable personal name. ' : '';
+      const question = `${context}Same-person confirmation and primary email are retained. Posting remains pending.\n\nWhich name should the merged profile use?\n\n${[...names,custom].map(name => '- '+name).join('\n')}`;
+      const before = calls.length;
+      const render = () => page.evaluate(({mode,question}) => {
+        chooseWorkspace(mode === 'notes' ? 'xa-notes' : 'xa-quick-slack');
+        notesChat = {id:'synthetic-notes',call_id:'both-profile-names-call',ready:true,needs_input:true};
+        const data = {status:'partial',result:question,needs_input:true,input_question:question};
+        displayRunResult(mode === 'notes' ? {...data,route:'xa-notes',notes_chat:notesChat}
+          : mode === 'task' ? {...data,route:'xa-admin-account-merge',task_workflow_id:'both-profile-names-task',task_route:'xa-admin-account-merge'}
+          : {...data,route:'xa-quick-slack',workflow_id:'both-profile-names-escalation',workflow:{stage:'needs_input',question}},1);
+      },{mode,question});
+      await render();
+      assert.deepEqual(await page.locator('#workflow-buttons button').evaluateAll(buttons =>
+        buttons.map(button => button.getAttribute('aria-label') || button.textContent)),[...names,custom]);
+      assert.equal(calls.length,before,'Displaying known names never resumes a merge');
+      assert.equal(await page.locator('.original-question-response').getAttribute('open'),null);
+      const manual = page.getByRole('button',{name:custom,exact:true});
+      // In the caller scope, stale controls cannot open or submit an old answer.
+      if (mode === 'notes') {
+        await page.evaluate(() => {notesChat = {...notesChat,call_id:'another-call'};activeWorkflow='task:another-call';});
+        await manual.click();
+        assert.equal(await page.locator('#workflow-reply').inputValue(),'');
+        await page.evaluate(() => {notesChat = {...notesChat,call_id:'both-profile-names-call'};activeWorkflow='notes';});
+      }
+      await manual.click();
+      assert.equal(calls.length,before,'Choosing manual entry never submits the option label');
+      assert.equal(await page.getByRole('textbox',{name:'First name',exact:true}).isVisible(),true);
+      assert.equal(await page.getByRole('textbox',{name:'Last name',exact:true}).isVisible(),true);
+      assert.equal(await page.locator('#workflow-reply').isVisible(),false,'Generated answer text is not the entry UI');
+      await page.locator('#workflow-continue').click();
+      assert.equal(calls.length,before,'Manual entry requires actual name fields');
+      if (names.length === 1 && names[0].includes('(provide')) {
+        await render();
+        await page.getByRole('button',{name:names[0],exact:true}).click();
+        assert.equal(calls.length,before,'An uncertain first/last split also needs typed details');
+        await page.locator('#workflow-continue').click();
+        assert.equal(calls.length,before);
+      }
+      await page.getByRole('textbox',{name:'First name',exact:true}).fill('Taylor');
+      await page.getByRole('textbox',{name:'Last name',exact:true}).fill('Example (Example LLC)');
+      await page.locator('#workflow-continue').click();
+      await page.waitForFunction(() => runInFlight);
+      assert.equal(calls.length,before+1);
+      assert.equal(calls.at(-1).query,'Which name should the merged profile use?\nFirst name: Taylor\nLast name: Example (Example LLC)');
+      if (mode === 'notes') assert.deepEqual(calls.at(-1).notes_chat_context,{id:'synthetic-notes',call_id:'both-profile-names-call',action:'follow_up'});
+      else if (mode === 'task') assert.equal(calls.at(-1).task_workflow_id,'both-profile-names-task');
+      else assert.equal(calls.at(-1).workflow_id,'both-profile-names-escalation');
+      complete();
+      await page.waitForFunction(() => !runInFlight);
+      // Each known complete candidate, including the second profile's name,
+      // can independently answer the question without choosing a keeping email.
+      for (const name of names.filter(name => !name.includes('(provide'))) {
+        await render();
+        const count = calls.length;
+        await page.getByRole('button',{name,exact:true}).click();
+        assert.equal(calls.length,count,'Name forms require explicit Submit answer');
+        await page.locator('#workflow-continue').click();
+        await page.waitForFunction(() => runInFlight);
+        assert.equal(calls.length,count+1);
+        assert.equal(calls.at(-1).query,'Which name should the merged profile use?\n'+name);
+        complete();
+        await page.waitForFunction(() => !runInFlight);
+      }
+    }
+  }
+  // A status sentence between the prompt and its one listed answer must not
+  // make operators retype a known email. All retained workflow scopes share it.
+  for (const mode of ['notes','task','escalation']) {
+    for (const promptOnly of [false,true]) {
+      const label = 'Alex Example — primary@example.invalid';
+      const prompt = 'Alex Example’s profile and an unnamed phone-only profile match the caller’s number. Which email should be kept as primary? Posting is pending.';
+      const result = `${prompt}\n- ${label}`;
+      const before = calls.length;
+      const data = {status:'partial',needs_input:true,input_question:promptOnly ? prompt : result,result,
+        ...(mode === 'notes' ? {route:'xa-notes',notes_chat:{id:'synthetic-notes',call_id:'email-status-call',ready:true},task_post_requested:true}
+          : mode === 'task' ? {route:'xa-admin-account-merge',task_route:'xa-admin-account-merge',task_workflow_id:'email-status-task'}
+          : {route:'xa-quick-slack',workflow_id:'email-status-escalation',workflow:{stage:'needs_input',question:promptOnly ? prompt : result}})};
+      const render = () => page.evaluate(data => {
+        chooseWorkspace(data.route === 'xa-notes' ? 'xa-notes' : 'xa-quick-slack');
+        if (data.notes_chat) notesChat = {...data.notes_chat};
+        displayRunResult(data,1);
+      },data);
+      await render();
+      assert.equal(calls.length,before,'Opening the listed email never resumes a request');
+      assert.deepEqual(await page.locator('#workflow-buttons button').allTextContents(),[label]);
+      assert.equal(await page.locator('#workflow-reply').isEnabled(),true,'Custom answers remain available');
+      if (mode === 'notes') {
+        await page.evaluate(() => {notesChat = {...notesChat,call_id:'other-email-call'};});
+        await page.getByRole('button',{name:label,exact:true}).click();
+        assert.equal(calls.length,before,'Email choices cannot answer a different caller');
+        await render();
+      }
+      const button = await page.getByRole('button',{name:label,exact:true}).elementHandle();
+      await button.click();
+      await page.waitForFunction(() => runInFlight);
+      await button.evaluate(element => element.click());
+      assert.equal(calls.length,before+1,'Double clicks cannot replay an email answer');
+      assert.equal(calls.at(-1).query,label,'Email selection does not add identity or merge consent');
+      if (mode === 'notes') assert.deepEqual(calls.at(-1).notes_chat_context,{id:'synthetic-notes',call_id:'email-status-call',action:'follow_up'});
+      else if (mode === 'task') assert.equal(calls.at(-1).task_workflow_id,'email-status-task');
+      else assert.equal(calls.at(-1).workflow_id,'email-status-escalation');
+      complete();
+      await page.waitForFunction(() => !runInFlight);
+      await button.evaluate(element => element.click());
+      assert.equal(calls.length,before+1,'Settled email choices cannot replay their request');
+    }
+  }
+  for (const mode of ['notes','task','escalation']) {
+    await page.evaluate(mode => {
+      const question = 'Which email should be kept as primary?';
+      const result = `${question}\nThe email is unknown.\n\nWhich name should be kept?\n- Alex Example`;
+      renderWorkflow({needs_input:true,input_question:question,result,
+        ...(mode === 'notes' ? {notes_chat:notesChat}
+          : mode === 'task' ? {task_workflow_id:'unrelated-list-task',task_route:'xa-admin-account-merge'}
+          : {workflow_id:'unrelated-list-escalation',workflow:{stage:'needs_input',question}})});
+    },mode);
+    assert.deepEqual(await page.locator('#workflow-buttons button').allTextContents(),['Enter primary email','No email available'],
+      'Recovery cannot use a later question’s answers for the retained question');
   }
   // A named-person identity confirmation must not fall back to text entry.
   // Reopening is read-only; each explicit answer resumes the saved escalation.
@@ -500,9 +704,6 @@ try {
     await emailYes.click();
     assert.equal(calls.length,before,'Selecting email does not run the workflow');
     assert.doesNotMatch(await page.locator('#workflow-reply').inputValue(),/Alex|same person|merge/);
-    await page.getByRole('group',{name:'Are both Alex’s?',exact:true}).getByRole('button',{name:'Yes',exact:true}).click();
-    const reply = await page.locator('#workflow-reply').inputValue();
-    assert.equal(reply,'Regarding “Are both Alex’s?”: Yes.\nRegarding “should primary@example.invalid be the primary email?”: Yes.');
     if (mode === 'notes') {
       for (const width of [1440,390]) {
         await page.setViewportSize({width,height:1100});
@@ -511,8 +712,9 @@ try {
       await page.setViewportSize({width:1440,height:1100});
       if (process.env.CONFIRMATION_SCREENSHOT) await page.locator('#workflow-panel').screenshot({path:process.env.CONFIRMATION_SCREENSHOT});
     }
-    await page.getByRole('button',{name:'Submit answer',exact:true}).click();
+    await page.getByRole('group',{name:'Are both Alex’s?',exact:true}).getByRole('button',{name:'Yes',exact:true}).click();
     await page.waitForFunction(() => runInFlight);
+    const reply = 'Regarding “Are both Alex’s?”: Yes.\nRegarding “should primary@example.invalid be the primary email?”: Yes.';
     assert.equal(calls.length,before+1);
     assert.equal(calls.at(-1).query,reply);
     if (mode === 'notes') assert.deepEqual(calls.at(-1).notes_chat_context,{id:'synthetic-notes',call_id:'combined-call',action:'follow_up'});
@@ -567,10 +769,59 @@ try {
   assert.equal(calls.length,beforePost+1);
   assert.equal(calls.at(-1).workflow_id,'synthetic-flow');
   assert.equal(calls.at(-1).workflow_action,'post_note');
-  assert.equal(calls.at(-1).query,'Slack sent — post OpsHub note');
+  assert.equal(calls.at(-1).query,'Post OpsHub note','Posting without a Slack receipt must not claim Slack was sent');
   complete();
   await page.waitForFunction(() => !runInFlight);
   assert.equal(await page.locator('#workflow-buttons button').count(),0,'Completion removes posting controls');
+  // A numbered ask that offers its own slash-separated answers renders as real
+  // controls, and a "provide its …" choice collects the value instead of
+  // submitting the ask text. Invented identities reproduce the reported shape.
+  const askQuestion = 'Choose an answer to continue the original request.\n\n'
+    + '1. Edited/caller profile: “Stephanie Or Paul” / “Paul” / another profile—provide its CONTACT link.\n'
+    + '2. Submitted lost-lockbox ticket: provide its Slack permalink / keep pending. The previously supplied links concern Home X-Ray and HOA access, not the shipment.';
+  const renderAsks = () => page.evaluate(question => {
+    chooseWorkspace('xa-quick-slack');
+    displayRunResult({status:'partial',route:'xa-quick-slack',workflow_id:'numbered-asks',
+      workflow:{stage:'needs_input',question},needs_input:true,input_question:question,result:question},1);
+  }, askQuestion);
+  await renderAsks();
+  const beforeAsks = calls.length;
+  assert.equal(await page.locator('#workflow-buttons fieldset').count(),2,'Each numbered ask is its own decision');
+  assert.deepEqual(await page.locator('#workflow-buttons fieldset legend').allTextContents(),
+    ['Edited/caller profile','Submitted lost-lockbox ticket']);
+  assert.deepEqual(await page.locator('#workflow-buttons button').allTextContents(),
+    ['Stephanie Or Paul','Paul','another profile — provide its CONTACT link','provide its Slack permalink','keep pending']);
+  assert.equal(calls.length,beforeAsks,'Rendering the numbered asks performs no action');
+  assert.match(await page.locator('[data-workflow-blocker]').textContent(),/Home X-Ray and HOA access/,
+    'The trailing explanation the controls do not show stays visible');
+  const profile = page.getByRole('group',{name:'Edited/caller profile',exact:true});
+  const ticket = page.getByRole('group',{name:'Submitted lost-lockbox ticket',exact:true});
+  await profile.getByRole('button',{name:'Paul',exact:true}).click();
+  assert.equal(calls.length,beforeAsks,'Selecting one numbered answer never submits the other ask');
+  await ticket.getByRole('button',{name:'provide its Slack permalink',exact:true}).click();
+  const permalink = page.getByRole('textbox',{name:'Slack permalink',exact:true});
+  assert.equal(await permalink.isVisible(),true,'A value request opens its own field');
+  assert.match(await page.locator('#workflow-reply').inputValue(),/provide its Slack permalink:\s*$/,
+    'The value field is labeled, and no placeholder value is invented');
+  await page.locator('#workflow-continue').click();
+  assert.equal(calls.length,beforeAsks,'An unset value cannot be submitted');
+  await permalink.fill('https://example.invalid/archives/C000000/p1700000000000000');
+  await page.locator('#workflow-continue').click();
+  await page.waitForFunction(() => runInFlight);
+  assert.equal(calls.length,beforeAsks+1);
+  assert.equal(calls.at(-1).query,'Edited/caller profile\nPaul\n\nSubmitted lost-lockbox ticket\nprovide its Slack permalink: https://example.invalid/archives/C000000/p1700000000000000');
+  assert.equal(calls.at(-1).workflow_id,'numbered-asks');
+  complete();
+  await page.waitForFunction(() => !runInFlight);
+  // The other offered answer submits as itself, with no invented value.
+  await renderAsks();
+  const keptBefore = calls.length;
+  await ticket.getByRole('button',{name:'keep pending',exact:true}).click();
+  await profile.getByRole('button',{name:'Stephanie Or Paul',exact:true}).click();
+  await page.locator('#workflow-continue').click();
+  await page.waitForFunction(() => runInFlight);
+  assert.equal(calls.length,keptBefore+1);
+  assert.equal(calls.at(-1).query,'Edited/caller profile\nStephanie Or Paul\n\nSubmitted lost-lockbox ticket\nkeep pending');
   assert.deepEqual(errors,[]);
-  console.log('PASS: Every pending question has a button; offered names, meaning alternatives, email entry/unavailable and identity choices retain context; saved questions reopen safely; unknown wording opens inline entry; stale typed/button replies and duplicate clicks are blocked.');
+  console.log('PASS: Every pending question has a button; offered names, meaning alternatives, numbered slash-separated asks, email entry/unavailable and identity choices retain context; saved questions reopen safely; unknown wording opens inline entry; stale typed/button replies and duplicate clicks are blocked.');
 } finally {complete?.();await browser.close();server.closeAllConnections();await new Promise(resolve => server.close(resolve));}

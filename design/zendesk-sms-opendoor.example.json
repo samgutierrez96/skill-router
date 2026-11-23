@@ -1,0 +1,9 @@
+{
+  "enabled": false,
+  "mode": "opendoor_webhook",
+  "scope": "verified_existing_sms",
+  "api_connection": {
+    "operator_id": 0,
+    "service_actor_id": 0
+  }
+}

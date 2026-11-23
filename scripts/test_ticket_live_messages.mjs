@@ -12,7 +12,11 @@ const review = (number, id = incomingId) => ({ticket_id:number,status:'open',req
 const chats = ['5123456','5123457'].map(ticket_id => ({ticket_id,running:false,updated:1,
   ticket_review:{...review(ticket_id,101),checked_at:1},turns:[{role:'assistant',status:'finished',
     text:'```\nExisting synthetic customer draft.\n```\n\n```\nExisting synthetic internal note.\n```',incoming_id:101}]}));
-const allowed = new Set(['index.html','sidebar.js','sidebar.css','history-view.js','conversation-view.js',
+const sourceReview = {role:'assistant',status:'finished',response_kind:'maintenance',
+  text:'Synthetic reusable guidance was already covered.',
+  correction_save:{status:'already_covered',evidence_verified:true,message:'Synthetic source evidence verified.'}};
+chats[0].turns.push(sourceReview);
+const allowed = new Set(['index.html','sidebar.js','sidebar.css','history-view.js','conversation-view.js','thread-rail.js',
   'theme.js','theme.css','ticket-review.js','ticket-review.css','ticket-submit.js','ticket-submit.css',
   'ticket-note-submit.js','automatic-corrections.js']);
 const server = createServer(async (req,res) => {
@@ -65,6 +69,8 @@ try {
   assert.match(await page.locator('#ticket-incoming').textContent(),/customer reply 101/);
   assert.equal(await page.locator('#ticket-incoming script').count(),0);
   assert.equal(await page.evaluate(()=>window.replyTimers.length),1,'One shared 15-second message/inbox timer');
+  assert.equal(await page.getByText('Existing guidance verified · Your existing drafts are below',{exact:true}).isVisible(),true,
+    'The current request notice remains visible before another message arrives');
   const tick = () => page.evaluate(()=>window.replyTimers[0]());
   await page.locator('#output .card-menu summary').first().click();
   await page.locator('#output .card-menu-action').first().click();
@@ -73,19 +79,62 @@ try {
   incomingId=102;
   await tick();
   assert.match(await page.locator('#ticket-incoming').textContent(),/customer reply 102/,'An arriving reply appears without View reply or Draft reply');
-  assert.match(await page.locator('[data-incoming-help]').textContent(),/New customer reply.*drafts have not been updated/);
-  assert.equal(await page.locator('#ticket-incoming details').evaluate(el=>el.open),true,'A new undrafted reply is visible');
+  assert.match(await page.locator('[data-incoming-help]').textContent(),/New customer reply.*Earlier drafts are hidden/);
+  assert.equal(await page.locator('#ticket-reply-needed').isVisible(),true);
+  assert.equal(await page.locator('#output .copy-card').first().isVisible(),false,'Old customer reply is not presented as a response to the new message');
+  assert.equal(await page.locator('#output .copy-card').nth(1).isVisible(),false,'Old internal note is hidden too');
+  assert.equal(await page.locator('.draft-pair-nav').isVisible(),false,'Old reply/note tabs are not actionable');
+  assert.equal(await page.locator('[data-submit-prepare]').isDisabled(),true,'Old drafts cannot be reviewed for submission');
+  await page.locator('[data-submit-prepare]').dispatchEvent('click');
+  assert.equal(await page.locator('#ticket-incoming details').evaluate(el=>el.open),false,'A new undrafted reply keeps its visible excerpt without expanding the full message');
   assert.equal(await page.locator('#output .output-editor').first().inputValue(),'Unsent operator draft edit.');
   assert.equal(await page.locator('#query').inputValue(),'Unsent operator follow-up.');
+  assert.equal(await page.getByText('Existing guidance verified · Your existing drafts are below',{exact:true}).isVisible(),false,
+    'Old guidance must not read as the current response after a new customer reply');
+  assert.equal(await page.locator('#correction-receipt').isVisible(),false,'Settled old source receipts do not clutter the new reply');
+  assert.equal(await page.locator('#request-time').isVisible(),false,'Old processing time is not attributed to the new reply');
+  assert.equal(await page.locator('[data-previous-ticket-response]').evaluate(el=>el.open),false);
+  await page.locator('[data-previous-ticket-response] > summary').click();
+  assert.equal(await page.getByText('Existing guidance verified · Your existing drafts are below',{exact:true}).isVisible(),true,
+    'Previous request details remain available on demand');
+  await tick();
+  assert.equal(await page.locator('[data-previous-ticket-response]').evaluate(el=>el.open),true,'Unchanged polling preserves manual expansion');
+  await page.locator('[data-previous-ticket-response] > summary').click();
   for (const width of [1440,390]) {
     await page.setViewportSize({width,height:1000});
     for (const theme of ['light','dark']) {
       await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);
       assert.equal(await page.locator('.conversation-body').evaluate(el=>el.scrollWidth>el.clientWidth),false);
+      const action=page.locator('#ticket-incoming [data-incoming-draft]');
+      const actionBox=await action.boundingBox(),footerBox=await page.locator('.ticket-incoming-footer').boundingBox();
+      assert.ok(actionBox.height>=44,'The main action retains the current 44px minimum target on every screen');
+      assert.ok(actionBox.width>=200 || width===390,'Desktop drafting is a prominent primary action');
+      if(width===390)assert.ok(Math.abs(actionBox.width-footerBox.width)<2,'The mobile action spans the full card width');
+      assert.equal(await page.getByRole('button',{name:'Draft reply',exact:true}).count(),1,'One accessible drafting action, not a duplicate button');
+      assert.equal(await page.getByRole('heading',{name:'Draft your next reply',exact:true}).isVisible(),true);
+      await action.focus();
+      assert.equal(await action.evaluate(el=>el===document.activeElement),true,'The large action is keyboard reachable');
+      if(process.env.DRAFT_ACTION_SCREENSHOT_DIR)await page.locator('#ticket-incoming').screenshot({path:`${process.env.DRAFT_ACTION_SCREENSHOT_DIR}/draft-reply-${width}-${theme}.png`});
       if (process.env.REPLY_REFRESH_SCREENSHOT) await page.screenshot({path:process.env.REPLY_REFRESH_SCREENSHOT.replace('.png',`-${width}-${theme}.png`)});
     }
   }
   await page.setViewportSize({width:1440,height:1000});
+  await page.evaluate(()=>{
+    requestRuns().set('synthetic-button-busy',{id:'synthetic-button-busy',ticketId:'5123456',state:'running'});
+    TicketReview.instance.refreshActions();
+  });
+  assert.equal(await page.locator('#ticket-incoming [data-incoming-draft]').isDisabled(),true);
+  assert.equal(await page.locator('#ticket-incoming [data-incoming-draft]').textContent(),'Working…','An unrelated ticket request must not claim to draft');
+  await page.evaluate(()=>{requestRuns().get('synthetic-button-busy').query='Why is the draft hidden?';TicketReview.instance.refreshActions();});
+  assert.equal(await page.locator('#ticket-incoming [data-incoming-draft]').textContent(),'Working…','Mentioning a draft in a question is not draft generation');
+  await page.evaluate(()=>{requestRuns().get('synthetic-button-busy').query=ticketReplyCheckQuery('5123456');TicketReview.instance.refreshActions();});
+  assert.equal(await page.locator('#ticket-incoming [data-incoming-draft]').textContent(),'Drafting…');
+  await page.evaluate(()=>{requestRuns().delete('synthetic-button-busy');TicketReview.instance.refreshActions();});
+  assert.equal(await page.locator('#ticket-incoming [data-incoming-draft]').isEnabled(),true);
+  await page.locator('#ticket-incoming summary').click();
+  assert.equal(await page.locator('#ticket-incoming details').evaluate(el=>el.open),true,'Full context opens on request');
+  await tick();
+  assert.equal(await page.locator('#ticket-incoming details').evaluate(el=>el.open),true,'Polling preserves manual expansion');
   await page.locator('#ticket-incoming summary').click();
   await page.locator('#ticket-incoming [data-incoming-draft]').focus();
   await page.evaluate(()=>document.querySelector('#ticket-incoming').dataset.unchanged='yes');
@@ -95,6 +144,31 @@ try {
   assert.equal(await page.locator('#ticket-incoming details').evaluate(el=>el.open),false,'An unchanged check preserves manual collapse');
   await page.evaluate(chat=>renderTicketChat(chat),chats[0]);
   assert.match(await page.locator('#ticket-incoming').textContent(),/customer reply 102/,'Old saved-draft metadata cannot roll back a verified message');
+  // Restoring a historical response after arrival follows the same display path.
+  await page.evaluate(({chat,review})=>displayRunResult({...review,route:'zendesk',ticket_id:chat.ticket_id,
+    result:review.text,ticket_chat:chat}),{chat:chats[0],review:sourceReview});
+  assert.equal(await page.getByText('Existing guidance verified · Your existing drafts are below',{exact:true}).isVisible(),false);
+  assert.equal(await page.locator('#output .copy-card').first().isVisible(),false,'Reopening an old source review cannot reveal stale drafts');
+  await page.evaluate(chat=>displayRunResult({route:'zendesk',ticket_id:chat.ticket_id,status:'cancelled',ticket_chat:chat}),chats[0]);
+  assert.equal(await page.getByText('Request stopped · Last saved drafts preserved · Nothing sent by this request',{exact:true}).isVisible(),false);
+  assert.equal(await page.locator('#output .copy-card').count(),2,'Stopped historical work never removes saved drafts');
+  await page.evaluate(()=>renderRequestRecovery({id:'synthetic-stop',ticketId:'5123456',state:'cancelled',data:{status:'cancelled'}}));
+  assert.equal(await page.locator('#request-recovery-details').evaluate(el=>el.open),false,'Old stopped-request recovery starts collapsed');
+  assert.equal(await page.locator('#request-recovery-summary').isVisible(),true);
+  await page.locator('#request-recovery-summary').click();
+  await tick();
+  assert.equal(await page.locator('#request-recovery-details').evaluate(el=>el.open),true,'Polling does not close manually expanded recovery');
+  await page.evaluate(()=>renderRequestRecovery({id:'synthetic-error',ticketId:'5123456',state:'error',data:{status:'error'}}));
+  assert.equal(await page.locator('#request-recovery-details').evaluate(el=>el.open),true,'Actual errors keep their recovery controls visible');
+  await page.evaluate(chat=>displayRunResult({route:'zendesk',ticket_id:chat.ticket_id,status:'finished',response_kind:'maintenance',
+    result:'Synthetic unverified source save.',ticket_chat:chat,
+    correction_save:{status:'blocked',message:'Synthetic source owner needs verification.'}}),chats[0]);
+  assert.equal(await page.locator('#correction-receipt').isVisible(),true,'Unresolved source-save blockers remain visible');
+  assert.equal(await page.getByText('Future-use save blocked · Existing drafts preserved',{exact:true}).isVisible(),true);
+  await page.evaluate(chat=>displayRunResult({route:'zendesk',ticket_id:chat.ticket_id,status:'error',
+    message:'Synthetic draft update failed.',ticket_chat:chat}),chats[0]);
+  assert.equal(await page.getByText('Request incomplete · Previous draft preserved',{exact:true}).isVisible(),true,
+    'An actual failed request is not hidden just because a newer message exists');
   failRead=true;
   await page.evaluate(()=>TicketReview.instance.refreshCurrent(true));
   assert.match(await page.locator('#ticket-live-status').textContent(),/refresh unavailable/);
@@ -131,6 +205,7 @@ try {
   held.shift()();
   await page.waitForTimeout(50);
   assert.equal(await page.locator('#ticket-incoming').getAttribute('data-ticket-id'),'5123457');
+  assert.equal(await page.locator('[data-previous-ticket-response]').count(),0,'Previous-ticket notices never leak across navigation');
   assert.doesNotMatch(await page.locator('#ticket-incoming').textContent(),/customer reply 106/);
   // The inbox retains list checks, while closing it retains message checks.
   await page.locator('#ticket-inbox-open').click();
@@ -146,6 +221,23 @@ try {
   await page.reload();
   await page.waitForFunction(()=>document.querySelector('#ticket-incoming').textContent.includes('customer reply 203'));
   assert.equal(await page.locator('#ticket-inbox').evaluate(el=>el.open),false,'Restoring a saved ticket checks current messages without opening its inbox');
+  assert.equal(await page.locator('#output .copy-card').first().isVisible(),false,'Reloaded tickets hide drafts that predate the current reply');
+  await page.evaluate(chat=>displayRunResult({route:'zendesk',ticket_id:chat.ticket_id,status:'cancelled',ticket_chat:chat}),chats[1]);
+  assert.equal(await page.locator('[data-previous-ticket-response]').count(),1);
+  chats[1].turns.push({role:'assistant',status:'finished',incoming_id:203,
+    text:'```\nUpdated synthetic reply.\n```\n\n```\nUpdated synthetic note.\n```'});
+  await page.evaluate(chat=>{
+    requestRuns.ticketHistory=requestRuns.ticketHistory.filter(item=>item.ticket_id!==chat.ticket_id).concat(chat);
+    displayRunResult({route:'zendesk',ticket_id:chat.ticket_id,status:'finished',reply_check:true,reply_check_draft:true,
+      result:chat.turns.at(-1).text,ticket_chat:chat});
+    TicketReview.instance.refreshActions();
+  },chats[1]);
+  assert.equal(await page.locator('[data-previous-ticket-response]').count(),0,'A draft bound to the current reply exits the previous-request presentation');
+  assert.equal(await page.getByText('Drafts ready · Not sent or posted',{exact:true}).isVisible(),true);
+  assert.equal(await page.locator('#ticket-reply-needed').isVisible(),false);
+  assert.equal(await page.getByRole('heading',{name:'Draft your next reply',exact:true}).isVisible(),false,'The large next-step prompt disappears once a matching draft is ready');
+  assert.equal(await page.locator('#output .copy-card').first().isVisible(),true,'Only the newly bound draft returns to the active reply area');
+  assert.match(await page.locator('#output .copy-card').first().textContent(),/Updated synthetic reply/);
   // Hidden/non-ticket workspaces do not fetch messages or leak late results.
   const reads=()=>requests.filter(r=>r.path==='/api/zendesk-review'&&r.payload.action==='read').length;
   const beforeHidden=reads();
@@ -154,6 +246,7 @@ try {
   await page.evaluate(()=>{Object.defineProperty(document,'hidden',{configurable:true,get:()=>false});clearForm();activeTicket=null;workflowMode.value='xa-notes';});
   await tick();assert.equal(reads(),beforeHidden);
   assert.equal(await page.locator('#ticket-live-status').isVisible(),false);
+  assert.equal(await page.locator('#ticket-reply-needed').isVisible(),false,'The new-reply state cannot leak to another workflow');
   assert.ok(requests.every(r=>r.path!=='/api/run' && (!/submit|post|send/.test(r.path)
     || ['receipts','note_receipts','options'].includes(r.payload.action))));
   assert.deepEqual(errors,[]);

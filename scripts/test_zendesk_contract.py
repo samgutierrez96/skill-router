@@ -49,6 +49,57 @@ class ZendeskContractTests(unittest.TestCase):
             with self.assertRaises(FileNotFoundError):
                 server.build_handoff(skill, "ticket 5102608", [])
 
+    def test_ticket_merge_recipe_is_indexed_owned_and_versioned(self):
+        item = next(x for x in server.load_registry() if x['id'] == 'zendesk')
+        skill = server.read_skill(item)
+        source = Path(skill['source'])
+        recipe = source.parent / 'recipes/ticket-merge.md'
+        owned = server.owning_source_catalog().snapshot('zendesk')
+        # Snapshot verifies the active source, canonical mirror and inventory hash.
+        self.assertIn(str(recipe), owned)
+        self.assertEqual(owned[str(recipe)]['text'], recipe.read_text())
+        self.assertIn('(recipes/ticket-merge.md)', source.read_text())
+        prompt = server.build_handoff(skill, 'Review this synthetic split conversation.', [])
+        self.assertIn('(recipes/ticket-merge.md)', prompt)
+        self.assertIn('Missing capability → verified manual handoff.', prompt)
+        guide = server.owning_source_catalog().operator_guide('zendesk','ticket-merge')
+        self.assertTrue(guide['source_verified'])
+        self.assertIn('Merge into another ticket',guide['guide'])
+        self.assertIn('cannot be undone',guide['guide'])
+        self.assertNotIn('## Execute once',guide['guide'])
+        from build_operator_guides import bundle
+        import json
+        self.assertEqual(json.loads((server.ROOT / 'operator-guides.json').read_text()),
+                         bundle(server.owning_source_catalog()))
+
+        # Existing native sessions must detect recipe-only changes too, without
+        # modifying the owning source or contacting any live service.
+        before = server.workflow_source_revision('zendesk')
+        actual_read = Path.read_text
+
+        def changed_recipe(path, *args, **kwargs):
+            text = actual_read(path, *args, **kwargs)
+            return text + '\nSynthetic recipe revision.\n' if path == recipe else text
+
+        with patch.object(Path, 'read_text', changed_recipe):
+            self.assertNotEqual(before, server.workflow_source_revision('zendesk'))
+
+    def test_focused_agent_photo_card_is_owned_linked_and_revision_tracked(self):
+        item = next(x for x in server.load_registry() if x['id'] == 'zendesk')
+        source = Path(item['source'])
+        card = source.parent / 'recipes/agent-assessment-photos.md'
+        owned = server.owning_source_catalog().snapshot('zendesk')
+        self.assertIn(str(card),owned)
+        for path in (source,source.with_name('FAST-INDEX.md'),source.with_name('ROUTING-GATES.md')):
+            self.assertIn('agent-assessment-photos.md',path.read_text())
+        before = server.workflow_source_revision('zendesk')
+        original = Path.read_text
+        def changed(path,*args,**kwargs):
+            text = original(path,*args,**kwargs)
+            return text+'\nSynthetic recipe revision.\n' if path == card else text
+        with patch.object(Path,'read_text',changed):
+            self.assertNotEqual(before,server.workflow_source_revision('zendesk'))
+
     def test_leading_summary_moves_without_changing_copy_boxes(self):
         original = "Internal evidence summary.\n\n" + self.valid + "\n\nAppendix: known gap."
         fixed = server.sanitize_result("zendesk", "ticket 5102608", original)
@@ -74,6 +125,30 @@ class ZendeskContractTests(unittest.TestCase):
                        '```text\nWrong fence\n```', '```\nTicket #5123456 was updated.\n```'):
             self.assertIsNone(server.merge_internal_note_edit(self.valid, result), result)
         self.assertIsNone(server.merge_internal_note_edit('No previous validated reply.', '```\n'+note+'\n```'))
+
+    def test_mobile_app_account_deletion_returns_a_customer_answer(self):
+        item = next(x for x in server.load_registry() if x['id'] == 'zendesk')
+        skill = server.read_skill(item)
+        package = Path(skill['source']).parent
+        initial = package / 'recipes/privacy-initial.md'
+        follow_up = package / 'recipes/privacy-follow-up.md'
+        owned = server.owning_source_catalog().snapshot('zendesk')
+        # Snapshot verifies the active sources, canonical mirrors and inventory hashes.
+        for path in (initial, follow_up):
+            self.assertIn(str(path), owned)
+            self.assertEqual(owned[str(path)]['text'], path.read_text())
+        self.assertIn('Mobile-app account deletion is a customer answer, not a hold.',
+                      initial.read_text())
+        self.assertIn('a bare hold is not', follow_up.read_text())
+        self.assertIn('A failed in-app account deletion still has a supported customer answer.',
+                      follow_up.read_text())
+        self.assertIn('support@opendoor.com', follow_up.read_text())
+        self.assertIn('privacy.opendoor.com', follow_up.read_text())
+        # The delivered handoff must route the case to a draft, not a bare hold.
+        prompt = server.build_handoff(skill, 'ticket 5284025', [])
+        for needle in ('(recipes/privacy-initial.md)', '(recipes/privacy-follow-up.md)',
+                       'support@opendoor.com', 'privacy.opendoor.com', 'not a hold'):
+            self.assertIn(needle, prompt)
 
 
 if __name__ == "__main__":

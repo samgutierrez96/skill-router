@@ -1,6 +1,6 @@
 // Full UI with synthetic HTTP only. Never connects to Zendesk or a model.
 import assert from 'node:assert/strict';
-import {createServer} from 'node:http';
+import {createServer} from './browser_fixture.mjs';
 import {readFile} from 'node:fs/promises';
 import {createRequire} from 'node:module';
 const {chromium} = createRequire(import.meta.url)('playwright');
@@ -25,6 +25,14 @@ const server = createServer(async (req,res) => {
     else if (path === '/api/notes-chat') data = {...data,notes_chat:{id:'synthetic',ready:true}};
     else if (path === '/api/run') data = {...data,route:'zendesk',ticket_id:body.ticket_id,
       result:'```\nSynthetic reply.\n```\n\n```\nSynthetic note.\n```'};
+    else if (path === '/api/zendesk-review' && body.action === 'read') {
+      // Typed ticket entry now verifies message/ownership evidence before run.
+      // Keep the existing navigation assertions against that complete fixture.
+      const owner = body.ticket_id === '5123457' ? 'yours' : ownership;
+      data = {...data,review_id:'a'.repeat(32),ticket:{ticket_id:body.ticket_id,status:'open',
+        ownership:owner,draft_allowed:['yours','unassigned'].includes(owner),checked_at:Date.now()/1000,
+        requester_id:42,incoming_id:101,latest_customer_message:{id:101,author_id:42,body:'Synthetic customer question.'}}};
+    }
     else if (path === '/api/zendesk-status') {
       if(holdStatuses)await new Promise(resolve=>statusWaiters.push(resolve));
       if (offline) { res.writeHead(400,{'Content-Type':'application/json'});res.end(JSON.stringify({status:'error',message:'Synthetic connection failure'}));return; }
@@ -36,7 +44,7 @@ const server = createServer(async (req,res) => {
     res.setHeader('Content-Type','application/json');res.end(JSON.stringify(data));return;
   }
   const file = path === '/' ? 'index.html' : path.slice(1);
-  if (!['index.html','history-view.js','conversation-view.js','sidebar.js','sidebar.css','theme.js','theme.css',
+  if (!['index.html','history-view.js','conversation-view.js','thread-rail.js','sidebar.js','sidebar.css','theme.js','theme.css',
     'ticket-review.js','ticket-review.css','ticket-submit.js','ticket-submit.css','ticket-note-submit.js'].includes(file)) {
     res.writeHead(404);res.end();return;
   }
@@ -74,6 +82,7 @@ try {
   releaseStatuses();
   await row.getByText('Open · Yours',{exact:true}).waitFor();
   await row.getByText('Updating…',{exact:true}).waitFor({state:'hidden'});
+  await row.evaluate(el=>el.dataset.retained='yes'); // The reload above intentionally created a new document.
   await page.evaluate(() => {
     const run = requestRuns().get('synthetic-zendesk');
     Object.assign(run.data,{status:'needs_input',needs_input:true,needs_clean_session:true});
@@ -144,7 +153,7 @@ try {
   label = 'Solved'; await focus(); await row.getByText('Solved',{exact:true}).waitFor();
   await page.evaluate(() => {
     const original = requestRuns().get('synthetic-zendesk');
-    requestRuns().set('synthetic-open',{...original,id:'synthetic-open',ticketId:'5123457',
+    requestRuns().set('synthetic-open',{...original,id:'synthetic-open',ticketId:'5123457',createdAt:Date.now()-86400000,updatedAt:Date.now()-86400000,
       query:'Ticket #5123457',data:{status:'finished',result:'Synthetic open ticket draft'}});
     renderRequestActivity();
     renderCleanSessionNotice({ticket_id:'5123456',has_session:true,instruction_mode:'legacy',turns:[
@@ -152,6 +161,21 @@ try {
   });
   const openRow = page.locator('.conversation-row').filter({hasText:'Ticket #5123457'});
   await openRow.getByText('Open · Yours',{exact:true}).waitFor();
+  await page.locator('#query').fill('Synthetic unsent operator text.');
+  const viewedState=()=>page.evaluate(()=>({ticket:activeTicket,
+    composer:document.querySelector('#query').value,output:document.querySelector('#output').textContent}));
+  const beforeReorder=await viewedState();
+  const sidebarOrder=()=>page.locator('#request-list .conversation-row').evaluateAll(rows=>rows.map(row=>row.dataset.conversationKey));
+  assert.deepEqual(await sidebarOrder(),['ticket:5123457','ticket:5123456'],'Verified older waiting work leads the newer solved work log');
+  assert.equal(await page.locator('#request-list .history-group').first().textContent(),'Waiting on you');
+  assert.equal(await page.locator('#request-list .history-group').last().textContent(),'Today');
+  label='Open';await focus();await row.getByText('Open · Yours',{exact:true}).waitFor();
+  assert.deepEqual(await sidebarOrder(),['ticket:5123457','ticket:5123456'],'A reopened ticket rejoins behind the older wait');
+  assert.equal(await page.locator('#request-list .history-group').count(),1,'All verified open tickets share the waiting queue');
+  label='Solved';await focus();await row.getByText('Solved',{exact:true}).waitFor();
+  assert.deepEqual(await sidebarOrder(),['ticket:5123457','ticket:5123456'],'A solve leaves the waiting queue without displacing the older pending item');
+  assert.deepEqual(await viewedState(),beforeReorder,'Lifecycle reordering preserves the viewed ticket, output and unsent composer');
+  assert.equal(await row.getAttribute('data-retained'),'yes','Status sorting preserves the mounted row');
   for (const theme of ['light','dark']) {
     await page.evaluate(theme => document.documentElement.dataset.theme = theme,theme);
     const styles = await page.evaluate(() => ['resolved','open'].map(tone => {

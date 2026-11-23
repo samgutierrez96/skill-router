@@ -1,9 +1,8 @@
 // Synthetic historical queue failures; no model, live tickets, sends or posts.
 import assert from 'node:assert/strict';
-import {createServer} from 'node:http';
+import {createServer,artifactPath} from './browser_fixture.mjs';
 import {readFile} from 'node:fs/promises';
 import {createRequire} from 'node:module';
-import {fileURLToPath} from 'node:url';
 const {chromium} = createRequire(import.meta.url)('playwright');
 const root = new URL('../', import.meta.url);
 const now = Date.now();
@@ -85,7 +84,7 @@ try {
   await page.setViewportSize({width:390,height:844});
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth),false,'Recovery controls fit a narrow viewport');
   await page.setViewportSize({width:1100,height:900});
-  await page.screenshot({path:fileURLToPath(new URL('../.runtime/test-artifacts/ticket-queue-recovery.png',import.meta.url)),fullPage:true});
+  await page.screenshot({path:await artifactPath('ticket-queue-recovery.png'),fullPage:true});
   await page.locator('#clean-session-draft').click();
   await page.waitForFunction(() => document.querySelector('#submit').disabled);
   await page.evaluate(() => document.querySelector('#clean-session-draft').click());
@@ -100,6 +99,22 @@ try {
   await page.waitForFunction(() => !document.querySelector('#submit').disabled);
   assert.equal(await page.locator('#output .copy-card').count(),2);
   assert.equal(await page.locator('#clean-session-notice').isVisible(),false,'Successful new drafts clear the old warning');
+  // A selected ticket error must use its own retained conversation, not the
+  // non-ticket Resume guard that used to reject a bare proceed command.
+  await page.evaluate(()=>showRequest('blocked-1'));
+  await page.waitForFunction(()=>document.querySelector('#ticket-history-label').textContent.includes('5123457'));
+  finish=null;
+  await page.locator('#query').fill('proceed');
+  await page.locator('#submit').click();
+  for(let i=0;i<100&&!finish;i++)await new Promise(resolve=>setTimeout(resolve,10));
+  assert.ok(finish,'One-word continuation of a selected errored ticket must reach its retained workflow');
+  const continuation=requests.filter(request=>request.path==='/api/run');
+  assert.equal(continuation.length,2);
+  assert.equal(continuation[1].payload.ticket_id,'5123457');
+  assert.equal(continuation[1].payload.query,'proceed');
+  assert.equal(continuation[1].payload.workflow_resume,undefined,'Zendesk never borrows a non-ticket workflow identity');
+  assert.equal(continuation[1].payload.chat_binding.original_workflow_id,'ticket:5123457');
+  finish();await page.waitForFunction(()=>!runInFlight);
   assert.deepEqual(errors,[]);
   console.log('PASS: queue/format failures retain recovery after refresh/reload; correct ticket without cache; drafts preserved; one explicit draft-only recovery; no automatic replay.');
 } finally {

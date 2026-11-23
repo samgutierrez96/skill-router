@@ -29,7 +29,7 @@ const server=createServer(async(req,res)=>{
     res.setHeader('Content-Type','application/json');res.end(JSON.stringify(data));return;
   }
   const file=path==='/'?'index.html':path.slice(1);
-  if(!['index.html','ticket-review.js','ticket-note-submit.js','ticket-review.css','sidebar.js','sidebar.css','history-view.js','conversation-view.js'].includes(file)){res.writeHead(404);res.end();return;}
+  if(!['index.html','ticket-review.js','ticket-note-submit.js','ticket-review.css','sidebar.js','sidebar.css','history-view.js','conversation-view.js','thread-rail.js'].includes(file)){res.writeHead(404);res.end();return;}
   res.setHeader('Content-Type',file.endsWith('.js')?'text/javascript':file.endsWith('.css')?'text/css':'text/html');
   res.end(await readFile(new URL(file,root)));
 });

@@ -163,7 +163,10 @@ class TaskFlowTests(unittest.TestCase):
                 self.assertEqual(args[2], server.resolve_source(source))
                 self.assertTrue(kwargs['preload_source'])
                 self.assertTrue(kwargs['retain_session'])
-                self.assertEqual(kwargs['timeout'],900 if route=='xa-admin-account-merge' else 240)
+                self.assertEqual(kwargs['timeout'],taskflows.WORKFLOW_TIMEOUT_SECONDS)
+                # Every retained operational route pins effort explicitly. Leaving it
+                # to the global default let the tool-heaviest route inherit "high".
+                self.assertEqual(kwargs['reasoning_effort'],'low')
                 self.assertIsNone(kwargs['resume_thread'])
                 self.assertIn('task_workflow_id', result)
                 server.execute_with_codex('unused', route, query='answer', request_id='answer', task_workflow_id=result['task_workflow_id'])

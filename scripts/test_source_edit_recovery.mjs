@@ -75,12 +75,14 @@ try {
   assert.equal(await retry.isVisible(),true);
   assert.match(await page.locator('#recovery-message').innerText(),/will not send Slack/);
   const handle = await retry.elementHandle();
-  await retry.click();
+  await page.locator('#query').fill('proceed');
+  await page.locator('#query').press('Enter');
   await page.waitForFunction(() => runInFlight);
   await handle.evaluate(button => button.click());
   assert.equal(calls.length,2,'An explicit edit retry submits only once');
   assert.equal(calls[1].query,query);
   assert.equal(calls[1].review_context_id,'old-edit');
+  assert.equal(await page.locator('#query').inputValue(),'','The one-word repair command is consumed once');
   for (const field of ['workflow_id','workflow_action','task_workflow_id','escalation_mode','notes_chat_context']) {
     assert.equal(calls[1][field],undefined,`${field} must not enter source recovery`);
   }

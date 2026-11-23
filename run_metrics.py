@@ -7,11 +7,11 @@ import tool_receipts
 from datetime import datetime, timezone
 
 _lock = threading.Lock()
-METRICS_PATH = Path(__file__).parent / '.runtime' / 'run-metrics.jsonl'
+METRICS_PATH = Path(os.environ.get('SKILL_ROUTER_STATE_DIR', Path(__file__).parent / '.runtime')) / 'run-metrics.jsonl'
 
 
 def record(response, path=None):
-    if response.get('execution_mode') not in {'codex-app-server', 'codex-project'}:
+    if response.get('execution_mode') not in {'codex-app-server', 'codex-project', 'local-draft-edit', 'local-draft-reuse'}:
         return False
     path = Path(path) if path else METRICS_PATH
     runtime = response.get('runtime_details', {})
@@ -23,9 +23,11 @@ def record(response, path=None):
              'skill_revision': response.get('skill_revision'),
              'runtime': {key: runtime.get(key) for key in ('runtime_reused', 'model', 'reasoning_effort',
                         'service_tier', 'project_instructions_loaded', 'approval_review', 'approval_policy', 'sandbox',
-                        'read_tool_schemas_preloaded')},
+                        'read_tool_schemas_preloaded', 'connector_readiness')},
              'timing': numeric(response.get('timing', {})),
              'runtime_timing': numeric(response.get('runtime_timing', {}))}
+    if response.get('execution_mode') in {'local-draft-edit', 'local-draft-reuse'}:
+        entry['model_calls'] = 0
     usage = response.get('usage') or {}
     receipt = tool_receipts.sanitize(response.get('tool_receipts'))
     if receipt is not None:

@@ -59,7 +59,7 @@
       }
     }
     async function prepare() {
-      if(preparing || sending || current().busy || !card) return;
+      if(preparing || sending || current().busy || current().staleDraft || !card) return;
       const view=current(), text=body(), version=++revision;
       preparing=true; approval=null;
       panel.querySelector('[data-note-review]').replaceChildren();
@@ -67,7 +67,7 @@
       const button=panel.querySelector('[data-note-prepare]');button.disabled=true;
       try {
         const data=await request({action:'prepare_note',ticket_id:view.ticket,body:text});
-        if(version!==revision || !selected(view) || body()!==text)return;
+        if(version!==revision || !selected(view) || current().staleDraft || body()!==text)return;
         if(data.ticket_id!==view.ticket || data.body!==text)throw Error('The returned approval did not match this ticket and text. Nothing was posted.');
         show(data,view);
       } catch(error) {
@@ -77,7 +77,7 @@
     async function post() {
       if(sending || !approval || approval.state!=='ready')return;
       const approved=approval;
-      if(!selected(approved.view) || body()!==approved.body || Date.now()/1000>approved.expires_at) {
+      if(!selected(approved.view) || current().staleDraft || body()!==approved.body || Date.now()/1000>approved.expires_at) {
         invalidate();return;
       }
       sending=true;

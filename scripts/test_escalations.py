@@ -34,6 +34,47 @@ def result(stage="drafted", text=NOTE, **kwargs):
 
 
 class EscalationTests(unittest.TestCase):
+    def test_participant_mismatch_retains_authority_without_auto_continuation(self):
+        # Mocked owner output tests transport only, not model identity reasoning.
+        for channel in ('listing-partner', 'hsa'):
+            for mismatch in ('target name', 'caller/property relationship', 'address', 'target role'):
+                with self.subTest(channel=channel, mismatch=mismatch), tempfile.TemporaryDirectory() as directory:
+                    path = Path(directory) / 'workflow.json'
+                    calls = []
+                    question = (f'The stated {mismatch} differs from the verified {channel} case. '
+                                'Which case should I use?\n- Use the verified case\n- Correct the supplied case')
+                    def run(*args):
+                        calls.append(args)
+                        return {'status':'finished', 'session_id':'mismatch-session',
+                                'result':question + '\n\nSlack not sent. OpsHub note not posted.'}
+                    flows = escalations.Workflows(path)
+                    first = flows.execute('Escalate to Alex Example', run,
+                        requested='send_and_post', project_native=True, request_id='mismatch')
+                    self.assertEqual(len(calls), 1, 'No automatic second model turn')
+                    self.assertEqual(first['workflow']['stage'], 'needs_input')
+                    self.assertIn(question, first['workflow']['question'])
+                    self.assertNotIn('posted_note', first['workflow'])
+                    self.assertNotIn('draft_id', first['workflow'])
+                    # Reading saved work is inert; an answer stays with its source case.
+                    flows = escalations.Workflows(path)
+                    self.assertEqual(len(calls), 1)
+                    flows.execute('Correct the supplied case', run,
+                        workflow_id=first['workflow_id'], action='reply', request_id='resolution')
+                    self.assertEqual(calls[1][:3],
+                        ('Correct the supplied case', 'send_and_post', 'mismatch-session'))
+                    self.assertEqual(len(calls), 2, 'Only the explicit answer adds a turn')
+
+    def test_matching_escalation_keeps_single_owner_execution(self):
+        calls = []
+        def run(*args):
+            calls.append(args)
+            return result('complete', slack_url=SLACK, note_id='note-one', customer_url=CUSTOMER)
+        response = escalations.Workflows().execute('Escalate to Alex Example', run,
+            requested='send_and_post', project_native=True, request_id='matching')
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(response['workflow']['stage'], 'complete')
+        self.assertEqual(response['workflow']['posted_note']['note_id'], 'note-one')
+
     def test_background_search_failure_stays_blocked_without_magic_prefix(self):
         reports = (
             'The merge is blocked because Admin search will not submit. The note remains pending.',
@@ -239,6 +280,28 @@ class EscalationTests(unittest.TestCase):
         ):
             self.assertEqual(escalations.choose_mode(query, "send_and_post"), expected, query)
         self.assertEqual(escalations.choose_mode('primary@example.test', 'send_and_post', answering_pending=True), 'send_and_post')
+
+    def test_call_narrative_about_how_does_not_cancel_current_escalation(self):
+        query = ('+1 202-555-0142\n123 Example St, Example City, GA 30000\n'
+                 'Agent called about how the listing shows different public details. '
+                 'Escalate to example listings team.')
+        self.assertEqual(escalations.choose_mode(query), 'send_and_post')
+        calls = []
+        flows = escalations.Workflows()
+        first = flows.execute(query, lambda *args: calls.append(args) or result(
+            'needs_input', question='Which destination should I use?'), request_id='narrative')
+        flows.execute('Use the verified destination', lambda *args: calls.append(args) or result('prepared'),
+            workflow_id=first['workflow_id'], action='reply', request_id='destination-answer')
+        self.assertEqual([call[1] for call in calls], ['send_and_post', 'send_and_post'])
+        self.assertEqual(calls[0][0], query)
+        for suffix in (' Draft only.', ' Do not send.', ' Do not post.'):
+            self.assertEqual(escalations.choose_mode(query + suffix), 'draft')
+        self.assertEqual(escalations.choose_mode(
+            'Why did the agent call about how the listing looks? Escalate to example team.'), 'draft')
+        self.assertEqual(escalations.choose_mode('How do I escalate to example listings team?'), 'draft')
+        self.assertEqual(escalations.choose_mode(
+            'Explain about how the system should escalate to example listings team.'), 'draft')
+        self.assertEqual(escalations.choose_mode('Caller said "escalate to example listings team"'), 'draft')
 
     def test_multi_link_note_and_no_extra_fields(self):
         self.assertTrue(server.output_contract_ok("xa-quick-slack", NOTE))
@@ -522,6 +585,9 @@ class EscalationTests(unittest.TestCase):
             'Where should this escalation go?',
             'Do you want the existing draft or the revised draft?',
             'Not posted. Please provide the caller email or customer-page link.',
+            'The updated account is not returned by the lookup. Please send its OpsHub customer-page link.',
+            'Please share the customer ID.',
+            'Paste the record link here.',
             'Duplicate profiles found. Please choose the primary email.\n- primary@example.invalid\n- alternate@example.invalid',
         ]
         for question in questions:

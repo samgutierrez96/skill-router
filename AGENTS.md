@@ -25,6 +25,19 @@ selection and timing guidance live in the shared skill and owning projects,
 not a Router-authored business-rule overlay. Existing direct-connector and
 no-browser fast paths are unchanged. See `design/browser-navigation.md`.
 
+## Live-work isolation — November 16, 2026
+
+Maintenance approval is not permission to operate live tickets or the user's
+browser. Do not stop/replay requests, reload an active work tab, or restart the
+service without explicit action-specific permission. Use isolated synthetic
+fixtures and `scripts/safe_checks.py`; never test by attaching to working Chrome.
+Server imports must not initialize or rewrite persisted state. Bind each draft
+edit to its ticket, originating request and draft version; reject mismatches and
+stale saves. Background completion updates its original record only, never the
+current ticket. Preserve unaffected fields and existing unsent work. A local
+draft receipt is separate from a reusable-source-save receipt. Prefer zero-model
+direct saves, existing context reuse and focused checks over repeated generation.
+
 ## Direct-source correction boundary
 
 Skill Router owns transport, request state, source ownership checks and verified
@@ -60,6 +73,55 @@ collapsed instead of expanding a duplicate question above the reply box. Preserv
 copyable notes and a visible, concise posting outcome/blocker; do not repeat listed
 questions and choices inside that blocker, including single-decision follow-ups.
 
+## Cross-workflow attention recovery — November 19, 2026
+
+Needs-attention recovery is shared across Zendesk, Notes, Escalations, account
+merges, verification and other retained workflows, not a Notes-only exception.
+Keep unfinished saved conversations discoverable across days through the shared
+attention filter and count. Opening/filtering saved work performs no action.
+An explicit continuation such as `proceed` binds to that selected conversation's
+original ticket/caller/workflow, posting intent and receipts, never the most
+recent unrelated active record. Reconcile uncertain outcomes before any write;
+continue only remaining authorized steps under the selected owning source.
+Keep a repairing conversation discoverable while it runs. Preserve concrete
+missing-fact/access/action-outcome blockers instead of clearing attention to
+make the queue look finished. Local Mark handled is not a posting/send receipt.
+
+Saved note status may refresh through a bounded, read-only OpsHub check when
+the original pending call is opened or visible, including shared focus/history
+refreshes. This is automatic status, like Zendesk ticket status; do not add a
+separate Check note status button or require a click to discover a posted note.
+This is not a workflow continuation: never generate, post, edit or replay an
+action to discover its outcome. Verify the original caller, full saved note and
+call-time evidence before recording a checkmark. Repair only that frozen
+request/version; retain unrelated questions, source/correction blockers and
+unsaved edits. A matched note does not prove another workflow step completed.
+Honor the actual OpsHub MCP response schema: WebCustomer.phone_numbers can be
+a formatted String; legacy lists are compatible, not the only accepted shape.
+Verify the current customer after normalizing the search contact. A blank
+name/email is not a missing identity when the current full caller phone matches.
+The shared note-status path covers Call notes and Escalations; do not gate
+verified note badges to `xa-notes` alone. A note read-back can settle the note
+without settling Slack delivery. Keep original note/Slack copy boxes, independent
+questions, multi-customer target ambiguity and concrete remaining blockers.
+Update only the originating idle workflow/request/version; background receipt
+completion must not navigate, overwrite edits, or replay a posting action.
+
+## Recovery carries verified case identity — November 20, 2026
+
+A fresh recovery or verification session must reuse the caller and property the
+retained request already verified. Record that identity from the message the
+workflow itself composed, which the owning skill requires to carry both the
+caller link and the property link. Do not let a new session re-derive identity
+from a search hit; a property-linked contact is not automatically the caller.
+
+Incidental Slack links gathered during thread and research checks are unverified
+search hits, not evidence that this request already has a submitted ticket. Keep
+them labelled as such, and never let a lookup result stand in for this case's
+artifact or change which customer a note is posted to. Recovery must not close
+as complete on a note that reached none of the callers the request already
+verified; keep such a note visible as audit evidence instead.
+
 ## Daytime work and end-of-day integration
 
 Sam updated this workflow on October 28, 2026: save changes locally immediately.
@@ -83,6 +145,13 @@ content after each push or integration.
 
 ## Publication exclusions
 
+Sam excludes Skill Router presentation and meeting documents from GitHub.
+Keep the local files, including `design/skill-router-product-requirements.md`
+and the Word documents in the sibling `Meeting Materials` folder. Do not copy
+them into this repository or include them in the daily synchronization.
+Presentation/meeting folders and slide decks are local-only; application
+documentation and implementation design references remain eligible for review.
+
 Never commit credentials, secrets, customer conversations, real caller fixtures,
 observed customer cases, runtime state, logs, exports, screenshots, backups,
 node_modules, or .venv. Use synthetic fixtures and reserved 555 phone numbers.
@@ -92,8 +161,8 @@ history before a first publication; ignored files must not already be tracked.
 ## Validation
 
 Run `python3 scripts/check_publication.py`,
-`python3 -m unittest discover -s scripts -p 'test_*.py'`,
-`node scripts/test_submission.mjs`, `python3 scripts/run_regression.py`, and
+`python3 scripts/safe_checks.py unittest`,
+`node scripts/test_submission.mjs`, `python3 scripts/safe_checks.py regression`, and
 `git diff --check`. The current tests use the locally configured authoritative
 skill packages; do not claim they run in a clean hosted environment without
 installing those dependencies. Validation must not execute live sends or posts.

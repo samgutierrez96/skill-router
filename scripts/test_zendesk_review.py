@@ -2,6 +2,7 @@
 from http.client import HTTPConnection
 import json
 from pathlib import Path
+import re
 import sys
 import tempfile
 import threading
@@ -18,7 +19,7 @@ from test_support import isolate_app_state
 
 def fixture(number=5123456, channel='email'):
     return {'id':number, 'subject':'Synthetic support question', 'status':'open',
-        'updated_at':'2026-11-03T15:00:00Z', 'via':{'channel':channel},
+        'created_at':'2026-11-03T14:00:00Z', 'updated_at':'2026-11-03T15:00:00Z', 'via':{'channel':channel},
         'requester_id':42, 'requester':{'id':42, 'name':'Alex Example', 'email':'alex@example.invalid'},
         'tags':['synthetic'], 'description':'Synthetic customer content.'}
 
@@ -78,6 +79,35 @@ class ReviewTests(unittest.TestCase):
         restored = ticket_chats.TicketChats(server._ticket_chats.path).open('5123456')
         self.assertEqual(restored['ticket_review']['latest_customer_message']['author_id'], 42)
 
+    def test_draft_time_disposition_chain_rides_the_draft_and_never_becomes_a_deliverable(self):
+        context={'stamp':'2026-11-03T15:00:00Z', 'ticket_status':'open',
+            'schema':{'form_id':10, 'form_name':'Synthetic form', 'fields':[], 'conditions':[]},
+            'ticket':{'custom_fields':[]}}
+        evidence={'form_id':10, 'fields':[], 'conditions':[], 'current_values':{}}
+        def prepare(number, api_factory=None):
+            server.zendesk_disposition.proposals.prepare(number, context)
+            return evidence
+        response={'status':'finished', 'thread_id':'synthetic-draft', 'result':
+            '```\nSynthetic reply.\n```\n\n```\nSynthetic private note.\n```\n\n'
+            '```zendesk-disposition\n{"fields":{"101":"agent"},"reason":"Synthetic draft-time match."}\n```'}
+        self.addCleanup(server.zendesk_disposition.proposals.items.clear)
+        with patch.object(server,'run_owned_project',return_value=response) as run, \
+             patch.object(server.zendesk_disposition,'prepare',side_effect=prepare), \
+             patch.object(server.zendesk_corrections,'snapshot',return_value={}), \
+             patch.object(server.zendesk_corrections,'verify',return_value=(response['result'],{'status':'not_applicable'})):
+            result=server.execute_ticket_chat(ticket_chats.reply_check_query('5123456'),'5123456','draft-time-chain')
+        prompt=run.call_args.args[0]
+        self.assertIn('disposition catalog',prompt)
+        self.assertIn('"current_values"',prompt)
+        self.assertTrue(prompt.endswith(json.dumps(evidence,ensure_ascii=False,separators=(',',':'))),
+            'The live catalog is supplied as evidence, never as instructions')
+        self.assertNotIn('zendesk-disposition',result['result'])
+        self.assertEqual(len(re.findall(r'^```',result['result'],re.M)),4,'Only the two deliverable boxes remain')
+        stored=server.zendesk_disposition.proposals.get('5123456','2026-11-03T15:00:00Z',10)
+        self.assertEqual(stored['proposal']['fields'],{'101':'agent'})
+        restored=ticket_chats.TicketChats(server._ticket_chats.path).open('5123456')
+        self.assertNotIn('zendesk-disposition',json.dumps(restored),'A saved draft never carries the machine hint')
+
     def test_decoder_hides_connector_secrets_and_detects_expired_signin(self):
         with self.assertRaises(review.ReviewSignInRequired) as exc:
             review.decode_result({'isError':True, 'content':[{'type':'text',
@@ -102,6 +132,7 @@ class ReviewTests(unittest.TestCase):
         data = review.list_tickets(2, read)
         self.assertEqual([r['ticket_id'] for r in data['tickets']], ['5123456','5123457','5123458'])
         self.assertEqual([r['channel'] for r in data['tickets']], ['email','api',''])
+        self.assertEqual(data['tickets'][0]['created_at'], '2026-11-03T14:00:00Z')
         self.assertTrue(data['has_more']); self.assertTrue(data['read_only'])
         self.assertFalse(data['submission_enabled'])
         self.assertEqual(calls, [('list_view_tickets',{'view':'my_active_tickets','per_page':20,'page':2,'cep_only':False})])
@@ -121,6 +152,7 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual(data['ticket']['omitted_comments'],12)
         self.assertEqual(len(data['ticket']['comments'][0]['body']),6000)
         self.assertTrue(data['ticket']['comments'][0]['truncated'])
+        self.assertFalse(data['ticket']['draft_reuse_eligible'])
         self.assertEqual(len(calls),2)
         self.assertTrue(next(args for name,args in calls if name=='get_ticket_comments')['full'])
         cached = review.snapshots.get(data['review_id'],'5123456')
@@ -130,6 +162,86 @@ class ReviewTests(unittest.TestCase):
         with self.assertRaises(review.ReviewUnavailable):review.snapshots.get(data['review_id'],'5123457')
         with patch.object(review.time,'monotonic',return_value=review.time.monotonic()+301):
             with self.assertRaises(review.ReviewUnavailable):review.snapshots.get(data['review_id'],'5123456')
+
+    def test_merged_duplicate_requester_record_keeps_the_customer_message(self):
+        def reader(users):
+            def read(name, args):
+                if name == 'get_ticket':
+                    return {'ticket':fixture(args['ticket_id'])}
+                if name == 'get_ticket_comments':
+                    return {'ticket_id':args['ticket_id'], 'comments':[{'id':7, 'author_id':88,
+                        'body':'Synthetic inbound', 'public':True, 'created_at':'2026-11-03T15:00:00Z'}]}
+                if name == 'get_users':
+                    # Zendesk's bulk read omits the deactivated duplicate record.
+                    return {'users':users}
+                raise AssertionError('Unexpected tool: '+name)
+            return read
+
+        requester = {'id':42, 'name':'Alex Example', 'role':'end-user', 'active':True}
+        duplicate = {'id':88, 'name':'alex  example', 'role':'end-user', 'active':False}
+        # A deactivated same-name end-user is the message's author: still the
+        # customer's own message, so the draft preflight can read it.
+        merged = review.read_ticket('5123456', reader([requester, duplicate]))['ticket']
+        self.assertEqual(merged['incoming_id'], 7)
+        self.assertEqual(sorted(merged['customer_author_ids']), [42, 88])
+        self.assertEqual(merged['latest_customer_message']['author_id'], 88)
+        self.assertEqual(merged['latest_customer_message']['body'], 'Synthetic inbound')
+        self.assertTrue(merged['draft_reuse_eligible'])
+        # An agent, a different person or an unresolved roster stays unverified.
+        for other in ({**duplicate, 'role':'agent'}, {**duplicate, 'name':'Somebody Else'}, None):
+            with self.subTest(other=other):
+                data = review.read_ticket('5123456', reader([requester, other] if other else [requester]))['ticket']
+                self.assertIsNone(data['incoming_id'])
+                self.assertIsNone(data['latest_customer_message'])
+                self.assertEqual(data['customer_author_ids'], [42])
+
+    def test_read_fingerprint_detects_thread_and_ticket_changes_not_clock(self):
+        first = review.read_ticket('5123456',self.read)['ticket']
+        self.assertTrue(first['draft_reuse_eligible'])
+        again = review.read_ticket('5123456',self.read)['ticket']
+        self.assertEqual(first['evidence_fingerprint'],again['evidence_fingerprint'])
+        variants = [({'status':'pending'},None),({'requester_id':43},None),
+            ({'subject':'Changed synthetic subject'},None),(None,{'body':'Edited inbound'}),
+            (None,{'public':False})]
+        for ticket_update, comment_update in variants:
+            def read(name,args):
+                data = self.read(name,args)
+                if name == 'get_ticket' and ticket_update:data['ticket'].update(ticket_update)
+                if name == 'get_ticket_comments' and comment_update:data['comments'][0].update(comment_update)
+                return data
+            with self.subTest(ticket=ticket_update,comment=comment_update):
+                changed = review.read_ticket('5123456',read)['ticket']
+                self.assertNotEqual(first['evidence_fingerprint'],changed['evidence_fingerprint'])
+        def note(name,args):
+            data = self.read(name,args)
+            if name == 'get_ticket_comments':
+                data['comments'].append({'id':8,'author_id':43,'public':False,'body':'New internal note.'})
+            return data
+        changed = review.read_ticket('5123456',note)['ticket']
+        self.assertEqual(changed['incoming_id'],first['incoming_id'])
+        self.assertNotEqual(changed['evidence_fingerprint'],first['evidence_fingerprint'])
+
+    def test_paginated_or_truncated_read_cannot_authorize_reuse(self):
+        for update in ({'next_page':'opaque'},{'has_more':True},{'meta':{'has_more':True}},
+                       {'pagination':{'next_cursor':'opaque'}},{'count':10},{'truncated':True}):
+            def read(name,args):
+                data = self.read(name,args)
+                return {**data,**update} if name == 'get_ticket_comments' else data
+            with self.subTest(update=update):
+                self.assertFalse(review.read_ticket('5123456',read)['ticket']['draft_reuse_eligible'])
+
+    def test_server_reuses_snapshot_without_starting_another_model_turn(self):
+        response = {'status':'finished','result':'```\nSynthetic reply.\n```\n\n```\nSynthetic note.\n```',
+                    'thread_id':'synthetic-draft'}
+        with patch.object(server,'run_owned_project',return_value=response) as run, \
+             patch.object(server.zendesk_corrections,'snapshot',return_value={}):
+            for request in ('first','recheck'):
+                snapshot = review.read_ticket('5123456',self.read)
+                result = server.execute_ticket_chat(ticket_chats.reply_check_query('5123456'),
+                    '5123456',request,review_id=snapshot['review_id'])
+            self.assertEqual(run.call_count,1)
+            self.assertTrue(result['draft_reused'])
+            self.assertEqual(result['model_calls'],0)
 
     def test_latest_customer_message_ignores_notes_and_does_not_expose_history_as_reply(self):
         def read(name,args):
@@ -200,6 +312,16 @@ class ReviewTests(unittest.TestCase):
             self.assertEqual(request({'action':'list','page':1})[0],200)
             listing.assert_called_once_with(1)
             listing.reset_mock()
+            listing.return_value = {'status':'finished', 'tickets':[
+                {'ticket_id':'5123456', 'status':'open', 'subject':'Synthetic inbox ticket'}], 'has_more':False}
+            code, discovered = request({'action':'discover', 'page':2})
+            self.assertEqual(code, 200)
+            listing.assert_called_once_with(2)
+            self.assertEqual(discovered['saved_tickets'][0]['ticket_id'], '5123456')
+            self.assertEqual(server._ticket_chats.open('5123456')['turns'], [])
+            listing.reset_mock()
+            self.assertEqual(request({'action':'discover', 'send':True})[0],400)
+            self.assertEqual(request({'action':'discover'}, {'Origin':'https://attacker.invalid'})[0],403)
             for action in ('send','post','update','close','solve'):
                 self.assertEqual(request({'action':action,'ticket_id':'5123456'})[0],400)
             self.assertEqual(request({'action':'list','public_reply':'Unauthorized'})[0],400)

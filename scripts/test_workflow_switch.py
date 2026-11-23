@@ -49,6 +49,20 @@ class WorkflowSwitchTests(unittest.TestCase):
         self.assertIsNone(server.explicit_workflow_route('Seller said "escalate to Test Advisor"'))
         self.assertEqual(server.explicit_workflow_route('Do not escalate to Test Advisor. Post it.'), 'xa-notes')
 
+    def test_conversational_escalation_requests_switch_but_questions_and_edits_do_not(self):
+        # Reported failure: an open ticket plus "ok lets escalate over there"
+        # silently ran the ticket workflow because no switch phrase matched.
+        for query in ('ok lets escalate over there', 'escalate over there',
+                      'we should escalate this', 'lets escalate it'):
+            with self.subTest(query=query):
+                self.assertTrue(workflow_switch.is_escalation_switch(query))
+                self.assertEqual(server.explicit_workflow_route(query), 'xa-quick-slack')
+        for query in ('should I escalate this?', 'can we escalate over there later',
+                      'tell them I will escalate this', 'seller escalating to Test Advisor',
+                      'we should escalate over there next week'):
+            with self.subTest(query=query):
+                self.assertFalse(workflow_switch.is_escalation_switch(query))
+
     def test_typo_tolerant_switches_and_new_caller_routing(self):
         for query in ('switch this to escalaations', 'switch this to escalatoins',
                       'you were supposed to escalte to Test Advisor',

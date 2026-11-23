@@ -8,6 +8,38 @@ LABELS = {'new':'New', 'open':'Open', 'pending':'Pending', 'hold':'On hold',
           'solved':'Solved', 'closed':'Closed', 'deleted':'Deleted'}
 
 
+def draft_access(number, *, ticket=None, api_factory=None):
+    """Fresh, exact ownership check for drafting; no names, comments or writes."""
+    number = ticket_id(number)
+    unknown = {'ownership':'unknown', 'draft_allowed':False,
+               'draft_blocker':'Assignment could not be verified. Check Zendesk before drafting.'}
+    try:
+        api = (api_factory or NoteAPI)()
+        if ticket is None:
+            ticket = api._request('GET', f'/api/v2/tickets/{number}.json').get('ticket')
+        if not isinstance(ticket, dict) or ticket_id(ticket.get('id')) != number:
+            return unknown
+        if ticket.get('status') not in {'new','open','pending','hold'}:
+            return {'ownership':'unknown', 'draft_allowed':False,
+                    'draft_blocker':'This ticket is no longer active. No draft was started.'}
+        owner = ticket.get('assignee_id')
+        if 'assignee_id' in ticket and owner is None:
+            return {'ownership':'unassigned', 'draft_allowed':True}
+        if type(owner) is not int or owner <= 0:
+            return unknown
+        actor = api._request('GET', '/api/v2/users/me.json').get('user')
+        if (not isinstance(actor, dict) or type(actor.get('id')) is not int or actor['id'] <= 0
+                or actor.get('role') not in {'agent','admin'} or actor.get('active') is not True
+                or actor.get('suspended') is True):
+            return unknown
+        if owner != actor['id']:
+            return {'ownership':'elsewhere', 'draft_allowed':False,
+                    'draft_blocker':'Assigned elsewhere · Viewing only. Reply drafting is unavailable while another agent owns this ticket.'}
+        return {'ownership':'yours', 'draft_allowed':True}
+    except (ReviewUnavailable, TypeError, AttributeError):
+        return unknown
+
+
 def read_ownership(rows, api):
     """Best-effort display metadata; failed ownership reads never hide status."""
     active = {number:row for number,row in rows.items() if row['status'] in {'open','new'}}
@@ -83,6 +115,7 @@ def read_statuses(numbers, api_factory=NoteAPI):
             option = custom.get(row.get('custom_status_id'), {})
             label = option.get('agent_label', '').strip() if option.get('status_category') == status else ''
             item.update(status=status, label=label[:100] or LABELS[status])
+            item['updated_at'] = str(row.get('updated_at') or '')[:60]
             if status in {'open','new'}:
                 item.update(ownership.get(number, {'ownership':'unknown'}))
         result.append(item)

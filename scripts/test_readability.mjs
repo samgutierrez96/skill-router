@@ -15,7 +15,7 @@ const server = createServer(async (req, res) => {
   }
   const file = path === '/' ? 'index.html' : path.slice(1);
   if (!['index.html','sidebar.css','ticket-review.css','sidebar.js','ticket-review.js',
-    'history-view.js','conversation-view.js','ticket-note-submit.js'].includes(file)) {
+    'history-view.js','conversation-view.js','thread-rail.js','ticket-note-submit.js'].includes(file)) {
     res.writeHead(404); res.end(); return;
   }
   res.setHeader('Content-Type', file.endsWith('.js') ? 'text/javascript' : file.endsWith('.css') ? 'text/css' : 'text/html');

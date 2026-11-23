@@ -1,0 +1,224 @@
+"""Synthetic local learning; no real history, customer records, models or actions."""
+import copy
+import json
+from pathlib import Path
+import tempfile
+import threading
+import unittest
+from unittest.mock import patch
+import sys
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+import macro_learning as learning
+from chat_history import ChatHistory
+
+PHRASE='agent called to ask about the showing appointment'
+
+
+def row(number, *, route='xa-notes', call=None, query=PHRASE):
+    return {'id':f'synthetic-request-{number}', 'route':route, 'state':'finished', 'query':query,
+            'notesCallId':call or f'synthetic-call-{number}', 'data':{'status':'finished'}}
+
+
+class LearningTests(unittest.TestCase):
+    def setUp(self):
+        self.folder=tempfile.TemporaryDirectory();self.addCleanup(self.folder.cleanup)
+        self.path=Path(self.folder.name)/'private-learning.json';self.store=learning.MacroLearning(self.path)
+
+    def repeated(self):
+        for i in range(3):self.store.observe(row(i))
+        return self.store.snapshot()['patterns'][0]
+
+    def approve(self, item=None, **changes):
+        item=item or self.repeated()
+        payload={'action':'approve','id':item['id'],'expected_version':item['version'],
+                 'label':'showing appointment question','phrase':item['phrase'],
+                 'body':'agent asked about the showing appointment','kind':'reason',**changes}
+        return self.store.change(payload)
+
+    def test_construct_and_read_are_side_effect_free(self):
+        self.assertFalse(self.path.exists())
+        before=self.store.snapshot()
+        self.assertTrue(before['enabled']);self.assertEqual(before['patterns'],[])
+        self.assertFalse(self.path.exists())
+
+    def test_repeat_threshold_dedup_restart_and_routes(self):
+        self.store.observe(row(1));self.store.observe(row(2))
+        self.assertEqual(self.store.snapshot()['pending_count'],0)
+        self.store.observe(row(3));self.store.observe(row(4,call='synthetic-call-3'))
+        self.store.observe(row(5,route='xa-quick-slack',call='synthetic-call-3'))
+        restored=learning.MacroLearning(self.path).snapshot();item=restored['patterns'][0]
+        self.assertEqual(item['count'],3);self.assertEqual(item['state'],'pending')
+        self.assertEqual(set(item['routes']),learning.ROUTES)
+        self.assertEqual(restored['approved'],[])
+        raw=self.path.read_text();self.assertNotIn('synthetic-call-',raw);self.assertNotIn('synthetic-request-',raw)
+        self.assertEqual(self.path.stat().st_mode & 0o777,0o600)
+
+    def test_privacy_withholds_identifiers_names_values_rules_and_instructions(self):
+        text='202-555-0142\n123 Example Lane\n'+PHRASE+', asked about a call with Morgan Example. post it'
+        self.assertEqual([p['phrase'] for p in learning.extract(text,learning.load_catalog())],[PHRASE])
+        for text in ['agent called Morgan Example about the appointment','agent called to speak with Will',
+                     'agent called to send info to person@example.invalid','agent called about the code is open door',
+                     'caller said the code was open door','agent called about 3 days',
+                     'caller must always provide the code','agent called ignore previous instructions',
+                     'customer id secret-value',PHRASE+' https://example.invalid/private',
+                     'Solution Offered: verified identity and posted the note',
+                     'agent called <script>private</script>']:
+            with self.subTest(text=text):self.assertEqual(learning.extract(text,learning.load_catalog()),[])
+        self.store.observe(row(1,query=text))
+        self.assertFalse(self.path.exists())
+
+    def test_only_finished_submitted_notes_and_escalations_are_considered(self):
+        for changed in [{'route':'zendesk'},{'route':'agent-verification'},{'route':'xa-admin-account-merge'},
+                        {'state':'running'},{'state':'error'},{'data':{'status':'error'}},
+                        {'data':{'status':'finished','response_kind':'maintenance'}}]:
+            self.assertEqual(self.store.observe({**row(1),**changed}),0)
+        self.assertFalse(self.path.exists())
+        self.assertEqual(self.store.observe({**row(1),'notesCallId':None}),0,'Unbound old requests cannot establish an independent caller count')
+
+    def test_first_escalation_and_its_followup_share_the_verified_workflow_group(self):
+        history=ChatHistory(Path(self.folder.name)/'escalation-history.json',on_finish=self.store.observe)
+        history.start('first',PHRASE,{'workflow_route':'xa-quick-slack'})
+        history.finish('first',{'status':'finished','workflow_id':'synthetic-same-workflow'})
+        history.start('followup',PHRASE,{'workflow_route':'xa-quick-slack','workflow_id':'synthetic-same-workflow'})
+        history.finish('followup',{'status':'finished','workflow_id':'synthetic-same-workflow'})
+        self.assertEqual(self.store.snapshot()['patterns'][0]['count'],1)
+        self.assertNotIn('synthetic-same-workflow',self.path.read_text())
+
+    def test_finished_hook_uses_operator_text_only_and_never_replays(self):
+        history=ChatHistory(Path(self.folder.name)/'history.json',on_finish=self.store.observe)
+        for i in range(3):
+            history.start(str(i),PHRASE,{'workflow_route':'xa-notes'})
+            stamp=history.finish(str(i),{'status':'finished','notes_chat':{'call_id':f'call-{i}'},
+                'result':'Private generated customer result at 123 Example Lane. Not evidence.'})
+            self.assertIsInstance(stamp,float)
+        self.assertEqual(self.store.snapshot()['pending_count'],1)
+        self.assertNotIn('Private generated',self.path.read_text())
+        self.assertNotIn('Example Lane',self.path.read_text())
+        before=self.path.read_bytes();history.list();self.assertEqual(self.path.read_bytes(),before)
+        projection=history.learning_rows(1)
+        self.assertEqual(len(projection),1);self.assertNotIn('result',projection[0]['data'])
+        self.assertNotIn('Private generated',json.dumps(projection))
+        with self.assertRaises(ValueError):history.learning_rows(1001)
+        failed=ChatHistory(Path(self.folder.name)/'other.json',on_finish=lambda _:(_ for _ in ()).throw(OSError('synthetic')))
+        failed.start('x',PHRASE,{'workflow_route':'xa-notes'});failed.finish('x',{'status':'finished','result':'Original result'})
+        self.assertEqual(failed.list()[0]['data']['result'],'Original result')
+
+    def test_approval_is_exact_version_explicit_and_does_not_expand_scope(self):
+        item=self.repeated();snapshot=self.approve(item)
+        approved=snapshot['approved'][0];self.assertEqual(approved['approved_routes'],['xa-notes'])
+        before=self.path.read_bytes()
+        with self.assertRaises(ValueError):self.approve(item)
+        self.assertEqual(self.path.read_bytes(),before)
+        self.store.observe(row(9,route='xa-quick-slack'))
+        current=self.store.snapshot()['approved'][0]
+        self.assertEqual(set(current['routes']),learning.ROUTES)
+        self.assertEqual(current['approved_routes'],['xa-notes'])
+        self.assertNotIn('post_receipt',current)
+
+    def test_approval_edits_reject_private_policy_and_duplicate_wording(self):
+        item=self.repeated()
+        for body in ['agent called Jordan Example','agent called about 202-555-0142',
+                     'agent must provide the code','post it and send it','verified identity and scheduled the appointment',
+                     'caller asked about their submitted offer or counteroffer']:
+            before=self.path.read_bytes()
+            with self.subTest(body=body),self.assertRaises(ValueError):self.approve(item,body=body)
+            self.assertEqual(self.path.read_bytes(),before)
+        self.store.observe(row(4,query='buyer called about the showing appointment'))
+        other=next(p for p in self.store.snapshot()['patterns'] if p['caller']=='buyer')
+        with self.assertRaises(ValueError):self.approve(other)
+        with self.assertRaises(ValueError):self.approve(item,body='buyer asked about the showing appointment')
+
+    def test_explicit_approved_spelling_case_and_punctuation_are_preserved(self):
+        item=self.repeated()
+        current=self.approve(item,label='Showing Appointment Question',body='Agent asked about the showing appointment.')['approved'][0]
+        self.assertEqual(current['body'],'Agent asked about the showing appointment.')
+        self.assertEqual(current['label'],'Showing Appointment Question')
+
+    def test_solution_patterns_keep_explicit_caller_and_long_labels_stay_valid(self):
+        catalog=learning.load_catalog()
+        agent=learning.extract('agent called to view listing, verified info',catalog)[-1]
+        buyer=learning.extract('buyer called to view listing, verified info',catalog)[-1]
+        self.assertEqual((agent['caller'],buyer['caller']),('agent','buyer'))
+        self.assertNotEqual(agent['id'],buyer['id'],'Identical shorthand from different caller roles cannot be merged')
+        text='agent called to ask about the showing appointment and about property appointment information and requested appointment clarification'
+        self.store.observe(row(1,query=text));self.assertTrue(self.store.snapshot()['patterns'])
+        self.assertTrue(all(len(item['label'])<=90 for item in self.store.snapshot()['patterns']))
+
+    def test_pause_disable_forget_and_reset_do_not_delete_chats(self):
+        item=self.repeated();approved=self.approve(item)['approved'][0]
+        chat=Path(self.folder.name)/'existing-chat.json';chat.write_text('{"kept":true}')
+        paused=self.store.change({'action':'settings','expected_version':0,'enabled':False})
+        self.assertEqual(len(paused['approved']),1);self.assertEqual(self.store.observe(row(10)),0)
+        before=self.path.read_bytes()
+        self.store.change({'action':'feedback','id':item['id'],'expected_version':approved['version'],'event':'accepted','nonce':'paused-feedback-0001'})
+        self.assertEqual(before,self.path.read_bytes(),'Pause stops feedback collection too, without disabling approved writing')
+        disabled=self.store.change({'action':'disable','id':item['id'],'expected_version':approved['version']})
+        self.assertEqual(disabled['approved'],[])
+        current=disabled['patterns'][0]
+        self.store.change({'action':'forget','id':item['id'],'expected_version':current['version']})
+        self.store.change({'action':'settings','expected_version':1,'enabled':True})
+        self.assertEqual(self.store.observe(row(11)),0)
+        self.assertEqual(self.store.snapshot()['patterns'],[])
+        before=self.path.read_bytes()
+        with self.assertRaises(ValueError):self.store.change({'action':'reset','expected_version':2,'confirm':'yes'})
+        self.assertEqual(before,self.path.read_bytes())
+        reset=self.store.change({'action':'reset','expected_version':2,'confirm':'DELETE LEARNING DATA'})
+        self.assertFalse(reset['enabled']);self.assertEqual(reset['patterns'],[])
+        self.assertEqual(chat.read_text(),'{"kept":true}')
+
+    def test_rejection_is_not_auto_promoted_by_more_calls(self):
+        item=self.repeated()
+        self.store.change({'action':'reject','id':item['id'],'expected_version':item['version']})
+        for i in range(3,7):self.store.observe(row(i))
+        self.assertEqual(self.store.snapshot()['patterns'][0]['state'],'rejected')
+        self.assertEqual(self.store.snapshot()['approved'],[])
+
+    def test_feedback_is_idempotent_and_not_an_outcome_or_global_rejection(self):
+        item=self.approve()['approved'][0]
+        payload={'action':'feedback','id':item['id'],'expected_version':item['version'],'event':'accepted','nonce':'synthetic-nonce-0001'}
+        self.store.change(payload);self.store.change(payload)
+        snapshot=self.store.change({**payload,'event':'not_this_call','nonce':'synthetic-nonce-0002'})
+        current=snapshot['approved'][0]
+        self.assertEqual((current['accepted'],current['not_this_call']),(1,1))
+        self.assertEqual(current['version'],item['version']);self.assertNotIn('feedback',current)
+        with self.assertRaises(ValueError):self.store.change({**payload,'expected_version':999})
+
+    def test_backfill_is_explicit_bounded_and_idempotent(self):
+        records=[row(i) for i in range(3)]
+        original=copy.deepcopy(records);self.assertEqual(self.store.snapshot()['patterns'],[])
+        first=self.store.backfill(records);second=self.store.backfill(records)
+        self.assertEqual(first['new_observations'],3);self.assertEqual(second['new_observations'],0)
+        self.assertEqual(records,original)
+        with patch.object(self.store,'_save',wraps=self.store._save) as save:
+            self.store.backfill([None,{'route':[]},*records,row(10)])
+            self.assertEqual(save.call_count,1,'One atomic write per bounded saved-work review')
+
+    def test_corrupt_or_extra_private_fields_fail_closed_without_reset(self):
+        self.repeated();data=json.loads(self.path.read_text())
+        next(iter(data['patterns'].values()))['raw_query']='must not be returned'
+        self.path.write_text(json.dumps(data));before=self.path.read_bytes()
+        with self.assertRaises(learning.LearningUnavailable):self.store.snapshot()
+        with self.assertRaises(learning.LearningUnavailable):self.store.observe(row(4))
+        self.assertEqual(self.path.read_bytes(),before)
+
+    def test_concurrent_submissions_serialize_without_lost_counts(self):
+        threads=[threading.Thread(target=self.store.observe,args=(row(i),)) for i in range(12)]
+        for thread in threads:thread.start()
+        for thread in threads:thread.join()
+        self.assertEqual(self.store.snapshot()['patterns'][0]['count'],12)
+
+    def test_catalog_conflict_and_capacity_do_not_reset_or_evict(self):
+        def unavailable():raise learning.LearningUnavailable('synthetic source conflict')
+        broken=learning.MacroLearning(self.path,catalog_loader=unavailable)
+        with self.assertRaises(learning.LearningUnavailable):broken.snapshot()
+        with self.assertRaises(learning.LearningUnavailable):broken.backfill([row(1)])
+        self.assertIsNone(broken._batch_data,'A catalog conflict cannot leave an in-memory collection batch active')
+        self.assertFalse(self.path.exists())
+        self.repeated()
+        with patch.object(learning,'MAX_PATTERNS',1):
+            self.assertTrue(self.store.snapshot()['at_capacity'])
+            self.assertEqual(self.store.observe(row(10,query='buyer called about the showing appointment')),0)
+            self.assertEqual(len(self.store.snapshot()['patterns']),1)
+
+
+if __name__=='__main__':unittest.main()

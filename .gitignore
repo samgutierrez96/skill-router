@@ -18,3 +18,12 @@ credentials*.json
 *.key
 backups/
 exports/
+
+# Local presentation and meeting materials (Sam, November 19, 2026)
+/design/skill-router-product-requirements.md
+presentations/
+meeting-materials/
+Meeting Materials/
+*.ppt
+*.pptx
+Skill Router*.docx

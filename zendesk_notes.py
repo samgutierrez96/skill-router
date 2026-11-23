@@ -1,7 +1,7 @@
 """Approved, note-only Zendesk transport and durable action receipts.
 
 Router-owned transport, not workflow policy. No AI calls, public comments,
-recipient edits, status changes, connector-cache patches or automatic retries.
+recipient edits, status changes, connector-cache patches or ambiguous-write retries.
 See Zendesk Tickets API: safe_update / updated_stamp and audit metadata.
 """
 import hashlib
@@ -18,6 +18,7 @@ import uuid
 from datetime import datetime
 
 from zendesk_review import ticket_id, ReviewUnavailable, ReviewSignInRequired
+from zendesk_transport import api_credentials, open_response, RateLimited, WriteApprovalExpired
 
 HOST = 'https://opendoor.zendesk.com'
 
@@ -43,6 +44,35 @@ def digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
 
 
+def user_records(api, user_ids):
+    """User records by id, for the read-only identity check.
+
+    Zendesk's bulk read omits deactivated records, which is exactly the merged
+    duplicate that still owns an already-posted comment, so any requested id
+    missing from it is read individually. A failed bulk read returns nothing and
+    performs no per-record reads; the caller then keeps its strict rule.
+    """
+    values = [value for value in dict.fromkeys(user_ids) if type(value) is int and value > 0][:100]
+    if not values:
+        return []
+    try:
+        data = api._request('GET', '/api/v2/users/show_many.json?ids=' + ','.join(str(value) for value in values))
+    except ReviewUnavailable:
+        return []
+    if not isinstance(data, dict):
+        return []
+    found = {user['id']: user for user in (data.get('users') or [])
+        if isinstance(user, dict) and type(user.get('id')) is int}
+    for value in [value for value in values if value not in found][:20]:
+        try:
+            user = api._request('GET', f'/api/v2/users/{value}.json').get('user')
+        except ReviewUnavailable:
+            continue
+        if isinstance(user, dict) and user.get('id') == value:
+            found[value] = user
+    return list(found.values())
+
+
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None  # Never forward the local session to a redirect destination.
@@ -51,6 +81,19 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 class NoteAPI:
     """One authentication snapshot for one read/review/submit operation."""
     def __init__(self):
+        credentials = api_credentials()
+        if credentials:
+            headers, self.session_hash = credentials
+            self.headers = {**headers, 'Accept':'application/json', 'Content-Type':'application/json',
+                            'User-Agent':'SkillRouter/reviewed-ticket-action'}
+            self.opener = urllib.request.build_opener(NoRedirect())
+            self.operator_binding = getattr(credentials, 'operator_binding', None)
+            if self.operator_binding:
+                from zendesk_operator import check_actor
+                actor = NoteAPI._request(self, 'GET', '/api/v2/users/me.json').get('user', {})
+                check_actor(actor, self.operator_binding)
+                self.actor_metadata = actor
+            return
         try:
             config_path = Path(os.environ.get('SKILL_ROUTER_MCP_CONFIG', Path.home()/'.cursor/mcp.json'))
             config = json.loads(config_path.read_text())['mcpServers']['zendesk']
@@ -73,6 +116,10 @@ class NoteAPI:
 
     def _request(self, method, path, payload=None):
         get_path = re.fullmatch(r'/api/v2/(?:custom_statuses\.json|(?:tickets|users)/show_many\.json\?ids=[1-9][0-9]*(?:,[1-9][0-9]*){0,99}|users/(?:me|[1-9][0-9]*)\.json|tickets/[1-9][0-9]*(?:\.json|/comments\.json\?sort_order=desc&per_page=20|/audits\.json\?sort_order=desc&per_page=100&page=[12]))', path)
+        if getattr(self, 'operator_binding', None):
+            view = self.operator_binding['view_id']
+            get_path = get_path or re.fullmatch(rf'/api/v2/views/{view}/tickets\.json\?per_page=20&page=(?:[1-9]|[1-9][0-9]|100)', path)
+            get_path = get_path or re.fullmatch(r'/api/v2/tickets/[1-9][0-9]*/comments\.json\?sort_order=asc&per_page=100&page=1', path)
         if method == 'GET' and get_path and payload is None:
             raw = None
         elif method == 'PUT' and re.fullmatch(r'/api/v2/tickets/[1-9][0-9]*\.json', path):
@@ -87,11 +134,7 @@ class NoteAPI:
             raise ReviewUnavailable('That Zendesk operation is not supported by internal-note submission.')
         request = urllib.request.Request(HOST+path, data=raw, headers=self.headers, method=method)
         try:
-            with self.opener.open(request, timeout=20) as response:
-                data = json.loads(response.read(5_000_001))
-            if not isinstance(data, dict):
-                raise ValueError()
-            return data
+            return open_response(self, request)
         except urllib.error.HTTPError as exc:
             if exc.code in {401,403}:
                 raise ReviewSignInRequired('Zendesk requires sign-in or does not permit this action. No retry was made.') from None
@@ -99,12 +142,18 @@ class NoteAPI:
                 raise NoteConflict('The ticket changed. Review its latest state before posting a new note.') from None
             # Do not infer that an HTTP failure proves a write did not happen.
             raise ReviewUnavailable('Zendesk did not return a confirmed result. Verify the note before trying anything else.') from None
+        except (RateLimited, WriteApprovalExpired):
+            raise
         except (OSError, ValueError):
             raise ReviewUnavailable('Zendesk disconnected or returned an unreadable result. Verify before retrying.') from None
 
     def context(self, number):
         number = ticket_id(number)
-        actor = self._request('GET','/api/v2/users/me.json').get('user', {})
+        # A pinned API constructor already verified this exact session. Reuse
+        # that per-operation result, never a cross-request identity cache.
+        actor = getattr(self, 'actor_metadata', None)
+        if actor is None:
+            actor = self._request('GET','/api/v2/users/me.json').get('user', {})
         ticket = self._request('GET',f'/api/v2/tickets/{number}.json').get('ticket', {})
         if (not isinstance(actor, dict) or actor.get('role') not in {'agent','admin'}
                 or actor.get('active') is not True or actor.get('suspended') is True
@@ -179,7 +228,8 @@ class NoteActions:
             'state':row['state'], 'body':row['body'], 'context':row['context'],
             'expires_at':row['created']+300, 'audit_id':row.get('audit_id'),
             'comment_id':row.get('comment_id'), 'url':HOST+'/agent/tickets/'+row['ticket_id'],
-            'public':False, 'status_change_requested':False}
+            'public':False, 'status_change_requested':False,
+            **({key:row[key] for key in ('blocker','retry_after') if key in row})}
 
     def _save(self, db, row):
         db.execute('UPDATE actions SET state=?,data=? WHERE id=?', (row['state'],json.dumps(row),row['id']))
@@ -245,12 +295,24 @@ class NoteActions:
             latest = api.context(number)
             if api.session_hash != row['session_hash'] or latest['fingerprint'] != row['context']['fingerprint']:
                 return self._state(row,'stale')
+        except RateLimited as exc:
+            return self._state(row,'stale',blocker=str(exc),retry_after=exc.retry_after)
         except Exception:
             # No write was attempted. Consume approval so fresh evidence is needed.
             return self._state(row,'stale')
         self._state(row,'submitting')  # Durable intent committed BEFORE network I/O.
+        api.write_not_after = row['created']+300
         try:
             result = api.put_note(row)
+        except RateLimited as exc:
+            return self._state(row,'stale',blocker=str(exc),retry_after=exc.retry_after)
+        except WriteApprovalExpired as exc:
+            return self._state(row,'stale',blocker=str(exc))
+        except NoteConflict:
+            return self._state(row,'stale')
+        except Exception:
+            return self._state(row,'unconfirmed')
+        try:
             audit = result.get('audit')
             if self._match(row,audit):
                 # Independently read back the audit; a success sentence is not proof.
@@ -290,7 +352,9 @@ class NoteActions:
             return self._public(row)
         try:
             api = self.api_factory()
-            actor = api._request('GET','/api/v2/users/me.json').get('user',{})
+            actor = getattr(api, 'actor_metadata', None)
+            if actor is None:
+                actor = api._request('GET','/api/v2/users/me.json').get('user',{})
             if actor.get('id') != row['context']['actor']['id']:
                 raise ReviewUnavailable('The signed-in agent changed. Verify this action in Zendesk.')
             return self._verify(row,api)

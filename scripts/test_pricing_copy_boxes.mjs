@@ -1,6 +1,6 @@
 // Real renderer and submission guards; synthetic HTTP only, no customer actions.
 import assert from 'node:assert/strict';
-import {createServer} from 'node:http';
+import {createServer} from './browser_fixture.mjs';
 import {readFile} from 'node:fs/promises';
 import {createRequire} from 'node:module';
 const {chromium}=createRequire(import.meta.url)('playwright');
@@ -13,7 +13,7 @@ const server=createServer(async(req,res)=>{
     res.end(JSON.stringify({status:'finished',runs:[],preferences:{},ticket_history:[],tickets:[],notes_chat:{id:'fixture',ready:true}}));return;
   }
   const file=path==='/'?'index.html':path.slice(1);
-  if(!['index.html','sidebar.css','sidebar.js','theme.css','theme.js','automatic-corrections.js','history-view.js','conversation-view.js','ticket-review.js','ticket-review.css','ticket-submit.js','ticket-submit.css','ticket-note-submit.js'].includes(file)){res.writeHead(404);res.end();return;}
+  if(!['index.html','sidebar.css','sidebar.js','theme.css','theme.js','automatic-corrections.js','history-view.js','conversation-view.js','thread-rail.js','ticket-review.js','ticket-review.css','ticket-submit.js','ticket-submit.css','ticket-note-submit.js'].includes(file)){res.writeHead(404);res.end();return;}
   res.setHeader('Content-Type',file.endsWith('.js')?'text/javascript':file.endsWith('.css')?'text/css':'text/html');
   res.end(await readFile(new URL(file,root)));
 });
@@ -54,6 +54,16 @@ try{
   const formValues=['Example Owner','123 Example Ln, Example, SC 29000','Offer Submission','Please review the synthetic denial.\nCause is unverified.',''];
   const form=note+'\n\n--- WORKFLOW TICKET ---\n\n'+formLabels.map((label,i)=>'**'+label+'**\n\n```text\n'+formValues[i]+'\n```').join('\n\n');
   await render(form,'xa-quick-slack');
+  const expand=page.getByRole('button',{name:'Expand fields',exact:true});
+  await expand.click();
+  const expanded=page.locator('#workflow-ticket-dialog');
+  assert.equal(await expanded.getByRole('button',{name:'Copy owner',exact:true}).evaluate(el=>el===document.activeElement),true,'Expanded fields start keyboard focus on the first Copy');
+  await expanded.getByRole('button',{name:'Copy all fields',exact:true}).click();
+  assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),formLabels.map((label,i)=>label+':\n'+formValues[i]).join('\n\n'),'Copy all retains ordered labels, empty values and line breaks');
+  await page.keyboard.press('Escape');
+  await expanded.waitFor({state:'detached'});
+  assert.equal(await expanded.count(),0,'Escape dismisses and removes the fields dialog');
+  assert.equal(await expand.evaluate(el=>el===document.activeElement),true,'Closing returns focus to the originating shortcut');
   assert.deepEqual(await page.locator('#output .copy-card h2').allTextContents(),[...formLabels,'OpsHub note']);
   assert.deepEqual((await page.locator('#output .copy-card > pre').allTextContents()).slice(0,5),formValues);
   await page.getByRole('button',{name:'Copy address',exact:true}).click();
@@ -71,6 +81,13 @@ try{
     +formLabels.map((label,i)=>'**'+label+'**\n\n```text\n'+formValues[i]+'\n```').join('\n\n')+'\n\n'+blocker;
   for(const theme of ['light','dark']) for(const [width,height] of [[1463,697],[900,720],[390,640],[640,500]]) {
     await page.setViewportSize({width,height});
+    // The media-query callback and its finite grid animation must finish
+    // before measuring the approved first-Copy reachability requirement.
+    await page.waitForFunction(()=>(document.documentElement.dataset.navigation==='expanded')
+      === matchMedia('(min-width:1101px)').matches);
+    await page.evaluate(()=>Promise.all(document.querySelector('main.app-shell').getAnimations()
+      .filter(animation=>animation.effect.getTiming().iterations!==Infinity)
+      .map(animation=>animation.finished.catch(()=>{}))));
     await page.evaluate(({ticket,theme})=>{
       document.documentElement.dataset.theme=theme;chooseWorkspace('xa-quick-slack');
       displayRunResult({status:'finished',route:'xa-quick-slack',result:ticket,workflow_id:'synthetic-ticket',
@@ -89,12 +106,14 @@ try{
     });
     assert.ok(inset>=14,'Ticket heading has breathing room inside the reading surface');
     const firstField=await page.locator('.workflow-ticket-fields .copy-card').first().boundingBox();
+    if(width>1200) assert.ok(firstField.height<=90,`Compact short field avoids tall toolbar: ${firstField.height}px`);
     if(process.env.TICKET_FIELDS_SCREENSHOT && width===1463) {
       await page.screenshot({path:process.env.TICKET_FIELDS_SCREENSHOT.replace('.png',`-${theme}.png`)});
     }
     if(process.env.TICKET_FIELDS_SCREENSHOT && width===390) await page.screenshot({path:'/tmp/router-ticket-fields-mobile.png'});
     if(width>700) assert.equal(await page.locator('.workflow-ticket-fields .copy-card').first().getByRole('button',{name:'Copy owner',exact:true}).evaluate(el=>{
-      const r=el.getBoundingClientRect();return el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+      const r=el.getBoundingClientRect(),reader=document.querySelector('.conversation-body').getBoundingClientRect();
+      return r.top>=reader.top&&r.bottom<=reader.bottom&&el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
     }),true,`${theme} ${width}x${height}: First Copy is reachable without scrolling: ${JSON.stringify(firstField)}`);
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
     assert.equal(await page.locator('.workflow-ticket-fields').evaluate(el=>getComputedStyle(el).gridTemplateColumns.split(' ').length),width<=700?1:2);
@@ -158,6 +177,8 @@ try{
   await page.getByRole('button',{name:'Ticket fields',exact:true}).click();
   await page.locator('#workflow-ticket-dialog').getByRole('button',{name:'Copy owner',exact:true}).click();
   assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),'Updated Synthetic Owner','Ticket view copies current edits, not an old field value');
+  await page.locator('#workflow-ticket-dialog').getByRole('button',{name:'Copy all fields',exact:true}).click();
+  assert.ok((await page.evaluate(()=>navigator.clipboard.readText())).startsWith('Owner:\nUpdated Synthetic Owner'),'Copy all also uses current edits');
   assert.equal(await page.locator('.ticket-submit-panel,.private-note-panel').count(),0,'Workflow fields cannot expose customer action controls');
   await render(pair);
   assert.equal(await page.locator('#workflow-ticket-dialog').count(),0,'Replacing the output closes stale ticket fields');

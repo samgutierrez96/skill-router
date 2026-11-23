@@ -1,5 +1,6 @@
 """Separate operator process feedback from operational drafting and actions."""
 import re
+from workflow_switch import escalation_reply_edit
 
 
 def source_intent_text(query):
@@ -20,6 +21,14 @@ def operator_text(query):
     text = re.sub(r'(?m)^[ \t]*>[^\n]*', ' ', text)
     text = re.sub(r'"[^"\n]*"|“[^”\n]*”|(?<!\w)\x27[^\x27\n]+\x27(?!\w)',
                   lambda match: ' quoted wording ' + ('. ' if match.group()[-2:-1] in '.!?' else ''), text)
+    # Intent-only spelling tolerance. Never rewrite the submitted request or
+    # customer facts; common transpositions must not drop half a save+draft ask.
+    text = re.sub(r'\b(?:drfat|darft|draf t)\b', 'draft', text)
+    # A dropped vowel in an explicit posting phrase is still operational
+    # intent, not permission to divert a pending caller into source editing.
+    # Keep timezone/status uses of PST and the submitted facts unchanged.
+    text = re.sub(r'\bpst(?=\s+(?:it\b|(?:(?:the|this|that|my)\s+)?'
+                  r'(?:opshub\s+)?(?:note|message)\b))', 'post', text)
     return re.sub(r'^\s*(?:(?:lol|haha|hey|sorry)[,.!\s]+)+', '', text)
 
 
@@ -36,12 +45,37 @@ def is_note_post_command(query):
         r'^(?:(?:please|can you|could you|would you)\s+)?post\s+'
         r'(?:(?:(?:the|this|that|my)\s+)?(?:opshub\s+)?note\s+)?'
         r'(?:to|in|on)\s+opshub\b', text)
-    return bool(direct_opshub or is_note_repost_command(query) or re.search(r'\bpost it\b', text) or re.fullmatch(
+    return bool(direct_opshub or re.fullmatch(r'(?:please\s+)?post\s+(?:the\s+)?opshub\s+note(?:\s+please)?[.!\s]*', text)
+        or is_note_repost_command(query) or re.search(r'\bpost it\b', text) or re.fullmatch(
         r"(?:(?:ok(?:ay)?|thanks|thank you)[,.!\s]+)*"
         r"(?:(?:please|can you|could you|would you)\s+)?post\s+"
         r"(?:(?:the|this|that|my)\s+)?(?:corrected|updated|revised)\s+note"
         r"(?:\s+please)?[.!?\s]*", text))
 
+
+
+def is_note_update_command(query):
+    """Direct edit intent only; a verified same-call receipt is also required.
+
+    This is not new-note/repost authority. Draft previews, process discussion,
+    quoted instructions and maintenance-only requests keep their own paths.
+    """
+    text = re.sub(r'\s+', ' ', operator_text(query)).strip()
+    if re.search(
+            r"\b(?:draft|preview|local|instructions?|rules?|skills?|sources?|future|next time)\b|"
+            r"\b(?:do not|don't|never|without)\b.{0,100}\b(?:post(?:ing)?|updat(?:e|ing)|edit(?:ing)?|chang(?:e|ing)|fix(?:ing)?|correct(?:ing)?|writ(?:e|ing)|submit(?:ting)?|sav(?:e|ing)|send(?:ing)?)\b|"
+            r"\b(?:ask|confirm|check with me)\b.{0,60}\bbefore\b|"
+            r"\b(?:after|until|when|once|if)\b.{0,60}\b(?:approv\w*|confirm\w*)\b|"
+            r"\b(?:not yet|hold off|wait|tomorrow)\b|"
+            r"\b(?:only|just)\s+(?:show|explain|save)\b|"
+            r"\b(?:wrong|different|another|new)\s+(?:caller|customer|property|address|account)\b", text):
+        return False
+    return bool(re.match(
+        r"^(?:(?:ok(?:ay)?|thanks|thank you)[,.!\s]+)*"
+        r"(?:(?:please|can you|could you|would you)\s+)?"
+        r"(?:fix|correct|update|edit)\s+(?:(?:the|this|that|my)\s+)?"
+        r"(?:(?:current|saved|original|previous|posted|opshub)\s+)*"
+        r"(?:call\s+)?note\b", text))
 
 
 def is_note_repost_command(query):
@@ -247,6 +281,8 @@ def is_notes_context_followup(query):
 def is_notes_correction(query):
     """Transport intent only; quoted caller complaints never select a caller."""
     text = operator_text(query).strip()
+    if is_note_update_command(query):
+        return True
     if re.search(r'\b(?:seller|buyer|customer|agent|caller)\s+(?:called|says|said|asked|wants)\b', text):
         return False
     return bool(is_correction_introduction(query) or is_corrected_note_request(query)
@@ -302,6 +338,8 @@ def is_automatic_draft_correction(query):
     not these transport checks, decides what (if anything) is reusable.
     """
     text = operator_text(query).strip()
+    if is_case_outcome_draft_edit(query):
+        return False
     if not text or re.search(
             r"\b(?:this|that|current)\s+(?:case|call|ticket|draft)\s+only\b|"
             r"\b(?:for|in)\s+(?:this|that)\s+(?:case|call|ticket)\s+only\b|"
@@ -332,6 +370,23 @@ def is_automatic_draft_correction(query):
         r"(?:say|use|write)\b.{0,160}\binstead\b)", text))
 
 
+def is_case_outcome_draft_edit(query):
+    """A reported case outcome is draft context, not a reusable source rule.
+
+    Explicit source-save requests still win in source_save_requested. Keep
+    ordinary reusable wording corrections on their existing review path.
+    """
+    text = operator_text(query).strip()
+    if re.search(r'\b(?:save|remember|learn|persist|rules?|skills?|instructions?|guidance|'
+                 r'future|next time|going forward|from now on)\b', text):
+        return False
+    edit = re.search(r'\b(?:fix|correct|revise|rewrite|redraft|update|edit)\s+(?:(?:the|this|my)\s+)?'
+                     r'(?:(?:customer|internal|email|sms)\s+)?(?:reply|note|draft|message)\b', text)
+    return bool(edit and is_ticket_draft_edit(query) and re.search(
+        r"\b(?:i|we)(?:\s+have|'ve)?\s+(?:(?:already|just)\s+)?"
+        r"(?:escalated|filed|submitted|sent|posted|scheduled|assigned|confirmed|merged|completed)\b", text))
+
+
 def source_edit_recovery(query, response, *, has_workflow_context=False):
     """Project a failed reusable edit as source recovery, not action recovery.
 
@@ -345,7 +400,7 @@ def source_edit_recovery(query, response, *, has_workflow_context=False):
 
 
 def is_draft_revision(query):
-    text = str(query).lower().replace('’', "'")
+    text = operator_text(query)
     conversational = re.search(
         r"(?:^|[.!?;\n]\s*|\bplease\s+)(?:in this case[, ]+|since[^.!?;\n]{0,140}\s+)?"
         r"(?:just\s+)?let\s+(?:them|her|him|the customer)\s+know\b|"
@@ -411,6 +466,21 @@ def is_draft_explanation_request(query):
         r"(?:can|should)\s+)(?:get\s+started|request|apply|submit|complete|schedule|proceed)\b)", text))
 
 
+def draft_action_text(intent):
+    """Exclude explicit first-person future actions from the draft action veto.
+
+    Mask only the operator's own verb, not the rest of a sentence: a later
+    "and post it" or "you close it" must still veto isolated drafting. This is
+    routing only; the original request/facts reach the draft-only worker intact.
+    Source-save verbs deliberately retain their separate authorization path.
+    """
+    return re.sub(
+        r"\b(?:i'll|ill|i will|i am going to|i'm going to|im going to)\s+"
+        r"(?:(?:just|also)\s+)?(?:go\s+(?:ahead\s+)?and\s+)?"
+        r"(?:send|post|submit|merge|close|schedule|unlock|publish)\b",
+        ' operator-owned action ', intent)
+
+
 def is_ticket_draft_edit(query, *, allow_source_save=False):
     """Recognize draft edits, never use them to unlock stale action sessions."""
     if is_tool_process_question(query):
@@ -425,8 +495,8 @@ def is_ticket_draft_edit(query, *, allow_source_save=False):
     # stops at objects/clauses so a later positive action still fails closed.
     verb = r"(?:send|post|submit|merge|close|schedule|unlock|save|remember|publish)\b"
     separator = r"(?:\s*,\s*(?:(?:and|or|nor)\s+)?|\s+(?:and|or|nor)\s+)"
-    action_text = re.sub(r"\b(?:do not|don't|never)\s+" + verb
-                         + r"(?:" + separator + verb + r")*", '', intent)
+    action_text = draft_action_text(re.sub(r"\b(?:do not|don't|never)\s+" + verb
+                         + r"(?:" + separator + verb + r")*", '', intent))
     actions = r"\b(?:send|post|submit|merge|close|schedule|unlock|publish" + ('' if allow_source_save else '|save|svae|remember') + r")\b"
     if re.search(actions, action_text):
         return False
@@ -442,7 +512,7 @@ def is_ticket_draft_edit(query, *, allow_source_save=False):
         r"ask\b|"
         r"just\s+(?:let (?:her|him|them|the customer) know|confirm|say|tell (?:her|him|them))\b)",
         operator_text(query))
-    return bool(is_declared_draft_change(query) or is_draft_explanation_request(query) or is_workflow_format_correction(query) or is_draft_fact_correction(query) or natural_edit or is_ticket_completeness_check(query) or is_draft_revision(text) or re.search(
+    return bool(escalation_reply_edit(query) or is_declared_draft_change(query) or is_draft_explanation_request(query) or is_workflow_format_correction(query) or is_draft_fact_correction(query) or natural_edit or is_ticket_completeness_check(query) or is_draft_revision(text) or re.search(
         r"\b(?:give|provide|show)\s+me\s+(?:(?:an?|the|updated|revised|corrected)\s+)*"
         r"(?:(?:customer|internal|zendesk|sms|email)\s+)?(?:reply|draft|response|note|message)\b|"
         r"(?:^|[.!?;\n]\s*|\b(?:please|can you|could you|would you)\s+)"
@@ -488,6 +558,36 @@ def source_correction_updates_ticket_draft(query):
         r"(?:include|add|remove|omit|replace)\b|"
         r"(?:edit|correct|fix|change|update)\s+(?:(?:the|this|that|my)\s+)?"
         r"(?:(?:customer|internal|public|email|sms)\s+)?(?:reply|draft|note|message|response)\b)",
+        text))
+
+
+def correction_returns_selected_draft(query):
+    """A bound save includes its deliverable unless the operator opts out.
+
+    This selects isolated drafting only, never authorizes a customer action or
+    decides the reusable rule. Source-only requests retain their existing lane.
+    """
+    text = source_intent_text(operator_text(query))
+    if re.search(
+            r"\b(?:only|just)\s+(?:save|remember|update (?:the )?(?:source|instructions?|rules?))\b|"
+            r"\b(?:future|source|instructions?|rules?)\s+only\b|"
+            r"\b(?:do not|don't|never)\s+(?:edit|revise|rewrite|change|update|regenerate)\s+"
+            r"(?:(?:the|this|that|my|current|existing|saved)\s+)*(?:drafts?|reply|replies|notes?|response)\b|"
+            r"\b(?:leave|keep)\s+(?:the\s+)?(?:current|existing)\s+drafts?\s+(?:alone|unchanged)\b",
+            text):
+        return False
+    if not is_source_correction(query, has_workflow_context=True):
+        return False
+    # A request explicitly naming standing guidance or a technical efficiency
+    # rule can be source-only. Deictic saves refer to the selected correction;
+    # they must not require the operator to add a second redraft instruction.
+    return bool(source_correction_updates_ticket_draft(query) or re.search(
+        r"\b(?:save|remember|apply)\s+(?:where(?:ver)?\b|"
+        r"what i (?:just )?(?:wrote|said|typed)\b|"
+        r"(?:this|that|it|these changes|the correction|the fix|the change)"
+        r"(?=\s*(?:$|[.!?,;]|\b(?:correction|fix|change|where|for|going|moving|from|so|and|too|as well)\b)))|"
+        r"\b(?:make (?:sure|certain)|ensure)\b[^.!?;\n]{0,100}\b(?:this|that|it|correction|change)\b"
+        r"[^.!?;\n]{0,80}\b(?:saved|remembered)\b",
         text))
 
 

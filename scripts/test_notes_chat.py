@@ -77,6 +77,135 @@ class NotesChatTests(unittest.TestCase):
             merge.write_text('Merge version two, fewer redundant checks')
             self.assertNotEqual(before, server.notes_revision())
 
+    def test_on_demand_merge_reference_changes_invalidate_notes_without_model_or_browser(self):
+        project = self.path.parent / 'reference-project'
+        project.mkdir()
+        source = project / 'AGENTS.md'
+        source.write_text('Synthetic notes instructions')
+        merge = project / 'merge' / 'SKILL.md'
+        merge.parent.mkdir()
+        merge.write_text('Synthetic identity decision rules')
+        reference = merge.parent / 'references' / 'browser-execution.md'
+        reference.parent.mkdir()
+        registry = [{'id':'xa-notes', 'source':str(source)},
+                    {'id':'xa-admin-account-merge', 'source':str(merge)}]
+        with patch.object(server, 'workflow_workspace', return_value=project), \
+             patch.object(server, 'load_registry', return_value=registry), \
+             patch.object(server.app_server, 'config_revision', return_value='config'), \
+             patch.object(server, 'browser_runtime_sources', return_value={}), \
+             patch.object(server, 'run_project', side_effect=AssertionError('No model during revision checks')):
+            before = server.notes_revision()
+            reference.write_text('Synthetic search-only recovery')
+            added = server.notes_revision()
+            self.assertNotEqual(before, added)
+            reference.write_text('Updated synthetic search-only recovery')
+            self.assertNotEqual(added, server.notes_revision())
+            reference.unlink()
+            self.assertEqual(before, server.notes_revision())
+
+    def test_cleanup_executor_changes_invalidate_next_caller_without_loading_code_into_prompt(self):
+        project = self.path.parent / 'cleanup-version-project'
+        project.mkdir()
+        source = project / 'AGENTS.md'
+        source.write_text('Synthetic notes guidance')
+        merge = project / 'merge' / 'SKILL.md'
+        merge.parent.mkdir()
+        merge.write_text('Synthetic merge gates')
+        helper = merge.parent / 'scripts' / 'contact_cleanup.js'
+        helper.parent.mkdir()
+        registry = [{'id':'xa-notes','source':str(source)}, {'id':'xa-admin-account-merge','source':str(merge)}]
+        with patch.object(server, 'workflow_workspace', return_value=project), \
+             patch.object(server, 'load_registry', return_value=registry), \
+             patch.object(server.app_server, 'config_revision', return_value='synthetic-config'), \
+             patch.object(server, 'browser_runtime_sources', return_value={}), \
+             patch.object(server, 'run_project', side_effect=AssertionError('No model during version checks')):
+            before = server.notes_revision()
+            helper.write_text('Synthetic deterministic cleanup v1')
+            self.assertNotEqual(before, server.notes_revision())
+            v1 = server.notes_revision()
+            helper.write_text('Synthetic deterministic cleanup v2')
+            self.assertNotEqual(v1, server.notes_revision())
+
+    def test_warmup_attaches_registry_merge_decisions_without_browser_procedures(self):
+        chat = NotesChat(self.path.with_name('merge-warmup.json'))
+        output = {'status':'finished', 'result':'Ready when you are.', 'thread_id':'synthetic-warm'}
+        with patch.object(server, '_notes_chat', chat), \
+             patch.object(server, 'run_project', return_value=output) as run:
+            prepared = server.prepare_notes_chat()
+            self.assertTrue(prepared['notes_chat']['ready'])
+            self.assertTrue(run.call_args.kwargs['attach_source'])
+            self.assertEqual(run.call_args.kwargs['reasoning_effort'], 'low')
+            dependencies = run.call_args.kwargs['native_refresh_sources']
+            merge = next(row for row in server.load_registry() if row['id'] == 'xa-admin-account-merge')
+            self.assertEqual(dependencies, (server.resolve_source(merge['source']),))
+            self.assertFalse(any('references' in path.parts for path in dependencies))
+            server.prepare_notes_chat()
+            self.assertEqual(run.call_count, 1, 'Already prepared callers must not load another model turn')
+
+    def test_deferred_first_call_attaches_merge_once_and_retains_question_and_authority(self):
+        chat = NotesChat(self.path.with_name('merge-cold-start.json'))
+        question = 'Not posted. Which is the caller?\n\n- Alex Example\n- Jordan Example\n- Neither / unsure'
+        output = {'status':'finished', 'result':NOTE + '\n\n' + question,
+                  'thread_id':'synthetic-cold', 'source_attachment_sha256':'checked-source'}
+        with patch.object(server, '_notes_chat', chat), \
+             patch.object(server, 'notes_revision', return_value='synthetic-revision'), \
+             patch.object(server, 'run_owned_project', return_value=output) as run:
+            prepared = server.prepare_notes_chat(defer=True)
+            self.assertEqual(run.call_count, 0, 'Caller-ready cold start needs no separate model warm-up')
+            first = server.execute_notes_chat('Seller called. Post it.', {
+                'notes_chat_id':prepared['notes_chat']['id'], 'notes_call_id':None,
+                'notes_action':'new_call', 'request_id':'synthetic-first-merge'})
+            self.assertTrue(first['needs_input'])
+            self.assertTrue(first['task_post_requested'])
+            self.assertNotIn('post_receipt', first)
+            options = run.call_args.kwargs
+            self.assertTrue(options['attach_source'])
+            self.assertEqual(options['ready_mcp'], 'opshub')
+            merge = next(row for row in server.load_registry() if row['id'] == 'xa-admin-account-merge')
+            self.assertEqual(options['native_refresh_sources'], (server.resolve_source(merge['source']),))
+            caller = first['notes_chat']['call_id']
+            response = server.execute_notes_chat('Alex Example', {
+                'notes_chat_id':first['notes_chat']['id'], 'notes_call_id':caller,
+                'notes_action':'follow_up', 'request_id':'synthetic-merge-answer'})
+            self.assertEqual(run.call_count, 2)
+            self.assertEqual(run.call_args.kwargs['resume_thread'], 'synthetic-cold')
+            self.assertEqual(run.call_args.kwargs['ready_mcp'], 'opshub', 'Retained posting answers also wait for tools')
+            self.assertNotIn('attach_source', run.call_args.kwargs)
+            self.assertNotIn('native_refresh_sources', run.call_args.kwargs)
+            self.assertEqual(response['notes_chat']['call_id'], caller)
+            self.assertTrue(response['task_post_requested'])
+            self.assertNotIn('post_receipt', response)
+
+    def test_draft_only_does_not_wait_for_opshub_or_inherit_post_intent(self):
+        output={'status':'finished','result':NOTE,'thread_id':'native-one'}
+        with patch.object(server,'_notes_chat',self.chat), \
+             patch.object(server,'notes_revision',return_value='revision-one'), \
+             patch.object(server,'run_owned_project',return_value=output) as run:
+            response=server.execute_notes_chat('Draft only. Do not post.',{
+                'notes_chat_id':self.chat.state['id'],'notes_call_id':None,
+                'notes_action':'new_call','request_id':'synthetic-draft-only'})
+        self.assertFalse(response['task_post_requested'])
+        self.assertNotIn('ready_mcp',run.call_args.kwargs)
+
+    def test_connector_preflight_keeps_prior_caller_and_unsent_work(self):
+        self.submit_note(result={'status':'partial','result':NOTE,'needs_input':True},post=True)
+        before=json.loads(json.dumps(self.chat.state))
+        failure={'status':'error','request_started':False,'turn_submitted':False,
+                 'recovery_required':False,'thread_id':'native-one',
+                 'message':'OpsHub connection failed. No note was posted.'}
+        with patch.object(server,'_notes_chat',self.chat), \
+             patch.object(server,'notes_revision',return_value='revision-one'), \
+             patch.object(server,'run_owned_project',return_value=failure):
+            response=server.execute_notes_chat('Synthetic identity answer',{
+                'notes_chat_id':before['id'],'notes_call_id':before['call_id'],
+                'notes_action':'follow_up','request_id':'synthetic-preflight-failure'})
+        self.assertFalse(response['turn_submitted'])
+        self.assertIn('No note was posted',response['message'])
+        self.assertNotIn('post_receipt',response)
+        for key in before.keys()-{'requests'}:
+            self.assertEqual(self.chat.state[key],before[key],key)
+        self.assertIn('synthetic-preflight-failure',self.chat.state['requests'])
+
     def test_agent_skill_and_rule_inventory_changes_invalidate_notes(self):
         project = self.path.parent / 'project-inventory'
         project.mkdir()
@@ -115,6 +244,45 @@ class NotesChatTests(unittest.TestCase):
         self.assertEqual(prepared['notes_chat']['rotation_reason'], 'context_limit')
         self.assertIsNone(prepared['notes_chat']['context']['tokens'])
         self.assertEqual(self.chat.state['archived_sessions'][-1]['thread_id'], 'native-one')
+
+    def test_large_model_rotates_at_latency_cap_without_touching_unfinished_caller(self):
+        self.submit_note(result={'usage':{'last':{'totalTokens':162230}, 'modelContextWindow':997500}})
+        context = self.chat.public()['context']
+        self.assertEqual(context['limit'], 100000)
+        self.assertTrue(context['rotation_due'])
+        original = self.chat.public()['id']
+        self.submit_note('Same caller question', action='follow_up', result={'needs_input':True})
+        self.assertEqual(self.calls[-1][0], 'native-one')
+        blocked = self.chat.prepare('revision-one', self.warm, new_call=True, defer=True)
+        self.assertEqual(blocked['status'], 'error')
+        self.assertEqual(self.chat.public()['id'], original)
+        self.assertTrue(self.chat.public()['needs_input'])
+
+    def test_native_post_and_followup_request_low_effort_without_global_config_change(self):
+        chat = NotesChat(self.path.with_name('low-effort.json'))
+        output = {'status':'finished', 'result':NOTE, 'thread_id':'synthetic-low'}
+        with patch.object(server, '_notes_chat', chat), \
+             patch.object(server, 'notes_revision', return_value='synthetic-effort-revision'), \
+             patch.object(server, 'run_owned_project', return_value=output) as run:
+            server.prepare_notes_chat(defer=True)
+            state = chat.public()
+            server.execute_notes_chat('Synthetic caller note', {'notes_chat_id':state['id'],
+                'notes_call_id':state['call_id'], 'notes_action':'new_call', 'request_id':'low-new'})
+            state = chat.public()
+            server.execute_notes_chat('Synthetic follow-up', {'notes_chat_id':state['id'],
+                'notes_call_id':state['call_id'], 'notes_action':'follow_up', 'request_id':'low-follow-up'})
+        self.assertEqual(run.call_count, 2)
+        self.assertTrue(all(call.kwargs['reasoning_effort'] == 'low' for call in run.call_args_list))
+        self.assertEqual(run.call_args.kwargs['resume_thread'], 'synthetic-low')
+
+    def test_measured_latency_cap_boundary_and_small_model_capacity(self):
+        self.chat.remember_usage({'usage':{'last':{'totalTokens':99999},'modelContextWindow':997500}})
+        self.assertFalse(self.chat.public()['rotation_due'])
+        self.chat.remember_usage({'usage':{'last':{'totalTokens':100000}}})
+        self.assertTrue(self.chat.public()['rotation_due'])
+        self.chat.remember_usage({'usage':{'last':{'totalTokens':800},'modelContextWindow':1000}})
+        self.assertEqual(self.chat.public()['context']['limit'], 800)
+        self.assertTrue(self.chat.public()['rotation_due'])
 
     def test_context_rotation_blocks_uncertain_actions_and_uses_unmeasured_fallback(self):
         self.chat.state['call_count'] = 40
@@ -353,8 +521,10 @@ class NotesChatTests(unittest.TestCase):
                 self.assertTrue(checked['notes_chat']['attention'], 'Checking must not silently settle an uncertain post')
                 self.assertEqual(run.call_args.kwargs['resume_thread'], 'native-one')
                 self.assertEqual(run.call_count, 2, 'Recovery has no new Ready turn or original-post replay')
-                self.assertTrue(self.chat.state['post_requested'], 'Pending intent remains only on the original caller')
-                self.assertEqual(self.chat.state['archived_sessions'][-1]['id'], new['notes_chat']['id'])
+                original_lane = self.chat.for_session(original['id'])
+                self.assertTrue(original_lane.state['post_requested'], 'Pending intent remains only on the original caller')
+                self.assertEqual(self.chat.state['id'], new['notes_chat']['id'], 'Reopening a saved call must not replace the newer caller')
+                self.assertFalse(self.chat.state['post_requested'], 'The newer caller cannot inherit the saved caller’s posting intent')
         finally:
             httpd.shutdown()
             httpd.server_close()

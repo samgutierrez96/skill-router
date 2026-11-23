@@ -13,7 +13,7 @@ const runs = Array.from({length:275}, (_, i) => ({
 }));
 const requests = [];
 const allowed = new Set(['index.html','sidebar.js','sidebar.css','history-view.js',
-  'conversation-view.js','theme.js','theme.css','ticket-review.js','ticket-review.css',
+  'conversation-view.js','thread-rail.js','theme.js','theme.css','ticket-review.js','ticket-review.css',
   'ticket-submit.js','ticket-submit.css','ticket-note-submit.js','automatic-corrections.js']);
 const server = createServer(async (req,res) => {
   const path = new URL(req.url,'http://localhost').pathname;
@@ -98,7 +98,9 @@ try {
     },question);
     assert.deepEqual(await page.locator('#workflow-buttons button').allTextContents(),
       ['primary@example.invalid','alternate@example.invalid']);
-    assert.equal(await page.locator('#workflow-reply').isVisible(),true,'Custom answer is always available');
+    assert.equal(await page.locator('#workflow-reply').isVisible(),false,'Listed choices keep optional text collapsed');
+    await page.locator('#workflow-answer-details summary').click();
+    assert.equal(await page.locator('#workflow-reply').isVisible(),true,'Custom answer remains available');
     assert.equal(await page.locator('#workflow-continue').isEnabled(),true,'Settled caller resets stale busy controls');
     if (process.env.REPLY_SCREENSHOT) await page.screenshot({path:process.env.REPLY_SCREENSHOT.replace('.png','-choices.png')});
     await page.getByRole('button',{name:'alternate@example.invalid',exact:true}).click();

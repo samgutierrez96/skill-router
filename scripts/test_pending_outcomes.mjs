@@ -25,9 +25,34 @@ for (const quote of ['```\nPlease provide the caller email.\n```','> Please prov
   'Confirmed the appointment.','Reference: https://example.invalid/?which=customer']) {
   assert.equal(History.inputQuestion(quote),'');
 }
+const changedRecord = 'The phone lookup still returns no match, so the note remains unposted. Please send the new account’s OpsHub customer-page link.';
+for (const route of ['xa-notes','xa-quick-slack','xa-admin-account-merge','agent-verification']) {
+  const pending = History.pendingOutcome({route,status:'partial',result:changedRecord});
+  assert.equal(pending.reportedNotPosted,true);
+  assert.match(pending.question,/Please send/);
+  assert.equal(pending.headline,'OpsHub note not posted (reported)');
+}
+assert.equal(History.pendingOutcome({route:'xa-notes',status:'finished',result:changedRecord,
+  post_receipt:{note_id:'synthetic-posted'},post_status:'posted'}),null,
+  'A verified receipt always outranks historical not-posted prose');
+// A concrete upstream blocker names that step instead of blaming the note.
+const upstream = 'Admin merge succeeded. Cleanup is blocked: OpsHub\u2019s Save button remains disabled with no visible validation error.';
+const upstreamPending = History.pendingOutcome({route:'xa-notes',status:'partial',result:upstream,task_post_requested:true});
+assert.equal(upstreamPending.headline,'Action required \u00b7 Cleanup blocked');
+assert.equal(upstreamPending.blockedOn,'Cleanup');
+assert.match(History.status({run:{route:'xa-notes',state:'finished',data:{status:'partial',result:upstream,task_post_requested:true}}}),/^Cleanup blocked/);
+// A sentence about the note itself keeps the note-state labels.
+assert.equal(History.pendingOutcome({route:'xa-notes',status:'partial',task_post_requested:true,
+  result:'The OpsHub note is blocked: no exact match was found.'}).headline,'OpsHub note posting not confirmed');
+assert.equal(History.pendingOutcome({route:'xa-notes',status:'partial',task_post_requested:true,
+  result:'NOT POSTED. Slack delivery is unconfirmed.'}).headline,'OpsHub note not posted (reported)');
+// A verified receipt always outranks a reported upstream blocker.
+assert.equal(History.pendingOutcome({route:'xa-notes',status:'finished',result:upstream,
+  post_status:'posted',post_receipt:{note_id:'synthetic-posted'}}),null);
+
 const calls = [];
 let complete;
-const files = new Set(['index.html','history-view.js','sidebar.js','sidebar.css','theme.js','theme.css','conversation-view.js']);
+const files = new Set(['index.html','history-view.js','sidebar.js','sidebar.css','theme.js','theme.css','conversation-view.js','thread-rail.js']);
 const server = createServer(async (req,res) => {
   const path = new URL(req.url,'http://localhost').pathname;
   if (path.startsWith('/api/')) {
@@ -36,7 +61,7 @@ const server = createServer(async (req,res) => {
     res.setHeader('Content-Type','application/json');
     if (path==='/api/run') {
       calls.push(payload);
-      complete=()=>res.end(JSON.stringify({status:'finished',route:'xa-notes',notes_chat:call,result:note,
+      complete=(reply=null)=>res.end(JSON.stringify(reply || {status:'finished',route:'xa-notes',notes_chat:call,result:note,
         post_status:'posted',post_receipt:{note_id:'synthetic-note',customer_url:'https://opshub.apps.opendoor.com/customers/synthetic'}}));
       return;
     }
@@ -77,6 +102,24 @@ try {
   assert.equal(calls.length,1,'Duplicate clicks cannot submit a second action');
   complete();await page.waitForFunction(()=>!runInFlight);
   assert.equal(await page.locator('[data-workflow-blocker]').count(),0,'Verified receipt clears the old blocker');
+  for (const extra of [
+    {route:'xa-notes',notes_chat:call,task_post_requested:true},
+    {route:'xa-admin-account-merge',task_route:'xa-admin-account-merge',task_workflow_id:'changed-merge'},
+    {route:'agent-verification',task_route:'agent-verification',task_workflow_id:'changed-verification'},
+    {route:'xa-quick-slack',workflow_id:'changed-escalation',workflow:{stage:'uncertain'}},
+  ]) {
+    const before=calls.length;
+    const data={status:'partial',result:changedRecord,needs_input:false,input_question:'',...extra};
+    const saved=JSON.stringify(data);
+    await page.evaluate(data=>displayRunResult(data,1),data);
+    assert.equal(await page.locator('#workflow-panel').isVisible(),true,'A request to send a record link opens shared reply controls');
+    assert.match(await page.locator('#workflow-question').textContent(),/Please send/);
+    assert.equal(await page.locator('#workflow-buttons button').first().textContent(),'Answer question');
+    assert.match(await alert.textContent(),/not posted \(reported\)/);
+    assert.equal(await page.locator('.original-question-response').getAttribute('open'),null);
+    assert.equal(JSON.stringify(data),saved,'Restoring a stale blocker cannot rewrite its facts or receipts');
+    assert.equal(calls.length,before,'Displaying recovery never retries a lookup or customer action');
+  }
   const merge='Not posted. Merge needs identity confirmation. Which email should remain primary?\n\n- primary@example.invalid\n- alternate@example.invalid';
   const connectionFailure='Primary email selected: primary@example.invalid.\n\nThe required merge is blocked because the browser connection is disconnected (native pipe closed). No merge or note post occurred. Reconnect the browser.';
   for (const extra of [
@@ -160,6 +203,36 @@ try {
       assert.equal(calls.length,1,'Expanding context never continues the workflow');
     }
   }
+  const emailStatus='Alex Example’s profile and an unnamed phone-only profile match the caller’s number. Which email should be kept as primary? Posting is pending.\n- Alex Example — primary@example.invalid';
+  const cleanupQuestion='Which phone type is correct?\n\n- Mobile\n- Home';
+  for(const extra of [
+    {route:'xa-notes',notes_chat:call,task_post_requested:true},
+    {route:'xa-admin-account-merge',task_route:'xa-admin-account-merge',task_workflow_id:'cleanup-task'},
+    {route:'xa-quick-slack',workflow_id:'cleanup-escalation',workflow:{stage:'needs_input',question:cleanupQuestion}},
+  ]){
+    const data={status:'partial',needs_input:true,input_question:cleanupQuestion,
+      result:'OpsHub contact cleanup pending — no account merge needed.\n\n'+cleanupQuestion,...extra};
+    await page.evaluate(data=>displayRunResult(data,1),data);
+    assert.match(await page.locator('#workflow-heading').textContent(),/OpsHub contact cleanup/);
+    assert.doesNotMatch(await page.locator('#workflow-heading').textContent(),/Account merge/);
+    assert.equal(calls.length,1,'Opening cleanup questions must not execute cleanup or posting');
+  }
+  for (const extra of [
+    {route:'xa-notes',notes_chat:call,task_post_requested:true},
+    {route:'xa-admin-account-merge',task_route:'xa-admin-account-merge',task_workflow_id:'email-status-task'},
+    {route:'xa-quick-slack',workflow_id:'email-status-escalation',workflow:{stage:'needs_input',question:emailStatus}},
+  ]) {
+    for (const withNote of [false,true]) {
+      await page.evaluate(data=>displayRunResult(data,1),{status:'partial',needs_input:true,input_question:emailStatus,
+        result:(withNote ? note+'\n\n' : '')+emailStatus,...extra});
+      assert.deepEqual(await page.locator('#workflow-buttons button').allTextContents(),['Alex Example — primary@example.invalid']);
+      assert.match(await alert.textContent(),/Posting is pending\./,'Keep actual status visible');
+      assert.doesNotMatch(await alert.textContent(),/Which email|primary@example.invalid/,'Do not repeat the decision above its controls');
+      assert.equal(await page.locator(withNote ? 'details.operator-context' : '.original-question-response').getAttribute('open'),null);
+      if (withNote) assert.equal(await page.locator('.copy-card pre').textContent(),note.split('```')[1].trim());
+      assert.equal(calls.length,1,'Presenting the email does not operate the live workflow');
+    }
+  }
   const imperative='Not posted. Please choose the primary email.\n\n- primary@example.invalid\n- alternate@example.invalid\n\nPlease confirm profile identity.\n\n- Same person\n- Separate customer';
   for (const extra of [
     {route:'xa-notes',notes_chat:call,task_post_requested:true},
@@ -200,25 +273,23 @@ try {
     assert.equal(calls.length,before,'Choosing the email alone never submits');
     assert.doesNotMatch(await page.locator('#workflow-reply').inputValue(),/Yes—same person/);
     assert.equal(await page.getByRole('button',{name:'Yes—same person',exact:true}).getAttribute('aria-pressed'),'false');
-    await page.getByRole('button',{name:'Yes—same person',exact:true}).click();
-    const identity = page.getByRole('button',{name:'Yes—same person',exact:true});
-    await identity.hover();
+    await email.hover();
     await page.waitForFunction(()=>getComputedStyle([...document.querySelectorAll('.reply-decision button')]
-      .find(button=>button.textContent === 'Yes—same person')).backgroundColor === 'rgb(0, 64, 230)');
-    assert.match(await page.locator('.reply-decision-help').textContent(),/2 of 2 answered/);
-    assert.equal(calls.length,before,'Two selections still require an explicit submit');
+      .find(button=>button.textContent === 'primary@example.invalid')).backgroundColor === 'rgb(0, 64, 230)');
+    assert.match(await page.locator('.reply-decision-help').textContent(),/1 of 2 answered/);
+    assert.equal(calls.length,before,'Email selection must still wait for the independent identity answer');
     await page.setViewportSize({width:390,height:844});
     assert.equal(await page.locator('#workflow-panel').evaluate(panel=>panel.scrollWidth <= panel.clientWidth),true,'Choice groups fit narrow screens');
     await page.evaluate(()=>document.documentElement.dataset.theme = 'dark');
     await page.waitForFunction(()=>getComputedStyle([...document.querySelectorAll('.reply-decision button')]
-      .find(button=>button.textContent === 'Yes—same person')).backgroundColor === 'rgb(0, 64, 230)');
+      .find(button=>button.textContent === 'primary@example.invalid')).backgroundColor === 'rgb(0, 64, 230)');
     await page.evaluate(()=>document.documentElement.dataset.theme = 'light');
     if (mode === 'escalation' && process.env.CHOICE_PREVIEW_PATH) {
       await page.setViewportSize({width:950,height:1100});
       await page.screenshot({path:process.env.CHOICE_PREVIEW_PATH,fullPage:true});
     }
     const detached = await email.elementHandle();
-    await page.getByRole('button',{name:'Submit answer',exact:true}).click();
+    await page.getByRole('button',{name:'Yes—same person',exact:true}).click();
     await page.waitForFunction(()=>runInFlight);
     await detached.evaluate(button=>button.click());
     assert.equal(calls.length,before+1,'Duplicate clicks cannot submit again');
@@ -276,6 +347,64 @@ try {
       complete();await page.waitForFunction(()=>!runInFlight);
     }
   }
+  await page.setViewportSize({width:1440,height:1000});
+  const bulleted = '- Was Alex the caller, using primary@example.invalid?\n- Is this number legitimately shared with Taylor, or incorrectly attached to their account?';
+  const originalConflict = 'The current profile has a conflicting phone association. Before I continue:\n\n'
+    + bulleted + '\n\nNothing new has been sent or posted.';
+  for (const extra of [
+    {route:'xa-notes',notes_chat:call,task_post_requested:true},
+    {route:'xa-admin-account-merge',task_route:'xa-admin-account-merge',task_workflow_id:'bullet-task'},
+    {route:'xa-quick-slack',workflow_id:'bullet-escalation',workflow:{stage:'uncertain'}},
+  ]) {
+    const before=calls.length;
+    const data={status:'finished',result:originalConflict,...extra};
+    const untouched=JSON.stringify(data);
+    await page.evaluate(data=>displayRunResult(data,1),data);
+    assert.equal(await page.locator('.reply-decision').count(),2,'Recover each bullet as a separate decision');
+    assert.deepEqual(await page.locator('.reply-decision').first().locator('button').allTextContents(),['Yes','No']);
+    assert.deepEqual(await page.locator('.reply-decision').last().locator('button').allTextContents(),
+      ['this number legitimately shared with Taylor','incorrectly attached to their account']);
+    assert.equal(await page.locator('.original-question-response').getAttribute('open'),null);
+    assert.doesNotMatch(await alert.textContent(),/Was Alex|Is this number/,'Questions appear only in their reply controls');
+    assert.equal(calls.length,before,'Viewing/recovering legacy questions is inert');
+    assert.equal(JSON.stringify(data),untouched);
+    await page.locator('.reply-decision').first().getByRole('button',{name:'Yes',exact:true}).click();
+    assert.equal(calls.length,before,'Caller confirmation alone cannot confirm the phone relationship');
+    const answer=await page.locator('#workflow-reply').inputValue();
+    assert.match(answer,/Was Alex the caller/);
+    assert.doesNotMatch(answer,/Taylor|incorrectly|merge/);
+  }
+  const beforeCheck=calls.length;
+  const stale={status:'needs_input',route:'xa-quick-slack',workflow_id:'stale-profile',source_refresh_required:true,
+    workflow:{stage:'blocked',message:'Guidance changed. Recheck the saved request here. This check will not send or post.'},
+    result:'Guidance changed. Recheck the saved request here. This check will not send or post.'};
+  await page.evaluate(data=>displayRunResult(data,1),stale);
+  assert.deepEqual(await page.locator('#workflow-buttons button').allTextContents(),['Recheck saved request']);
+  assert.doesNotMatch(await page.locator('#workflow-panel').textContent(),/After submitting|Post it|start a fresh/i);
+  if (process.env.PROFILE_RECHECK_SCREENSHOTS) await page.screenshot({path:process.env.PROFILE_RECHECK_SCREENSHOTS+'/recheck.png'});
+  await page.getByRole('button',{name:'Recheck saved request',exact:true}).click();
+  await page.waitForFunction(()=>runInFlight);
+  assert.equal(calls.length,beforeCheck+1);
+  assert.equal(calls.at(-1).workflow_id,'stale-profile');
+  assert.equal(calls.at(-1).workflow_action,'recheck');
+  assert.match(calls.at(-1).query,/without sending or posting/);
+  const reread={status:'finished',route:'xa-quick-slack',workflow_id:'stale-profile',
+    workflow:{stage:'needs_input',question:bulleted},result:originalConflict};
+  complete(reread);await page.waitForFunction(()=>!runInFlight);
+  assert.equal(await page.locator('.reply-decision').count(),2,'A recheck finishes on actionable decisions');
+  assert.equal(calls.length,beforeCheck+1,'Finishing a recheck cannot automatically continue the workflow');
+  assert.equal(await page.getByRole('button',{name:'Post it',exact:true}).count(),0);
+  if (process.env.PROFILE_RECHECK_SCREENSHOTS) await page.screenshot({path:process.env.PROFILE_RECHECK_SCREENSHOTS+'/choices.png'});
+  await page.locator('.reply-decision').first().getByRole('button',{name:'Yes',exact:true}).click();
+  assert.equal(calls.length,beforeCheck+1);
+  await page.locator('.reply-decision').last().getByRole('button',{name:'incorrectly attached to their account',exact:true}).click();
+  await page.waitForFunction(()=>runInFlight);
+  assert.equal(calls.length,beforeCheck+2);
+  assert.equal(calls.at(-1).workflow_id,'stale-profile');
+  assert.equal(calls.at(-1).workflow_action,'reply');
+  assert.match(calls.at(-1).query,/Regarding “Was Alex the caller/);
+  assert.match(calls.at(-1).query,/Regarding “Is this number/);
+  complete(reread);await page.waitForFunction(()=>!runInFlight);
   await page.evaluate(data=>displayRunResult(data,1),unknown);
   assert.match(await alert.textContent(),/posting not confirmed/);
   assert.doesNotMatch(await alert.textContent(),/not posted \(reported\)/);

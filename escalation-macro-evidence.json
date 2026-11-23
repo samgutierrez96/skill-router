@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "reviewed_on": "2026-11-23",
+  "route": "xa-quick-slack",
+  "scope": "Topic and action-stage wording only; no recipients, channels, policy timelines or completed-action evidence",
+  "sections": [
+    {"id": "runtime-topics", "source_role": "registered-runtime", "heading": "## Note patterns and routing", "sha256": "fdc2a2d529e485aa58c5702b452af4780020bcaf9577371b32080cd1bfc9cecf"},
+    {"id": "runtime-commands", "source_role": "registered-runtime", "heading": "## Workflow commands — updated 2026-11-12", "sha256": "7e02764e0d1828c61faf1a35b980165d5ea3eca5bb37255b4153eb94ea63a280"},
+    {"id": "runtime-drafts", "source_role": "registered-runtime", "heading": "## Draft safety", "sha256": "dbd71cb5972b78b48040b47f5f7706bd0927708b8afb99c735a88a5c07a1aef4"},
+    {"id": "runtime-vendor", "source_role": "registered-runtime", "heading": "## Vendor payment support — November 19, 2026", "sha256": "8d2f0460341c7917e1269e63e51e68d18a4c05f988622027f2b58a580de409f1"},
+    {"id": "runtime-threads", "source_role": "registered-runtime", "heading": "## Existing-issue thread check — before a new escalation", "sha256": "0a3a729d3d0c31eee22e0210f8faa857f9d8e20cc64b192cb52111d964b68818"},
+    {"id": "maintainer-propane", "source_role": "inventoried-local-maintainer", "heading": "### Post-Close Vendor / Property Condition", "sha256": "082fc6ab755a7eb57a918fb020113d228ff57cd84e18bccc104ada04c1479734"},
+    {"id": "maintainer-callback", "source_role": "inventoried-local-maintainer", "heading": "### Callback / Escalation — General", "sha256": "3a981b4b04ad0356d90143e16e704a2c3d3895633491102aa2f52b3040c65f65"}
+  ],
+  "macros": [
+    {"id":"fo-discuss","evidence":["runtime-topics"],"wording_sha256":"d744caf36e35617b99ee8045cc95f3a65d9b9dbb8355b600406de669ffd31e3d"},
+    {"id":"fo-pending","evidence":["runtime-topics"],"wording_sha256":"e22d2313090506f85a5aa6f67f10e742268877467303fdba7db90d5b34c3d00e"},
+    {"id":"late-checkout","evidence":["runtime-topics"],"wording_sha256":"8c2f5d5caf45f006f1ba0930ba38d11b426f0c2388369ed52590ce656dcd9f47"},
+    {"id":"closing-docs","evidence":["runtime-topics"],"wording_sha256":"bf3afab42f1ee9897d08e9a9c8de46ed68a7100cc01a2b31dfa3e44319d041c4"},
+    {"id":"digital-checkout","evidence":["runtime-topics"],"wording_sha256":"90b461ad27f3073899559e34b75714f89569bf5d03f9d81dc8fe6e6fb4f85178"},
+    {"id":"closing-date","evidence":["runtime-topics"],"wording_sha256":"e39293dc4f76ccd55ec48ea15d21b16fc69ed152519c8019f9c66fd50162b1e5"},
+    {"id":"vendor-payment","evidence":["runtime-vendor"],"wording_sha256":"aae3785a2ea81416d1301dea8265ebf3f8568727ad2fc7e27d89cc655700446f"},
+    {"id":"property-boundary","evidence":["runtime-topics"],"wording_sha256":"b3b7687c94c51d3e67c6be3c73c01a1de7bdc72c967bf6f68d2e7f7d050ef33a"},
+    {"id":"wire-funds","evidence":["runtime-topics"],"wording_sha256":"47a5fe15358cc1e82d85d26afda460d5aa168611be288e9cc3ebb497e31ae9e1"},
+    {"id":"propane-postclose","evidence":["runtime-topics","maintainer-propane"],"wording_sha256":"6475b334e9869b718194fbbfb68a34cd337be97bff9fb51f13c7b7311af95c3d"},
+    {"id":"opshub-problem","evidence":["runtime-topics"],"wording_sha256":"ba6bdcb17555efbba1deb95b5ef8e4fc762f701f9f1b9334f46bc31ebf5de98d"},
+    {"id":"walk-cancellation","evidence":["runtime-topics"],"wording_sha256":"89e8c752278546d90b75e4a84ac5ef71de90099af0fa1888cb87b3de4c7e7e1f"},
+    {"id":"disclosure","evidence":["runtime-topics"],"wording_sha256":"094f6aeec5b7f0a21725d5b1a899ae44155451e917ae9f62b378695332caf384"},
+    {"id":"escalation-status","evidence":["runtime-threads","maintainer-callback"],"wording_sha256":"db40ac791f969484268386f1fdca9a82f1c11e7c7ce4ec5cc6b7a305ae54fb16"},
+    {"id":"escalation-requested","evidence":["runtime-commands"],"wording_sha256":"5bd9f9b2307c1fb00f3ae49b1ca7fc54cf63faa1f34776377f867e1f8c3b9b96"},
+    {"id":"escalation-drafted","evidence":["runtime-commands","runtime-drafts"],"wording_sha256":"0270d0632bea357ff1e7d5edb3e5e26d6763999c5310a96c2e32fe4cb9658581"},
+    {"id":"escalation-sent","evidence":["runtime-commands","runtime-drafts"],"wording_sha256":"9698ebda911d801dc7b726853b8da2a761d4fd14a1d16c60c104964a0d66f9f6"},
+    {"id":"thread-updated","evidence":["runtime-threads"],"wording_sha256":"828bb8757888b39f9316cb0c687213d036701b1497eb6e8dbad3eecc82982ac1"}
+  ]
+}

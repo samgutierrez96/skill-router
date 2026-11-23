@@ -1,0 +1,27 @@
+/* Source wording stays in a bounded reference, outside the working note. */
+#call-wording-open { flex:none; min-height:28px; padding:3px 8px; border:0; border-radius:6px; background:transparent; color:var(--text-muted,#736D68); font-size:11px; font-weight:400; box-shadow:none; transform:none; }
+#call-wording-open:hover { background:var(--surface-warm,#FAF8F7); color:var(--link-color,#0040E6); }
+#call-wording-hint[hidden] { display:none; }
+#call-wording-hint { min-width:0; margin:2px 0; }
+#call-wording-hint button { display:block; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-height:28px; padding:3px 8px; border:0; border-radius:6px; background:transparent; color:var(--link-color,#0040E6); font:11px/1.5 Graphik,'DM Sans',Inter,system-ui,sans-serif; box-shadow:none; transform:none; }
+#call-wording-panel { position:fixed; inset:0; width:min(760px,calc(100% - 24px)); max-height:calc(100dvh - 32px); margin:auto; padding:0; overflow:hidden; border:1px solid var(--border-strong,#DEDAD7); border-radius:12px; background:var(--surface,#FFFFFF); color:var(--text-body,#403E3C); font:13px/1.5 Graphik,'DM Sans',Inter,system-ui,sans-serif; }
+#call-wording-panel:not([open]) { display:none; }
+#call-wording-panel[open] { display:flex; flex-direction:column; }
+#call-wording-panel::backdrop { background:#21201F66; }
+.call-wording-header { display:flex; flex:none; align-items:flex-start; justify-content:space-between; gap:12px; padding:18px 20px 12px; }
+.call-wording-header h2 { margin:0 0 4px; font-size:20px; font-weight:500; color:var(--text-strong,#21201F); }
+.call-wording-header p { margin:0; color:var(--text-muted,#736D68); font-size:12px; }
+#call-wording-close { flex:none; min-height:32px; padding:4px 8px; background:var(--surface-warm,#FAF8F7); color:inherit; border:1px solid var(--border-strong,#DEDAD7); border-radius:6px; box-shadow:none; transform:none; }
+#call-wording-search { flex:none; width:calc(100% - 40px); min-height:36px; margin:0 20px 12px; padding:6px 10px; box-sizing:border-box; border:1px solid var(--border-strong,#DEDAD7); border-radius:6px; background:var(--surface,#FFFFFF); color:inherit; font:inherit; }
+#call-wording-list { display:flex; flex-direction:column; gap:12px; min-height:0; overflow:auto; overscroll-behavior:contain; padding:0 20px 16px; }
+.call-wording-card { flex:none; min-width:0; padding:12px; border:1px solid var(--border-strong,#DEDAD7); border-radius:8px; }
+.call-wording-card h3 { margin:0; font-size:15px; font-weight:500; }
+.call-wording-source { margin:2px 0 8px; font-size:11px; color:var(--text-muted,#736D68); }
+.call-wording-context { margin:8px 0 12px; overflow-wrap:anywhere; font:inherit; }
+.call-wording-context p { margin:8px 0; white-space:pre-line; }
+.call-wording-context blockquote { margin:10px 0; padding:10px 12px; border-left:3px solid var(--link-color,#0040E6); background:var(--surface-warm,#FAF8F7); }
+.call-wording-example { margin:10px 0; padding:10px 12px; white-space:pre-wrap; overflow-wrap:anywhere; font:inherit; background:var(--surface-warm,#FAF8F7); border-radius:6px; }
+.call-wording-card button { margin:0 6px 4px 0; min-height:32px; padding:5px 10px; border:1px solid var(--border-strong,#DEDAD7); border-radius:6px; background:var(--surface,#FFFFFF); color:var(--link-color,#0040E6); font:inherit; }
+#call-wording-status { flex:none; margin:0; padding:10px 20px; border-top:1px solid var(--border-soft,#ECE9E7); font-size:11px; color:var(--text-muted,#736D68); }
+#call-wording-status:empty { display:none; }
+#call-wording-panel :is(button,input):focus-visible,#call-wording-open:focus-visible,#call-wording-hint button:focus-visible { outline:2px solid var(--focus-accent,#0040E6); outline-offset:2px; }

@@ -1,3 +1,86 @@
+# SMS send round trips — plan, November 19, 2026
+
+Sam asked for the SMS send to be faster, on the condition that the ticket update
+and the sent message stay identical. This is the call inventory for one SMS send
+(`sms_reply`, `opendoor_webhook` route) and what each option preserves.
+
+## Where the wait is
+
+| Step | Requests | Work |
+| --- | --- | --- |
+| `context(force_schema=True)` | 8-9 GET | ticket, `/users/me`, requester, ticket form, ticket fields (1-2 pages), custom statuses, comments, SMS webhook |
+| `create_rule` | 1 POST | the one-use SMS trigger |
+| `put_submission` | 1 PUT | the ticket update, public comment and tag (this is the send) |
+| `disable_rule` | 1 GET + 1 PUT | confirm, then disable the temporary trigger |
+| `_verify` | 3-6 GET | audits, ticket, webhook invocations and attempts |
+
+15-19 sequential requests. After the reported-ceiling pacing change (~0.15s per
+call instead of 0.5s) the remaining cost is the number of round trips times
+Zendesk's own latency. No single step is redundant; several are independent.
+
+## Options, in value order
+
+**A. Overlap trigger cleanup with verification.** `disable_rule` and `_verify`
+touch different things (a trigger versus audits, the ticket and the webhook
+receipt), so the two round trips look like they can move off the operator's
+critical path. Roughly 1-2s of a 6-10s send.
+
+Reading the code changed this from "free" to "needs a scoped change". The cleanup
+result is not just a return value: `_state` persists `sms_cleanup_pending`, and it
+deliberately refuses to write once the row is `confirmed` ("a later timeout can
+never erase a verified receipt"). Today the flag is written before `_verify`
+concludes, so it always lands. If cleanup is merely moved to a thread, it can
+finish after `_verify` has confirmed and its write is then correctly skipped -
+which would silently drop the "your temporary SMS rule is still active" warning
+that matters when cleanup actually fails. Preserving behavior needs `_verify`
+split into read-then-conclude (join before the conclusion), or a narrow field
+update that bypasses the confirmed guard for that one additive key, plus a second
+transport instance so the cleanup thread does not share one `api` opener.
+
+Not worth doing blind in a send path for ~1-2s. It is a real, bounded piece of
+work with its own test plan, not a one-line move.
+
+**B. Reuse the reviewed form schema at submit.** The submit-time context re-reads
+the form, the whole field catalog and the custom statuses that the operator's
+review had just loaded and that are already stored on the action row. Reusing
+them removes 3-4 round trips (~2-3s). The ticket itself is still re-read and
+`safe_update` + `updated_stamp` still protect the write, so the sent message and
+the ticket update are byte-identical. What is given up is the explicit
+"the form configuration changed between review and approve" re-check. A test
+pins the forced re-read, so this is a deliberate decision rather than a
+refactor, and it is the only option that weakens a verification guarantee.
+
+**C. Drop the pre-read in `disable_rule`.** Saves ~0.5s; the pre-read is what
+confirms the stored trigger id is still ours before disabling it. Low value for
+a real, if small, risk.
+
+**D. Read fewer audits.** Payload only, not round trips. Marginal.
+
+## Recommendation
+
+Do A: it needs no change to what is verified or sent. Treat B as the item worth
+deciding on if 2-3s matters more than the form-change re-check, since the send
+itself is unaffected either way. Leave C and D alone.
+
+Nothing here is implemented yet; the operator's answer on B is the gate.
+
+# Stationary ticket composer — November 17, 2026
+
+Implemented locally on `codex/work`: ticket navigation now anchors the composer
+through first-message loading, message review and saved drafts. Help retains its
+slot regardless of disposition-dock presence. Short-window ticket readers shrink
+without pushing typing controls below the viewport. Non-ticket content-following
+placement stays unchanged. A static loading placeholder uses existing brand
+surfaces; no action, persistence, transport or workflow source is changed.
+
+Frame-sampled synthetic switching passes in both themes/five sizes, alongside
+empty-state, dock, tabs, adaptive-composer, 719 isolated Python tests, submission,
+routing/fast-path and syntax/whitespace checks. Existing navigation assertion at
+line 90 independently fails inside previously collapsed draft context; reproduced
+with new layout rules disabled. Details are in README/PUBLICATION_STATUS.
+No live browser/ticket/restart/reload; activation is the operator's next normal
+refresh after preserving unsent work. Publication stays with the 7 p.m. task.
+
 # Adaptive composer and receipt-consistent outcomes — November 12, 2026
 
 Implemented locally. The reading surface now takes only its natural content

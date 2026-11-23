@@ -24,6 +24,7 @@ def field(ident,title,options,required=True):
 
 def selection(mode='internal_note',status='solved'):
     return {'mode':mode,'body':'' if mode=='fields_only' else 'Synthetic approved message.',
+        **({'sms_provider':'zendesk_text'} if mode=='sms_reply' else {}),
         'status':status,'custom_status_id':700 if status=='solved' else None,
         'fields':{'101':'agent','102':'resolved'}}
 
@@ -51,7 +52,7 @@ class FakeAPI:
             'cc':[{'id':44,'name':'CC Example','email':'cc@example.invalid'}],'followers':[]}
         self.writes=[];self.saved=[];self.fail=None;self.notifications=True;self.force_reads=[]
 
-    def context(self,number,force_schema=False):
+    def context(self,number,force_schema=False,include_delivery=True):
         self.force_reads.append(force_schema)
         value={'ticket_id':number,'subject':self.ticket['subject'],'ticket_status':self.ticket['status'],
             'stamp':self.ticket['updated_at'],'actor':self.actor,'requester':self.requester,
@@ -66,10 +67,15 @@ class FakeAPI:
         existing={v['id']:v['value'] for v in self.ticket['custom_fields']}
         for item in update.get('custom_fields',[]):existing[item['id']]=item['value']
         self.ticket['custom_fields']=[{'id':key,'value':value} for key,value in existing.items()]
-        for key in ('status','custom_status_id','group_id','assignee_id'):
-            if key in update:self.ticket[key]=update[key]
         events=[]
-        if 'comment' in update:events.append({'id':88,'type':'Comment',**update['comment']})
+        old_values={str(v['id']):v.get('value') for v in row['context']['ticket']['custom_fields']}
+        for item in update.get('custom_fields',[]):
+            events.append({'type':'Change','field_name':str(item['id']),'previous_value':old_values.get(str(item['id'])),'value':item['value']})
+        for key in ('status','custom_status_id','group_id','assignee_id'):
+            if key in update and self.ticket.get(key)!=update[key]:
+                events.append({'type':'Change','field_name':key,'previous_value':self.ticket.get(key),'value':str(update[key]) if key.endswith('_id') and update[key] is not None else update[key]})
+            if key in update:self.ticket[key]=update[key]
+        if 'comment' in update:events.insert(0,{'id':88,'type':'Comment',**update['comment']})
         if row['selection']['mode']=='email_reply' and self.notifications:events.append({'type':'Notification','via':{'channel':'email'},'recipients':[43,44]})
         audit={'id':77,'ticket_id':int(row['ticket_id']),'author_id':self.actor['id'],
             'metadata':{'custom':update['metadata']},'events':events}
@@ -88,6 +94,31 @@ class SubmissionTests(unittest.TestCase):
         self.directory=tempfile.TemporaryDirectory();self.addCleanup(self.directory.cleanup)
         self.api=FakeAPI();self.path=Path(self.directory.name)/'actions.sqlite3'
         self.actions=submit.TicketActions(self.path,lambda:self.api)
+
+    def test_exact_put_audit_avoids_redundant_read_but_recovery_reads_fresh(self):
+        chosen=selection('email_reply');ready=self.actions.prepare('5123456',chosen)
+        with patch.object(self.api,'audits',wraps=self.api.audits) as audits:
+            result=self.actions.submit(ready['approval_id'],'5123456',chosen)
+            self.assertEqual(result['state'],'confirmed');audits.assert_not_called()
+            # Recovery cannot depend on a prior request's in-memory response.
+            with self.actions._connect() as db:
+                row=self.actions._load(db,ready['approval_id'],'5123456')
+                row['state']='unconfirmed';self.actions._save(db,row)
+            self.assertEqual(self.actions.verify(ready['approval_id'],'5123456')['state'],'confirmed')
+            audits.assert_called_once()
+        self.assertEqual(len(self.api.writes),1)
+
+    def test_unrelated_put_audit_falls_back_to_verified_ticket_audits(self):
+        chosen=selection('email_reply');ready=self.actions.prepare('5123456',chosen)
+        put=self.api.put_submission
+        def unrelated(row):
+            result=put(row);result['audit']=copy.deepcopy(result['audit'])
+            result['audit']['ticket_id']=5123457
+            return result
+        with patch.object(self.api,'put_submission',side_effect=unrelated), \
+             patch.object(self.api,'audits',wraps=self.api.audits) as audits:
+            self.assertEqual(self.actions.submit(ready['approval_id'],'5123456',chosen)['state'],'confirmed')
+            audits.assert_called_once()
 
     def test_note_disposition_and_solved_are_one_approved_update(self):
         chosen=selection();ready=self.actions.prepare('5123456',chosen)
@@ -117,7 +148,7 @@ class SubmissionTests(unittest.TestCase):
         chosen=selection('fields_only');row=self.actions.prepare('5123456',chosen)
         result=self.actions.submit(row['approval_id'],'5123456',chosen)
         self.assertEqual(result['state'],'confirmed');self.assertIsNone(result['comment_id'])
-        self.assertEqual(self.api.saved[0]['events'],[]);self.assertEqual(self.api.ticket['status'],'solved')
+        self.assertFalse(any(event['type']=='Comment' for event in self.api.saved[0]['events']));self.assertEqual(self.api.ticket['status'],'solved')
 
     def test_required_disposition_branch_does_not_require_hidden_seller_field(self):
         context=self.api.context('5123456');chosen=selection()
@@ -216,10 +247,22 @@ class SubmissionTests(unittest.TestCase):
             with patch.object(submit.urllib.request,'Request',side_effect=AssertionError('No network')), \
                 self.assertRaises(submit.ReviewUnavailable):api._request('PUT','/api/v2/tickets/5123456.json',payload)
 
-    def test_incorrect_final_status_or_field_does_not_confirm(self):
+    def test_later_reopen_does_not_erase_exact_historical_submission(self):
         row=self.actions.prepare('5123456',selection());self.api.fail=TimeoutError
         self.actions.submit(row['approval_id'],'5123456',selection());self.api.ticket['status']='open'
-        self.assertEqual(self.actions.verify(row['approval_id'],'5123456')['state'],'unconfirmed')
+        result=self.actions.verify(row['approval_id'],'5123456')
+        self.assertEqual(result['state'],'confirmed')
+        self.assertEqual(result['current_ticket_status'],'open')
+        self.assertTrue(result['ticket_update_verified'])
+        self.assertEqual(len(self.api.writes),1)
+
+    def test_current_matching_values_cannot_replace_missing_audit_changes(self):
+        row=self.actions.prepare('5123456',selection());self.api.fail=TimeoutError
+        self.actions.submit(row['approval_id'],'5123456',selection())
+        self.api.saved[0]['events']=[e for e in self.api.saved[0]['events'] if e.get('type')!='Change']
+        result=self.actions.verify(row['approval_id'],'5123456')
+        self.assertEqual(result['state'],'unconfirmed')
+        self.assertIn('audit does not verify',result['blocker'])
 
     def test_noop_and_unknown_status_or_extra_selection_keys_are_blocked(self):
         value=selection('fields_only','unchanged');value['fields']={}
@@ -316,6 +359,37 @@ class SubmissionTests(unittest.TestCase):
             cc['active']=True;api.raw_ticket['collaborator_ids']=[44,99]
             self.assertFalse(api.context('5123456')['email']['allowed'])
 
+    def test_disposition_context_never_waits_for_customer_delivery(self):
+        api=object.__new__(submit.SubmitAPI);api.raw_ticket=copy.deepcopy(self.api.ticket)
+        api.raw_ticket.update(tags=['sms'],via={'channel':'api'})
+        api.schema=lambda ident,force:copy.deepcopy(self.api.schema)
+        api._request=lambda *args: self.fail('Disposition must not read comments, identities or SMS connections')
+        basic={key:value for key,value in self.api.context('5123456').items() if key not in {'ticket','schema','email'}}
+        with patch.object(submit.NoteAPI,'context',return_value=basic),patch.object(submit.zendesk_sms,'context',side_effect=AssertionError('No delivery probe')):
+            result=api.context('5123456',include_delivery=False)
+        self.assertTrue(result['sms']['deferred']);self.assertFalse(result['sms']['allowed'])
+        self.assertTrue(result['email']['deferred']);self.assertEqual(result['schema']['form_id'],10)
+        self.assertEqual(result['ticket_status'],'open')
+
+    def test_deferred_options_and_delivery_endpoint_remain_read_only(self):
+        with patch.object(self.api,'context',wraps=self.api.context) as context:
+            result=self.actions.options('5123456',defer_delivery=True)
+            context.assert_called_once_with('5123456',include_delivery=False)
+        self.assertTrue(result['delivery_deferred'])
+        self.assertTrue(result['disposition_autofill'],'New backend explicitly enables read-only autofill on Disposition opening')
+        delivered=self.actions.delivery_options('5123456')
+        self.assertEqual(delivered['ticket_id'],'5123456');self.assertEqual(delivered['form_id'],10)
+        self.assertNotIn('schema',delivered['context']);self.assertNotIn('ticket',delivered['context'])
+        self.assertFalse(self.api.writes)
+
+    def test_nonreply_review_and_final_checks_skip_delivery_probes(self):
+        for mode in ['internal_note','fields_only']:
+            with self.subTest(mode=mode),patch.object(self.api,'context',wraps=self.api.context) as context:
+                ready=self.actions.prepare('5123456',selection(mode))
+                self.actions.submit(ready['approval_id'],'5123456',selection(mode))
+                self.assertTrue(all(call.kwargs.get('include_delivery') is False for call in context.call_args_list))
+            self.api.ticket['status']='open';self.api.ticket['custom_status_id']=600
+
 
 class HTTPTests(unittest.TestCase):
     def setUp(self):isolate_app_state(self)
@@ -333,6 +407,29 @@ class HTTPTests(unittest.TestCase):
             for headers in [{'Origin':''},{'Origin':'https://attacker.invalid'},{'Host':'attacker.invalid'},{'Sec-Fetch-Site':'cross-site'}]:self.assertEqual(request(body,headers),403)
             self.assertEqual(request({**body,'requester_id':999}),400)
             prepare.assert_not_called()
+        with patch.object(submit.TicketActions,'assignment_options',return_value={'status':'finished','ticket_id':'5123456','assignment':{'available':True}}) as directory:
+            body={'action':'assignment_options','ticket_id':'5123456'}
+            self.assertEqual(request(body),200)
+            directory.assert_called_once_with('5123456');directory.reset_mock()
+            self.assertEqual(request({**body,'assignee_id':42}),400)
+            self.assertEqual(request(body,{'Origin':'https://attacker.invalid'}),403)
+            directory.assert_not_called()
+        def recommend(number,payload,run):
+            self.assertEqual(number,'5123456')
+            return run('Synthetic disposition-only operator question.')
+        with patch.object(server.zendesk_disposition,'recommend',side_effect=recommend) as proposal, \
+             patch.object(server,'run_owned_project',return_value={'status':'finished','fields':{}}) as native:
+            body={'action':'recommend_disposition','ticket_id':'5123456','form_id':10,'stamp':'synthetic-stamp',
+                  'customer_reply':'Synthetic reply.','internal_note':'Synthetic note.','current_fields':{}}
+            self.assertEqual(request(body),200)
+            self.assertEqual(native.call_args.kwargs['runtime_scope'],'zendesk:5123456:disposition')
+            self.assertIs(native.call_args.kwargs['retain_session'],False)
+            self.assertNotIn('resume_thread',native.call_args.kwargs,'A proposal cannot resume the ticket action/draft thread')
+            self.assertIs(native.call_args.kwargs['project_native'],True)
+            proposal.reset_mock();native.reset_mock()
+            self.assertEqual(request({**body,'submit':True}),400)
+            self.assertEqual(request(body,{'Origin':'https://attacker.invalid'}),403)
+            proposal.assert_not_called();native.assert_not_called()
 
 
 if __name__=='__main__':unittest.main()

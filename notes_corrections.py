@@ -25,6 +25,16 @@ def body(text):
     return candidate.strip()
 
 
+def same_record(before, after):
+    """Content editing cannot silently retarget a retained verified note."""
+    old, new = body(before), body(after)
+    if not old or not new:
+        return False
+    address = lambda value: value.split('\n', 1)[0].strip()
+    links = lambda value: set(re.findall(r'https://opshub\.apps\.opendoor\.com/(?:property|customers)/[A-Za-z0-9-]+', value))
+    return address(old) == address(new) and links(old) == links(new)
+
+
 def disputed_reference_unchanged(query, before, after):
     """An explicitly rejected contact must not slip through a shape-only check."""
     if not re.search(r'\b(?:wrong|incorrect|not (?:right|correct))\b', query, re.I):
