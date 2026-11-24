@@ -179,7 +179,10 @@ class EscalationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / 'workflows.json'
             flows = escalations.Workflows(path)
-            first = flows.execute('original call; send and post it', lambda *args: result('slack_sent', slack_url=SLACK, customer_url=CUSTOMER), requested='send_and_post', request_id='first')
+            sent = result('slack_sent', slack_url=SLACK, customer_url=CUSTOMER)
+            sent['escalation_evidence'] = {'slack_urls':[SLACK], 'sent_slack_urls':[SLACK]}
+            first = flows.execute('original call; send and post it', lambda *args: sent,
+                requested='send_and_post', request_id='first')
             handle = first['workflow_id']
             flows = escalations.Workflows(path)
             calls=[]

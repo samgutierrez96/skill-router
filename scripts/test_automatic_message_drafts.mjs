@@ -16,6 +16,14 @@ const historyReadPending = new Promise(resolve => { historyReadStarted = resolve
 const ids = ['5123456','5123457','5123458'];
 const messages = new Map(ids.map(id => [id,101]));
 let enabled = false, failure = null, elsewhere = null, mismatch = null, active = 0, peak = 0;
+let lifecycle=false,lifecycleStatus='open',lifecycleApproval=null;
+const lifecycleActions=[];
+const submissionContext=id=>({stamp:'synthetic-'+messages.get(id),subject:'Synthetic support request',ticket_status:lifecycleStatus,
+  incoming_id:messages.get(id),actor:{id:10,name:'Test Agent'},requester:{id:42,name:'Alex Example'},
+  email:{allowed:false,reason:'Synthetic SMS thread'},
+  sms:{allowed:true,applicable:true,route:'opendoor_webhook',to:'+12025550109',sender:'+12025550108'},
+  schema:{form_id:10,form_name:'Synthetic support form',fields:[],conditions:[],
+    statuses:[{id:700,agent_label:'Solved',status_category:'solved',active:true}]}});
 const text = (id,incoming) => '```\nSynthetic reply ' + id + ':' + incoming + '.\n```\n\n```\nSynthetic internal note.\n```';
 const chat = id => {
   if (!chats.has(id)) chats.set(id,{ticket_id:id,updated:1,running:false,turns:[],
@@ -24,7 +32,7 @@ const chat = id => {
 };
 const ticket = id => {
   const incoming = messages.get(id) + (mismatch === id ? 1 : 0);
-  return {ticket_id:id,status:'open',requester_id:42,checked_at:Date.now()/1000,
+  return {ticket_id:id,status:lifecycle&&id==='5123458'?lifecycleStatus:'open',requester_id:42,checked_at:Date.now()/1000,
     ownership:elsewhere === id ? 'elsewhere' : 'yours',draft_allowed:elsewhere !== id,incoming_id:incoming,
     latest_customer_message:{id:incoming,author_id:42,body:'Synthetic customer message.'}};
 };
@@ -49,7 +57,7 @@ const server = createServer(async (req,res) => {
     else if (path === '/api/zendesk-review') {
       if (payload.action === 'discover') {
         ids.forEach(chat);
-        Object.assign(data,{tickets:ids.map(ticket_id => ({ticket_id,status:'open',updated_at:String(messages.get(ticket_id))})),
+        Object.assign(data,{tickets:ids.map(ticket_id => ({ticket_id,status:ticket(ticket_id).status,updated_at:String(messages.get(ticket_id))})),
           saved_tickets:[...chats.values()],has_more:false});
       } else if (payload.action === 'activity') data.tickets = payload.ticket_ids.map(ticket_id => ({
         ticket_id,available:true,reply_received:messages.get(ticket_id)>101,
@@ -60,7 +68,23 @@ const server = createServer(async (req,res) => {
         if (readFailure === payload.ticket_id) data = {status:'error',message:'Synthetic customer-message connection unavailable.'};
         else Object.assign(data,{ticket:ticket(payload.ticket_id),review_id:'a'.repeat(32)});
       }
-    } else if (path === '/api/zendesk-status') data.tickets = [];
+    } else if (path === '/api/zendesk-status') data.tickets = lifecycle?payload.ticket_ids.map(ticket_id=>({
+      ticket_id,status:ticket(ticket_id).status,label:ticket(ticket_id).status,available:true,ownership:'yours'})):[];
+    else if(path==='/api/zendesk-submit'&&lifecycle){
+      if(payload.action==='options')Object.assign(data,{ticket_id:payload.ticket_id,context:submissionContext(payload.ticket_id),
+        values:{},system_values:{status:lifecycleStatus},saved_actions:lifecycleActions});
+      else if(payload.action==='prepare')data=lifecycleApproval={...data,ticket_id:payload.ticket_id,state:'ready',
+        approval_id:'synthetic-lifecycle',context:submissionContext(payload.ticket_id),selection:payload.selection,
+        mode:payload.selection.mode,body:payload.selection.body,plan:{status:payload.selection.status,review_fields:[]},
+        expires_at:Date.now()/1000+300,status_change_requested:true};
+      else if(payload.action==='submit'){
+        assert.deepEqual(payload.selection,lifecycleApproval.selection);
+        lifecycleStatus=payload.selection.status;chat(payload.ticket_id).inbox_summary.status=lifecycleStatus;
+        data={...lifecycleApproval,state:'confirmed',ticket_update_verified:true,current_ticket_status:lifecycleStatus,
+          audit_id:70,comment_id:71,delivery_state:'sms_webhook_accepted'};lifecycleActions.unshift(data);
+      }else if(payload.action==='receipts')data.actions=lifecycleActions;
+      else errors.push('Unexpected lifecycle action: '+payload.action);
+    }
     else if (path === '/api/run') {
       const id = payload.ticket_id, incoming = payload.automatic_incoming_id, record = chat(id);
       record.running = true; record.automatic_draft_incoming_ids.push(incoming);
@@ -276,6 +300,40 @@ try {
   await tick(); assert.equal(followupRuns().length,countBeforeReopen,'Reopening keeps the source warning without replaying draft/save actions');
   assert.equal(calls.some(call=>['/api/preview-correction','/api/apply-correction'].includes(call.path)),false,
     'New drafts and reopening never retry a reusable-source save');
+  // Exercise the whole normal lifecycle through the real app controls:
+  // one approved SMS + Solved, then a new inbound + one fresh draft, not a solve replay.
+  lifecycle=true;await page.reload();
+  await page.waitForFunction(()=>window.discoveryTicks.length&&requestRuns.tickets?.length===7);
+  await page.evaluate(id=>openTicket(id),followupTicket);
+  await page.waitForFunction(()=>document.querySelector('[data-submit-prepare]')?.textContent==='Review reply & solve'
+    &&!document.querySelector('[data-submit-prepare]').disabled);
+  assert.equal(lifecycleStatus,'open','Loading a proposed Solved reply does not change the ticket');
+  await page.locator('[data-ticket-disposition]').click();
+  assert.equal(await page.getByLabel('Ticket status',{exact:true}).inputValue(),'700');
+  await page.locator('[data-disposition-close]').click();
+  await page.locator('[data-submit-prepare]').click();
+  const approve=page.getByRole('button',{name:'Send SMS & mark solved',exact:true});await approve.waitFor();
+  const lifecycleSubmits=()=>calls.filter(call=>call.path==='/api/zendesk-submit'&&call.payload.action==='submit');
+  assert.equal(lifecycleSubmits().length,0,'Review is not sending or solving');
+  await approve.click();await page.locator('.ticket-submit-completed').waitFor();
+  assert.equal(lifecycleSubmits().length,1);assert.equal(lifecycleStatus,'solved');
+  assert.equal(lifecycleSubmits()[0].payload.selection.mode,'sms_reply');
+  assert.equal(lifecycleSubmits()[0].payload.selection.status,'solved');
+  assert.equal(lifecycleSubmits()[0].payload.selection.body,'Synthetic reply 5123458:106.');
+  const beforeNext=runs().length;
+  lifecycleStatus='open';messages.set(followupTicket,107);chat(followupTicket).inbox_summary.status='open';
+  await page.locator('#query').fill('');
+  const reopenedDraft=once(server,'fixture-run-received',{signal:AbortSignal.timeout(10000)});
+  await tick();const [newRequest]=await reopenedDraft;
+  assert.equal(newRequest.ticket_id,followupTicket);assert.equal(newRequest.automatic_incoming_id,107);
+  releases.get(followupTicket)();
+  await page.waitForFunction(()=>document.querySelector('#output')?.textContent.includes('Synthetic reply 5123458:107.'));
+  assert.equal(await page.locator('.ticket-submit-completed').count(),0);
+  assert.equal(lifecycleStatus,'open','The new customer answer keeps its reopened status');
+  assert.equal(runs().length,beforeNext+1,'The new inbound drafts exactly once in the same ticket');
+  assert.equal(lifecycleSubmits().length,1,'New-message drafting never resends or reapplies Solved');
+  assert.equal(await page.evaluate(()=>activeTicket),followupTicket);
+  await tick();assert.equal(runs().length,beforeNext+1);assert.equal(lifecycleSubmits().length,1);
   assert.deepEqual(errors,[]);
   console.log('PASS: shared preflight, cross-ticket isolation, two-slot drafting, edit/assignment/stale guards, unresolved source-save follow-ups with retained warnings, active-correction exclusion and reload-safe duplicate suppression.');
 } finally {

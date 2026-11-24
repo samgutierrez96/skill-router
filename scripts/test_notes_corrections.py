@@ -33,18 +33,22 @@ class CorrectionTests(unittest.TestCase):
             'notes_chat':self.chat,'post_receipt':self.original_receipt,'post_status':'posted'})
         self.gate = notes_corrections.Gate(server.STATE_ROOT/'note-corrections.json')
 
-    def corrected(self, text=NEW, preview=None, query='this is still the incorrect website........', posted_receipt=None, request_id='change'):
+    def corrected(self, text=NEW, preview=None, query='this is still the incorrect website........', posted_receipt=None, request_id='change', draft_replies=None):
         source=server.STATE_ROOT/'SKILL.md'; source.write_text('Synthetic note guidance.')
         files={str(source):{'text':source.read_text(),'route':'xa-notes'}}
         review=preview or {'edits':[],'classification':'case_only','save_status':'not_saved','summary':'Case wording only.'}
         payload={**self.payload,'request_id':request_id}
         server._chat_history.start(request_id,query,payload)
+        replies = iter(draft_replies) if draft_replies is not None else None
+        def generate(*args, **kwargs):
+            if kwargs.get('mode') == 'correction-plan' and replies is not None:
+                return next(replies)
+            return {'status':'finished','result':text,**({'note_receipts':[posted_receipt]}
+                if kwargs.get('mode')=='opshub-post' and posted_receipt else {})}
         with patch.object(server,'owning_source_catalog') as catalog, \
              patch.object(server,'resolve_source',return_value=source), \
              patch.object(server,'notes_revision',return_value='rev'), \
-             patch.object(server,'execute_with_codex',side_effect=lambda *args,**kwargs: {
-                 'status':'finished','result':text,**({'note_receipts':[posted_receipt]}
-                    if kwargs.get('mode')=='opshub-post' and posted_receipt else {})}) as transport, \
+             patch.object(server,'execute_with_codex',side_effect=generate) as transport, \
              patch.object(server,'preview_source_correction',return_value=review) as planner:
             catalog.return_value.snapshot.return_value=files
             catalog.return_value.company_snapshot.return_value=files
@@ -53,6 +57,49 @@ class CorrectionTests(unittest.TestCase):
         self.transport_calls=transport.call_args_list
         self.planner_calls=planner.call_args_list
         return result
+
+    def test_completed_work_correction_reads_existing_link_before_exact_post(self):
+        from test_correction_evidence import NOTE, LINKED, THREAD, REQUIRED, read_request
+        original=self.original_receipt.copy()
+        original['body_sha256']=note_receipts.body_hash(notes_corrections.body(NOTE))
+        server._chat_history.items['before']['data'].update(result=NOTE,post_receipt=original)
+        verified={**original,'body_sha256':note_receipts.body_hash(notes_corrections.body(LINKED))}
+        with patch.object(server.correction_evidence,'Client') as client:
+            client.return_value.__enter__.return_value.catalog.return_value={}
+            client.return_value.__enter__.return_value.read.return_value={
+                'read_only':True,'content':{'url':THREAD,'text':'123 Example Lane access report filed today.'}}
+            result=self.corrected(text=LINKED,query=(
+                'Fix the note. Buyer unable to gain access. Remotely unlocked and gave keypad code. '
+                'Filed a home issue report. Post it.'),posted_receipt=verified,
+                draft_replies=[REQUIRED,read_request(),{'status':'finished','result':LINKED}])
+        self.assertEqual(result['result'],LINKED)
+        self.assertEqual(result['post_receipt'],verified)
+        self.assertEqual(result['note_action'],'updated')
+        self.assertEqual(result['draft_evidence']['reads'],1)
+        self.assertEqual([call.kwargs['mode'] for call in self.transport_calls],
+            ['correction-plan','correction-plan','correction-plan','opshub-post'])
+        post=self.transport_calls[-1]
+        self.assertEqual(post.kwargs['note'],notes_corrections.body(LINKED))
+        self.assertEqual(post.kwargs['payload']['update_receipt'],original)
+        self.assertEqual(post.kwargs['payload']['body_sha256'],verified['body_sha256'])
+        self.assertEqual(self.planner_calls,[],'An existing behavior does not need another source rule')
+
+    def test_link_lookup_failure_blocks_posting_and_keeps_the_corrected_draft(self):
+        with patch.object(server.correction_evidence,'complete',return_value={
+                'status':'finished','result':NEW,'draft_evidence':{
+                    'status':'unavailable','read_only':True,'reads':0,'message':'Slack access is unavailable.'}}):
+            result=self.corrected(query='Fix the note. Draft only. Filed a report.')
+        self.assertEqual(result['note_correction']['state'],'unresolved')
+        self.assertEqual(result['result'],NEW)
+        self.assertTrue(result['needs_input'])
+        self.assertIn('Supporting link was not verified',result['note_correction']['message'])
+        self.assertIn('Slack access is unavailable',result['note_correction']['message'])
+        self.assertFalse(result['note_correction']['posted'])
+        posted,worker=self.post(query='Post it.',request_id='still-missing-link')
+        worker.assert_not_called()
+        self.assertEqual(posted['status'],'partial')
+        self.assertFalse(posted['note_correction']['posted'])
+        self.assertNotIn('post_receipt',posted)
 
     def test_direct_fix_updates_original_with_one_draft_and_no_source_planning(self):
         revised=OLD.replace('Directed caller to old.example.invalid.', 'Refreshed the offer.')

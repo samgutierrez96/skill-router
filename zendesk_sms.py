@@ -291,8 +291,9 @@ def disable_rule(api,row):
 # recording the invocation when the send has already succeeded. One immediate
 # read then reports an unconfirmed handoff for a text that did go out, which is
 # what leaves an operator facing a "verify before anything else" blocker on a
-# finished send. Re-read a bounded number of times while nothing is recorded at
-# all; this never resends and stops as soon as the account shows an invocation.
+# finished send. Re-read a bounded number of times until this exact request has
+# a successful receipt; unrelated account traffic is not this action's receipt.
+# These are GETs only, never another send or a later ticket-status update.
 RECEIPT_POLLS = 3
 RECEIPT_POLL_DELAY = 1.5
 
@@ -304,9 +305,6 @@ def dispatch_receipt(api,row,polls=RECEIPT_POLLS,delay=RECEIPT_POLL_DELAY):
     start=datetime.fromtimestamp(at-1,timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
     # Zendesk rejects a lone from_ts with HTTP 400. Bound both ends to this
     # attempt so later account traffic cannot crowd its receipt off page one.
-    end=datetime.fromtimestamp(min(time.time()+1,at+300),timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
-    query=urlencode({'filter[from_ts]':start,'filter[to_ts]':end,'page[size]':'10','sort':'latest_completed_at'})
-    path=f'/api/v2/webhooks/{WEBHOOK_ID}/invocations?'+query
     # Fixed, constructed diagnostic paths; response links are never followed.
     known=row.get('sms_invocation_id')
     result={'delivery_state':'sms_webhook_unconfirmed'}
@@ -316,14 +314,22 @@ def dispatch_receipt(api,row,polls=RECEIPT_POLLS,delay=RECEIPT_POLL_DELAY):
         if isinstance(known,str) and re.fullmatch('[A-Z0-9]{26}',known):
             invocations=[{'id':known}]  # Previously payload-matched; still recheck it.
         else:
+            # Advance the upper bound during polling: the invocation may finish
+            # after the first look's cutoff. Keep the original attempt's cap.
+            end=datetime.fromtimestamp(min(time.time()+1,at+300),timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+            query=urlencode({'filter[from_ts]':start,'filter[to_ts]':end,'page[size]':'10','sort':'latest_completed_at'})
+            path=f'/api/v2/webhooks/{WEBHOOK_ID}/invocations?'+query
             request=urllib.request.Request(HOST+path,headers=api.headers,method='GET')
             invocations=open_response(api,request).get('invocations',[])[:10]
         if poll and not invocations:
             continue  # Nothing recorded for this attempt yet; keep polling.
         if invocations:
             result=_receipt_invocations(api,row,invocations,result)
-        if result['delivery_state']=='sms_webhook_accepted' or 'sms_invocation_id' in result or invocations:
+        if result['delivery_state']=='sms_webhook_accepted':
             break
+        # A payload-matched invocation can have a later successful provider
+        # attempt. Narrow subsequent reads to it without replaying its request.
+        known=result.get('sms_invocation_id',known)
     return result
 
 

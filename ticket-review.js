@@ -64,6 +64,19 @@
       const now = current();
       return now.ticket === view.ticket && now.version === view.version && now.route === 'zendesk';
     };
+    // Saved-history hydration recreates preview objects without changing the
+    // evidence. Only an actual preview revision may supersede an in-flight
+    // message read, not a new JavaScript object for the same saved snapshot.
+    const previewRevision = ticket => JSON.stringify(ticket && [
+      ticket.ticket_id, ticket.checked_at, ticket.evidence_fingerprint,
+      ticket.requester_id, ticket.customer_author_ids, ticket.requester_name,
+      ticket.requester_email, ticket.requester_phone, ticket.latest_customer_message,
+      ticket.incoming_id, ticket.updated_at, ticket.status, ticket.subject,
+      ticket.channel, ticket.ownership, ticket.draft_allowed, ticket.draft_blocker,
+      ticket.comments, ticket.omitted_comments,
+    ]);
+    const conversationLoading = ticket => Boolean(!Array.isArray(ticket.comments)
+      && pendingRefresh?.loading && pendingRefresh.key === `${ticket.ticket_id}:${current().version}`);
     function readTicket(number) {
       // A visible message and a draft preflight may need the same ticket at
       // once. Share only the in-flight read, never a settled approval snapshot.
@@ -261,7 +274,11 @@
       const recent = make('ol', undefined, 'ticket-chat-list');
       recent.append(...(rail ? messages : messages.slice(-3)).map(message => messageBubble(ticket, message))); chain.append(recent);
       const linked = opshubViews.get(opshubKey(ticket));
-      chain.append(make('p', `${Array.isArray(ticket.comments) ? 'Recent public messages from Zendesk' : 'Latest customer message only · Earlier messages unavailable'}${linked?.data ? ' + OpsHub SMS' : ''} · Drafts and internal notes are not shown.${ticket.omitted_comments > 0 || linked?.data?.omitted_messages > 0 ? ' Some earlier history is not included.' : ''} Other channels are not included.`, 'ticket-chat-coverage'));
+      const coverage = make('p', `${Array.isArray(ticket.comments) ? 'Recent public messages from Zendesk'
+        : conversationLoading(ticket) ? 'Saved customer message · Loading earlier messages…'
+          : 'Latest customer message only · Earlier messages unavailable'}${linked?.data ? ' + OpsHub SMS' : ''} · Drafts and internal notes are not shown.${ticket.omitted_comments > 0 || linked?.data?.omitted_messages > 0 ? ' Some earlier history is not included.' : ''} Other channels are not included.`, 'ticket-chat-coverage');
+      if (conversationLoading(ticket)) { coverage.dataset.conversationLoading = ''; coverage.setAttribute('role','status'); }
+      chain.append(coverage);
       const connection = make('div',undefined,'ticket-chat-connection');
       // The normal path has no connection button. Only failed/unresolved reads
       // offer an explicit retry; successful history joins the chain by itself.
@@ -285,7 +302,8 @@
       const messages = conversationMessages(ticket), linked = opshubViews.get(opshubKey(ticket));
       return {title:`Ticket #${ticket.ticket_id}`,
         sub:[ticket.requester_name || 'Customer',
-          `${messages.length} retrieved ${messages.length === 1 ? 'message' : 'messages'}`].join(' · '),
+          `${messages.length} retrieved ${messages.length === 1 ? 'message' : 'messages'}`,
+          conversationLoading(ticket) ? 'Loading conversation…' : ''].filter(Boolean).join(' · '),
         status: linked?.status === 'connected' ? 'OpsHub texts connected'
           : typeof linked?.message === 'string' ? linked.message
           : 'Read-only conversation. Drafts and internal notes are not shown.',
@@ -331,7 +349,7 @@
         ticket.requester_id, ticket.customer_author_ids, ticket.requester_name, ticket.incoming_id, ticket.status, ticket.subject, ticket.channel,
         ticket.ownership, ticket.draft_allowed, ticket.draft_blocker,
         ticket.comments, ticket.omitted_comments, ticket.requester_email, ticket.requester_phone,
-        opshubViews.get(opshubKey(ticket))]);
+        opshubViews.get(opshubKey(ticket)), conversationLoading(ticket)]);
       // An unchanged poll must preserve focus, text selection and scroll.
       if (signature === incomingSignature) { refreshActions(); return; }
       incomingSignature = signature;
@@ -366,6 +384,7 @@
           : ticket.subject || `Ticket #${ticket.ticket_id}`,'ticket-incoming-excerpt'));
       summary.addEventListener('click',()=>{
         state.manual=true;
+        state.open=!details.open;
         queueMicrotask(()=>{if(incoming.querySelector('.ticket-incoming-context')===details)state.open=details.open;});
       });
       // Delayed toggle events from a replaced disclosure must not overwrite
@@ -426,7 +445,14 @@
       const cached = previews.get(ticket.ticket_id);
       // Saved draft/history refreshes may still carry an older message preview.
       if (cached?.checked_at > (ticket.checked_at || 0)) ticket = cached;
-      if (!Array.isArray(ticket.comments) && cached && cached.incoming_id === ticket.incoming_id && cached.updated_at === ticket.updated_at) ticket = {...cached,...ticket};
+      if (!Array.isArray(ticket.comments) && cached && cached.requester_id === ticket.requester_id
+          && cached.incoming_id === ticket.incoming_id && cached.updated_at === ticket.updated_at
+          && (cached.evidence_fingerprint && ticket.evidence_fingerprint
+            ? cached.evidence_fingerprint === ticket.evidence_fingerprint
+            : JSON.stringify(cached.latest_customer_message) === JSON.stringify(ticket.latest_customer_message)
+              && JSON.stringify(cached.customer_author_ids) === JSON.stringify(ticket.customer_author_ids))) {
+        ticket = {...cached,...ticket};
+      }
       previews.set(ticket.ticket_id, ticket);
       showIncoming(ticket);
       preview.replaceChildren();
@@ -446,9 +472,12 @@
       if (pendingRefresh?.key === key) return pendingRefresh.promise;
       if (!force && lastRefresh?.key === key && Date.now() - lastRefresh.at < 15000) return;
       const cached = previews.get(view.ticket);
+      const revision = previewRevision(cached);
+      const loading = lastRefresh?.key !== key;
       lastRefresh = {key, at:Date.now()};
-      const pending = {key};
+      const pending = {key,loading};
       pendingRefresh = pending;
+      if (cached) showIncoming(cached);
       // Do not flash the centered empty-state CTA before the message's own
       // action arrives. Cached messages/drafts stay in place during polling.
       if (incoming?.hidden && !cached?.latest_customer_message) {
@@ -466,13 +495,14 @@
           const data = await readTicket(view.ticket);
           if (pendingRefresh !== pending || !sameView(view) || document.hidden) return;
           // Do not overwrite a newer explicit read/draft that finished meanwhile.
-          if (previews.get(view.ticket) !== cached) return;
+          if (previewRevision(previews.get(view.ticket)) !== revision) return;
           const message = data.ticket?.latest_customer_message;
           if (data.status !== 'finished' || data.ticket?.ticket_id !== view.ticket
               || (message != null && (typeof message.body !== 'string'
                 || !customerAuthor(data.ticket, message.author_id)))) {
             throw Error('The latest customer message could not be verified.');
           }
+          pendingRefresh = null;
           showIdentity(data.ticket);
           if (liveStatus) {
             liveStatus.hidden = false;
@@ -480,7 +510,8 @@
             liveStatus.textContent = `${message ? 'Customer messages checked' : 'Ticket checked'} ${new Date().toLocaleTimeString([], {hour:'numeric',minute:'2-digit',second:'2-digit'})}${message ? '' : ' · No verified public customer message in this preview. See ticket details below.'} · Updates every 15 seconds. Drafts are unchanged.`;
           }
         } catch {
-          if (pendingRefresh !== pending || !sameView(view) || document.hidden || previews.get(view.ticket) !== cached) return;
+          if (pendingRefresh !== pending || !sameView(view) || document.hidden
+              || previewRevision(previews.get(view.ticket)) !== revision) return;
           if (!cached && threadRail?.scroll?.querySelector('[data-ticket-conversation-loading]')) {
             threadRail.scroll.replaceChildren(make('p','Customer conversation unavailable. Retry the message read for this ticket.','ticket-review-help'));
             threadRail.setStatus('Conversation unavailable. Nothing was sent.');
@@ -492,6 +523,10 @@
           }
         } finally {
           if (pendingRefresh === pending) pendingRefresh = null;
+          if (sameView(view) && !document.hidden) {
+            const latest = previews.get(view.ticket);
+            if (latest) showIncoming(latest);
+          }
           if (sameView(view) && preview.dataset.loadingTicket === view.ticket) {
             delete preview.dataset.loadingTicket;
             // A verified message or explicit notice may have replaced loading.

@@ -13,25 +13,28 @@ from source_catalog import SourceCatalog
 
 
 class MacroSourceTests(unittest.TestCase):
-    def test_routine_post_does_not_require_contact_completeness_audit(self):
+    def test_posting_contact_check_sources_remain_inventory_owned(self):
         registry = json.loads((ROOT / 'registry.json').read_text())['skills']
         repository = Path(os.environ.get('SKILL_ROUTER_SKILL_REPOSITORY', ROOT.parent.parent / 'agent-skills'))
         catalog = SourceCatalog(repository, Path.home(), registry)
-        notes = catalog.snapshot('xa-notes')
-        owner = str(Path(next(row['source'] for row in registry if row['id'] == 'xa-notes')).resolve())
-        text = notes[owner]['text']
-        fast = text.split('## LATENCY-CRITICAL POST FAST PATH', 1)[1].split('### Duplicate customer profiles', 1)[0]
-        self.assertIn('use OpsHub MCP only', fast)
-        self.assertIn('Do not audit complete email/phone lists', fast)
-        self.assertIn('activity-only profile response is not a duplicate', fast)
-        self.assertNotIn('Before posting, including a unique caller-phone match', text)
-        self.assertNotIn('if the lookup omitted it, obtain one focused', text)
-        # Actual conflicts and uncertain writes must retain their safety gates.
-        self.assertIn('never guess', fast)
-        self.assertIn('retry an uncertain write', fast)
-        merge = catalog.snapshot('xa-admin-account-merge')
-        merge_owner = str(Path(next(row['source'] for row in registry if row['id'] == 'xa-admin-account-merge')).expanduser().resolve())
-        self.assertIn('A unique verified caller match with no observed conflict stays', merge[merge_owner]['text'])
+        # Router verifies ownership, not a second hard-coded business-rule copy.
+        # Hidden-contact discovery and prechecked-snapshot reuse are exercised by
+        # the owning merge package's isolated contact_cleanup browser regression.
+        for route in ('xa-notes', 'xa-quick-slack', 'xa-admin-account-merge'):
+            with self.subTest(route=route):
+                owner = Path(next(row['source'] for row in registry
+                                  if row['id'] == route)).expanduser().resolve()
+                self.assertIn(str(owner), catalog.snapshot(route))
+        for relative in ('contact_cleanup.js', 'contact_editor_probe.js',
+                         'test_contact_cleanup_browser.mjs'):
+            destination = 'skills/xa-admin-account-merge/scripts/' + relative
+            records = [row for row in catalog.inventory['files']
+                       if row['destination'] == destination]
+            self.assertEqual(len(records), 1)
+            record = records[0]
+            canonical = (repository / destination).read_bytes()
+            self.assertEqual(canonical, (Path.home() / record['source']).read_bytes())
+            self.assertEqual(hashlib.sha256(canonical).hexdigest(), record['sha256'])
 
     def test_verification_sentences_match_registered_notes_owner(self):
         registry = json.loads((ROOT / 'registry.json').read_text())['skills']

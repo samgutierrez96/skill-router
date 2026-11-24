@@ -110,13 +110,13 @@ try{
   await page.screenshot({path:'/tmp/skill-router-post-merge-no-response.png',fullPage:true});
 
   await reset();await merge();holdDraft={};
-  await page.getByRole('button',{name:'Review reply & solve',exact:true}).evaluate(button=>{button.click();button.click();});
+  await page.locator('[data-merge-followup-choice="customer_reply"]').evaluate(button=>{button.click();button.click();});
   while(!holdDraft.resolve)await new Promise(resolve=>setTimeout(resolve,10));
   assert.equal(draftBuilds,1);assert.equal(submissions,0);holdDraft.resolve();holdDraft=null;
   await page.waitForFunction(()=>window.ticket==='5123457'&&document.querySelector('#ticket-disposition')?.open);
   assert.equal(await page.getByLabel('What to submit',{exact:true}).inputValue(),'email_reply');
   assert.equal(await page.getByLabel('Ticket status',{exact:true}).inputValue(),'700');
-  await page.getByRole('button',{name:'Review submission',exact:true}).click();await page.locator('[data-submit-approve]').waitFor();
+  await page.locator('[data-submit-prepare]').click();await page.locator('[data-submit-approve]').waitFor();
   assert.match(await page.locator('#ticket-submit-review').innerText(),/5123457|Continuing synthetic conversation/);
   assert.match(await page.locator('#ticket-submit-review').innerText(),/Fresh destination reply/);
   assert.equal(submissions,0,'Opening exact review never sends');
@@ -130,7 +130,7 @@ try{
   await page.waitForFunction(()=>window.ticket==='5123457'&&document.querySelector('#ticket-disposition')?.open);
   assert.equal(await page.getByLabel('What to submit',{exact:true}).inputValue(),'internal_note');
   assert.equal(await page.getByLabel('Ticket status',{exact:true}).inputValue(),'unchanged');
-  await page.getByRole('button',{name:'Review submission',exact:true}).click();await page.locator('[data-submit-approve]').waitFor();
+  await page.locator('[data-submit-prepare]').click();await page.locator('[data-submit-approve]').waitFor();
   assert.match(await page.locator('[data-submit-approve]').innerText(),/Post internal note/);assert.equal(submissions,0);
   await page.locator('[data-submit-approve]').click();
   await page.waitForFunction(()=>document.querySelector('[data-submit-status]')?.textContent.includes('Internal note confirmed'));

@@ -100,6 +100,31 @@ class ZendeskContractTests(unittest.TestCase):
         with patch.object(Path,'read_text',changed):
             self.assertNotEqual(before,server.workflow_source_revision('zendesk'))
 
+    def test_seller_scheduling_intake_is_reachable_on_first_and_followup_drafts(self):
+        item = next(x for x in server.load_registry() if x['id'] == 'zendesk')
+        skill = server.read_skill(item)
+        source = Path(skill['source'])
+        owned = server.owning_source_catalog().snapshot('zendesk')
+        # Verify actual registry owners, canonical copies and hashes, not a Router
+        # business-rule overlay. This is reachability/revision QA, not model QA.
+        paths = [source, source.with_name('FAST-INDEX.md'),
+            source.parent/'recipes/same-ticket-follow-up.md',
+            source.parent/'recipes/assessment-provider.md',
+            source.parent/'guides/operator-feedback.md', source.with_name('VERIFICATION.md')]
+        for path in paths:
+            self.assertEqual(owned[str(path)]['text'], path.read_text())
+        for path in paths[2:4]:
+            self.assertIn('../SKILL.md#assessment-reschedules-and-confirmations', path.read_text())
+        handoff = server.build_handoff(skill, 'Synthetic seller assessment scheduling follow-up.', [])
+        self.assertIn(source.with_name('FAST-INDEX.md').read_text(), handoff)
+        before = server.workflow_source_revision('zendesk')
+        original = Path.read_text
+        def changed(path, *args, **kwargs):
+            text = original(path, *args, **kwargs)
+            return text+'\nSynthetic intake change.\n' if path == source else text
+        with patch.object(Path, 'read_text', changed):
+            self.assertNotEqual(before, server.workflow_source_revision('zendesk'))
+
     def test_leading_summary_moves_without_changing_copy_boxes(self):
         original = "Internal evidence summary.\n\n" + self.valid + "\n\nAppendix: known gap."
         fixed = server.sanitize_result("zendesk", "ticket 5102608", original)

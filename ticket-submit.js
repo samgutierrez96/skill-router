@@ -6,7 +6,7 @@
   function create({document,request,current,onConfirmed=()=>{},nextOpen=()=>{},onDraftStatus=()=>{},onOptions=()=>{}}){
     const output=document.querySelector('#output');
     let card=null,panel=null,options=null,approval=null,version=0,busy=false,completed=false;
-    let mode='internal_note',modeExplicit=false,smsProvider='',statusChoice='unchanged',edits={},assignmentEdit=null,assignmentPendingUser=null,choiceSequence=0,closeChoice=null;
+    let mode='internal_note',modeExplicit=false,smsProvider='',statusChoice='unchanged',statusExplicit=false,edits={},assignmentEdit=null,assignmentPendingUser=null,choiceSequence=0,closeChoice=null;
     let attachments=[],attachmentBusy=false,attachmentGeneration=0;
     let optionsGeneration=0,optionsLoading=false,preparing=false,assignmentLoading=false;
     let deliveryLoading=false,verifying=false;
@@ -19,7 +19,8 @@
     const pendingAction=()=>savedActions.find(row=>uncertainStates.includes(row.state));
     const sentAction=kind=>savedActions.find(row=>row.state==='confirmed'&&row.mode===kind
       &&row.body===draftText(isReply(kind)?0:1)
-      &&(!isReply(kind)||row.context?.incoming_id===options?.context.incoming_id));
+      &&(!isReply(kind)||!options?.delivery_deferred&&options?.context.incoming_id!=null
+        &&row.context?.incoming_id===options.context.incoming_id));
     const replyMode=()=>options?.context.sms?.allowed?'sms_reply':'email_reply';
     const smsProviderKey=()=>options?.context.sms?.route||'zendesk_text';
     const smsProviderLabel=key=>key==='opendoor_webhook'?'Opendoor SMS · Zendesk API':'Zendesk Text';
@@ -57,6 +58,7 @@
       return (editor&&!editor.hidden?editor.value:target?.querySelector('pre')?.textContent||'').replace(/\r\n/g,'\n');
     };
     const usableReply=()=>Boolean(draftText(0).trim())&&!noReply(draftText(0));
+    const replyNeedsVerification=()=>usableReply()&&!sentReply();
     // Outbound delivery and ticket disposition are independent. An unavailable
     // SMS send must not hide reviewed disposition/status or internal-note actions.
     const externalReply=()=>Boolean(options&&!replyAllowed()&&usableReply()&&!sentReply()&&!pendingAction());
@@ -71,6 +73,18 @@
       : !replyAllowed()?'Customer delivery could not be verified. Internal note is selected; no customer reply can be sent from here.'
       :'Only the internal note will be posted. The customer reply will not be sent.';
     const status=()=>options?.context.schema.statuses.find(s=>String(s.id)===statusChoice);
+    function defaultReplyStatus(){
+      if(statusExplicit||!options)return;
+      statusChoice='unchanged';
+      if(!isReply(mode))return;
+      // Sam's normal reply lifecycle is one reviewed reply + Solved update.
+      // Never issue a second solve later: a new inbound owns its Open state.
+      const statuses=options.context.schema.statuses;
+      const solved=statuses.filter(row=>row.active&&row.status_category==='solved');
+      if(solved.length===1)statusChoice=String(solved[0].id);
+      else if(!statuses.length)statusChoice='solved';
+    }
+    const replyStatusRequired=()=>isReply(mode)&&!statusExplicit&&statusChoice==='unchanged';
     const contactRequired=field=>field.editable&&/\bdisposition(?:\s+point\s+of)?\s+contact\b/i.test(field.title);
     function branch(){
       const schema=options.context.schema,values={...options.values,...edits};
@@ -150,20 +164,25 @@
     }
     function completion(value,category='solved'){
       if(!panel)return;
+      // A resolved ticket locks submission, but only a matching current reply
+      // receipt (or no-reply disposition) earns the full completion display.
       const wasCompleted=completed;completed=value;
+      const missingReply=value&&replyNeedsVerification();
       completionPresentation(value,category);
-      panel.classList.toggle('ticket-submit-completed',value);
-      panel.querySelector('h3').textContent=value?'✓ Done':'Disposition & submit';
-      panel.querySelector('.ticket-submit-header p').textContent=value?`${category==='closed'?'Closed':'Solved'} in Zendesk. This ticket is complete.`:'Choose how to finish this ticket. You stay in control of the final action.';
+      panel.classList.toggle('ticket-submit-completed',value&&!missingReply);
+      panel.querySelector('h3').textContent=missingReply?'Reply needs review':value?'✓ Done':'Disposition & submit';
+      panel.querySelector('.ticket-submit-header p').textContent=missingReply?'Ticket status is confirmed; the current reply is not confirmed sent.':value?`${category==='closed'?'Closed':'Solved'} in Zendesk. This ticket is complete.`:'Choose how to finish this ticket. You stay in control of the final action.';
       panel.querySelector('[data-submit-options]').hidden=value;
       panel.querySelector('[data-submit-load]').hidden=value;
-      panel.querySelector('[data-next-open]').hidden=!value;
+      panel.querySelector('[data-next-open]').hidden=!value||missingReply;
       panel.querySelector('[data-ticket-disposition]').hidden=value;
       if(actionRow)actionRow.hidden=value;
       if(value){
         approval=null;closeReview();closeSettings();
-        if(!wasCompleted)panel.querySelector('[data-submit-status]').textContent='No further submission is needed. You can move on to an open ticket.';
-      }else if(wasCompleted){
+        if(!wasCompleted)panel.querySelector('[data-submit-status]').textContent=missingReply
+          ?'The current reply has no matching verified send receipt. Nothing was resent or reopened.'
+          :'No further submission is needed. You can move on to an open ticket.';
+      }else if(wasCompleted&&!pendingAction()){
         options=null;edits={};panel.querySelector('[data-submit-options]').replaceChildren();
         panel.querySelector('[data-submit-status]').textContent='Load the current ticket details before making any further changes.';
       }
@@ -189,9 +208,20 @@
         });
         toggle.textContent='View previous drafts & context';banner.append(toggle);output.prepend(banner);
       }
-      const text=`Ticket #${boundView.ticket} · ${category==='closed'?'Closed':'Solved'} in Zendesk. No further submission is needed.`;
+      const missingReply=replyNeedsVerification(),label=category==='closed'?'Closed':'Solved';
+      banner.className=missingReply?'ticket-draft-saved':'ticket-completion';
+      banner.toggleAttribute('data-ticket-reply-unverified',missingReply);
+      const title=missingReply?`Ticket marked ${label} · Reply not confirmed sent`:'✓ Ticket complete';
+      if(banner.querySelector('h2').textContent!==title)banner.querySelector('h2').textContent=title;
+      banner.querySelector('button').hidden=missingReply;
+      const text=missingReply
+        ?`Ticket #${boundView.ticket} is ${label} in Zendesk, but the current draft has no matching verified send receipt. A status/disposition-only update does not send either draft. Check Zendesk before any further send; nothing was resent or reopened.`
+        :`Ticket #${boundView.ticket} · ${label} in Zendesk. No further submission is needed.`;
       const detail=banner.querySelector('[role="status"] p');if(detail.textContent!==text)detail.textContent=text;
-      output.dataset.ticketComplete='true';
+      if(missingReply){
+        delete output.dataset.ticketComplete;delete output.dataset.showCompletedDrafts;
+        banner.querySelector('.ticket-completion-history').hidden=true;
+      }else output.dataset.ticketComplete='true';
     }
     function refreshStatus(){
       // Live ticket status is not proof that an uncertain write succeeded.
@@ -210,6 +240,10 @@
     }
     function refreshActions(){
       if(!panel)return;
+      if(completed){
+        const category=options?.context.ticket_status||current().ticketStatus?.status;
+        if(['solved','closed'].includes(category))completion(true,category);
+      }
       // Report the independently verified ticket status even when the saved
       // write still needs verification. Do not mark that write complete, hide
       // its draft/blocker, or enable another submission on status alone.
@@ -259,13 +293,16 @@
       notice.textContent=sent?(sent.mode==='sms_reply'?'✓ SMS reply recorded in Zendesk. Delivery is not verified. Finish with disposition/status only; do not resend.':'✓ Reply already sent — recorded in Zendesk. This does not mean the ticket is solved. Finish with disposition/status only; the reply will not be sent again.') :'';
       const modeSelect=panel.querySelector('[aria-label="What to submit"]');
       const providerSelect=panel.querySelector('[data-sms-provider]');
-      if(providerSelect)providerSelect.disabled=mode!=='sms_reply'||!options.context.sms?.allowed;
+      if(providerSelect){const disabled=mode!=='sms_reply'||!options.context.sms?.allowed;if(providerSelect.disabled!==disabled)providerSelect.disabled=disabled;}
       const providerDetails=panel.querySelector('[data-sms-provider-details]');
       if(providerDetails)providerDetails.hidden=mode!=='sms_reply';
       if(modeSelect)for(const choice of modeSelect.options){
-        if(choice.value==='email_reply')choice.disabled=!options.context.email.allowed||!usableReply()||Boolean(sentAction('email_reply'));
-        if(choice.value==='sms_reply')choice.disabled=!options.context.sms?.allowed||!usableReply()||Boolean(sentReply());
-        if(choice.value==='internal_note')choice.disabled=Boolean(sentAction('internal_note'));
+        const disabled=choice.value==='email_reply'?!options.context.email.allowed||!usableReply()||Boolean(sentAction('email_reply'))
+          :choice.value==='sms_reply'?!options.context.sms?.allowed||!usableReply()||Boolean(sentReply())
+          :choice.value==='internal_note'?Boolean(sentAction('internal_note')):false;
+        // Rewriting even an unchanged disabled attribute can dismiss macOS's
+        // native menu during a background refresh, consuming the first choice.
+        if(choice.disabled!==disabled)choice.disabled=disabled;
       }
       panel.hidden=false;
       if(externalReply()&&!modeExplicit&&mode==='internal_note'){
@@ -318,13 +355,13 @@
           const control=panel.querySelector(`input[aria-label="${type==='assignee'?'Assignee':'Team'}"]`);
           if(control)control.setAttribute('aria-required',String(missing.some(field=>field.type===type)));
         }
-        button.disabled=!options||completed||blocked||busy||optionsLoading||attachmentBusy||missing.length>0||Boolean(duplicate)||Boolean(pendingAction());
+        button.disabled=!options||completed||blocked||busy||optionsLoading||attachmentBusy||missing.length>0||replyStatusRequired()||Boolean(duplicate)||Boolean(pendingAction());
         button.hidden=Boolean(pendingAction());
-        button.textContent=preparing?'Preparing review…':'Review submission';
+        button.textContent=preparing?'Preparing review…':isReply(mode)&&(status()?.status_category==='solved'||statusChoice==='solved')?'Review reply & solve':'Review submission';
         const hint=panel.querySelector('[data-submit-review-hint]');
         if(hint){
-          hint.textContent=held?held.message:pendingAction()?'Verify the saved attempt before making another submission.':view.staleDraft?'New customer reply · Draft reply before submitting.':duplicate?'Already recorded. Choose disposition/status only; do not resend.':optionsLoading?'Loading ticket details. Nothing sent or posted.':!options?'Ticket details are unavailable. Retry ticket details before review.':missing.length?`Complete before review: ${missing.map(field=>field.title).join(', ')}.`+(missing.some(field=>field.type==='assignee')?' Choose an assignee to solve this ticket.':''):'Review first. Nothing changes yet.';
-          hint.dataset.attention=String(Boolean(blocked||duplicate||pendingAction()||!options&&!optionsLoading||missing.length&&!optionsLoading));
+          hint.textContent=held?held.message:pendingAction()?'Verify the saved attempt before making another submission.':view.staleDraft?'New customer reply · Draft reply before submitting.':duplicate?'Already recorded. Choose disposition/status only; do not resend.':optionsLoading?'Loading ticket details. Nothing sent or posted.':!options?'Ticket details are unavailable. Retry ticket details before review.':replyStatusRequired()?'Choose the appropriate Solved status in Disposition before reviewing this reply.':missing.length?`Complete before review: ${missing.map(field=>field.title).join(', ')}.`+(missing.some(field=>field.type==='assignee')?' Choose an assignee to solve this ticket.':''):'Review first. Nothing changes yet.';
+          hint.dataset.attention=String(Boolean(blocked||duplicate||pendingAction()||replyStatusRequired()||!options&&!optionsLoading||missing.length&&!optionsLoading));
           button.title=hint.textContent;
         }
       }
@@ -338,7 +375,22 @@
       Promise.resolve().then(()=>onConfirmed(result,view)).catch(()=>{});
     }
     function reviewBusy(value){for(const button of reviewDialog.querySelectorAll('button'))button.disabled=value;}
-    function invalidate(){++version;if(!pendingAction())approval=null;closeReview();if(panel&&!busy&&!completed&&!pendingAction()){panel.querySelector('[data-submit-review]').replaceChildren();panel.querySelector('[data-submit-status]').textContent='Review the latest text and selections before submitting.';const hint=panel.querySelector('.ticket-submit-mode-hint');if(hint)hint.textContent=modeHint();}refreshActions();}
+    function invalidate(){
+      ++version;if(!pendingAction())approval=null;closeReview();
+      if(panel&&!busy&&!completed&&!pendingAction()){
+        // An edited reply may no longer match the sent/no-reply draft which
+        // selected the automatic fallback. Never override an operator choice.
+        if(options&&!optionsLoading&&!modeExplicit&&!attachments.length&&!attachmentBusy&&selected(boundView)){
+          let next=replyAllowed()&&usableReply()&&!sentReply()?replyMode():usableReply()?'fields_only':'internal_note';
+          if(sentAction(next))next='fields_only';
+          if(next!==mode){mode=next;defaultReplyStatus();refreshReplyControls();renderFields();renderAttachments();}
+        }
+        panel.querySelector('[data-submit-review]').replaceChildren();
+        panel.querySelector('[data-submit-status]').textContent='Review the latest text and selections before submitting.';
+        const hint=panel.querySelector('.ticket-submit-mode-hint');if(hint)hint.textContent=modeHint();
+      }
+      refreshActions();
+    }
     function openPreparing(view){
       closeSettings();
       reviewView=view;reviewDialog.replaceChildren();reviewDialog.setAttribute('aria-busy','true');
@@ -358,6 +410,10 @@
       description.title=description.textContent;
       titles.append(title,description);const close=make('button','Close');close.type='button';close.className='secondary';close.autofocus=true;close.setAttribute('aria-label','Close submission review');close.addEventListener('click',closeReview);header.append(titles,close);
       const scroll=make('div');scroll.className='ticket-submit-modal-scroll';scroll.tabIndex=0;
+      if(result.mode==='fields_only'&&replyNeedsVerification()){
+        const warning=make('p','This saves ticket changes only. The current customer reply will not be sent, and the internal-note draft will not be posted.');
+        warning.className='ticket-submit-hint';warning.dataset.statusOnlyUnsentReply='';warning.setAttribute('role','status');scroll.append(warning);
+      }
       const info=make('dl');info.className='ticket-submit-modal-summary';
       if(result.mode==='email_reply')for(const [label,items] of [['To',result.context.email?.to],['CC',result.context.email?.cc]])info.append(make('dt',label),make('dd',(items||[]).map(u=>`${u.name||''} <${u.email}>`).join(', ')||'None'));
       else if(result.mode==='sms_reply')info.append(make('dt','SMS provider'),make('dd',smsProviderLabel(result.selection.sms_provider)),make('dt','Text to'),make('dd',result.context.sms?.to),make('dt','Text from'),make('dd',result.context.sms?.sender));
@@ -676,6 +732,31 @@
       }catch(error){if(selected(view)&&generation===attachmentGeneration)panel.querySelector('[data-submit-status]').textContent=error.message;}
       finally{if(generation===attachmentGeneration){attachmentBusy=false;renderAttachments();}}
     }
+    function refreshReplyControls(){
+      if(!panel||!options)return;
+      const area=panel.querySelector('[data-submit-options]');
+      for(const [label,value] of [['What to submit',mode],['Ticket status',statusChoice]]){
+        const select=area.querySelector(`[aria-label="${label}"]`);if(select&&select.value!==value)select.value=value;
+      }
+      const sms=options.context.sms,provider=area.querySelector('[data-sms-provider]');
+      if(provider){
+        provider.parentElement.hidden=!(sms?.applicable||sms?.allowed);
+        const choice=provider.options[0],value=sms?.allowed?smsProviderKey():'',title=sms?.allowed?smsProviderLabel(smsProviderKey()):'SMS provider unavailable';
+        if(choice.value!==value)choice.value=value;if(choice.textContent!==title)choice.textContent=title;
+        if(provider.value!==smsProvider)provider.value=smsProvider;
+      }
+      const details=area.querySelector('[data-sms-provider-details]');
+      if(details){
+        const text=sms?.allowed?`Text to ${sms.to} · From ${sms.sender}. Review the exact message before sending.`:sms?.reason||'';
+        if(details.textContent!==text)details.textContent=text;
+      }
+      const unavailable=area.querySelector('.ticket-submit-delivery-details');
+      if(unavailable){
+        unavailable.hidden=replyAllowed();
+        const text=sms?.applicable?sms.reason:options.context.email.reason;
+        if(unavailable.lastElementChild.textContent!==text)unavailable.lastElementChild.textContent=text||'';
+      }
+    }
     function renderOptions(){
       const area=panel.querySelector('[data-submit-options]');area.replaceChildren();
       const layout=make('div');layout.className='ticket-submit-choices';
@@ -686,7 +767,7 @@
       }
       modeSelect.value=mode;modeSelect.addEventListener('change',()=>{
         if((attachments.length||attachmentBusy)&&modeSelect.value!=='email_reply'){modeSelect.value=mode;panel.querySelector('[data-submit-status]').textContent='Remove customer attachments before choosing a different action.';return;}
-        mode=modeSelect.value;modeExplicit=true;invalidate();renderAttachments();
+        mode=modeSelect.value;modeExplicit=true;defaultReplyStatus();refreshReplyControls();invalidate();renderFields();renderAttachments();
       });modeLabel.append(modeSelect);
       const statusLabel=make('label','Ticket status');const statusSelect=make('select');statusSelect.setAttribute('aria-label','Ticket status');
       const keep=make('option',`Keep current (${options.context.ticket_status})`);keep.value='unchanged';statusSelect.append(keep);
@@ -694,16 +775,16 @@
       for(const item of statuses.length?statuses:[{id:'open',agent_label:'Open'},{id:'pending',agent_label:'Pending'},{id:'solved',agent_label:'Solved'}]){
         const option=make('option',item.agent_label||item.status_category);option.value=String(item.id);statusSelect.append(option);
       }
-      statusSelect.value=statusChoice;statusSelect.addEventListener('change',()=>{statusChoice=statusSelect.value;invalidate();renderFields();});statusLabel.append(statusSelect);
-      const statusHint=make('small','Stays unchanged unless you choose a new status and approve it.');statusHint.className='ticket-submit-status-hint';statusLabel.append(statusHint);
+      statusSelect.value=statusChoice;statusSelect.addEventListener('change',()=>{statusExplicit=true;statusChoice=statusSelect.value;invalidate();renderFields();});statusLabel.append(statusSelect);
+      const statusHint=make('small','Customer replies propose Solved in the same approved submission. You can choose another status before review. Internal-note and status-only actions keep the current status by default.');statusHint.className='ticket-submit-status-hint';statusLabel.append(statusHint);
       layout.append(modeLabel,statusLabel);area.append(layout);
-      if(options.context.sms?.applicable||options.context.sms?.allowed){
+      {
         const label=make('label','SMS provider'),provider=make('select');
         provider.setAttribute('aria-label','SMS provider');provider.dataset.smsProvider='';provider.dataset.fieldId='sms-provider';
-        const choice=make('option',options.context.sms.allowed?smsProviderLabel(smsProviderKey()):'SMS provider unavailable');
-        choice.value=options.context.sms.allowed?smsProviderKey():'';provider.append(choice);provider.value=smsProvider;
+        const choice=make('option',options.context.sms?.allowed?smsProviderLabel(smsProviderKey()):'SMS provider unavailable');
+        choice.value=options.context.sms?.allowed?smsProviderKey():'';provider.append(choice);provider.value=smsProvider;
         provider.addEventListener('change',()=>{smsProvider=provider.value;invalidate();});label.append(provider);layout.append(label);
-        const details=make('p',options.context.sms.allowed?`Text to ${options.context.sms.to} · From ${options.context.sms.sender}. Review the exact message before sending.`:options.context.sms.reason);
+        const details=make('p');
         details.className='ticket-submit-status-hint';details.dataset.smsProviderDetails='';area.append(details);
       }
       const assignment=make('details');assignment.dataset.submitAssignment='';assignment.className='ticket-assignment';
@@ -717,11 +798,11 @@
       suggest.disabled=dispositionLoading||busy||Boolean(current().busy||current().staleDraft)||Boolean(pendingAction());suggest.addEventListener('click',()=>{if(panel?.contains(suggest))void suggestDisposition();});disposition.append(suggest);
       const suggestionStatus=make('p',dispositionMessage||'Uses this ticket’s live Zendesk choices and dependent fields. Suggestions never submit.');suggestionStatus.dataset.dispositionSuggestionStatus='';suggestionStatus.className='ticket-submit-status-hint';suggestionStatus.setAttribute('role','status');disposition.append(suggestionStatus);
       const formInfo=make('p',`${options.context.schema.form_name} · Required fields are marked *.`);formInfo.className='ticket-submit-form-info';disposition.append(formInfo);
-      if(!replyAllowed()){const extra=make('details');extra.className='ticket-submit-delivery-details';extra.append(make('summary','Why is customer reply unavailable?'),make('p',options.context.sms?.applicable?options.context.sms.reason:options.context.email.reason));area.append(extra);}
+      const extra=make('details');extra.className='ticket-submit-delivery-details';extra.append(make('summary','Why is customer reply unavailable?'),make('p'));area.append(extra);
       const fields=make('div');fields.dataset.submitFields='';fields.className='ticket-submit-fields';disposition.append(fields);
       area.insertBefore(disposition,assignment);renderFields();
       const files=make('div');files.dataset.submitAttachments='';area.append(files);renderAttachments();
-      renderDeliveryStatus();refreshActions();
+      refreshReplyControls();renderDeliveryStatus();refreshActions();
     }
     function show(result,view,live=false){
       if(!panel||!selected(view)||result.ticket_id!==view.ticket)return;
@@ -846,7 +927,7 @@
       }
     }
     async function loadDelivery(){
-      if(!options||deliveryLoading||busy||completed||!selected(boundView))return;
+      if(!options||deliveryLoading||busy||completed&&!replyNeedsVerification()||!selected(boundView))return;
       const view=current(),target=panel,generation=optionsGeneration,original=options;
       deliveryLoading=true;renderDeliveryStatus();
       try{
@@ -859,7 +940,10 @@
         Object.assign(options.context,data.context);options.delivery_deferred=false;
         smsProvider=options.context.sms?.allowed?smsProviderKey():'';
         if(!modeExplicit&&!pendingAction())mode=replyAllowed()&&usableReply()&&!sentReply()?replyMode():usableReply()?'fields_only':'internal_note';
-        invalidate();renderOptions();if(scroll)scroll.scrollTop=top;
+        defaultReplyStatus();
+        // Delivery only changes reply controls. Keep the operator's native menu,
+        // field pickers, assignment disclosure and scroll position mounted.
+        refreshReplyControls();invalidate();renderFields();renderAttachments();if(scroll)scroll.scrollTop=top;
       }catch(error){
         if(selected(view)&&panel===target&&options===original){options.delivery_error=error.message;renderDeliveryStatus();}
       }finally{
@@ -878,7 +962,7 @@
       retry.addEventListener('click',()=>{delete options.delivery_error;void loadDelivery();});notice.append(retry);
     }
     async function load(){
-      if(busy||attachmentBusy||completed||optionsLoading)return;
+      if(busy||attachmentBusy||completed&&!replyNeedsVerification()||optionsLoading)return;
       const view=current(),target=panel,generation=++optionsGeneration;optionsLoading=true;assignmentLoading=false;deliveryLoading=false;
       dispositionLoading=false;dispositionMessage='';
       invalidate();
@@ -888,11 +972,12 @@
         if(panel===target&&selected(view)&&generation===optionsGeneration)panel.querySelector('[data-submit-status]').textContent=`Loading ticket form, status and delivery checks… ${seconds}s. Nothing sent or posted.`;
       });if(!selected(view)||panel!==target||generation!==optionsGeneration)return;
         if(data.ticket_id!==view.ticket)throw Error('Ticket options did not match.');options=data;edits={};assignmentEdit=null;assignmentPendingUser=null;
-        statusChoice='unchanged';
+        statusChoice='unchanged';statusExplicit=false;
         smsProvider=options.context.sms?.allowed?smsProviderKey():'';
         savedActions=(data.saved_actions||[]).filter(row=>row.ticket_id===view.ticket);
         mode=replyAllowed()&&draftText(0).trim()&&!noReply(draftText(0))?replyMode():usableReply()?'fields_only':'internal_note';modeExplicit=false;statusChoice='unchanged';approval=null;
         if(sentAction(mode))mode='fields_only';
+        defaultReplyStatus();
         panel.querySelector('[data-submit-review]').replaceChildren();renderOptions();
         panel.querySelector('[data-submit-status]').textContent='Ticket details loaded. Check your selections, then review.';
         panel.querySelector('[data-submit-load]').textContent='Refresh details';
@@ -900,7 +985,7 @@
         if(pending)show(pending,view);
         else if(['solved','closed'].includes(data.context.ticket_status))completion(true,data.context.ticket_status);
         onOptions(data);
-        if(data.delivery_deferred&&!completed)void loadDelivery();
+        if(data.delivery_deferred&&(!completed||replyNeedsVerification()))void loadDelivery();
       }catch(error){if(selected(view)&&panel===target){
         panel.querySelector('[data-submit-status]').textContent=`Could not load ticket details: ${error.message}`;
         panel.querySelector('[data-submit-load]').textContent='Retry ticket details';
@@ -934,6 +1019,7 @@
       if(mergeHold()){refreshActions();return;}
       if(current().staleDraft){refreshActions();return;}
       if(!selected(boundView)||busy||attachmentBusy||completed||optionsLoading||!options||externalReply()&&isReply(mode)||pendingAction()||mode!=='fields_only'&&sentAction(mode))return;
+      if(replyStatusRequired()){refreshActions();openSettings();return;}
       if(current().busy){panel.querySelector('[data-submit-status]').textContent='Wait for this ticket’s draft to finish before reviewing a submission.';return;}
       const missing=missingFields();if(missing.length){refreshActions();openSettings();panel.querySelector(`[data-field-id="${missing[0].id}"]`)?.focus();return;}
       const view=current(),value=selection(),revision=++version;busy=true;preparing=true;refreshActions();openPreparing(view);
@@ -985,7 +1071,7 @@
       output.querySelector('[data-ticket-completion]')?.remove();delete output.dataset.ticketComplete;delete output.dataset.showCompletedDrafts;
       output.querySelector('[data-ticket-submission-outcome]')?.remove();
       output.querySelector('[data-ticket-current-status]')?.remove();
-      ++version;++attachmentGeneration;++optionsGeneration;closeSettings();panel?.remove();settingsDialog=null;actionRow=null;optionsLoading=false;assignmentLoading=false;dispositionLoading=false;dispositionMessage='';dispositionAttempted=false;dispositionAutoRetry=false;dispositionAutoRuns=0;attachments=[];attachmentBusy=false;savedActions=[];card=next;panel=null;options=null;approval=null;edits={};assignmentEdit=null;assignmentPendingUser=null;completed=false;closeReview();boundView=view;if(!card)return;
+      ++version;++attachmentGeneration;++optionsGeneration;closeSettings();panel?.remove();settingsDialog=null;actionRow=null;optionsLoading=false;assignmentLoading=false;dispositionLoading=false;dispositionMessage='';dispositionAttempted=false;dispositionAutoRetry=false;dispositionAutoRuns=0;attachments=[];attachmentBusy=false;savedActions=[];card=next;panel=null;options=null;approval=null;edits={};assignmentEdit=null;assignmentPendingUser=null;completed=false;statusExplicit=false;closeReview();boundView=view;if(!card)return;
       panel=make('section');panel.className='ticket-submit-panel ticket-submit-dock';panel.setAttribute('aria-label','Zendesk disposition and submission');
       const target=panel,guard=handler=>()=>{if(panel===target&&selected(view))return handler();};
       const header=make('div');header.className='ticket-submit-header';const intro=make('div');intro.append(make('h3','Disposition & submit'),make('p','Choose how to finish this ticket. You stay in control of the final action.'));header.append(intro);
@@ -1015,7 +1101,7 @@
       settingsDialog.addEventListener('keydown',event=>event.stopPropagation());
       settingsDialog.addEventListener('cancel',event=>{event.preventDefault();if(!busy)closeSettings(true);});
       settingsDialog.addEventListener('close',()=>{if(!settingsDialog?.open)closeSettings();});
-      panel.append(header,statusDetails,settingsDialog);dock.prepend(panel);refreshStatus();if(!completed)void load();else void receipts(true);
+      panel.append(header,statusDetails,settingsDialog);dock.prepend(panel);refreshStatus();if(!completed||replyNeedsVerification())void load();else void receipts(true);
     }
     output.addEventListener('input',event=>{if(!event.target.closest('.ticket-submit-panel'))invalidate();});
     reviewDialog.addEventListener('keydown',event=>event.stopPropagation());

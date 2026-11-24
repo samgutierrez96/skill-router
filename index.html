@@ -2083,14 +2083,16 @@
         const busy = notesBusy || selected?.route === 'xa-notes' && selected.state === 'running'
           || !newChatPending && !selected && notesChat.running;
         const pending = !newChatPending && selected?.route === 'xa-notes' ? HistoryView.pendingOutcome({route:selected.route,...selected.data}) : null;
+        const priorPost = HistoryView.priorNotePost(selected, [...requestRuns().values()]);
         const selectedPosted = !newChatPending && selected?.route === 'xa-notes'
-          && selected.data?.post_receipt && ['posted','already_posted'].includes(selected.data.post_status);
+          && (selected.data?.post_receipt && ['posted','already_posted'].includes(selected.data.post_status) || priorPost);
         if (pending) {
           preparationStatus.hidden = true;
           if (!selectedXaRoute && workflowMode.value === 'xa-notes') notesPanel.hidden = false;
         }
-        notesBadge.textContent = busy ? 'Working…' : pending ? pending.question ? 'Reply needed' : 'Review posting blocker' : selectedPosted ? '✓ Note posted' : notesChat.needs_input ? 'Waiting for your reply' : notesChat.attention ? 'Verify current call' : notesChat.instructions_changed ? 'Instructions updated' : notesChat.ready ? 'Ready' : notesChat.id ? 'Reconnect' : 'Not started';
-        notesDescription.textContent = pending ? pending.headline + '. The blocker and reply controls are below. Follow-up stays with this saved caller; do not repeat completed actions.'
+        notesBadge.textContent = busy ? 'Working…' : selectedPosted ? (priorPost?.earlier ? '✓ Earlier note posted' : '✓ Note posted') + (pending ? ' · Follow-up needs attention' : '') : pending ? pending.question ? 'Reply needed' : 'Review posting blocker' : notesChat.needs_input ? 'Waiting for your reply' : notesChat.attention ? 'Verify current call' : notesChat.instructions_changed ? 'Instructions updated' : notesChat.ready ? 'Ready' : notesChat.id ? 'Reconnect' : 'Not started';
+        notesDescription.textContent = selectedPosted && pending ? 'The earlier note has a confirmed posting receipt. The latest follow-up needs attention separately; do not repost the completed note.'
+          : pending ? pending.headline + '. The blocker and reply controls are below. Follow-up stays with this saved caller; do not repeat completed actions.'
           : selectedPosted ? 'This saved call’s note is verified in OpsHub. No repost is needed.'
           : notesChat.needs_input ? 'Answer the current call’s question using Follow-up. Its caller and posting request stay together.'
           : notesChat.attention ? 'Check the last call’s outcome before continuing. Use Follow-up to resolve it; do not repeat a completed post.'
@@ -2110,12 +2112,44 @@
         renderNoteStatus();
       }
 
+      function selectedNoteStatusRun() {
+        const runs = [...requestRuns().values()];
+        const current = runs.find(isCurrentRun);
+        if (!current) return null;
+        return HistoryView.handledNoteTarget(current, runs, historyPreferences) || current;
+      }
+
+      function paintHandledNoteObservation() {
+        const label = output.querySelector('[data-handled-note-status]');
+        if (!label) return;
+        const run = selectedNoteStatusRun();
+        const observation = HistoryView.noteObservation(run);
+        const row = conversationRows().flatMap(row=>[row,...(row.subworkflows || [])])
+          .find(row=>row.runs.some(item=>item.id === run?.id));
+        const receipt = row && HistoryView.workflowChecks(row).some(item=>item.action === 'note');
+        const check = requestRuns.noteChecks?.get(run?.id);
+        const unavailable = check?.version === run?.updatedAt && check.state === 'unavailable' && !check.pending;
+        label.textContent = (unavailable ? 'Posting not verified. ' + check.message : observation?.message) || (receipt ? 'OpsHub note: posted (recorded receipt).'
+          : 'Posting not verified.' + (requestRuns.handledNoteStatusAvailable === true ? ' Checking automatically; this chat stays handled.' : ''));
+        if (observation?.state !== 'confirmed') return;
+        const link = document.createElement('a');
+        link.href = observation.receipt.customer_url; link.target = '_blank'; link.rel = 'noopener noreferrer';
+        link.textContent = ' Open in OpsHub'; label.append(link);
+        if (observation.related && requestRuns().has(observation.source_request_id)) {
+          const source = document.createElement('button'); source.type = 'button'; source.className = 'secondary';
+          source.textContent = 'View matching conversation';
+          source.addEventListener('click',()=>showRequest(observation.source_request_id)); label.append(source);
+        }
+      }
+
       function renderNoteStatus() {
         const panel = document.querySelector('#note-status-panel');
         if (!panel) return;
-        const run = [...requestRuns().values()].find(isCurrentRun);
+        paintHandledNoteObservation();
+        const run = selectedNoteStatusRun();
+        const handledTarget = run && HistoryView.handledNoteTarget(run, [...requestRuns().values()], historyPreferences);
         const available = run?.route === 'xa-quick-slack' ? requestRuns.escalationNoteStatusAvailable : requestRuns.noteStatusAvailable;
-        panel.hidden = newChatPending || available !== true || !HistoryView.canCheckNoteStatus(run);
+        panel.hidden = newChatPending || Boolean(handledTarget) || available !== true || !HistoryView.canCheckNoteStatus(run, [...requestRuns().values()], historyPreferences);
         if (panel.hidden) return;
         const check = requestRuns.noteChecks?.get(run.id);
         const own = check?.version === run.updatedAt ? check : null;
@@ -2125,6 +2159,7 @@
       }
 
       function paintVerifiedNoteStatus(run) {
+        if (HistoryView.noteObservation(run)) {paintHandledNoteObservation(); return;}
         if (!isCurrentRun(run) || runInFlight || notesBusy) return;
         if (!outputHasEdits && !output.querySelector('textarea:not([hidden])') && !workflowReply.value.trim()
             && !workflowButtons.querySelector('[aria-pressed="true"]')) {
@@ -2151,9 +2186,11 @@
 
       async function refreshSelectedNoteStatus(force = false) {
         if (typeof window === 'undefined' || document.hidden || runInFlight || notesBusy) return;
-        const run = [...requestRuns().values()].find(isCurrentRun);
-        if (newChatPending || !HistoryView.canCheckNoteStatus(run)) return;
-        const available = run.route === 'xa-quick-slack' ? requestRuns.escalationNoteStatusAvailable : requestRuns.noteStatusAvailable;
+        const run = selectedNoteStatusRun();
+        if (newChatPending || !HistoryView.canCheckNoteStatus(run, [...requestRuns().values()], historyPreferences)) return;
+        const handledTarget = HistoryView.handledNoteTarget(run, [...requestRuns().values()], historyPreferences);
+        const available = handledTarget ? requestRuns.handledNoteStatusAvailable
+          : run.route === 'xa-quick-slack' ? requestRuns.escalationNoteStatusAvailable : requestRuns.noteStatusAvailable;
         if (available !== true) {
           return;
         }
@@ -2171,6 +2208,11 @@
             throw Error('The note check did not match this saved call. No status was changed.');
           check.message = response.message;
           check.state = response.state;
+          if (response.run && HistoryView.noteObservationRefresh(run, response.run)) {
+            run.data = response.run.data;
+            renderRequestActivity(); paintHandledNoteObservation();
+            return;
+          }
           if (response.state === 'confirmed') {
             const saved = response.run;
             if (!HistoryView.confirmedNoteRefresh(run, saved))
@@ -3893,9 +3935,25 @@
             answer:`Regarding “${lead}”: ${part}`}))};
         }
         const lines = text.split('\n');
+        function questionHeading(at) {
+          const heading = lines[at]?.match(/^([ \t]*)([-*•]|\d+[.)])\s+(.+)$/);
+          if (!heading || !/(?:\?\s*$|^(?:please\s+)?(?:provide|enter|select|choose|confirm|clarify|specify)\b)/i.test(heading[3])) return null;
+          let next = at + 1;
+          while (next < lines.length && !lines[next].trim()) next++;
+          const child = lines[next]?.match(/^([ \t]*)([-*•]|\d+[.)])\s+(.+)$/);
+          if (!child) return null;
+          const indent = value => value.replace(/\t/g, '    ').length;
+          // A numbered prompt followed by bullets, or any prompt with nested
+          // items, owns those answers. A question-shaped option at the same
+          // list level remains an option and cannot swallow its siblings.
+          return (indent(child[1]) > indent(heading[1])
+            || /^\d/.test(heading[2]) && /^[-*•]$/.test(child[2])) ? heading[3].trim() : null;
+        }
         const decisions = [];
         let context = [];
         for (let i = 0; i < lines.length; i++) {
+          const heading = questionHeading(i);
+          if (heading) { context.push(heading); continue; }
           // Inline offers use the same scoped controls as bullet lists. Only
           // parse an explicit operator-facing Choose/Select prompt, never a
           // reported statement. Delimiters inside parentheses stay in a label.
@@ -3932,7 +3990,7 @@
           const item = askItem(lines[i], context.join('\n'));
           if (item) { decisions.push(item); context = []; continue; }
           const answers = [];
-          while (i < lines.length && bullet.test(lines[i])) answers.push(lines[i++].match(bullet)[1].trim());
+          while (i < lines.length && bullet.test(lines[i]) && !questionHeading(i)) answers.push(lines[i++].match(bullet)[1].trim());
           i--;
           const preceding = context.join('\n').trim();
           let promptContext = preceding;
@@ -4021,7 +4079,10 @@
         const decisions = listed.length ? listed : confirmationDecisions(pending.question || '');
         if (!decisions.length) return pending.detail;
         const escape = value => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        let detail = pending.detail;
+        // Match the same inline-markup normalization as the choice parser.
+        // This display-only summary must not repeat an inline-code/bold prompt
+        // just because its original response retained Markdown punctuation.
+        let detail = pending.detail.replace(/\*\*|`/g, '');
         for (const decision of decisions) {
           if (decision.source) {
             detail = detail.replace(decision.source, '');
@@ -4074,19 +4135,19 @@
       // reply instead of submitting the instruction text on the operator's
       // behalf. Only options that explicitly ask for something qualify.
       function needsAskDetails(option) {
-        return /\b(?:provide|enter|specify|include|paste|share|send)\b/i.test(option.label)
+        return /\b(?:provide|enter|specify|include|paste|share|send|explain)\b/i.test(option.label)
           && !/^\s*(?:keep|leave|no|none|not)\b/i.test(option.label);
       }
 
       function needsListedValue(option) {
         // Explicit entry instructions are not complete answers, even in an
         // ordinary bullet list. Action choices such as Send/Post stay actions.
-        return /^\s*(?:enter|paste|specify)\b/i.test(option.label)
+        return /(?:^\s*(?:enter|paste|specify)\b|[—–:]\s*(?:provide|enter|specify|include|paste|share|explain)\b)/i.test(option.label)
           && needsAskDetails(option) && !needsNameFields(option);
       }
 
       function askDetailPrompt(option) {
-        const match = option.label.match(/\b(?:provide|enter|specify|include|paste|share|send)\b\s+(?:its\s+|their\s+|the\s+|a\s+|an\s+|my\s+)?([^,;:.]{2,80})/i);
+        const match = option.label.match(/\b(?:provide|enter|specify|include|paste|share|send|explain)\b\s+(?:its\s+|their\s+|the\s+|a\s+|an\s+|my\s+)?([^,;:.]{2,80})/i);
         return match ? match[1].trim() : '';
       }
 
@@ -4760,6 +4821,12 @@
 
       async function retryRequest(run, composerCommand = null) {
         if (runInFlight || run.recovering || !['error','cancelled'].includes(run.state)) return;
+        if (run.route === 'xa-notes' && requestRuns.noteStatusAvailable === true
+            && HistoryView.canCheckNoteStatus(run, [...requestRuns().values()])) {
+          // A posting read must not reconnect an old warm runtime or run a model.
+          await refreshSelectedNoteStatus(true);
+          return;
+        }
         if (run.data?.recovery_action === 'source_save') {
           run.recovering = true;
           try {
@@ -5270,6 +5337,21 @@
           if (data.workflow?.stage === 'uncertain' && !data.result) { output.className='output'; output.replaceChildren(); submittedRequest.open=false; return; }
           if (data.status === 'configuration_error') throw new Error(data.message);
           if (data.status === 'error' || data.status === 'timeout' || data.status === 'contract_error') {
+            const selected = [...requestRuns().values()].find(isCurrentRun);
+            const prior = selected && HistoryView.priorNotePost(selected, [...requestRuns().values()]);
+            if (data.route === 'xa-notes' && prior) {
+              output.className = 'output visible';
+              renderOutput(prior.source.data.result || 'The original note has a confirmed posting receipt.', 'xa-notes');
+              const notice = appendCurrentAnswer(data.message || 'The latest follow-up did not finish.',
+                (prior.earlier ? 'Earlier note posted' : 'Note posted') + ' · Follow-up could not finish', 'incompleteAnswer');
+              notice.setAttribute('role', 'alert');
+              status.className = 'status outcome';
+              status.textContent = 'The original note is posted. The latest follow-up needs attention separately; no repost is needed.';
+              const link = document.createElement('a');
+              link.href = prior.receipt.customer_url; link.target = '_blank'; link.rel = 'noopener noreferrer';
+              link.textContent = ' Open in OpsHub'; status.append(link);
+              return;
+            }
             if (data.route === 'zendesk' && data.ticket_id) {
               const draft = savedTicketDraft(ticketChatFor(data));
               if (!output.querySelector('.copy-card') && draft) renderOutput(draft.text, 'zendesk');
@@ -5405,7 +5487,8 @@
               if (saved.seenAt != null) existing.seenAt = saved.seenAt;
               continue;
             }
-            if (existing && (HistoryView.confirmedNoteRefresh(existing, saved)
+            if (existing && (HistoryView.noteObservationRefresh(existing, saved)
+                || HistoryView.confirmedNoteRefresh(existing, saved)
                 || HistoryView.confirmedEscalationRefresh(existing, saved))) {
               existing.data = saved.data;
               existing.state = saved.state;
@@ -5432,7 +5515,8 @@
           }
           renderRequestActivity();
           if (changedCurrent) showRequest(changedCurrent);
-          if ((confirmedCurrent?.route === 'xa-notes' || confirmedCurrent?.data?.note_status?.version === 1)
+          if ((confirmedCurrent?.route === 'xa-notes' || confirmedCurrent?.data?.note_status?.version === 1
+              || confirmedCurrent?.data?.note_observation?.version === 1)
               && typeof paintVerifiedNoteStatus === 'function') {
             paintVerifiedNoteStatus(confirmedCurrent);
           } else if (confirmedCurrent && !runInFlight && !notesBusy && !outputHasEdits
@@ -5780,9 +5864,15 @@
         while (output.firstChild) details.append(output.firstChild);
         const label = document.createElement('p'); label.setAttribute('role','status');
         label.textContent = closed
-          ? 'Done by you. All earlier messages stay in this chat. Reopen chat before giving further workflow instructions; posting was not independently verified.'
+          ? 'Done by you. All earlier messages stay in this chat. Reopen chat before giving further workflow instructions.'
           : 'Handled by you. Earlier warnings are kept below for reference; no action or receipt was changed. New follow-up work will reopen attention.';
-        output.append(label, details);
+        output.append(label);
+        if (['xa-notes','xa-quick-slack'].includes(run.route)) {
+          const noteStatus = document.createElement('p'); noteStatus.dataset.handledNoteStatus = ''; noteStatus.setAttribute('role','status');
+          output.append(noteStatus);
+        }
+        output.append(details);
+        paintHandledNoteObservation();
         workflowPanel.hidden = true; notesPanel.hidden = true;
         document.querySelector('#request-recovery').hidden = true;
       }
@@ -6215,6 +6305,7 @@
           workflowResumeAvailable = data.bound_workflow_resume === true;
           requestRuns.noteStatusAvailable = data.xa_automatic_note_status === true;
           requestRuns.escalationNoteStatusAvailable = data.xa_escalation_note_status === true;
+          requestRuns.handledNoteStatusAvailable = data.xa_handled_note_status === true;
           requestRuns.selectedChatAvailable = data.selected_chat_continuity === true ? true
             : data.integration === 'codex-project-runtime-v1' ? false : undefined;
           requestRuns.localDoneAvailable = data.local_chat_completion === true ? true
@@ -6850,6 +6941,7 @@
       });
       workflowForm.addEventListener('submit', event => {
         event.preventDefault();
+        if (workflowForm.hidden || workflowPanel.hidden || !activeWorkflow) return;
         if (workflowForm.replyGuard && !workflowForm.replyGuard()) {
           status.textContent = 'Open the current call before answering its question.';
           return;

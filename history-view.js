@@ -44,6 +44,34 @@
       && Object.keys(saved).length === row.runs.length
       && row.runs.every(run => run.state !== 'running' && saved[run.id] === run.updatedAt));
   }
+  function handledNoteTarget(run, runs = [], preferences = {}) {
+    if (!run || run.ticketId || !['xa-notes','xa-quick-slack'].includes(run.route)) return null;
+    const members = runs.filter(item => displayKey(item, preferences) === displayKey(run, preferences));
+    const preference = preferences[displayKey(run, preferences)] || {};
+    if (new Set(members.map(originalWorkflowId)).size !== 1
+        || !handled({runs:members, handled:preference.handled})) return null;
+    return [...members].sort((a,b)=>Number(b.updatedAt || 0)-Number(a.updatedAt || 0)
+      || Number(b.createdAt || 0)-Number(a.createdAt || 0) || b.id.localeCompare(a.id))[0] || null;
+  }
+  function noteObservation(run) {
+    const checked = run?.data?.note_observation;
+    if (checked?.version !== 1 || checked.request_id !== run.id
+        || checked.request_version !== run.updatedAt || checked.origin_workflow_id !== originalWorkflowId(run)) return null;
+    if (checked.state === 'confirmed' && (!/^[A-Za-z0-9_-]{1,200}$/.test(checked.receipt?.note_id || '')
+        || !/^https:\/\/opshub\.apps\.opendoor\.com\/customers\/[A-Za-z0-9-]{1,200}$/.test(checked.receipt?.customer_url || '')
+        || !/^[a-f0-9]{64}$/.test(checked.receipt?.body_sha256 || ''))) return null;
+    return checked;
+  }
+  function noteObservationRefresh(existing, saved) {
+    const checked = noteObservation(saved), before = existing?.data || {}, after = saved?.data || {};
+    const without = data => {const {note_observation, ...rest} = data; return JSON.stringify(rest);};
+    return Boolean(checked && existing.id === saved.id && existing.route === saved.route
+      && existing.updatedAt === saved.updatedAt && existing.createdAt === saved.createdAt
+      && existing.state !== 'running' && existing.state === saved.state
+      && originalWorkflowId(existing) === originalWorkflowId(saved)
+      && checked.checked_at > (noteObservation(existing)?.checked_at || 0)
+      && without(before) === without(after));
+  }
   const text = value => String(value || '').replace(/```(?:\w+)?\s*/g, '').replace(/\s+/g, ' ').trim();
   const normalize = value => text(value).normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
   function sourceSavePresentation(data = {}) {
@@ -270,18 +298,60 @@
         && note.body_sha256 === target.body_sha256))) return null;
     return {notes, receipt:receipts.get(key(notes[0]))};
   }
+  function notesCallMembers(run, runs = []) {
+    if (run?.route !== 'xa-notes') return [];
+    const binding = item => [item.data?.notes_chat?.id || item.notesChatId,
+      item.data?.notes_chat?.call_id || item.notesCallId];
+    const [chat,call] = binding(run);
+    if (!chat || !call) return [];
+    return runs.filter(item => item.route === run.route && binding(item)[0] === chat
+      && binding(item)[1] === call && Number(item.createdAt || 0) <= Number(run.createdAt || 0))
+      .sort((a,b)=>Number(a.createdAt || 0)-Number(b.createdAt || 0));
+  }
+  function priorNotePost(run, runs = []) {
+    const members = notesCallMembers(run, runs);
+    const source = members.findLast(item => {
+      const data = item.data || {}, receipt = data.post_receipt;
+      return item.id !== run.id && !data.source_refresh_required
+        && ['posted','already_posted'].includes(data.post_status)
+        && /^[A-Za-z0-9_-]{1,200}$/.test(receipt?.note_id || '')
+        && /^https:\/\/opshub\.apps\.opendoor\.com\/customers\/[A-Za-z0-9-]{1,200}$/.test(receipt?.customer_url || '')
+        && /^[a-f0-9]{64}$/.test(receipt?.body_sha256 || '');
+    });
+    if (!source) return null;
+    const after = members.slice(members.indexOf(source)+1);
+    const earlier = after.some(item => item.data?.note_correction && item.data.note_correction.state !== 'posted'
+      || item.data?.draft_edit_draft || /Property Address:/.test(item.data?.result || '')
+        && item.data.result !== source.data.result);
+    return {source, receipt:source.data.post_receipt, earlier};
+  }
   function workflowChecks(row) {
     if (!['notes','escalations','verifications','merges'].includes(row.category)) return [];
     const data = row.run?.data || {};
-    if (data.source_refresh_required) return [];
+    const observation = noteObservation(row.run);
+    if (observation?.state === 'confirmed') {
+      const source = [...(row.runs || [])].filter(run => run.id !== row.run.id && run.data?.response_kind !== 'local_completion')
+        .sort((a,b)=>Number(b.createdAt || 0)-Number(a.createdAt || 0))[0];
+      const previous = data.response_kind === 'local_completion' && source ? workflowChecks({...row,run:source})
+        : escalationReceipts(data.workflow, data).sent ? [{action:'slack',label:'Slack sent'}] : [];
+      return [...previous.filter(item=>item.action !== 'note'), {action:'note',
+        label:observation.related ? 'Matching note verified · Another conversation' : 'Note verified in OpsHub'}];
+    }
+    if (data.response_kind === 'local_completion') {
+      const source = [...(row.runs || [])].filter(run => run.data?.response_kind !== 'local_completion')
+        .sort((a,b)=>Number(b.createdAt || 0)-Number(a.createdAt || 0))[0];
+      return source ? workflowChecks({...row,run:source}) : [];
+    }
+    const prior = priorNotePost(row.run, row.runs);
+    if (data.source_refresh_required) return prior ? [{action:'note', label:'Earlier note posted'}] : [];
     const receipts = escalationReceipts(data.workflow, data);
     const task = ['verifications','merges'].includes(row.category);
     const noteActivity = task && row.workflows?.find(item => item.category === 'notes' && item.confirmed);
     const posted = task ? Boolean(taskNotePost(data) || noteActivity) : receipts.posted || Boolean(data.post_receipt)
-      || ['posted','already_posted'].includes(data.post_status);
+      || ['posted','already_posted'].includes(data.post_status) || Boolean(prior);
     const earlier = (data.response_kind === 'maintenance' && data.draft_edit_draft)
       || (data.note_correction && data.note_correction.state !== 'posted')
-      || (task && noteActivity && noteActivity.runId !== row.run?.id);
+      || prior?.earlier || (task && noteActivity && noteActivity.runId !== row.run?.id);
     const checks = [];
     if (!task && receipts.sent) checks.push({action:'slack', label:earlier ? 'Earlier Slack sent' : 'Slack sent'});
     if (posted) checks.push({action:'note', label:earlier ? 'Earlier note posted' : 'Note posted'});
@@ -316,6 +386,7 @@
     const ordered = [...(row.runs || [])].sort((a,b) => Number(a.updatedAt || a.createdAt || 0) - Number(b.updatedAt || b.createdAt || 0));
     for (const run of ordered) {
       const data = run.data || {}, kind = category(data.route || data.task_route || run.route);
+      if (data.response_kind === 'local_completion') continue;
       const maintenance = ['review','maintenance'].includes(data.response_kind);
       const pending = !maintenance && (pendingOutcome({route:run.route,...data}) || data.needs_input || ['partial','needs_input','error','timeout','contract_error'].includes(data.status)
         || ['needs_input','blocked','uncertain','integration_blocked','approval_blocked'].includes(data.workflow?.stage));
@@ -335,6 +406,13 @@
           add('verifications', 'Verified outcome', run.id, true);
         }
       }
+    }
+    const observation = noteObservation(row.run);
+    if (observation) add('notes', observation.state === 'confirmed'
+      ? observation.related ? 'Matching note verified · Another conversation' : 'Verified in OpsHub'
+      : 'Posting not verified', row.run.id, observation.state === 'confirmed');
+    else if (row.run?.data?.response_kind === 'local_completion' && !entries.get('notes')?.confirmed) {
+      add('notes', 'Posting not verified', row.run.id);
     }
     for (const part of row.parts || []) for (const kind of part.workflowMention === false ? [] : mentionedWorkflows(part.value)) {
       add(kind, 'Mentioned · Not confirmed', part.runId, false, true);
@@ -417,8 +495,10 @@
     const checked = after.note_status;
     if (checked?.version === 1 && checked.state === 'confirmed') {
       const bound = existing?.route === 'xa-notes'
-        ? before.notes_chat?.id && before.notes_chat.id === after.notes_chat?.id
-          && before.notes_chat.call_id && before.notes_chat.call_id === after.notes_chat?.call_id
+        ? (before.notes_chat?.id || existing.notesChatId)
+          && (before.notes_chat?.id || existing.notesChatId) === after.notes_chat?.id
+          && (before.notes_chat?.call_id || existing.notesCallId)
+          && (before.notes_chat?.call_id || existing.notesCallId) === after.notes_chat?.call_id
         : existing?.route === 'xa-quick-slack' && before.workflow_id && before.workflow_id === after.workflow_id
           && after.workflow?.posted_note && after.post_receipt
           && after.workflow.posted_note.note_id === after.post_receipt.note_id
@@ -444,18 +524,25 @@
       && before.notes_chat.call_id === after.notes_chat?.call_id
       && !after.notes_chat.attention && !after.needs_input);
   }
-  function canCheckNoteStatus(run) {
+  function canCheckNoteStatus(run, runs = [], preferences = {}) {
     const data = run?.data || {};
+    const handledTarget = handledNoteTarget(run, runs, preferences);
+    if (handledTarget) return handledTarget.id === run.id && noteObservation(run)?.state !== 'confirmed';
+    if (data.response_kind === 'local_completion') return false;
     // A retained escalation whose note is already receipt-confirmed can still
     // have unconfirmed Slack delivery. Re-reading the exact records is the only
     // way that settles without asking the operator for a link they already
     // used, so a saved note receipt never disables the read-only check.
-    const bound = run?.route === 'xa-notes' ? data.notes_chat?.id && data.notes_chat.call_id && data.task_post_requested
+    const prior = priorNotePost(run, runs);
+    const intent = [run, ...notesCallMembers(run, runs).reverse()].find(item => typeof item?.data?.task_post_requested === 'boolean')?.data.task_post_requested;
+    const bound = run?.route === 'xa-notes' ? (data.notes_chat?.id || run.notesChatId)
+      && (data.notes_chat?.call_id || run.notesCallId) && (intent || prior)
       : run?.route === 'xa-quick-slack' && data.workflow_id && data.workflow
         && data.workflow.stage !== 'complete'
         && (data.workflow.stage === 'uncertain' || Boolean(data.workflow.posted_note)
           || pendingOutcome({route:run.route,...data})?.pendingPost);
     return Boolean(bound && run.state !== 'running' && run.state !== 'cancelled'
+      && !(run.route === 'xa-notes' && data.task_post_requested === false)
       && !data.post_receipt && !['posted','already_posted'].includes(data.post_status)
       && !data.source_refresh_required && !data.note_correction
       && data.recovery_action !== 'source_save' && !['maintenance','review'].includes(data.response_kind));
@@ -974,7 +1061,9 @@
   }
   const api = {labels, category, key, displayKey, handled, matches, excerpt, inputQuestion, reportedBlocker, escalationState, escalationReceipts, taskNotePost, workflowChecks, confirmedNoteRefresh, confirmedEscalationRefresh, pendingOutcome, sourceSavePresentation, latestTicketSourceReview, pendingTicketCorrection, ticketDraftBoxes, ticketDraftOutcome, ticketDraftFailure, ticketDraftSupersedes, status, activity, activityTime, attentionReason, needsAttention, ticketResolved, ticketOpen, ticketTone, ticketOwnership, ticketTooltip, dateGroup, group, needsResponse, awaitingAgent, awaitingAnswer, waitingOnPerson, waitRank, waitTime, replyTime, replyDraftReady, createSidebarLayout, build, filter, createStatusTracker};
   api.originalWorkflowId = originalWorkflowId;
+  Object.assign(api, {handledNoteTarget, noteObservation, noteObservationRefresh});
   api.canCheckNoteStatus = canCheckNoteStatus;
+  api.priorNotePost = priorNotePost;
   api.contactWorkflowLabel = contactWorkflowLabel;
   Object.assign(api, {withoutManualFormReminders, workflowTicketHandoff});
   Object.assign(api, {workflowNames, mentionedWorkflows, workflowActivities});

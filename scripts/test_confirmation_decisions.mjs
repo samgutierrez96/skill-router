@@ -10,6 +10,9 @@ const decisions = question => JSON.parse(JSON.stringify(context.confirmationDeci
 for (const label of ['Enter corrected email','Paste the permalink','Specify the address']) {
   assert.equal(context.needsListedValue({label}), true);
 }
+for (const label of ['Someone else — provide the name','Other or unknown — explain']) {
+  assert.equal(context.needsListedValue({label}), true, 'A listed unknown answer still needs its value');
+}
 for (const label of ['Send and post it','Post the note','Provide access','Use alex@example.invalid']) {
   assert.equal(context.needsListedValue({label}), false, 'an action choice is not a value-entry request');
 }
@@ -71,6 +74,24 @@ for (const question of [
 console.log('PASS: Generic explicit confirmations split independent decisions, retain exact question scope and reject unsafe inference.');
 
 const listed = question => JSON.parse(JSON.stringify(context.listedReplyDecisions(question)));
+const numberedQuestions = 'Please answer each separately:\n\n1. Who called?\n   - Alex Example\n   - Jordan Example\n   - Someone else — provide the name\n\n2. Who uses the verified phone?\n   - Alex only\n   - Jordan only\n   - Shared by Alex and Jordan\n   - Other or unknown — explain';
+for (const text of [numberedQuestions, numberedQuestions.replaceAll('\n\n','\n'),
+  numberedQuestions.replaceAll('   - ', '- '),
+  numberedQuestions.replace('Who called?', '**Who called?**').replace('verified phone', '`verified phone`'),
+  numberedQuestions.replace('1. Who called?', '- Who called?').replace('2. Who uses', '- Who uses'),
+  numberedQuestions.replace('1. Who called?', '1. Please provide the caller name.')]) {
+  const groups = listed(text);
+  assert.equal(groups.length,2,text);
+  assert.deepEqual(groups.map(group=>group.options.map(option=>option.label)), [
+    ['Alex Example','Jordan Example','Someone else — provide the name'],
+    ['Alex only','Jordan only','Shared by Alex and Jordan','Other or unknown — explain'],
+  ]);
+  assert.doesNotMatch(groups[0].options[0].answer,/phone|Shared|only/);
+  assert.doesNotMatch(groups[1].options[0].answer,/Who called|Please provide/);
+  const detail = context.pendingDisplayDetail({question:text,detail:'Posting remains blocked.\n\n'+text});
+  assert.match(detail,/Posting remains blocked/);
+  assert.doesNotMatch(detail,/Who called|Who uses|Shared by|Someone else|Alex only/);
+}
 const bulleted = '- Was Alex the caller, using primary@example.invalid?\n- Is this number legitimately shared with Taylor, or incorrectly attached to their account?';
 assert.deepEqual(decisions(bulleted).map(item => item.options.map(option => option.label)), [
   ['Yes','No'], ['this number legitimately shared with Taylor','incorrectly attached to their account'],

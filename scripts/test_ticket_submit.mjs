@@ -48,7 +48,7 @@ const server=createServer(async(req,res)=>{
       else if(body.action==='prepare'){
         if(prepareGate)await prepareGate;
         if(failPrepare){res.writeHead(400,{'Content-Type':'application/json'});res.end(JSON.stringify({status:'error',message:'Zendesk disconnected. Verify the saved attempt; do not resend.'}));return;}
-        if(body.selection.status==='solved'&&!body.selection.fields['102']){res.writeHead(400,{'Content-Type':'application/json'});res.end(JSON.stringify({status:'error',message:'Complete required field: Agent disposition.'}));return;}
+        if(editableFields&&body.selection.status==='solved'&&!(body.selection.fields['102']||dispositionValues?.['102']||prefilled&&'resolved')){res.writeHead(400,{'Content-Type':'application/json'});res.end(JSON.stringify({status:'error',message:'Complete required field: Agent disposition.'}));return;}
         const {schema:ignored,...safeContext}=context();
         last={status:'finished',state:'ready',ticket_id:body.ticket_id,approval_id:(++count).toString(16).padStart(32,'a'),body:body.selection.body,selection:body.selection,mode:body.selection.mode,
           context:safeContext,expires_at:Date.now()/1000+300,status_change_requested:body.selection.status!=='unchanged',plan:{status:body.selection.status,custom_status_id:body.selection.custom_status_id,fields:Object.entries(body.selection.fields).map(([id,value])=>({id:Number(id),value})),review_fields:[{field:'Disposition contact',value:'Agent'},{field:'Agent disposition',value:'Resolved'}],attachments:(body.selection.attachment_ids||[]).map(id=>staged.get(id))}};data=last;
@@ -98,7 +98,8 @@ try{
     await page.setViewportSize({width:1280,height:900});await page.evaluate(()=>document.documentElement.dataset.theme='light');
   }else await page.keyboard.press('Escape');
   assert.equal(await page.locator('#ticket-disposition').evaluate(n=>n.open),true);
-  assert.equal(await page.getByLabel('Ticket status',{exact:true}).inputValue(),'unchanged','Solved is never silently selected');
+  assert.equal(await page.getByLabel('Ticket status',{exact:true}).inputValue(),'700','Customer replies propose the verified Solved choice before review');
+  assert.equal(await page.locator('[data-submit-prepare]').textContent(),'Review reply & solve');
   assert.equal(await page.locator('[data-submit-prepare]').isDisabled(),true,'Missing contact blocks review even when keeping the current status');
   assert.equal(await page.getByLabel('Disposition contact',{exact:true}).getAttribute('aria-required'),'true');
   assert.match(await page.locator('[data-submit-review-hint]').textContent(),/Complete before review: Disposition contact/);
@@ -141,13 +142,13 @@ try{
   assert.equal(first.body,'Synthetic approved private note.');assert.equal(first.status,'solved');assert.equal(first.mode,'internal_note');
 
   await render();await load();await disposition();await page.getByLabel('What to submit',{exact:true}).selectOption('email_reply');await page.getByLabel('Ticket status',{exact:true}).selectOption('700');
-  await page.getByRole('button',{name:'Review submission',exact:true}).click();await page.locator('[data-submit-approve]').waitFor();
+  await page.locator('[data-submit-prepare]').click();await page.locator('[data-submit-approve]').waitFor();
   assert.match(await page.locator('#ticket-submit-review').textContent(),/requester@example.invalid/);assert.match(await page.locator('#ticket-submit-review').textContent(),/cc@example.invalid/);
   const beforeBack=countAction('submit');
   await page.getByRole('button',{name:'Back to edit',exact:true}).click();
   assert.equal(countAction('submit'),beforeBack,'Back to edit does not submit');
   await page.getByLabel('Ticket status',{exact:true}).selectOption('800');assert.equal(await page.locator('[data-submit-approve]').count(),0,'Status edit invalidates approval');
-  await page.getByRole('button',{name:'Review submission',exact:true}).click();await page.locator('[data-submit-approve]').waitFor();
+  await page.locator('[data-submit-prepare]').click();await page.locator('[data-submit-approve]').waitFor();
   submitGate=new Promise(resolve=>releaseSubmit=resolve);
   const emailFeedback=await page.locator('[data-submit-approve]').evaluate(button=>{button.click();button.click();return {text:button.textContent,disabled:button.disabled,busy:document.querySelector('#ticket-submit-review').getAttribute('aria-busy')};});
   assert.deepEqual(emailFeedback,{text:'Sending…',disabled:true,busy:'true'},'Send reply acknowledges the click before the server responds');
@@ -166,7 +167,7 @@ try{
   assert.equal(requests.filter(r=>r.body.action==='submit')[1].body.selection.body,'Synthetic approved customer reply.');
 
   await render();await load();await disposition();await page.getByLabel('What to submit',{exact:true}).selectOption('fields_only');await page.getByLabel('Ticket status',{exact:true}).selectOption('700');
-  await page.getByRole('button',{name:'Review submission',exact:true}).click();await page.locator('[data-submit-approve]').click();
+  await page.locator('[data-submit-prepare]').click();await page.locator('[data-submit-approve]').click();
   await page.waitForFunction(()=>document.querySelector('[data-submit-status]').textContent.includes('No message was posted'));
   assert.equal(requests.filter(r=>r.body.action==='submit')[2].body.selection.body,'');
   assert.equal(requests.filter(r=>r.body.action==='submit')[2].body.selection.mode,'fields_only');
@@ -184,7 +185,7 @@ try{
   await disposition();await page.getByLabel('Ticket status',{exact:true}).selectOption('800');
   if(process.env.SMS_DISPOSITION_SCREENSHOT)await page.locator('#ticket-disposition').screenshot({path:process.env.SMS_DISPOSITION_SCREENSHOT});
   const beforeSmsDisposition=countAction('submit');
-  await page.getByRole('button',{name:'Review submission',exact:true}).click();await page.locator('[data-submit-approve]').waitFor();
+  await page.locator('[data-submit-prepare]').click();await page.locator('[data-submit-approve]').waitFor();
   assert.equal(last.selection.mode,'fields_only');assert.equal(last.selection.body,'');
   assert.equal(countAction('submit'),beforeSmsDisposition,'Reviewing SMS disposition makes no write');
   assert.doesNotMatch(await page.locator('#ticket-submit-review').textContent(),/Synthetic approved customer reply|Synthetic approved private note/);
@@ -200,12 +201,12 @@ try{
     assert.equal(await page.getByLabel('Ticket status',{exact:true}).inputValue(),'unchanged');
   }
   await disposition();await page.getByLabel('Ticket status',{exact:true}).selectOption('700');
-  await page.getByRole('button',{name:'Review submission',exact:true}).click();await page.locator('[data-submit-approve]').click();
+  await page.locator('[data-submit-prepare]').click();await page.locator('[data-submit-approve]').click();
   await page.waitForFunction(()=>document.querySelector('[data-submit-status]').textContent.includes('Internal note confirmed'));
   assert.equal(requests.filter(r=>r.body.action==='submit').at(-1).body.selection.mode,'internal_note');
   assert.equal(requests.filter(r=>r.body.action==='submit').at(-1).body.selection.status,'solved');
   await render('No customer reply needed.');await load();await disposition();
-  await page.getByRole('button',{name:'Review submission',exact:true}).click();await page.locator('[data-submit-approve]').waitFor();
+  await page.locator('[data-submit-prepare]').click();await page.locator('[data-submit-approve]').waitFor();
   const editReply=async text=>page.evaluate(text=>{
     const pre=document.querySelector('#output .copy-card pre');pre.textContent=text;
   },text);
@@ -214,7 +215,7 @@ try{
   assert.equal(await page.getByLabel('What to submit',{exact:true}).inputValue(),'fields_only');
   assert.equal(await page.locator('#ticket-submit-review').evaluate(node=>node.open),false,'A public-reply edit closes any old internal-note approval');
   await editReply('No customer reply needed.');
-  await page.getByRole('button',{name:'Review submission',exact:true}).waitFor();
+  await page.locator('[data-submit-prepare]').waitFor();
   assert.equal(await page.locator('[data-submit-approve]').count(),0,'Restoring note-only intent requires fresh approval');
   await editReply('Hi Jordan, no need to reply to this confirmation.');
   await page.waitForFunction(()=>!document.querySelector('.ticket-submit-panel').hidden);
@@ -223,7 +224,7 @@ try{
     editor.hidden=false;editor.value='No customer reply needed.';
     editor.dispatchEvent(new Event('input',{bubbles:true}));
   });
-  await page.getByRole('button',{name:'Review submission',exact:true}).waitFor();
+  await page.locator('[data-submit-prepare]').waitFor();
   await page.getByRole('tab',{name:'Customer reply',exact:true}).click();
   await page.locator('#output .copy-card textarea').first().fill('Hi Jordan, please send the details by text.');
   await page.waitForFunction(()=>!document.querySelector('.ticket-submit-panel').hidden);
@@ -239,7 +240,7 @@ try{
   assert.equal(await page.getByLabel('Disposition contact',{exact:true}).inputValue(),'agent');
   assert.equal(await page.getByLabel('Agent disposition',{exact:true}).inputValue(),'resolved','Existing disposition tags stay unchanged');
   assert.match(await page.getByLabel('Agent disposition',{exact:true}).locator('option[value="resolved"]').textContent(),/Tech Support › Dashboard/);
-  assert.equal(await page.getByLabel('Ticket status',{exact:true}).inputValue(),'unchanged');
+  assert.equal(await page.getByLabel('Ticket status',{exact:true}).inputValue(),'700');
   // Closing a still-verifying review must not open an approval later.
   prepareGate=new Promise(resolve=>releasePrepare=resolve);
   const lateReview=page.waitForResponse(response=>response.url().endsWith('/api/zendesk-submit')&&response.request().postDataJSON()?.action==='prepare');
@@ -274,7 +275,7 @@ try{
   const longReply=Array.from({length:90},(_,i)=>`Synthetic review line ${i+1}: exact approved text remains fully available.`).join('\n');
   await render(longReply);await load();await disposition();await page.getByLabel('Ticket status',{exact:true}).selectOption('700');
   const beforeLongReview=countAction('submit');
-  await page.getByRole('button',{name:'Review submission',exact:true}).click();await page.locator('[data-submit-approve]').waitFor();
+  await page.locator('[data-submit-prepare]').click();await page.locator('[data-submit-approve]').waitFor();
   const pinned=()=>page.locator('[data-submit-approve]').evaluate(node=>{const r=node.getBoundingClientRect();return r.top>=0&&r.bottom<=innerHeight&&r.left>=0&&r.right<=innerWidth;});
   assert.equal(await pinned(),true,'Send is within the viewport as soon as review opens');
   assert.equal(await page.locator('[data-submit-approve]').evaluate(node=>node.parentElement.className),'ticket-submit-modal-footer');
@@ -294,7 +295,7 @@ try{
   assert.equal(countAction('submit'),beforeLongReview,'Escape closes without submitting');
   await page.waitForFunction(()=>document.activeElement?.matches('[data-submit-prepare]'));
   await page.setViewportSize({width:1280,height:900});
-  await page.getByRole('button',{name:'Review submission',exact:true}).click();await page.locator('[data-submit-approve]').waitFor();
+  await page.locator('[data-submit-prepare]').click();await page.locator('[data-submit-approve]').waitFor();
   await page.evaluate(()=>{const editor=document.querySelector('#output .copy-card textarea');editor.hidden=false;editor.value='A changed draft invalidates this review.';editor.dispatchEvent(new Event('input',{bubbles:true}));});
   assert.equal(await page.locator('#ticket-submit-review').evaluate(node=>node.open),false,'Changed draft closes the approval dialog');
   assert.equal(countAction('submit'),beforeLongReview);
@@ -303,7 +304,7 @@ try{
     const summary=document.createElement('section');summary.dataset.ticketGeneratedDraftStatus='';
     const heading=document.createElement('strong');heading.textContent='Drafts ready · Not sent or posted';summary.append(heading);output.prepend(summary);
   });
-  await page.getByRole('button',{name:'Review submission',exact:true}).click();await page.locator('[data-submit-approve]').click();
+  await page.locator('[data-submit-prepare]').click();await page.locator('[data-submit-approve]').click();
   await page.getByRole('button',{name:'Verify submission outcome',exact:true}).waitFor();
   await page.locator('[data-ticket-submission-outcome]').waitFor({state:'visible'});
   assert.match(await page.locator('[data-ticket-submission-outcome]').textContent(),/Customer reply submission unconfirmed/);
@@ -324,7 +325,7 @@ try{
     const beforeReview=countAction('prepare'),beforeSubmit=countAction('submit');
     assert.equal(await page.locator('.ticket-submit-attachments').evaluate(n=>n.open),false,'Attachment wording never opens the optional picker');
     assert.equal(await page.locator('[data-submit-prepare]').evaluate(n=>n.closest('.ticket-disposition-footer')!==null),true,'Review stays in the fixed footer outside optional attachment controls');
-    await page.getByRole('button',{name:'Review submission',exact:true}).click();
+    await page.locator('[data-submit-prepare]').click();
     await page.locator('[data-submit-approve]').waitFor();
     assert.equal(countAction('prepare'),beforeReview+1,'Review opens immediately without an upload or extra confirmation');
     assert.equal(countAction('submit'),beforeSubmit,'Review alone never sends');
@@ -345,7 +346,7 @@ try{
   assert.equal(countAction('submit'),beforeFiles,'Choosing a file never sends a reply');
   await page.getByLabel('What to submit',{exact:true}).selectOption('internal_note');
   assert.equal(await page.getByLabel('What to submit',{exact:true}).inputValue(),'email_reply','No silently omitted files on mode switch');
-  await page.getByRole('button',{name:'Review submission',exact:true}).click();await page.locator('[data-submit-approve]').waitFor();
+  await page.locator('[data-submit-prepare]').click();await page.locator('[data-submit-approve]').waitFor();
   assert.match(await page.locator('#ticket-submit-review').textContent(),/synthetic.txt/);
   await page.getByRole('button',{name:'Back to edit',exact:true}).click();
   await page.getByRole('button',{name:'Remove synthetic.txt',exact:true}).click();
@@ -359,7 +360,7 @@ try{
   await page.getByRole('button',{name:'Remove dropped.txt',exact:true}).waitFor();
   await page.waitForFunction(()=>!document.querySelector('[aria-label="Remove dropped.txt"]').disabled);
   if(process.env.SKILL_ROUTER_TEST_ATTACHMENTS_SCREENSHOT)await page.locator('.ticket-submit-panel').screenshot({path:process.env.SKILL_ROUTER_TEST_ATTACHMENTS_SCREENSHOT});
-  await page.getByRole('button',{name:'Review submission',exact:true}).click();await page.locator('[data-submit-approve]').waitFor();
+  await page.locator('[data-submit-prepare]').click();await page.locator('[data-submit-approve]').waitFor();
   assert.match(await page.locator('#ticket-submit-review').textContent(),/dropped.txt/);
   await page.locator('[data-submit-approve]').click();
   await page.waitForFunction(()=>document.querySelector('[data-submit-status]').textContent.includes('Public reply recorded'));
@@ -370,7 +371,7 @@ try{
   assert.equal(await page.locator('.ticket-submit-attachments').evaluate(n=>n.open),false,'Optional attachments remain collapsed on a fresh ticket');
   editableFields=false;await render('The document was already sent.');await load();
   assert.equal(await page.locator('[data-submit-disposition]').isVisible(),false,'Forms with no editable fields skip empty disposition content');
-  assert.equal(await page.getByRole('button',{name:'Review submission',exact:true}).isEnabled(),true);
+  assert.equal(await page.locator('[data-submit-prepare]').isEnabled(),true);
   if(process.env.SKILL_ROUTER_TEST_SIMPLE_SCREENSHOT){
     await page.locator('[data-submit-prepare]').scrollIntoViewIfNeeded();
     await page.screenshot({path:process.env.SKILL_ROUTER_TEST_SIMPLE_SCREENSHOT});
@@ -388,7 +389,7 @@ try{
       latest_customer_message:{id,author_id:43,body:`Synthetic incoming message ${id}.`}});
   },id);
   await incoming(800);
-  await page.getByRole('button',{name:'Review submission',exact:true}).click();await page.locator('[data-submit-approve]').waitFor();
+  await page.locator('[data-submit-prepare]').click();await page.locator('[data-submit-approve]').waitFor();
   const oldApprove=await page.locator('[data-submit-approve]').elementHandle();
   const beforeNewReplySubmit=countAction('submit'),beforeNewReplyPrepare=countAction('prepare');
   await incoming(801);
@@ -452,7 +453,7 @@ try{
   await render('Synthetic SMS reply.');await load();
   assert.equal(await page.locator('[data-submit-attachments]').isVisible(),false);
   const beforeSms=countAction('submit');
-  await page.getByRole('button',{name:'Review submission',exact:true}).click();
+  await page.locator('[data-submit-prepare]').click();
   await page.getByRole('heading',{name:'Review SMS reply',exact:true}).waitFor();
   assert.match(await page.locator('#ticket-submit-review').textContent(),/\+12025550109/);
   assert.match(await page.locator('#ticket-submit-review').textContent(),/\+12025550108/);
@@ -469,7 +470,7 @@ try{
     }
     await page.setViewportSize({width:1280,height:900});await page.evaluate(()=>document.documentElement.dataset.theme='light');
   }
-  await page.getByRole('button',{name:'Send SMS',exact:true}).click();
+  await page.getByRole('button',{name:'Send SMS & mark solved',exact:true}).click();
   await page.waitForFunction(()=>document.querySelector('[data-submit-status]')?.textContent.includes('SMS notification recorded'));
   assert.equal(requests.filter(r=>r.body.action==='submit').at(-1).body.selection.mode,'sms_reply');
   assert.equal(requests.filter(r=>r.body.action==='submit').at(-1).body.selection.sms_provider,'opendoor_webhook');
@@ -478,7 +479,7 @@ try{
   assert.equal(countAction('submit'),beforeSms+1);
   setupFailure=true;await render('Synthetic SMS setup failure.');await load();
   const beforeFailure=countAction('submit');
-  await page.getByRole('button',{name:'Review submission',exact:true}).click();await page.getByRole('button',{name:'Send SMS',exact:true}).click();
+  await page.locator('[data-submit-prepare]').click();await page.getByRole('button',{name:'Send SMS & mark solved',exact:true}).click();
   await page.locator('[data-ticket-submission-outcome]').waitFor({state:'visible'});
   assert.match(await page.locator('[data-ticket-submission-outcome]').textContent(),/SMS not sent · Setup needs attention/);
   assert.match(await page.locator('[data-submit-status]').textContent(),/ticket update was never attempted/);
@@ -639,7 +640,7 @@ try{
   let releaseAssignment;assignmentGate=new Promise(resolve=>releaseAssignment=resolve);
   const beforeDirectory=countAction('assignment_options'),beforeRecoverySubmit=countAction('submit');
   await render('Synthetic SMS reply.');await load();await disposition();
-  assert.equal(countAction('assignment_options'),beforeDirectory,'Opening disposition does not fetch the organization directory');
+  assert.equal(countAction('assignment_options'),beforeDirectory+1,'The default reply-and-solve proposal loads its required assignee directory once');
   await page.getByLabel('Ticket status',{exact:true}).selectOption('700');
   await page.waitForFunction(()=>document.querySelector('[data-submit-assignment]').textContent.includes('Loading assignment choices'));
   assert.equal(await page.getByLabel('Disposition contact',{exact:true}).isEnabled(),true,'Required selections remain usable while assignment loads');
@@ -677,6 +678,25 @@ try{
   releaseOptions();await lateOptions;
   assert.equal(await page.getByLabel('Disposition contact',{exact:true}).inputValue(),'seller','Late timed-out reads cannot overwrite retry selections');
   assert.equal(countAction('submit'),beforeRecoverySubmit);
+  // Ambiguous Solved choices cannot quietly degrade the normal reply to Keep current.
+  deferredAssignment=false;unassigned=false;prefilled=true;splitDelivery=false;
+  schema.statuses.push({id:701,agent_label:'Other Solved',status_category:'solved',active:true});
+  await render('Synthetic ambiguous status reply.');await load();
+  assert.equal(await page.getByLabel('Ticket status',{exact:true}).inputValue(),'unchanged');
+  assert.equal(await page.locator('[data-submit-prepare]').isDisabled(),true);
+  assert.match(await page.locator('[data-submit-review-hint]').textContent(),/Choose the appropriate Solved status/);
+  await page.getByLabel('Ticket status',{exact:true}).selectOption('700');
+  assert.equal(await page.locator('[data-submit-prepare]').isEnabled(),true);
+  schema.statuses.pop();
+  // Even Keep current is an explicit override and survives late SMS checks.
+  splitDelivery=true;deliveryGate=new Promise(resolve=>releaseDelivery=resolve);
+  await render('Synthetic explicit status override.');await load();
+  await page.getByLabel('Ticket status',{exact:true}).selectOption('unchanged');
+  releaseDelivery();deliveryGate=null;
+  await page.waitForFunction(()=>!document.querySelector('[data-delivery-status]'));
+  assert.equal(await page.getByLabel('What to submit',{exact:true}).inputValue(),'sms_reply');
+  assert.equal(await page.getByLabel('Ticket status',{exact:true}).inputValue(),'unchanged','Late route checks cannot override an explicit Keep current choice');
+  assert.equal(countAction('submit'),beforeRecoverySubmit,'Default/ambiguous/explicit status checks never submit');
   assert.equal(requests.filter(r=>r.path==='/api/run').length,0,'Options/review/submit/verification use no AI');assert.deepEqual(errors,[]);
   console.log('PASS: SMS disposition/status is available without an outbound send; exact approval, empty message payload, explicit note choice, draft invalidation, email/attachment/recovery and duplicate-send guards preserved.');
 }finally{await browser?.close();server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}

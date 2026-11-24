@@ -314,6 +314,56 @@ class DispatchReceiptTests(unittest.TestCase):
             self.assertEqual(sms.dispatch_receipt(api,row)['delivery_state'],'sms_webhook_accepted')
         self.assertEqual(slept.call_count,0,'A recorded invocation is read once with no pause')
 
+    def test_unrelated_account_traffic_does_not_end_receipt_polling(self):
+        row={'created':1000,'sms_put_at':1010,'ticket_id':'5123456','body':'Synthetic SMS',
+             'context':{'sms':{'sender':'+12025550108','to':'+12025550109','customer_uuid':CUSTOMER}}}
+        payload=sms.webhook_payload(row)
+        success=lambda value:{'attempts':[{'request':{'payload':value},'status':'success','status_code':200}]}
+        responses=[{'invocations':[{'id':'A'*26}]},success({**payload,'message':'Other synthetic reply'}),
+                   {'invocations':[{'id':'B'*26}]},success(payload)]
+        with patch.object(sms,'open_response',side_effect=responses) as read,patch.object(sms.time,'sleep') as slept:
+            result=sms.dispatch_receipt(SimpleNamespace(headers={}),row)
+        self.assertEqual(result,{'delivery_state':'sms_webhook_accepted','sms_invocation_id':'B'*26})
+        self.assertEqual(slept.call_count,1)
+        self.assertTrue(all(call.args[1].get_method()=='GET' for call in read.call_args_list))
+
+    def test_payload_matched_pending_attempt_is_rechecked_without_another_send(self):
+        row={'created':1000,'ticket_id':'5123456','body':'Synthetic SMS',
+             'context':{'sms':{'sender':'+12025550108','to':'+12025550109','customer_uuid':CUSTOMER}}}
+        payload=sms.webhook_payload(row)
+        responses=[{'invocations':[{'id':'A'*26}]},
+                   {'attempts':[{'request':{'payload':payload},'status':'failed','status_code':500}]},
+                   {'attempts':[{'request':{'payload':payload},'status':'success','status_code':200}]}]
+        with patch.object(sms,'open_response',side_effect=responses) as read,patch.object(sms.time,'sleep') as slept:
+            result=sms.dispatch_receipt(SimpleNamespace(headers={}),row)
+        self.assertEqual(result['delivery_state'],'sms_webhook_accepted')
+        self.assertEqual(slept.call_count,1)
+        self.assertTrue(read.call_args_list[-1].args[1].full_url.endswith('/invocations/'+'A'*26+'/attempts'))
+        self.assertTrue(all(call.args[1].get_method()=='GET' for call in read.call_args_list))
+
+    def test_poll_window_advances_but_never_leaves_the_original_attempt(self):
+        row={'created':1000,'sms_put_at':1010,'ticket_id':'5123456','body':'Synthetic SMS','context':{'sms':{}}}
+        with patch.object(sms,'open_response',return_value={'invocations':[]}) as read, \
+                patch.object(sms.time,'time',side_effect=[1010,1012,1014]),patch.object(sms.time,'sleep'):
+            result=sms.dispatch_receipt(SimpleNamespace(headers={}),row)
+        queries=[parse_qs(urlsplit(call.args[1].full_url).query) for call in read.call_args_list]
+        self.assertEqual([q['filter[to_ts]'][0] for q in queries],
+                         ['1970-01-01T00:16:51Z','1970-01-01T00:16:53Z','1970-01-01T00:16:55Z'])
+        self.assertEqual(len({q['filter[from_ts]'][0] for q in queries}),1)
+        self.assertEqual(result['delivery_state'],'sms_webhook_unconfirmed')
+
+    def test_only_unrelated_receipts_remain_unconfirmed_after_the_bound(self):
+        row={'created':1000,'ticket_id':'5123456','body':'Synthetic SMS',
+             'context':{'sms':{'sender':'+12025550108','to':'+12025550109','customer_uuid':CUSTOMER}}}
+        wrong={**sms.webhook_payload(row),'ticket_id':'5123457'}
+        responses=[{'invocations':[{'id':'A'*26}]},
+                   {'attempts':[{'request':{'payload':wrong},'status':'success','status_code':200}]}]*sms.RECEIPT_POLLS
+        with patch.object(sms,'open_response',side_effect=responses) as read,patch.object(sms.time,'sleep') as slept:
+            result=sms.dispatch_receipt(SimpleNamespace(headers={}),row)
+        self.assertEqual(result,{'delivery_state':'sms_webhook_unconfirmed'})
+        self.assertEqual(read.call_count,2*sms.RECEIPT_POLLS)
+        self.assertEqual(slept.call_count,sms.RECEIPT_POLLS-1)
+
     def test_exact_webhook_request_and_success_are_required(self):
         row={'created':1000,'ticket_id':'5123456','body':'Synthetic SMS','context':{'sms':{'sender':'+12025550108','to':'+12025550109','customer_uuid':CUSTOMER}}}
         api=SimpleNamespace(headers={'Authorization':'Basic synthetic'})
@@ -321,10 +371,10 @@ class DispatchReceiptTests(unittest.TestCase):
         for changes,expected in [({},'sms_webhook_accepted'),({'status_code':500},'sms_webhook_unconfirmed'),({'status':'failed'},'sms_webhook_unconfirmed')]:
             attempt={'request':{'payload':payload},'status':'success','status_code':200,**changes}
             with patch.object(sms,'open_response',side_effect=[{'invocations':[{'id':'A'*26}]},{'attempts':[attempt]}]):
-                self.assertEqual(sms.dispatch_receipt(api,row)['delivery_state'],expected)
+                self.assertEqual(sms.dispatch_receipt(api,row,polls=1)['delivery_state'],expected)
         wrong={**payload,'customer_number':'+12025550110'}
         with patch.object(sms,'open_response',side_effect=[{'invocations':[{'id':'A'*26}]},{'attempts':[{'request':{'payload':wrong},'status':'success','status_code':200}]}]):
-            self.assertEqual(sms.dispatch_receipt(api,row)['delivery_state'],'sms_webhook_unconfirmed')
+            self.assertEqual(sms.dispatch_receipt(api,row,polls=1)['delivery_state'],'sms_webhook_unconfirmed')
 
 
 class FullProviderFlowTests(unittest.TestCase):

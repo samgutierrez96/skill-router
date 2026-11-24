@@ -410,6 +410,7 @@ def is_draft_revision(query):
     return bool(conversational or re.search(
         r"(?:^|[.!;]\s*|\b(?:please|and|also|can you|could you|would you)\s+)"
         r"(?:(?:edit|re-?edit|rewrite|redraft|revise|reword|regenerate|shorten)\s+(?:(?:the|this|that|my)\s+)?(?:(?:customer|internal|sms|email)\s+)?(?:reply|draft|note|message|it)\b|"
+        r"(?:draft|write|prepare)\s+(?:it|this|that)\s+again\b|"
         r"make\s+(?:it|this|that|the (?:reply|draft|note|message))\s+(?:shorter|longer|clearer|more concise)\b)", text))
 
 

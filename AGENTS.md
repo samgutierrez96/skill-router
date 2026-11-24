@@ -38,6 +38,26 @@ current ticket. Preserve unaffected fields and existing unsent work. A local
 draft receipt is separate from a reusable-source-save receipt. Prefer zero-model
 direct saves, existing context reuse and focused checks over repeated generation.
 
+Maintenance explanations, diagnostics, test prompts and display/status-repair
+instructions belong in Codex or isolated fixtures, never in production customer
+conversations through the UI, `/api/run`, or another transport. A prompt that
+makes no tool calls still changes saved chat history. Do not use Sam's working
+composer to run agent-generated maintenance or display-only follow-ups.
+After the authorized live action is verified, stop. A cosmetic warning,
+completion badge or output-format issue is reported in Codex and tested in
+isolation, not fixed by another live prompt, regeneration, repost or repair
+without explicit direction for that action.
+
+An explicitly authorized live run stays within the exact saved request, caller,
+ticket/workflow and actions Sam placed in scope. Retain that original binding
+before acting and verify it again immediately before submission; never derive
+the target from whichever record is now open. A valid binding is not authority
+to choose an unrelated conversation. A changed or uncertain target stops work
+and is reported here, without a substitute submission. Never repair a misplaced
+message by adding more prompts to either chat, rewriting history, deleting a
+conversation or marking it handled. Report the mistake in Codex and obtain
+direction for the exact repair. Preserve unrelated chats and unsent input.
+
 ## Direct-source correction boundary
 
 Skill Router owns transport, request state, source ownership checks and verified

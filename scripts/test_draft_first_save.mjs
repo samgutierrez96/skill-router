@@ -75,8 +75,8 @@ try{
     await select();await page.locator('#query').fill('Let them knwo they can download the document from the website. Send them the property link and save this when it is a buyer.');
     await page.locator('#submit').click();
     await page.waitForFunction(()=>runInFlight&&[...requestRuns().values()].some(run=>run.sourceEdit));
-    await page.getByRole('button',{name:'Review submission',exact:true}).waitFor();
-    assert.equal(await page.getByRole('button',{name:'Review submission',exact:true}).isDisabled(),true,'A source-save label alone cannot release an unfinished rewrite');
+    await page.locator('[data-submit-prepare]').waitFor();
+    assert.equal(await page.locator('[data-submit-prepare]').isDisabled(),true,'A source-save label alone cannot release an unfinished rewrite');
     assert.equal(await page.getByRole('button',{name:'Edit customer reply draft',exact:true}).isDisabled(),true,'An unfinished rewrite cannot offer a silent or unsafe Edit action');
     releaseDraft();
     await page.waitForFunction(()=>runInFlight&&document.querySelector('#output').textContent.includes('Corrected supported note.'));
@@ -90,7 +90,7 @@ try{
   assert.equal(runs,1);assert.equal(previews,0);assert.equal(applies,0);
   await page.waitForFunction(()=>!document.querySelector('[data-submit-prepare]').disabled);
   assert.match(await page.locator('[data-submit-pending]').innerText(),/save continues separately/);
-  await page.getByRole('button',{name:'Review submission',exact:true}).click();
+  await page.locator('[data-submit-prepare]').click();
   await page.locator('[data-submit-approve]').click();
   await page.waitForFunction(()=>document.querySelector('[data-submit-status]').textContent.includes('Public reply recorded'));
   assert.equal(submissions,1,'The exact approved reply can submit while the source save is held');
@@ -108,7 +108,7 @@ try{
   await page.getByRole('button',{name:'Edit',exact:true}).first().dispatchEvent('click');
   assert.equal(await page.locator('#output .output-editor').first().isVisible(),false,'Even a stale/programmatic click cannot bypass the busy-request guard');
   release();await page.waitForFunction(()=>!runInFlight);
-  assert.equal(await page.getByRole('button',{name:'Review submission',exact:true}).isEnabled(),true,'Save settlement cannot leave Review disabled');
+  assert.equal(await page.locator('[data-submit-prepare]').isEnabled(),true,'Save settlement cannot leave Review disabled');
   assert.equal(await edit.isEnabled(),true,'Edit becomes available when the owning request settles');
   assert.equal(await page.locator('[data-draft-edit-wait]').first().isVisible(),false);
   assert.match(await page.locator('#output').innerText(),/Corrected supported reply/);
@@ -116,12 +116,12 @@ try{
   assert.equal(runs,1,'Save completion must not regenerate the drafts');
 
   saveStatus='blocked';await start();
-  await page.getByRole('button',{name:'Review submission',exact:true}).click();
+  await page.locator('[data-submit-prepare]').click();
   await page.locator('[data-submit-approve]').waitFor();
   release();await page.waitForFunction(()=>!runInFlight);
   assert.equal(await page.locator('#ticket-submit-review').evaluate(node=>node.open),true,'A source-save result alone cannot close an exact draft review');
   await page.getByRole('button',{name:'Back to edit',exact:true}).click();
-  assert.equal(await page.getByRole('button',{name:'Review submission',exact:true}).isEnabled(),true);
+  assert.equal(await page.locator('[data-submit-prepare]').isEnabled(),true);
   assert.match(await page.locator('#output').innerText(),/Corrected supported reply/);
   assert.match(await page.locator('#output').textContent(),/Corrected supported note/);
   assert.match(await page.locator('#correction-receipt').innerText(),/Correction save blocked/);

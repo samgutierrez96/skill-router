@@ -1,5 +1,31 @@
 # Reviewed Zendesk SMS transport
 
+## Stable reply selection — November 23, 2026
+
+Background refreshes update native reply-option availability only when it
+changes. Choosing SMS, internal note or status-only updates dependent controls
+in place; it does not replace the focused action selector or its options. Late
+delivery checks retain those controls, disposition/assignment edits and scroll.
+
+Editing a sent/no-reply draft re-evaluates an automatic fallback against the
+current exact reply and incoming-message receipt. A new unsent draft can propose
+the verified SMS/email route again; matching sent text cannot propose a resend.
+Explicit action/status choices remain authoritative. An uncertain submission
+still blocks another send, and review plus exact-payload approval remain required.
+No selection or background refresh sends, replays or generates a message.
+
+The synthetic `scripts/test_ticket_reply_selection.mjs` regression checks idle
+menu mutations, retained control/option identity and focus, single-choice SMS,
+edited-draft defaults, delayed delivery, explicit intent and uncertain-send gates.
+Saved locally on `codex/work`; publication remains with the evening sync. No
+working tab was refreshed or service restarted for this client-only correction.
+
+Local validation passed: the new selection suite plus existing unified submit,
+sent-reply recovery, dock, assignment, inline-save and merge-follow-up browser
+suites; submission-handler and syntax checks; 1,185 isolated Python tests (one
+skipped); 17 routing and nine fast-path fixtures; and whitespace checks. These
+are synthetic/local results, not a live-send or GitHub-publication verification.
+
 ## Independent disposition, receipt recovery and latency — November 18, 2026
 
 The UI requests `options` with `defer_delivery: true`, rendering the verified

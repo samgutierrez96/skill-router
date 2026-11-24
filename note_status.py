@@ -201,7 +201,7 @@ def confirm_receipt(receipt, query='', started_at=None, *, customer_url='', read
 
 
 def check(text, query, started_at, *, customer_url='', receipt=None, alternatives=(), reader=None,
-        now=None, horizon=None, sink=None):
+        now=None, horizon=None, sink=None, strict_body=False, require_caller_lookup=False):
     """Verify one saved note. Unknown/ambiguous outcomes never authorize a post.
 
     ``horizon`` bounds how long after the reference turn this note may have
@@ -213,6 +213,11 @@ def check(text, query, started_at, *, customer_url='', receipt=None, alternative
     ``sink`` receives the confirmed live note body, for a caller that must keep
     its own retained copy consistent with the record just read. Note text never
     appears in the returned payload.
+
+    Handled-chat observations use ``strict_body`` to disable address-only
+    compatibility matching. A borrowed receipt uses ``require_caller_lookup``
+    when this request has no pinned customer: that other conversation cannot
+    choose the caller's account or bypass an ambiguous current contact search.
     """
     started = time.perf_counter()
     now = time.time() if now is None else now
@@ -292,7 +297,8 @@ def check(text, query, started_at, *, customer_url='', receipt=None, alternative
             customer_url = receipt['customer_url']
         if not any(contact.values()) and not customer_url:
             return outcome('unconfirmed', 'This call has no usable saved caller identifier. Posting status is unconfirmed; no note was reposted.')
-        customer = customer_url.rsplit('/', 1)[1] if customer_url else ''
+        expected_customer = customer_url.rsplit('/', 1)[1] if customer_url else ''
+        customer = '' if require_caller_lookup else expected_customer
         if not customer:
             field = 'phone' if contact['phone'] else 'email'
             search_value = contact[field]
@@ -318,6 +324,8 @@ def check(text, query, started_at, *, customer_url='', receipt=None, alternative
             if len(candidates) != 1:
                 return outcome('unconfirmed', 'The current caller match is not unique or is unavailable. Posting status is unconfirmed; no note was reposted.')
             customer = candidates.pop()
+            if expected_customer and customer != expected_customer:
+                return outcome('unconfirmed', 'The current caller and saved note target disagree. Nothing was changed.')
         # Search-index hits and pasted links do not bypass a current profile read.
         profile = read('call_operation', {'operation_name':'GetRespondToSmsCustomer', 'variables':{'uuid':customer}})
         current = contacts._at(profile, 'customerService', 'get', 'customer')
@@ -343,7 +351,7 @@ def check(text, query, started_at, *, customer_url='', receipt=None, alternative
             # Exact retained text is the strongest match. Otherwise the note's
             # own words must match a retained expectation exactly; only the
             # owner formatter's Follow Up Link fill may differ.
-            if not matched_expectation(row['body']) and not matched_address(row['body']):
+            if not matched_expectation(row['body']) and (strict_body or not matched_address(row['body'])):
                 continue
             digest = note_receipts.body_hash(row['body'])
             if receipt and row.get('id') != receipt.get('note_id'):

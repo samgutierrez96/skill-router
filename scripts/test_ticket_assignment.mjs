@@ -169,7 +169,7 @@ try{
   assert.equal(count('submit'),0,'Accepting recommendation only changes local choices');
   const internal=await page.locator('#output .copy-card pre').nth(1).textContent();
   assert.equal(internal,'Assigned to Taylor Example to arrange the requested action.');
-  await page.getByRole('button',{name:'Review submission',exact:true}).click();await page.locator('[data-submit-approve]').waitFor();
+  await page.locator('[data-submit-prepare]').click();await page.locator('[data-submit-approve]').waitFor();
   const prepared=requests.filter(r=>r.action==='prepare').at(-1).selection;
   assert.deepEqual(prepared.assignment,{group_id:11,assignee_id:45});assert.equal(prepared.body,internal);
   assert.equal(prepared.fields['101'],'value_8');assert.equal(prepared.fields['105'],undefined,'Hidden child values are never submitted');
@@ -204,12 +204,12 @@ try{
   assert.equal(await teamSearch.getAttribute('aria-expanded'),'false');
   assert.match(await page.locator('[data-submit-assignment] > summary').textContent(),/Operations \/ Morgan Example/);
   assert.equal(await page.locator('[data-submit-prepare]').isEnabled(),true);
-  await page.getByRole('button',{name:'Review submission',exact:true}).click();await page.locator('[data-submit-approve]').waitFor();
+  await page.locator('[data-submit-prepare]').click();await page.locator('[data-submit-approve]').waitFor();
   assert.deepEqual(requests.filter(r=>r.action==='prepare').at(-1).selection.assignment,{group_id:12,assignee_id:46});
   outcome='unconfirmed';await page.locator('[data-submit-approve]').click();
   await page.waitForFunction(()=>document.querySelector('[data-submit-status]').textContent.includes('Outcome uncertain'));
   assert.equal(await page.getByRole('button',{name:'Verify submission outcome',exact:true}).isVisible(),true);
-  assert.equal(await page.getByRole('button',{name:'Review submission',exact:true}).isVisible(),false);
+  assert.equal(await page.locator('[data-submit-prepare]').isVisible(),false);
   assert.doesNotMatch(await page.locator('[data-submit-status]').textContent(),/Assignment saved/);
   await page.getByRole('button',{name:'Verify submission outcome',exact:true}).click();
   await page.waitForFunction(()=>document.querySelector('[data-submit-status]').textContent.includes('Assignment saved'));
@@ -218,7 +218,7 @@ try{
   await load('No reply recommended. Assign to Duplicate Example.');
   assert.equal(await page.getByRole('button',{name:'Use recommendation',exact:true}).count(),0,'Duplicate names are not guessed');
   await choose('Assignee','two@','Support / Duplicate Example · two@example.invalid');
-  await page.getByRole('button',{name:'Review submission',exact:true}).click();await page.locator('[data-submit-approve]').waitFor();
+  await page.locator('[data-submit-prepare]').click();await page.locator('[data-submit-approve]').waitFor();
   assert.equal(requests.filter(r=>r.action==='prepare').at(-1).selection.assignment.assignee_id,48,'Email distinguishes duplicate names');
   await page.getByRole('button',{name:'Back to edit',exact:true}).click();
   for(const [width,height,theme] of [[1200,850,'light'],[844,390,'light'],[390,640,'light'],[390,640,'dark']]){

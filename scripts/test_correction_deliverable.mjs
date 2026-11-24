@@ -87,6 +87,14 @@ try{
   assert.equal(await page.locator('#note-correction-status').innerText(),message);
   assert.match(await page.locator('#output .copy-card pre').innerText(),/Corrected synthetic guidance/,
     'A partial post outcome retains the corrected draft, not the older anchor');
+  const missingLink='Corrected note ready — not posted. Supporting link was not verified. Slack access is unavailable.';
+  await page.evaluate(data=>displayRunResult(data),{...base,
+    correction_save:{status:'case_only'},draft_evidence:{status:'unavailable',read_only:true,reads:0},
+    note_correction:{state:'ready',posted:false,message:missingLink}});
+  assert.equal(await page.locator('#note-correction-status').isVisible(),true);
+  assert.equal(await page.locator('#note-correction-status').innerText(),missingLink,
+    'Link lookup failure remains visible above the copyable note, independently of source-save status');
+  assert.match(await page.locator('#output .copy-card pre').innerText(),/Corrected synthetic guidance/);
   await page.evaluate(data=>displayRunResult(data),{...base,result:'Review text only.',draft_edit_draft:undefined,
     notes_chat:{...call,call_id:'different-call'},note_correction:undefined,
     correction_save:{status:'already_covered',evidence_verified:true}});
@@ -101,5 +109,5 @@ try{
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
   assert.equal(mutations,0,'Rendering, themes and restored reviews never execute work');
   assert.deepEqual(errors,[]);
-  console.log('PASS: deliverable-first corrections, verified vs covered saves, old-review preservation, visible post blocker, themes/narrow view and zero actions.');
+  console.log('PASS: deliverable-first corrections, verified vs covered saves, old-review preservation, visible post/link blockers, themes/narrow view and zero actions.');
 }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
