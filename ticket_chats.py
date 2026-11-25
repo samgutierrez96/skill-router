@@ -13,6 +13,11 @@ from workflow_feedback import recover_format_error, is_ticket_draft_edit
 import conversation_snapshot
 
 
+# Draft-only turns keep every evidence gate without inheriting global high effort.
+# Action-bearing and reusable-correction turns retain their own runtime setting.
+DRAFT_REASONING_EFFORT = 'medium'
+
+
 # A fresh ticket read does not refresh property/assessment evidence. Bound that
 # older evidence separately, even when the customer message has not changed.
 DRAFT_EVIDENCE_MAX_AGE = 60
@@ -394,7 +399,7 @@ class TicketChats:
                 cached.update(correction_save=copy.deepcopy(receipt), draft_first=True)
             self._save()
 
-    def execute(self, number, query, runner, *, request_id, metadata=None, instruction_mode=None, source_revision=None, reply_check=False, draft_change=None, draft_edit=False, context_only=False, review_snapshot=None, automatic_incoming_id=None):
+    def execute(self, number, query, runner, *, request_id, metadata=None, instruction_mode=None, source_revision=None, reply_check=False, draft_change=None, draft_edit=False, context_only=False, review_snapshot=None, automatic_incoming_id=None, expected_context_version=None):
         if automatic_incoming_id is not None:
             if not reply_check or draft_change is not None or draft_edit or context_only:
                 raise ValueError('Automatic drafting requires a fresh, verified incoming message. No draft started.')
@@ -416,6 +421,8 @@ class TicketChats:
                 if previous['query'] != query or previous.get('metadata', {}) != (metadata or {}):
                     raise ValueError('This request ID belongs to a different message.')
                 return copy.deepcopy(previous.get('response') or {'status':'error', 'message':'This request was already submitted. Check this ticket before continuing.'})
+            if expected_context_version is not None and expected_context_version != self._context_version(item):
+                raise ValueError('The original ticket context changed before drafting. Saved work is preserved; review it before requesting an update.')
             if metadata and metadata.get('correction_requested') and not item.get('session_id'):
                 raise ValueError('Open the existing ticket draft before correcting it.')
             if item['running']:

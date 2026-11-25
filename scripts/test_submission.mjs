@@ -1316,6 +1316,6 @@ context.savedLinkRun={...context.savedLinkRun,id:'saved-updated',data:{...contex
   post_receipt:{note_id:'synthetic-saved-note',customer_url:customerLink}}};
 vm.runInContext('requestRuns().set(savedLinkRun.id,savedLinkRun); showRequest(savedLinkRun.id);',context);
 assert.match(savedStatus.textContent,/Original OpsHub note updated/);
-assert.equal(HistoryView.status({run:context.savedLinkRun}),'Updated');
+assert.equal(HistoryView.status({run:context.savedLinkRun}),'Edit saved in OpsHub');
 assert.equal(payloads.length,requestsBeforeReopen,'Reopening an updated note never repeats the edit');
 console.log('PASS: saved-call customer links and posted/already-posted/not-posted outcomes survive reopening; drafts stay unposted and no action is replayed.');

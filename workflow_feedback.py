@@ -1,6 +1,6 @@
 """Separate operator process feedback from operational drafting and actions."""
 import re
-from workflow_switch import escalation_reply_edit
+from workflow_switch import escalation_reply_edit, TICKET_FOLLOWUP_QUERY
 
 
 def source_intent_text(query):
@@ -71,11 +71,25 @@ def is_note_update_command(query):
             r"\b(?:wrong|different|another|new)\s+(?:caller|customer|property|address|account)\b", text):
         return False
     return bool(re.match(
-        r"^(?:(?:ok(?:ay)?|thanks|thank you)[,.!\s]+)*"
+        r"^(?:(?:ok(?:ay)?|well|thanks|thank you)[,.!\s]+)*"
         r"(?:(?:please|can you|could you|would you)\s+)?"
         r"(?:fix|correct|update|edit)\s+(?:(?:the|this|that|my)\s+)?"
         r"(?:(?:current|saved|original|previous|posted|opshub)\s+)*"
-        r"(?:call\s+)?note\b", text))
+        r"(?:call\s+)?note\b", text) or re.fullmatch(
+        r"(?:(?:ok(?:ay)?|well|thanks|thank you)[,.!\s]+)*"
+        r"(?:(?:please|can you|could you|would you)\s+)?"
+        r"(?:fix|correct|update|edit)\s+(?:it|this|that)(?:\s+(?:please|now))?[.!?\s]*", text))
+
+
+def is_retained_note_update_command(query):
+    """Reuse a selected correction verbatim, never discard newly supplied facts."""
+    text = re.sub(r'\s+', ' ', operator_text(query)).strip()
+    return bool(is_note_update_command(query) and re.fullmatch(
+        r"(?:(?:ok(?:ay)?|well|thanks|thank you)[,.!\s]+)*"
+        r"(?:(?:please|can you|could you|would you)\s+)?"
+        r"(?:fix|correct|update|edit)\s+(?:(?:the|this|that|my)\s+)?"
+        r"(?:(?:current|saved|original|previous|posted|opshub)\s+)*"
+        r"(?:(?:call\s+)?note|it|this|that)(?:\s+(?:please|now))?[.!?\s]*", text))
 
 
 def is_note_repost_command(query):
@@ -484,6 +498,8 @@ def draft_action_text(intent):
 
 def is_ticket_draft_edit(query, *, allow_source_save=False):
     """Recognize draft edits, never use them to unlock stale action sessions."""
+    if query == TICKET_FOLLOWUP_QUERY:
+        return True  # Exact bound draft-only transport, not an action continuation.
     if is_tool_process_question(query):
         return False
     if (is_ticket_completeness_check(query, allow_explanation_only=True)

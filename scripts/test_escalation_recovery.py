@@ -261,6 +261,47 @@ class RecoveryTests(unittest.TestCase):
             workflow_id=handle,action='reply',request_id='phone')
         self.assertEqual(again,done)
 
+    def test_supplied_property_link_after_verification_retains_pending_action_scope(self):
+        link = 'https://opshub.apps.opendoor.com/property/11111111-1111-4111-8111-111111111111/flip/EXAMPLE123'
+        for original, expected in [('Escalate to the closed homes team', 'send_and_post'),
+                                   ('post it', 'post_note'), ('draft it', 'draft')]:
+            with self.subTest(original=original):
+                flows = escalations.Workflows()
+                first = flows.execute(original, lambda *args:{'status':'finished', 'session_id':'original',
+                    'result':'Property lookup failed. Nothing sent or posted.'}, request_id='initial', project_native=True)
+                calls = []
+                def run(query, mode, session, context):
+                    calls.append((query, mode, session))
+                    return {'status':'finished', 'session_id':'checked',
+                            'result':'Verification is read-only. No case-specific delivery is recorded.'}
+                flows.execute('Verify current escalation', run, workflow_id=first['workflow_id'],
+                    action='verify', request_id='verify', project_native=True)
+                self.assertEqual(flows.items[first['workflow_id']]['mode'], expected)
+                query = link + '\n\nThe address does not appear in search; here is the property link, sorry.'
+                flows.execute(query, run, workflow_id=first['workflow_id'], action='reply',
+                    request_id='property', project_native=True)
+                self.assertEqual(calls[-1], (query, expected, 'checked'))
+                self.assertEqual(flows.items[first['workflow_id']]['mode'], expected)
+                self.assertNotIn('posted_note', flows.items[first['workflow_id']]['state'])
+
+    def test_property_link_reply_does_not_override_explicit_scope_or_source_feedback(self):
+        link = 'https://opshub.apps.opendoor.com/property/11111111-1111-4111-8111-111111111111'
+        for query in [link+' Draft only.', link+' Do not send or post.',
+                      'Save this guidance: use '+link, 'Why did the OpsHub search fail? '+link,
+                      'The caller said "'+link+'".', '> '+link, '```\n'+link+'\n```',
+                      link+' Read-only verification only.', 'Just inspect '+link,
+                      link+'.unrelated',
+                      link.replace('opshub.apps.opendoor.com', 'opshub.apps.opendoor.com.example.invalid')]:
+            with self.subTest(query=query):
+                flows = escalations.Workflows()
+                first = flows.execute('Escalate to the closed homes team', lambda *args:{
+                    'status':'finished','session_id':'original','result':'Property lookup failed.'}, request_id='initial')
+                calls = []
+                flows.execute(query, lambda *args:calls.append(args) or {
+                    'status':'finished','session_id':'original','result':'No actions performed.'},
+                    workflow_id=first['workflow_id'], action='reply', request_id='reply')
+                self.assertEqual(calls[0][1], 'draft')
+
     def test_reviewed_draft_posts_in_same_workflow_with_fresh_sources_and_no_send(self):
         flows = escalations.Workflows()
         first = flows.execute('Draft synthetic workflow fields.',lambda *args: {

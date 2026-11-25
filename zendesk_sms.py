@@ -17,7 +17,7 @@ from zendesk_transport import ROOT, HOST, private_text, open_response
 from zendesk_review import ReviewUnavailable
 import zendesk_sms_connection as sms_connection
 
-# Verified against the account's existing Support Initial Greeting SMS rule.
+# Provider verified against the account's existing Support Initial Greeting SMS rule.
 # No webhook, credentials, phone number or shared account rule is edited here.
 WEBHOOK_ID='01GFXPXR408CJ866SWRZEBACZS'
 WEBHOOK_ENDPOINT='https://pillar-api-public-http.apps.opendoor.com/zendesk/automated_sms'
@@ -25,12 +25,22 @@ SENDER_FIELD=1900007278684
 RECIPIENT_FIELD=5382302069915
 CHANNEL_FIELD=4414900554139
 SUPPORT_FORM=1260812287710
+ACCESS_REQUESTS_FORM=10306681638939
+WEBHOOK_FORMS=frozenset({SUPPORT_FORM,ACCESS_REQUESTS_FORM})
 PROVIDERS={'opendoor_webhook':'Opendoor SMS · Zendesk API',
            'zendesk_text':'Zendesk Text'}
 
 
 def is_sms_ticket(ticket):
     return ticket.get('via',{}).get('channel')=='sms' or isinstance(ticket.get('tags'),list) and 'sms' in ticket['tags']
+
+
+def webhook_form(ticket):
+    """Allow known forms only; bind a send rule to the exact reviewed form."""
+    form=ticket.get('ticket_form_id')
+    if type(form) is not int or form not in WEBHOOK_FORMS:
+        raise ReviewUnavailable('SMS sending is not enabled for this ticket form. Only verified Support or Access Requests SMS tickets are supported. Nothing was sent.')
+    return form
 
 
 def fingerprint(trigger):
@@ -139,12 +149,13 @@ def webhook_context(api,ticket,requester,comments,config):
     if (config.get('scope')!='verified_existing_sms'
         and number not in config.get('allowed_ticket_ids',[])):
         raise ReviewUnavailable('SMS API pilot is not enabled for this ticket. No message will be sent.')
+    webhook_form(ticket)
     if ((not config.get('api_connection') and getattr(api,'actor_metadata',{}).get('role')!='admin')
-        or ticket.get('ticket_form_id')!=SUPPORT_FORM or 'sms' not in ticket.get('tags',[])
+        or 'sms' not in ticket.get('tags',[])
         or ticket.get('via',{}).get('channel')!='api'
         or requester.get('id')!=ticket.get('requester_id') or requester.get('active') is not True
         or requester.get('suspended') is True or requester.get('role')!='end-user'):
-        raise ReviewUnavailable('The administrator, Support SMS ticket and requester could not all be verified.')
+        raise ReviewUnavailable('The administrator, existing SMS ticket and requester could not all be verified.')
     fields={v['id']:v.get('value') for v in ticket.get('custom_fields',[]) if isinstance(v,dict) and 'id' in v}
     sender,recipient=phone(fields.get(SENDER_FIELD)),phone(fields.get(RECIPIENT_FIELD))
     customer=requester.get('external_id')
@@ -193,6 +204,7 @@ def webhook_payload(row):
 
 def one_time_rule(row):
     route=row['context']['sms'];tag=action_tag(row)
+    form=webhook_form(row['context'].get('ticket',{}))
     if (row.get('state')!='submitting' or row['selection']['mode']!='sms_reply'
         or route.get('route')!='opendoor_webhook' or not route.get('allowed')
         or not phone(route.get('sender')) or not phone(route.get('to'))
@@ -208,7 +220,7 @@ def one_time_rule(row):
             {'field':'current_tags','operator':'includes','value':tag},
             {'field':'current_tags','operator':'includes','value':'sms'},
             {'field':'requester_id','operator':'is','value':str(route['requester_id'])},
-            {'field':'ticket_form_id','operator':'is','value':str(SUPPORT_FORM)},
+            {'field':'ticket_form_id','operator':'is','value':str(form)},
             {'field':f'custom_fields_{CHANNEL_FIELD}','operator':'is','value':'sms'},
             {'field':'via_id','operator':'is','value':'5'},
             {'field':'current_via_id','operator':'is','value':'5'},

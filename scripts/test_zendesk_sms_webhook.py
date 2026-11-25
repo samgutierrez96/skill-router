@@ -17,6 +17,7 @@ from test_zendesk_sms import SmsAPI
 from test_zendesk_submit import FakeAPI, selection
 
 CUSTOMER='12345678-1234-1234-1234-123456789abc'
+ACCESS_REQUESTS_FORM=10306681638939
 CREATE_RULE=sms.create_rule
 
 
@@ -47,6 +48,42 @@ class WebhookContextTests(unittest.TestCase):
         value=self.context();self.assertTrue(value['allowed']);self.assertEqual(value['route'],'opendoor_webhook')
         self.assertEqual(value['to'],'+12025550109');self.assertEqual(value['customer_uuid'],CUSTOMER)
         self.assertEqual(len(self.reads),1);self.assertTrue(all(method=='GET' for method,_ in self.reads))
+
+    def test_access_requests_uses_the_same_verified_sms_route(self):
+        original=self.context()
+        self.ticket['ticket_form_id']=ACCESS_REQUESTS_FORM
+        for config in (self.config,{'enabled':True,'mode':'opendoor_webhook','scope':'verified_existing_sms'}):
+            self.config=config
+            with self.subTest(scope=config.get('scope','pilot')):
+                self.assertEqual(self.context(),original)
+        self.assertTrue(all(method=='GET' for method,_ in self.reads))
+
+    def test_unknown_missing_and_malformed_forms_fail_before_provider_reads(self):
+        for form in (999,None,str(sms.SUPPORT_FORM),True,[],{}):
+            self.ticket['ticket_form_id']=form
+            with self.subTest(form=form):
+                result=self.context()
+                self.assertFalse(result['allowed']);self.assertIn('ticket form',result['reason'])
+        self.assertFalse(self.reads)
+
+    def test_access_requests_retains_all_requester_channel_and_stop_guards(self):
+        self.ticket['ticket_form_id']=ACCESS_REQUESTS_FORM
+        for change in ('tag','requester_id','inactive','suspended','role','channel','sender','recipient','uuid','incoming','stop'):
+            original=(copy.deepcopy(self.ticket),copy.deepcopy(self.requester),copy.deepcopy(self.comments))
+            if change=='tag':self.ticket['tags'].remove('sms')
+            elif change=='requester_id':self.requester['id']=44
+            elif change=='inactive':self.requester['active']=False
+            elif change=='suspended':self.requester['suspended']=True
+            elif change=='role':self.requester['role']='agent'
+            elif change=='channel':self.ticket['custom_fields'][-1]['value']='email'
+            elif change=='sender':self.ticket['custom_fields'][0]['value']=None
+            elif change=='recipient':self.ticket['custom_fields'][1]['value']=None
+            elif change=='uuid':self.requester['external_id']='unknown'
+            elif change=='incoming':self.comments[0]['via']['channel']='email'
+            else:self.comments[0]['body']='STOP'
+            with self.subTest(change=change):self.assertFalse(self.context()['allowed'])
+            self.ticket,self.requester,self.comments=original
+        self.assertFalse(self.reads)
 
     def test_other_ticket_channel_missing_number_uuid_and_stop_are_blocked(self):
         for change in ('ticket','channel','number','uuid','stop','role','cookie'):
@@ -111,6 +148,7 @@ class ConfigurationTests(unittest.TestCase):
 class WebhookAPI(SmsAPI):
     def __init__(self):
         super().__init__();self.sms.update(route='opendoor_webhook',customer_uuid=CUSTOMER,webhook_id=sms.WEBHOOK_ID)
+        self.ticket['ticket_form_id']=sms.SUPPORT_FORM
         self.ticket['tags']=['sms','keep'];self.sms_event=False
 
 
@@ -210,15 +248,41 @@ class WebhookApprovalTests(unittest.TestCase):
         for condition in saved['conditions']['all']:
             if condition['field'] in {'update_type','comment_is_public'}:condition.pop('operator')
         saved['conditions']['all'].reverse();self.assertTrue(sms.rule_matches(saved,expected))
-        for change in ('nonce','missing','extra','operator','any','action'):
+        for change in ('nonce','missing','extra','operator','any','action','form'):
             altered=copy.deepcopy(saved)
             if change=='nonce':altered['conditions']['all'][-1]['value']='sms'
             elif change=='missing':altered['conditions']['all'].pop()
             elif change=='extra':altered['conditions']['all'].append({'field':'priority','operator':'is','value':'high'})
             elif change=='operator':altered['conditions']['all'][0]['operator']='is_not'
             elif change=='any':altered['conditions']['any']=[{'field':'priority','operator':'is','value':'high'}]
+            elif change=='form':
+                next(v for v in altered['conditions']['all'] if v['field']=='ticket_form_id')['value']=str(ACCESS_REQUESTS_FORM)
             else:altered['actions'].pop()
             with self.subTest(change=change):self.assertFalse(sms.rule_matches(altered,expected))
+
+    def test_one_time_rule_requires_the_exact_reviewed_supported_form(self):
+        ready=self.actions.prepare('5123456',self.selection)
+        with self.actions._connect() as db:row=self.actions._load(db,ready['approval_id'],'5123456')
+        row['state']='submitting'
+        for form in (sms.SUPPORT_FORM,ACCESS_REQUESTS_FORM):
+            row['context']['ticket']['ticket_form_id']=form
+            rule=sms.one_time_rule(row)
+            self.assertEqual([v for v in rule['conditions']['all'] if v['field']=='ticket_form_id'],
+                             [{'field':'ticket_form_id','operator':'is','value':str(form)}])
+        for form in (999,None,str(sms.SUPPORT_FORM),True,[],{}):
+            row['context']['ticket']['ticket_form_id']=form
+            with self.subTest(form=form),self.assertRaises(submit.ReviewUnavailable):sms.one_time_rule(row)
+
+    def test_recovery_rejects_a_rule_for_a_different_form(self):
+        ready=self.actions.prepare('5123456',self.selection)
+        with self.actions._connect() as db:row=self.actions._load(db,ready['approval_id'],'5123456')
+        row.update(state='submitting',sms_trigger_id=90)
+        saved={'id':90,**sms.one_time_rule(row)}
+        row['context']['ticket']['ticket_form_id']=ACCESS_REQUESTS_FORM
+        with patch.object(self.api,'_request',return_value={'trigger':saved}) as read:
+            self.assertIsNone(sms.recover_rule(self.api,row))
+        read.assert_called_once_with('GET','/api/v2/triggers/90.json')
+        self.assertFalse(self.api.writes)
 
     def test_create_records_returned_id_before_semantic_validation_rejects_response(self):
         ready=self.actions.prepare('5123456',self.selection)
@@ -384,16 +448,25 @@ class FullProviderFlowTests(unittest.TestCase):
     def test_operator_session_and_separate_sms_service_use_distinct_verified_api_identities(self):
         self.run_flow(delegated=True)
 
-    def run_flow(self, delegated=False):
+    def test_access_requests_preserves_the_draft_and_dispatches_on_its_exact_form(self):
+        self.run_flow(form_id=ACCESS_REQUESTS_FORM)
+
+    def test_access_requests_uses_the_same_separate_verified_service(self):
+        self.run_flow(delegated=True,form_id=ACCESS_REQUESTS_FORM)
+
+    def test_form_change_after_review_invalidates_approval_before_any_write(self):
+        self.run_flow(form_id=ACCESS_REQUESTS_FORM,changed_form_id=sms.SUPPORT_FORM)
+
+    def run_flow(self, delegated=False,form_id=sms.SUPPORT_FORM,changed_form_id=None):
         """Exercise the real API classes, not a canned allowed-SMS context."""
         fixture=FakeAPI();ticket=fixture.ticket
-        ticket.update(ticket_form_id=sms.SUPPORT_FORM,requester_id=43,group_id=10,tags=['sms','keep'],via={'channel':'api'})
+        ticket.update(ticket_form_id=form_id,requester_id=43,group_id=10,tags=['sms','keep'],via={'channel':'api'})
         ticket['custom_fields'] += [{'id':sms.SENDER_FIELD,'value':'+12025550108'},
             {'id':sms.RECIPIENT_FIELD,'value':'+12025550109'},{'id':sms.CHANNEL_FIELD,'value':'sms'}]
         actor={**fixture.actor,'role':'agent' if delegated else 'admin','active':True}
         service_actor={**actor,'id':99,'role':'admin','email':'sms-service@example.invalid'}
         requester={**fixture.requester,'role':'end-user','active':True,'external_id':CUSTOMER}
-        schema={**fixture.schema,'form_id':sms.SUPPORT_FORM}
+        schema={**fixture.schema,'form_id':form_id}
         calls=[];rules={};audits=[];dispatch=[]
 
         def response(api,request,**kwargs):
@@ -432,6 +505,9 @@ class FullProviderFlowTests(unittest.TestCase):
             elif method=='PUT' and path=='/api/v2/tickets/5123456.json':
                 update=value['ticket'];self.assertTrue(rules[90]['active']);self.assertTrue(update['safe_update'])
                 self.assertEqual(update['comment']['body'],'Synthetic approved message.')
+                self.assertNotIn('ticket_form_id',update,'Sending must not change the ticket form')
+                self.assertEqual([v for v in rules[90]['conditions']['all'] if v['field']=='ticket_form_id'],
+                                 [{'field':'ticket_form_id','operator':'is','value':str(ticket['ticket_form_id'])}])
                 existing={v['id']:v['value'] for v in ticket['custom_fields']}
                 existing.update({v['id']:v['value'] for v in update.get('custom_fields',[])})
                 ticket['custom_fields']=[{'id':key,'value':v} for key,v in existing.items()]
@@ -472,6 +548,14 @@ class FullProviderFlowTests(unittest.TestCase):
                 chosen={**selection('sms_reply','unchanged'),'sms_provider':'opendoor_webhook'}
                 ready=actions.prepare('5123456',chosen)
                 self.assertTrue(all(method=='GET' for method,_ in calls),'Opening options and review cannot write')
+                self.assertEqual(ready['body'],chosen['body'],'Review must preserve the existing correct draft')
+                if changed_form_id is not None:
+                    ticket['ticket_form_id']=changed_form_id
+                    result=actions.submit(ready['approval_id'],'5123456',chosen)
+                    self.assertEqual(result['state'],'stale')
+                    self.assertTrue(all(method=='GET' for method,_ in calls))
+                    self.assertFalse(rules);self.assertFalse(dispatch)
+                    return
                 before_submit=len(calls)
                 result=actions.submit(ready['approval_id'],'5123456',chosen)
                 self.assertEqual(result['state'],'confirmed');self.assertEqual(result['delivery_state'],'sms_webhook_accepted')
@@ -480,6 +564,8 @@ class FullProviderFlowTests(unittest.TestCase):
                 writes=[call for call in calls if call[0]!='GET']
                 self.assertEqual(writes,[('POST','/api/v2/triggers.json'),('PUT','/api/v2/tickets/5123456.json'),('PUT','/api/v2/triggers/90.json')])
                 self.assertEqual(dispatch[0]['customer_number'],'+12025550109');self.assertFalse(rules[90]['active'])
+                self.assertEqual(dispatch[0]['message'],chosen['body'])
+                self.assertEqual(ticket['ticket_form_id'],form_id)
                 actions.submit(ready['approval_id'],'5123456',chosen)
                 actions.verify(ready['approval_id'],'5123456')
                 self.assertEqual([call for call in calls if call[0]!='GET'],writes,'Repeat clicks and verification cannot resend')

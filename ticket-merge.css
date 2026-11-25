@@ -1,13 +1,14 @@
 .ticket-merge-open,.ticket-merge-actions button[data-merge-preview-button],.ticket-merge-actions button[data-merge-confirm] {background:#0040E6;color:#fff;border:0;border-radius:6px;padding:10px 14px;font:inherit;cursor:pointer}
 .ticket-merge-open {margin-top:14px}
+.ticket-merge-notice[data-ticket-merge-kind="related"] .ticket-merge-open {margin-top:0}
 .ticket-merge-dialog {box-sizing:border-box;width:min(620px,calc(100vw - 24px));max-height:calc(100dvh - 32px);overflow:auto;background:var(--surface,#fff);color:var(--text-body,#403E3C);border:1px solid var(--border-soft,#DEDAD7);border-radius:8px;padding:24px;font-family:'Graphik','DM Sans','Inter',sans-serif}
 .ticket-merge-dialog::backdrop {background:rgb(33 32 31 / .5)}
 .ticket-merge-dialog h2 {font-size:21px;font-weight:500;color:var(--text-strong,#21201F);margin:0 0 10px}
 .ticket-merge-dialog p {font-size:13px;line-height:1.55;overflow-wrap:anywhere}
 .ticket-merge-fields {display:grid;gap:12px;margin:18px 0}
 .ticket-merge-fields label {display:grid;gap:6px;font-size:13px;font-weight:500}
-.ticket-merge-fields input,.ticket-merge-fields textarea {box-sizing:border-box;width:100%;min-width:0;border:1px solid var(--border-soft,#DEDAD7);border-radius:6px;padding:10px;background:var(--surface,#fff);color:var(--text-body,#403E3C);font:inherit;resize:vertical}
-.ticket-merge-fields input:focus,.ticket-merge-fields textarea:focus {outline:2px solid #0040E6;outline-offset:2px}
+.ticket-merge-fields input,.ticket-merge-fields select,.ticket-merge-fields textarea {box-sizing:border-box;width:100%;min-width:0;border:1px solid var(--border-soft,#DEDAD7);border-radius:6px;padding:10px;background:var(--surface,#fff);color:var(--text-body,#403E3C);font:inherit;resize:vertical}
+.ticket-merge-fields input:focus,.ticket-merge-fields select:focus,.ticket-merge-fields textarea:focus {outline:2px solid #0040E6;outline-offset:2px}
 .ticket-merge-preview {display:grid;gap:10px}
 .ticket-merge-ticket {border:1px solid var(--border-soft,#DEDAD7);border-radius:8px;padding:12px;min-width:0}
 .ticket-merge-ticket strong {font-weight:500;color:var(--text-strong,#21201F)}

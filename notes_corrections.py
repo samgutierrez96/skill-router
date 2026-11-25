@@ -9,7 +9,18 @@ import note_receipts
 
 LOCK = threading.RLock()
 PREFLIGHT_ERRORS = {'invalid_note_body','note_body_mismatch','connector_unavailable','missing_identifier',
-                    'customer_unresolved','customer_mismatch','property_unresolved','operator_unavailable'}
+                    'customer_unresolved','customer_mismatch','property_unresolved','operator_unavailable','update_preview',
+                    'operation_review_required'}
+UPDATE_FAILURE_MESSAGES = {
+    'operation_review_required':'The OpsHub connector requires human review of its note-edit operation. The edit was not submitted. An authorized connector maintainer must review and enable that operation before Router can use it.',
+    'preview_only':'OpsHub returned a preview only; the edit was not submitted.',
+    'operation_unavailable':'The OpsHub connector does not have the required note-edit operation.',
+    'access_denied':'OpsHub rejected access to edit the original note.',
+    'connection_error':'The connection ended before an edit result was received.',
+    'connector_rejected':'OpsHub returned an error for the note edit.',
+    'receipt_mismatch':'The edit response did not identify the original note.',
+    'missing_receipt':'The edit response did not include a saved-note confirmation.',
+}
 
 
 def body(text):
@@ -129,5 +140,34 @@ class Gate:
                 raise ValueError('The failed post changed or has no matching verified preflight outcome.')
             row.update(state='not_submitted',preflight_error='note_body_mismatch',
                        recovered_preflight_request_id=request_id)
+            self._write(state)
+            return dict(row)
+
+    def reconcile_readback(self, call_id, expected, request_id, checked, original):
+        """An explicit retained edit may reconcile one exact old note, never replay a create.
+
+        The caller must obtain this read in the current request, then recheck its
+        frozen history. An old warning, missing receipt or submitted flag is not
+        read-back evidence. The previous attempt remains in history unchanged.
+        """
+        with LOCK:
+            state=self._read();row=state.get(call_id,{})
+            if row != expected or row.get('state') != 'unconfirmed' or not request_id:
+                raise ValueError('The correction changed during verification. No edit was retried.')
+            observed=checked.get('observed_receipt') or checked.get('receipt') or {}
+            if (not row.get('body_sha256') or not original.get('body_sha256')
+                    or not all(original.get(key) and observed.get(key)==original[key]
+                               for key in ('note_id','customer_url'))):
+                raise ValueError('The exact original note was not verified. No edit was retried.')
+            receipt=checked.get('receipt') or {}
+            if (checked.get('status')=='confirmed' and receipt==observed
+                    and receipt.get('body_sha256')==row['body_sha256']):
+                row.update(state='posted',receipt=receipt)
+            elif (checked.get('status')=='unconfirmed' and checked.get('reason')=='original_note_unchanged'
+                    and observed=={key:original[key] for key in ('note_id','customer_url','body_sha256')}):
+                row.update(state='ready')
+            else:
+                raise ValueError('The note changed or its outcome is still uncertain. No edit was retried.')
+            row['reconciled_by_request_id']=request_id
             self._write(state)
             return dict(row)

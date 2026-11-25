@@ -4,7 +4,7 @@
   "route": "xa-quick-slack",
   "scope": "Topic and action-stage wording only; no recipients, channels, policy timelines or completed-action evidence",
   "sections": [
-    {"id": "runtime-topics", "source_role": "registered-runtime", "heading": "## Note patterns and routing", "sha256": "fdc2a2d529e485aa58c5702b452af4780020bcaf9577371b32080cd1bfc9cecf"},
+    {"id": "runtime-topics", "source_role": "registered-runtime", "heading": "## Note patterns and routing", "sha256": "d8415b1c9bdea3ab44fd7cd7eff08cd2a0beac1aed5b27f597a8ba88ee4ca612"},
     {"id": "runtime-commands", "source_role": "registered-runtime", "heading": "## Workflow commands — updated 2026-11-12", "sha256": "7e02764e0d1828c61faf1a35b980165d5ea3eca5bb37255b4153eb94ea63a280"},
     {"id": "runtime-drafts", "source_role": "registered-runtime", "heading": "## Draft safety", "sha256": "dbd71cb5972b78b48040b47f5f7706bd0927708b8afb99c735a88a5c07a1aef4"},
     {"id": "runtime-vendor", "source_role": "registered-runtime", "heading": "## Vendor payment support — November 19, 2026", "sha256": "8d2f0460341c7917e1269e63e51e68d18a4c05f988622027f2b58a580de409f1"},

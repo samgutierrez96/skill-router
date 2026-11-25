@@ -28,7 +28,7 @@ const cases = [
     workflow:{stage:'slack_sent',slack_url:'https://example.slack.com/archives/CTEST/p123'}},[]],
   ['blocked','xa-notes',{status:'needs_input',task_post_requested:true,result:'NOT POSTED. Please confirm identity.'},[]],
   ['source-changed','xa-quick-slack',{source_refresh_required:true,workflow:{stage:'complete',posted_note:{note_id:'old'}}},[]],
-  ['correction','xa-notes',{note_correction:{state:'ready'},post_receipt:{note_id:'earlier'}},['note']],
+  ['correction','xa-notes',{note_correction:{state:'ready'},post_receipt:{note_id:'earlier'}},[]],
   ['verification-posted','agent-verification',taskPost('verification-posted'),['note']],
   ['verification-question','agent-verification',{...taskPost('verification-question'),status:'needs_input',needs_input:true,
     input_question:'Which email should be kept?'},['note']],
@@ -113,8 +113,8 @@ try {
   assert.equal(JSON.stringify(pendingRun),pendingSnapshot,'Legacy presentation never mutates saved ticket state');
   assert.match(await slackRow.textContent(),/Posting unconfirmed/,'Slack success must not hide the pending note');
   assert.match(await page.locator('[data-conversation-key="notes:blocked"]').textContent(),/Not posted \(reported\)/);
-  assert.match(await page.locator('[data-conversation-key="notes:correction"] .workflow-confirmation').textContent(),/Earlier note posted/);
-  assert.match(await page.locator('[data-conversation-key="notes:correction"]').textContent(),/Corrected draft · Not posted/);
+  assert.equal(await page.locator('[data-conversation-key="notes:correction"] .workflow-confirmation').count(),0);
+  assert.match(await page.locator('[data-conversation-key="notes:correction"]').textContent(),/Corrected draft only · Not saved to OpsHub/);
   // Receipt changes must invalidate the row even if status/request ID stay unchanged.
   await page.evaluate(() => {
     const run = [...requestRuns().values()].find(run => run.id === 'blocked');

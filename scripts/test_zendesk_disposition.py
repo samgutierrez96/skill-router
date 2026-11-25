@@ -175,12 +175,42 @@ class DispositionTests(unittest.TestCase):
             self.proposed=proposed
             with self.subTest(proposed=proposed),self.assertRaises(ReviewUnavailable):self.recommend()
 
-    def test_existing_and_operator_selected_choices_are_preserved(self):
+    def test_persisted_choices_are_context_not_operator_locks(self):
         self.api.ticket['custom_fields'][0]['value']='seller'
-        with self.assertRaises(ReviewUnavailable):self.recommend()
+        self.assertEqual(self.recommend()['fields'],self.proposed)
+        packet=json.loads(self.prompts[-1].split('Live Zendesk catalog and ticket evidence (JSON):\n')[1])
+        self.assertEqual(packet['current_values']['101'],'seller')
+        self.assertEqual(packet['current_fields'],{},'Saved values are not current operator decisions')
         self.payload['current_fields']={'101':'agent'}
         self.assertEqual(self.recommend()['fields'],self.proposed,'Explicit operator selection overrides the persisted form value for a proposal only')
         self.assertEqual(self.api.ticket['custom_fields'][0]['value'],'seller')
+
+    def test_manual_parent_and_child_cannot_be_replaced_or_hidden(self):
+        for choices in ({'101':'seller'}, {'103':'resolved_seller'}):
+            with self.subTest(choices=choices):
+                self.payload['current_fields']=choices
+                with self.assertRaises(ReviewUnavailable):self.recommend()
+        self.assertFalse(self.api.writes)
+
+    def test_reply_can_reclassify_complete_saved_chain_on_both_paths(self):
+        self.api.schema['fields'][1]['options'].append({'value':'synthetic_misc','name':'General/Misc/Other'})
+        self.api.schema['fields'].append(field(104,'General disposition',[('synthetic_junk','Spam/Junk')]))
+        self.api.schema['conditions'].append({'parent_field_id':101,'value':'synthetic_misc',
+            'child_fields':[{'id':104,'is_required':True,'required_on_statuses':{'type':'ALL_STATUSES'}}]})
+        self.api.ticket['custom_fields']=[{'id':101,'value':'synthetic_misc'},
+            {'id':104,'value':'synthetic_junk'},{'id':102,'value':None}]
+        before=copy.deepcopy(self.api.ticket)
+        for draft_time in (False,True):
+            with self.subTest(draft_time=draft_time):
+                disposition.proposals.items={}
+                if draft_time:
+                    self.assertTrue(self.draft_time({'fields':self.proposed,'reason':'Synthetic clarified request.'}))
+                    result=disposition.recommend('5123456',self.payload,self.no_model,lambda:self.api)
+                else:
+                    result=self.recommend()
+                self.assertEqual(result['fields'],self.proposed)
+                self.assertEqual(self.api.ticket,before,'A suggestion is not a ticket write')
+                self.assertFalse(self.api.writes)
 
     def test_uncertain_choices_can_remain_empty(self):
         self.proposed={}
@@ -221,6 +251,33 @@ class DispositionTests(unittest.TestCase):
         self.assertEqual([row['field_id'] for row in named['options'][0]['dependent_fields']],['102'])
         self.assertEqual(named['required'],True)
 
+    def test_compact_packet_preserves_every_option_label_value_and_condition(self):
+        self.api.schema['fields'][2]['options'] += [
+            {'value':f'new_value_{i}', 'name':f'New category::Subcategory {i}'} for i in range(100)]
+        context=self.api.context('5123456',include_delivery=False)
+        before=copy.deepcopy(context)
+        packet=disposition.evidence(context)
+        allowed=disposition.catalog(context['schema'])
+        self.assertEqual({str(row['id']) for row in packet['fields']},set(allowed))
+        for row in packet['fields']:
+            original=allowed[str(row['id'])]
+            self.assertEqual(row['title'],original['title'])
+            self.assertEqual(row['required'],original['required'])
+            self.assertEqual(row['options'],[[o['value'],o['name']] for o in original['options']])
+        self.assertEqual(packet['conditions'],context['schema']['conditions'])
+        self.assertEqual(packet['current_values'],{'101':None,'102':None,'103':None})
+        self.assertEqual(context,before,'Compacting model input cannot change the review schema')
+        old={**packet,'fields':list(allowed.values())}
+        old.pop('option_format')
+        self.assertLess(len(json.dumps(packet)),len(json.dumps(old))*.85)
+
+    def test_separate_suggestion_uses_the_same_compact_contact_aware_packet(self):
+        self.recommend()
+        packet=json.loads(self.prompts[0].split('Live Zendesk catalog and ticket evidence (JSON):\n')[1])
+        self.assertIsInstance(packet['fields'][0]['options'][0],list)
+        self.assertEqual(packet['point_of_contact']['field_id'],'101')
+        self.assertEqual(packet['point_of_contact']['options'][0]['dependent_fields'][0]['field_id'],'102')
+
     def test_an_unresolved_required_point_of_contact_is_stated_as_the_next_step(self):
         self.proposed={}
         reason=self.recommend()['reason']
@@ -237,6 +294,68 @@ class DispositionTests(unittest.TestCase):
         self.assertEqual(second['reason'],first['reason'])
         self.assertEqual(second['stamp'],first['stamp'])
         self.assertEqual(len(self.prompts),1,'The same question cannot produce a different chain, so it is not asked twice')
+
+    def recommend_revision(self, revision, run=None, revision_check=None):
+        with patch.object(self.api,'_request',return_value={'comments':[
+                {'public':True,'author_id':43,'body':'Synthetic assessment-photo request.'}]}):
+            return disposition.recommend('5123456',self.payload,run or self.propose_model,lambda:self.api,
+                source_revision=revision,revision_check=revision_check)
+
+    def test_changed_guidance_invalidates_a_finished_suggestion_but_unchanged_guidance_is_free(self):
+        first=self.recommend_revision('rules-before')
+        self.assertEqual(self.recommend_revision('rules-before',self.no_model),first)
+        self.proposed={'101':'seller','103':'resolved_seller'}
+        updated=self.recommend_revision('rules-after')
+        self.assertEqual(updated['fields'],self.proposed)
+        self.assertEqual(updated['source_revision'],'rules-after')
+        self.assertEqual(len(self.prompts),2,'A source correction is a new question even with identical drafts')
+        self.assertFalse(self.api.writes)
+
+    def test_changed_guidance_invalidates_the_original_draft_hint_too(self):
+        context=self.api.context('5123456',include_delivery=False)
+        disposition.proposals.prepare('5123456',context,'rules-before')
+        self.assertTrue(disposition.proposals.attach('5123456',
+            {'fields':{'101':'agent','102':'resolved'},'reason':'Synthetic old hint.'},'rules-before'))
+        self.proposed={'101':'seller','103':'resolved_seller'}
+        self.assertEqual(self.recommend_revision('rules-after')['fields'],self.proposed)
+        self.assertEqual(len(self.prompts),1,'A draft-time hint cannot bypass source invalidation')
+        self.assertFalse(self.api.writes)
+
+    def test_current_draft_hint_still_avoids_a_second_model_turn(self):
+        disposition.proposals.prepare('5123456',self.api.context('5123456',include_delivery=False),'current-rules')
+        disposition.proposals.attach('5123456',{'fields':self.proposed,'reason':'Synthetic current hint.'},'current-rules')
+        self.assertEqual(self.recommend_revision('current-rules',self.no_model)['fields'],self.proposed)
+
+    def test_an_old_or_unversioned_hint_cannot_attach_to_a_new_source_binding(self):
+        disposition.proposals.prepare('5123456',self.api.context('5123456',include_delivery=False),'rules-after')
+        for revision in ('rules-before',''):
+            self.assertFalse(disposition.proposals.attach('5123456',{'fields':self.proposed,'reason':'Synthetic.'},revision))
+        self.assertIsNone(disposition.proposals.get('5123456',self.payload['stamp'],10,'rules-after'))
+
+    def test_a_source_change_during_generation_rejects_the_result_without_remembering_it(self):
+        revision=['rules-before']
+        def run(prompt):
+            result=self.propose_model(prompt)
+            revision[0]='rules-after'
+            return result
+        with self.assertRaisesRegex(ReviewUnavailable,'guidance changed'):
+            self.recommend_revision('rules-before',run,lambda:revision[0])
+        key=disposition.suggestion_key('5123456',self.payload,{},'rules-before')
+        self.assertIsNone(disposition.proposals.recall('5123456',key))
+        self.assertFalse(self.api.writes)
+
+    def test_a_source_change_during_cached_read_is_also_rejected(self):
+        self.recommend_revision('rules-before')
+        with self.assertRaisesRegex(ReviewUnavailable,'guidance changed'):
+            self.recommend_revision('rules-before',self.no_model,lambda:'rules-after')
+
+    def test_source_invalidation_still_preserves_explicit_selections(self):
+        self.recommend_revision('rules-before')
+        self.payload['current_fields']={'101':'seller'}
+        self.proposed={'101':'agent','102':'resolved'}
+        with self.assertRaisesRegex(ReviewUnavailable,'existing choice'):
+            self.recommend_revision('rules-after')
+        self.assertFalse(self.api.writes)
 
     def test_a_changed_draft_or_selection_is_a_new_question(self):
         self.recommend()
@@ -267,11 +386,79 @@ class DispositionTests(unittest.TestCase):
         self.assertIsNotNone(disposition.proposals.recall('5123456',
             disposition.suggestion_key('5123456',self.payload,self.payload['current_fields'])))
 
-    def test_the_live_prompt_requires_one_contact_with_its_dependent_disposition(self):
+    def test_both_paths_keep_a_supported_fallback_without_inventing_a_dependent_choice(self):
+        self.api.schema['fields'][1]['options'].append({'value':'synthetic_misc','name':'General/Misc/Other'})
+        self.api.schema['fields'].append(field(104,'General disposition',[('synthetic_junk','Spam/Junk')]))
+        self.api.schema['conditions'].append({'parent_field_id':101,'value':'synthetic_misc',
+            'child_fields':[{'id':104,'is_required':True,'required_on_statuses':{'type':'ALL_STATUSES'}}]})
+        self.proposed={'101':'synthetic_misc'}
+        reason='Contact category unknown; no supported dependent category.'
+        for draft_time in (False, True):
+            with self.subTest(draft_time=draft_time):
+                disposition.proposals.items={}
+                if draft_time:
+                    self.assertTrue(self.draft_time({'fields':self.proposed,'reason':reason}))
+                result=self.recommend()
+                self.assertEqual(result['fields'],{'101':'synthetic_misc'})
+                self.assertNotIn('Point of Contact is still required',result['reason'])
+                self.assertNotIn('104',result['fields'],'No-reply does not invent a spam category')
+                self.assertFalse(self.api.writes)
+
+    def test_answer_then_closing_thanks_chain_keeps_prior_reply_evidence_and_both_choices(self):
+        self.api.schema['fields'][1]['options'].append({'value':'synthetic_misc','name':'General/Misc/Other'})
+        self.api.schema['fields'].append(field(104,'General disposition',[('synthetic_junk','Spam/Junk')]))
+        self.api.schema['conditions'].append({'parent_field_id':101,'value':'synthetic_misc',
+            'child_fields':[{'id':104,'is_required':True,'required_on_statuses':{'type':'ALL_STATUSES'}}]})
+        self.proposed={'101':'synthetic_misc','104':'synthetic_junk'}
+        comments=[{'id':32,'public':True,'author_id':43,'body':'Thank you!'},
+            {'id':31,'public':True,'author_id':42,'body':'Synthetic answer to the original request.'}]
+        with patch.object(self.api,'_request',return_value={'comments':comments}):
+            result=disposition.recommend('5123456',self.payload,self.propose_model,lambda:self.api)
+        packet=json.loads(self.prompts[-1].split('Live Zendesk catalog and ticket evidence (JSON):\n')[1])
+        self.assertEqual([row['id'] for row in packet['recent_conversation']],[31,32],
+            'The owner needs the prior answer, not the latest thanks in isolation')
+        self.assertFalse(packet['recent_conversation'][0]['requester'])
+        self.assertTrue(packet['recent_conversation'][1]['requester'])
+        self.assertEqual(result['fields'],self.proposed)
+        disposition.proposals.items={}
+        self.assertTrue(self.draft_time({'fields':self.proposed,'reason':'Prior answer followed by closing thanks only.'}))
+        result=disposition.recommend('5123456',self.payload,self.no_model,lambda:self.api)
+        self.assertEqual(result['fields'],self.proposed)
+        self.assertFalse(self.api.writes)
+
+    def test_both_paths_preserve_role_specific_assessment_photo_branches(self):
+        # Transport QA only: the owning source, not Router code, chooses a role
+        # and topic. Synthetic proposals must survive without a hardcoded map.
+        self.api.schema['fields'][2]['options'].append({'value':'synthetic_agent_assessment','name':'Assessment'})
+        self.api.schema['fields'][3]['options'].append({'value':'synthetic_seller_assessment','name':'Assessment'})
+        for role,child in (('agent','102'),('seller','103')):
+            expected={'101':role,child:f'synthetic_{role}_assessment'}
+            self.proposed=expected
+            for draft_time in (False,True):
+                with self.subTest(role=role,draft_time=draft_time):
+                    disposition.proposals.items={}
+                    before=copy.deepcopy(self.api.ticket)
+                    if draft_time:
+                        self.assertTrue(self.draft_time({'fields':expected,'reason':'Synthetic assessment-photo issue.'}))
+                        result=disposition.recommend('5123456',self.payload,self.no_model,lambda:self.api)
+                    else:
+                        comments=[{'id':30,'public':True,'author_id':43,
+                            'body':f'I am the {role}. The photo upload cannot be submitted from the form.'}]
+                        with patch.object(self.api,'_request',return_value={'comments':comments}):
+                            result=disposition.recommend('5123456',self.payload,self.propose_model,lambda:self.api)
+                        packet=json.loads(self.prompts[-1].split('Live Zendesk catalog and ticket evidence (JSON):\n')[1])
+                        self.assertIn(f'I am the {role}',packet['requester_messages'][0]['body'])
+                    self.assertEqual(result['fields'],expected)
+                    self.assertEqual(self.api.ticket,before)
+                    self.assertFalse(self.api.writes)
+
+    def test_the_live_prompt_defers_selection_to_the_same_owner_as_draft_time(self):
         self.recommend()
         prompt=self.prompts[0]
         self.assertIn('point_of_contact map',prompt)
-        self.assertIn('never return a dependent disposition without its Point of Contact',prompt)
+        self.assertIn('AGENTS.md → Disposition selection',prompt)
+        self.assertNotIn('A usable chain is exactly one',prompt,
+            'The transport must not tell the model to discard a supported contact when a child is uncertain')
 
 
 if __name__=='__main__':unittest.main()

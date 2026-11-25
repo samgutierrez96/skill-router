@@ -1,6 +1,11 @@
 /* Workflow hierarchy uses separate reading, warning and next-step surfaces. */
 #note-status-panel:not([hidden]) { display:block; padding:4px 12px; border:0; background:transparent; color:var(--text-muted,#736D68); }
 #note-status-message { margin:0; }
+/* The latest edit owns the visible outcome; an old post is history, not success. */
+#note-correction-status:not([hidden]) { padding:12px 14px; border:1px solid var(--border-strong,#DEDAD7); border-radius:8px; line-height:1.5; }
+#note-correction-status[data-outcome="attention"] { color:var(--attention-heading,#9D3032); background:var(--attention-surface,#FAE4E4); border-color:var(--attention-border,#E9C2C2); }
+#notes-badge[data-outcome="attention"] { color:var(--error-text,#C34143); }
+#note-correction-status[data-outcome="success"] { color:var(--success-text,#007F5E); background:var(--success-surface,#EBF5EE); }
 /* Small closed control; request text appears only in the user-opened bubble. */
 #feedback-context-bar { position:relative; z-index:6; flex:none; display:flex; align-items:center; gap:8px; width:auto; max-width:100%; padding:0; margin:0; }
 #request-bubble { position:relative; flex:none; min-width:0; border:1px solid var(--border-strong,#DEDAD7); border-radius:16px; background:var(--card-surface,#FFFFFF); color:var(--text-body,#403E3C); }
@@ -25,6 +30,28 @@
 #feedback-copy-text { display:block; width:100%; height:40dvh; max-height:none; border:1px solid var(--border-strong,#DEDAD7); border-radius:8px; font-size:13px; }
 #feedback-copy-fallback form { margin-top:12px; text-align:right; }
 .composer-heading { flex-wrap:wrap; justify-content:flex-start; gap:4px 12px; min-height:32px; }
+#composer-size-reset { flex:none; min-height:28px; padding:3px 8px; border:0; border-radius:6px; background:transparent; color:var(--link-color,#0040E6); font-size:11px; font-weight:500; box-shadow:none; transform:none; }
+#composer-size-reset:hover { background:var(--surface-warm,#FAF8F7); }
+#composer-size-reset:focus-visible { outline:2px solid var(--focus-accent,#0040E6); outline-offset:2px; }
+/* One bottom-anchored field. Suggestions grow above it, never below it. Size is
+   a local presentation preference, not permission to enable/disable macros. */
+.workspace[data-composer-sizing] > .conversation-body { flex:1 1 0; }
+.workspace > footer.composer-area { align-content:end; }
+.workspace > .composer-area > .composer-heading { order:10; grid-column:1 / -1; }
+.workspace > .composer-area > .macro-anchor { order:20; }
+.workspace > .composer-area > .correction-mode { order:25; }
+.workspace > .composer-area > .search { order:30; }
+.workspace > .composer-area > .hint { order:40; }
+.workspace > .composer-area > .photo-panel { order:40; }
+.workspace > .composer-area:has(> .photo-panel:not([hidden]):not([open])) > .composer-heading { grid-column:1 / 3; }
+.workspace > .composer-area > .photo-panel:not([open]) { order:10; grid-column:3; align-self:center; }
+.workspace .composer-area #query { resize:none; max-height:none; }
+#composer-resizer { position:absolute; z-index:3; top:-6px; left:0; right:0; height:13px; cursor:row-resize; touch-action:none; }
+#composer-resizer::after { content:''; position:absolute; top:4px; left:calc(50% - 22px); width:44px; height:3px; border-radius:2px; background:var(--text-subtle,#9D9893); }
+#composer-resizer:hover::after,#composer-resizer:focus-visible::after,
+html[data-composer-resizing] #composer-resizer::after { background:var(--focus-accent,#0040E6); }
+#composer-resizer:focus-visible { outline:2px solid var(--focus-accent,#0040E6); outline-offset:1px; }
+html[data-composer-resizing],html[data-composer-resizing] * { cursor:row-resize !important; user-select:none !important; }
 .composer-heading:has(#feedback-context-bar:not([hidden])) > .composer-label { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
 .composer-heading > #composer-guide-open { margin-left:auto; }
 .composer-heading > #macro-library-open { margin-left:auto; }
@@ -49,8 +76,8 @@
 .correction-receipt > details > summary strong { color:inherit; font-size:12px; }
 .correction-receipt > details > summary:focus-visible { outline:2px solid var(--focus-accent,#0040E6); outline-offset:3px; border-radius:3px; }
 .correction-receipt > details[open] { padding:8px 12px; border:1px solid var(--border-soft,#ECE9E7); border-radius:8px; background:var(--surface,#FFFFFF); }
-/* The eligible macro strip keeps its space even when it has no match. Its
-   shared stylesheet owns visibility; hiding it here makes the input jump. */
+/* The macro stylesheet owns the tray; Auto has no blank reserved strip.
+   A manually chosen panel keeps its space while suggestions change. */
 /* Ticket utilities share one line instead of a second full-height header.
    The escalation action remains selectable before any handoff. */
 .workspace:has(#ticket-header-link:not([hidden])) > .conversation-context { display:flex; flex-wrap:wrap; align-items:center; gap:6px 12px; padding-top:8px; padding-bottom:8px; }
@@ -74,6 +101,7 @@
   .workspace:has(#ticket-header-link:not([hidden])) .composer-heading > #macro-library-open { grid-area:2 / 1; justify-self:start; margin-left:0; }
   .workspace:has(#ticket-header-link:not([hidden])) .composer-heading > #call-wording-open { grid-area:2 / 2; justify-self:start; }
   .workspace:has(#ticket-header-link:not([hidden])) .composer-heading > #macro-learning-open { grid-area:3 / 1 / 4 / -1; justify-self:end; }
+  .workspace:has(#ticket-header-link:not([hidden])) .composer-heading > #composer-size-reset { grid-area:2 / 3; justify-self:end; }
   .workspace:has(#ticket-header-link:not([hidden])) .composer-heading > #composer-guide-open { grid-area:2 / 4; justify-self:end; margin-left:0; }
 }
 /* Session information stays by the workflow title, not in the reader. */

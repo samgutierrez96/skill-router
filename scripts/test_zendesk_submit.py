@@ -414,8 +414,15 @@ class HTTPTests(unittest.TestCase):
             self.assertEqual(request({**body,'assignee_id':42}),400)
             self.assertEqual(request(body,{'Origin':'https://attacker.invalid'}),403)
             directory.assert_not_called()
-        def recommend(number,payload,run):
+        options={'status':'finished','ticket_id':'5123456'}
+        with patch.object(submit.TicketActions,'options',return_value=options), \
+             patch.object(server,'disposition_source_revision',return_value='synthetic-rules'):
+            self.assertEqual(request({'action':'options','ticket_id':'5123456'}),200)
+            self.assertEqual(options['disposition_source_revision'],'synthetic-rules')
+        def recommend(number,payload,run,*,source_revision,revision_check):
             self.assertEqual(number,'5123456')
+            self.assertEqual(source_revision,server.disposition_source_revision())
+            self.assertEqual(revision_check(),source_revision)
             return run('Synthetic disposition-only operator question.')
         with patch.object(server.zendesk_disposition,'recommend',side_effect=recommend) as proposal, \
              patch.object(server,'run_owned_project',return_value={'status':'finished','fields':{}}) as native:

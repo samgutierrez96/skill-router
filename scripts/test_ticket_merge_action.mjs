@@ -58,19 +58,25 @@ try{
   const preview=async()=>{await dialog.locator('[data-merge-preview-button]').click();await dialog.locator('[data-merge-confirm]').waitFor();};
   await page.goto(origin);assert.equal(calls.length,0);
   await open();assert.equal(calls.length,0,'Opening the card/dialog is inert');
+  assert.equal(await dialog.locator('[data-merge-ack]').isVisible(),false,'Do not show consent before a usable ticket preview');
+  await dialog.screenshot({path:'/tmp/skill-router-merge-action-selection.png'});
   assert.equal(await dialog.locator('[data-merge-target]').inputValue(),'','No Zendesk suggestion is required');
   await dialog.locator('[data-merge-preview-button]').click();assert.equal(calls.length,0,'Missing ID/note cannot preview or merge');
   await fill();await preview();
   assert.equal(calls.length,1);assert.equal(submits,0);
+  assert.equal(await dialog.locator('[data-merge-ack]').isVisible(),true,'Consent belongs to the reviewed preview');
+  assert.equal(await dialog.locator('[data-merge-ack]').isEnabled(),true);
   assert.equal(await dialog.locator('[data-merge-confirm]').isDisabled(),true);
   assert.equal(await dialog.locator('img').count(),0);assert.equal(await page.evaluate(()=>window.injected),undefined);
   assert.match(await dialog.locator('[data-merge-preview]').innerText(),/5123456|5123457/);
   await dialog.locator('[data-merge-target]').fill('5123458');
+  assert.equal(await dialog.locator('[data-merge-ack]').isVisible(),false,'Changing direction hides stale consent');
   assert.equal(await dialog.locator('[data-merge-confirm]').isHidden(),true,'Edited direction invalidates the preview');
   await dialog.locator('[data-merge-target]').fill('5123457');await preview();
   await dialog.locator('[data-merge-ack]').check();
   await dialog.locator('[data-merge-confirm]').evaluate(button=>{button.click();button.click();});
   await dialog.locator('[data-merge-verify]').waitFor();assert.equal(submits,1,'Double click submits once');
+  assert.equal(await dialog.locator('[data-merge-ack]').isVisible(),false,'Accepted merges never ask for consent again');
   assert.equal(await dialog.locator('[data-merge-target]').isDisabled(),true);
   assert.deepEqual(await page.evaluate(()=>opened),[],'No automatic ticket switch');
   await dialog.locator('[data-merge-verify]').click();
@@ -100,6 +106,7 @@ try{
   await open();await fill();holdPreview={};await dialog.locator('[data-merge-preview-button]').click();
   await page.waitForFunction(()=>document.querySelector('.ticket-merge-message').textContent.includes('Checking'));
   while(!holdPreview.resolve)await new Promise(resolve=>setTimeout(resolve,10));
+  assert.equal(await dialog.locator('[data-merge-ack]').isVisible(),false,'No disabled consent while the preview is loading');
   await page.evaluate(()=>window.current.ticket_id='5123458');holdPreview.resolve();holdPreview=null;
   await page.waitForFunction(()=>document.querySelector('.ticket-merge-message').textContent.includes('changed'));
   assert.equal(await dialog.locator('[data-merge-confirm]').isHidden(),true);
@@ -109,6 +116,7 @@ try{
   // A new static page with an old server must explain activation, not pretend a merge.
   missing=true;await open();await fill();await dialog.locator('[data-merge-preview-button]').click();
   await page.waitForFunction(()=>document.querySelector('.ticket-merge-message').textContent.includes('running server'));
+  assert.equal(await dialog.locator('[data-merge-ack]').isVisible(),false,'Failed previews cannot expose consent');
   assert.equal(await dialog.locator('[data-merge-confirm]').isHidden(),true);missing=false;
   await dialog.getByRole('button',{name:'Cancel',exact:true}).click();
 

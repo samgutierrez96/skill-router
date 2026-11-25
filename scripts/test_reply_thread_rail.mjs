@@ -57,13 +57,15 @@ try{
   },value);
   const ids=()=>scroll.locator('.ticket-chat-message').evaluateAll(nodes=>nodes.map(node=>node.dataset.messageId));
 
-  // The rail is the conversation surface; the main column keeps the message
-  // being answered plus the draft.
+  // The rail owns the desktop conversation; the main column keeps only a
+  // compact manual fallback when no draft is available or running.
   await show(ticket());
   assert.equal(await rail.isVisible(),true,'The reply rail is visible for an active ticket');
   assert.equal(await page.locator('#ticket-incoming .ticket-chat').count(),0,'The conversation is not duplicated in the main column');
   assert.equal(await chain.count(),1);
   assert.match(await page.locator('#ticket-incoming .ticket-incoming-message').textContent(),/Thursday does not work after all/);
+  assert.equal(await page.locator('.ticket-incoming-context').isVisible(),false,'The message is not repeated beside the rail');
+  assert.equal(await page.locator('[data-incoming-draft]').isVisible(),true,'Undrafted idle work retains the compact manual fallback');
   assert.match(await page.locator('#thread-rail-sub').textContent(),/Alex Example · 4 retrieved messages/);
   assert.equal(await page.locator('#thread-rail-link').getAttribute('href'),`https://opendoor.zendesk.com/agent/tickets/${ticketId}`);
   assert.equal(await scroll.getAttribute('aria-label'),'Ticket conversation');
@@ -107,6 +109,7 @@ try{
   await page.waitForFunction(before=>Math.round(document.querySelector('section.workspace').getBoundingClientRect().width)>before,wideWidth);
   assert.equal(await workspaceWidth()>wideWidth,true,'The draft takes the reclaimed width');
   assert.equal(await page.locator('#thread-rail-toggle').isVisible(),true,'A collapsed rail stays reachable');
+  assert.equal(await page.locator('[data-incoming-draft]').isVisible(),false,'Collapsing the rail cannot create another drafting action');
   await page.locator('#thread-rail-toggle').click();
   assert.equal(await rail.isVisible(),true);
   assert.equal(await railState(),'open');

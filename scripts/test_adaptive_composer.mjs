@@ -57,7 +57,7 @@ try{
     assert.equal(await page.locator('#workflow-form').isVisible(),false,'Stale stage cannot ask to finish an already posted note');
     assert.equal(await page.locator('#correction-receipt').isVisible(),true,'The distinct source-save blocker stays visible');
     assert(await visible('#query'),`${theme} ${width}×${height}: composer visible`);
-    if(height===1100){assert.equal(fit.scrolls,false);assert(fit.gap>=0&&fit.gap<60,`Short result has no empty middle: ${JSON.stringify(fit)}`);assert(fit.bottom<height-150,'Short composer follows content instead of stretching to the bottom');}
+    if(height===1100){assert.equal(fit.scrolls,false);assert(fit.gap>=0);assert(Math.abs(fit.bottom-height)<3,'Short and long conversations share the same bottom-anchored composer');}
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
     if(process.env.ADAPTIVE_SCREENSHOT&&height===1100)await page.screenshot({path:process.env.ADAPTIVE_SCREENSHOT.replace('.png',`-short-${theme}.png`)});
     const long={status:'finished',route:'xa-quick-slack',workflow_id:'synthetic-long',result:note(100),
@@ -110,5 +110,5 @@ try{
   assert.equal(await page.locator('#workflow-heading').textContent(),'Request blocked · No new post');
   assert.doesNotMatch(await page.locator('#workflow-message').textContent(),/✓ OpsHub note posted/);
   assert.deepEqual(errors,[]);assert.equal(calls.some(c=>c.path==='/api/run'||/apply-correction|zendesk-submit|zendesk-notes/.test(c.path)),false);
-  console.log('PASS: short results follow content, long controls stay pinned, both themes/five sizes, growing input, receipt-consistent labels, no duplicate post, preserved source blockers, legacy/source-refresh guards and no operational requests.');
+  console.log('PASS: short/long results retain a bottom-anchored composer, long controls stay pinned, both themes/five sizes, growing input, receipt-consistent labels, no duplicate post, preserved source blockers, legacy/source-refresh guards and no operational requests.');
 }finally{await browser.close();server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}

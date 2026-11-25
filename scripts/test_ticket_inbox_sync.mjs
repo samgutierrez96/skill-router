@@ -98,4 +98,22 @@ const limitPoll=queuedLimit.sync(), limitPull=queuedLimit.sync({manual:true});
 unblockLimit();await limitPoll;
 assert.equal((await limitPull).ok,false);
 assert.equal(limitedReads,1,'A queued refresh cannot bypass a newly reported rate limit');
+let activityClock=0,activityLimited=true,activityReads=0,activityDiscoveries=0;
+const many=Array.from({length:42},(_,i)=>({ticket_id:String(5123400+i),updated_at:'same'}));
+const replyLimit=Sync.create({document,now:()=>activityClock,changed:()=>{},activityChanged:()=>{},request:async payload=>{
+  if(payload.action==='discover'){
+    activityDiscoveries++;
+    return {status:'finished',tickets:many,saved_tickets:many,has_more:false};
+  }
+  activityReads++;
+  if(activityLimited){const error=Error('Synthetic reply quota');error.errorKind='rate_limited';error.retryAfter=60;throw error;}
+  return {status:'finished',tickets:payload.ticket_ids.map(ticket_id=>({ticket_id,available:true,reply_received:false}))};
+}});
+assert.equal((await replyLimit.sync()).ok,false);
+assert.equal(activityReads,1,'A comment-read quota failure stops the remaining queued batches');
+await replyLimit.sync({manual:true});assert.equal(activityReads,1);assert.equal(activityDiscoveries,1,
+  'A reply quota pause must also pause new discovery requests, including manual refresh');
+activityClock=61000;activityLimited=false;
+assert.equal((await replyLimit.sync({manual:true})).ok,true);
+assert.equal(activityReads,4,'One normal bounded pass resumes after the reported cooldown');
 console.log('PASS: paginated inbox discovery, hidden-page pause, failure preservation/retry, request deduplication and undrafted sidebar search.');

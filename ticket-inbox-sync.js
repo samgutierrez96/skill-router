@@ -17,8 +17,10 @@
         ...(Number.isFinite(data.history_updated_at) ? {history_updated_at:data.history_updated_at} : {})};
     throw Error('The automatic draft response did not identify this ticket. No draft was applied.');
   }
-  function createAutoDrafts({document, enabled, known, canStart, draft, limit = 2}) {
-    const queued = new Map(), active = new Set(), attempted = new Set();
+  function createAutoDrafts({document, enabled, known, canStart, draft, changed = () => {}, limit = 2,
+      now = Date.now, deferMs = 15000}) {
+    const queued = new Map(), active = new Map(), attempted = new Set(), latest = new Map();
+    const resumeAt = new WeakMap();
     const key = item => `${item.ticket_id}:${item.draft_incoming_id}`;
     function pump() {
       if (document.hidden || !enabled()) return;
@@ -26,26 +28,54 @@
         if (active.size >= limit) break;
         if (active.has(number)) continue;
         if (attempted.has(key(item)) || known(item)) { queued.delete(number); continue; }
+        if ((resumeAt.get(item) || 0) > now()) continue;
         if (!canStart(item)) continue;
-        queued.delete(number); active.add(number); attempted.add(key(item));
+        queued.delete(number); active.set(number,item); attempted.add(key(item));
         // Reserve synchronously; repeated focus/poll events cannot start a twin.
-        // No model retry loop: failures stay visible for deliberate review.
-        Promise.resolve().then(() => draft(item)).catch(() => {}).finally(() => {
+        // Only a client-confirmed pause BEFORE submission releases the attempt.
+        // Errors, cancellation and provider responses never authorize a retry.
+        Promise.resolve().then(() => draft(item, () => latest.get(number) === item)).then(outcome => {
+          if (outcome?.deferred !== true) return;
+          attempted.delete(key(item));
+          // Never resurrect invalidated evidence or replace a newer message.
+          if (latest.get(number) !== item || known(item)) return;
+          resumeAt.set(item, now() + Math.max(1000, deferMs));
+          queued.set(number,item);
+        }).catch(() => {}).finally(() => {
           active.delete(number); pump();
         });
       }
+      changed();
     }
     function observe(items) {
       for (const item of items) {
         if (!/^[1-9][0-9]{4,14}$/.test(String(item.ticket_id))) continue;
         if (item.available !== true || !Number.isSafeInteger(item.draft_incoming_id) || item.draft_incoming_id <= 0) {
-          queued.delete(item.ticket_id); continue;
+          queued.delete(item.ticket_id); latest.delete(item.ticket_id); continue;
         }
-        queued.set(item.ticket_id, item); // Coalesce a burst to the latest message.
+        // A lagging inbox result for an already-drafted/attempted message must
+        // not displace fresher live-message work that is paused or in flight.
+        if (known(item) || (attempted.has(key(item))
+            && active.get(item.ticket_id)?.draft_incoming_id !== item.draft_incoming_id)) continue;
+        // Retain the original target (including any preflight-verified caller)
+        // across polls for this message, not a newly observed replacement.
+        const previous = latest.get(item.ticket_id);
+        const target = previous?.draft_incoming_id === item.draft_incoming_id ? previous
+          : {ticket_id:item.ticket_id,draft_incoming_id:item.draft_incoming_id,available:true};
+        latest.set(item.ticket_id,target);
+        queued.set(item.ticket_id,target); // Coalesce a burst to the latest message.
       }
       pump();
     }
-    return {observe, pump};
+    // Read-only presentation state, never authority to start/retry a request.
+    const isPending = (number, incomingId) => {
+      const item = queued.get(number);
+      // Include the synchronous reservation before draft() creates its request,
+      // so a queue update cannot briefly flash the manual fallback.
+      return Boolean(enabled() && (active.get(number)?.draft_incoming_id === incomingId
+        || item && item.draft_incoming_id === incomingId && !attempted.has(key(item)) && !known(item)));
+    };
+    return {observe, pump, isPending};
   }
   function create({document, request, changed, activityChanged = null, status = () => {}, settled = () => {}, now = Date.now}) {
     let pending = null;
@@ -62,6 +92,7 @@
       let available = true;
       for (let start = 0; start < due.length; start += 20) {
         if (document.hidden) return false;
+        if (now() < limitedUntil) return false;
         const batch = due.slice(start,start + 20), ids = batch.map(ticket=>ticket.ticket_id);
         try {
           const data = await request({action:'activity',ticket_ids:ids});
@@ -77,7 +108,13 @@
             } else available = false; // Failed checks retry next pass, preserving prior evidence.
           }
           activityChanged(data.tickets, discovery);
-        } catch { available = false; }
+        } catch (error) {
+          available = false;
+          if (error.errorKind === 'rate_limited') {
+            limitedUntil = Math.max(limitedUntil,now() + Math.max(1000,(Number(error.retryAfter)||60)*1000));
+            return false; // Do not continue queued comment batches during a quota pause.
+          }
+        }
       }
       return available;
     }
@@ -112,6 +149,7 @@
           const discovered = new Set();
           for (let page = 1; page <= 100; page++) {
             if (document.hidden) return {ok:false, message:'Refresh paused while this window is hidden.'};
+            if (now() < limitedUntil) return {ok:false, message:'Zendesk refresh paused until its reported retry time.'};
             const data = await request({action:'discover', page});
             if (data.status !== 'finished' || !Array.isArray(data.tickets)
                 || !Array.isArray(data.saved_tickets)) throw Error('Inbox unavailable');
@@ -128,7 +166,9 @@
               const retained = [...checked].filter(([id,item])=>item.reply && !discovered.has(id))
                 .map(([ticket_id])=>({ticket_id}));
               repliesAvailable = await replies(retained,data,manual) && repliesAvailable;
-              const message = repliesAvailable ? '' : 'Reply checks unavailable for some tickets. Last verified activity is kept; retrying automatically.';
+              const message = repliesAvailable ? '' : now() < limitedUntil
+                ? 'Reply checks paused for Zendesk limits. Last verified activity is kept until the reported retry time.'
+                : 'Reply checks unavailable for some tickets. Last verified activity is kept; retrying automatically.';
               status(message);
               failures = 0; retryAt = 0; signInRequired = false;
               settled();

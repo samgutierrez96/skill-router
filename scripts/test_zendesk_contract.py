@@ -84,6 +84,61 @@ class ZendeskContractTests(unittest.TestCase):
         with patch.object(Path, 'read_text', changed_recipe):
             self.assertNotEqual(before, server.workflow_source_revision('zendesk'))
 
+    def test_disposition_selection_owner_is_verified_loaded_and_revision_tracked(self):
+        item=next(x for x in server.load_registry() if x['id']=='zendesk')
+        skill=server.read_skill(item)
+        source=Path(skill['source'])
+        rules=source.parent.parent.parent/'AGENTS.md'
+        owned=server.owning_source_catalog().snapshot('zendesk')
+        text=owned[str(rules)]['text']
+        selection=text.split('## Disposition selection\n',1)[1].split('\n## ',1)[0]
+        handoff=server.build_handoff(skill,'Synthetic acknowledgment-only disposition review.',[])
+        self.assertIn(selection,handoff,'The draft-time path receives the actual verified owner')
+        self.assertIn('AGENTS.md` → Disposition selection',source.read_text())
+        before=server.workflow_source_revision('zendesk')
+        original=Path.read_text
+        def changed(path,*args,**kwargs):
+            value=original(path,*args,**kwargs)
+            return value.replace(selection,selection+'\nSynthetic selection revision.\n') if path==rules else value
+        with patch.object(Path,'read_text',changed):
+            self.assertNotEqual(before,server.workflow_source_revision('zendesk'),
+                'Retained sessions must invalidate their old disposition guidance')
+
+    def test_reply_disposition_owner_separates_saved_values_from_current_review_choices(self):
+        item=next(x for x in server.load_registry() if x['id']=='zendesk')
+        skill=server.read_skill(item)
+        source=Path(skill['source'])
+        rules=source.parent.parent.parent/'AGENTS.md'
+        owned=server.owning_source_catalog().snapshot('zendesk')
+        selection=owned[str(rules)]['text'].split('## Disposition selection\n',1)[1].split('\n## ',1)[0]
+        self.assertIn('**Reassess after a reply:**',selection)
+        self.assertIn('current_values',selection)
+        self.assertIn('current_fields',selection)
+        self.assertIn('not immutable operator selections',selection)
+        self.assertIn('Do not retain Spam/Junk',selection)
+        self.assertNotIn('preserve existing nonempty choices',selection)
+        self.assertIn(selection,server.build_handoff(skill,'Synthetic reply with new information.',[]))
+        self.assertIn('### Reply-driven disposition checks',owned[str(source.with_name('VERIFICATION.md'))]['text'])
+
+    def test_assessment_photo_disposition_separates_sender_role_from_issue(self):
+        item=next(x for x in server.load_registry() if x['id']=='zendesk')
+        skill=server.read_skill(item)
+        source=Path(skill['source'])
+        rules=source.parent.parent.parent/'AGENTS.md'
+        owned=server.owning_source_catalog().snapshot('zendesk')
+        selection=owned[str(rules)]['text'].split('## Disposition selection\n',1)[1].split('\n## ',1)[0]
+        photo=selection.split('**Assessment photo submission:**',1)[1].split('**Closing thanks',1)[0]
+        for required in ('Zendesk sender', 'disabled Submit button',
+                         'Seller → Assessment or Agent → Assessment',
+                         'does not by itself make the sender a Seller',
+                         'missing role rather than substituting General/Misc/Other',
+                         'digital checkout or listing photos'):
+            self.assertIn(required,photo)
+        self.assertIn(photo,server.build_handoff(skill,'Synthetic photo-submission disposition review.',[]))
+        verification=source.with_name('VERIFICATION.md')
+        self.assertIn(str(verification),owned)
+        self.assertIn('### Assessment-photo disposition checks',owned[str(verification)]['text'])
+
     def test_focused_agent_photo_card_is_owned_linked_and_revision_tracked(self):
         item = next(x for x in server.load_registry() if x['id'] == 'zendesk')
         source = Path(item['source'])

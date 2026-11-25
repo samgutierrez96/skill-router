@@ -1,0 +1,57 @@
+"""Compact history reads use synthetic local state, never live conversations."""
+import json
+from http.client import HTTPConnection
+import threading
+import unittest
+from unittest.mock import patch
+
+import server
+from test_support import isolate_app_state
+
+
+class HistoryRefreshTests(unittest.TestCase):
+    def setUp(self):
+        isolate_app_state(self)
+        self.history = server._chat_history
+        self.history.start('synthetic', 'Synthetic saved request', {'workflow_route':'zendesk', 'ticket_id':'5123456'})
+        self.history.finish('synthetic', {'status':'finished', 'result':'Synthetic saved reply.'})
+        self.http = server.ThreadingHTTPServer(('127.0.0.1', 0), server.Handler)
+        threading.Thread(target=self.http.serve_forever, daemon=True).start()
+        self.addCleanup(self.http.server_close)
+        self.addCleanup(self.http.shutdown)
+
+    def request(self, payload):
+        connection = HTTPConnection('127.0.0.1', self.http.server_port, timeout=5)
+        self.addCleanup(connection.close)
+        connection.request('POST', '/api/chat-history', json.dumps(payload), {'Content-Type':'application/json'})
+        response = connection.getresponse()
+        self.assertEqual(response.status, 200)
+        return json.loads(response.read())
+
+    def test_unchanged_poll_skips_history_recovery_and_large_transcripts(self):
+        first = self.request({})
+        self.assertEqual(len(first['runs']), 1)
+        with patch.object(self.history, 'list', side_effect=AssertionError('Unchanged history rebuilt')):
+            second = self.request({'revision':first['revision']})
+        self.assertEqual(second, {'status':'finished', 'unchanged':True, 'revision':first['revision']})
+        self.assertLess(len(json.dumps(second)), 150)
+        self.history.update_display('ticket:5123456', title='Synthetic renamed ticket')
+        changed = self.request({'revision':first['revision']})
+        self.assertNotEqual(changed['revision'], first['revision'])
+        self.assertEqual(changed['preferences']['ticket:5123456']['title'], 'Synthetic renamed ticket')
+
+    def test_read_receipt_does_not_return_every_customer_conversation(self):
+        with patch.object(self.history, 'list', side_effect=AssertionError('Read receipt rebuilt all history')):
+            self.assertEqual(self.request({'action':'mark_read', 'request_id':'synthetic'}), {'status':'finished'})
+        self.assertIsNotNone(self.history.items['synthetic']['seenAt'])
+
+    def test_revision_changes_for_draft_and_display_state_not_just_run_results(self):
+        revision = server.history_snapshot_revision()
+        server._ticket_chats.open('5123456')
+        self.assertNotEqual(server.history_snapshot_revision(), revision)
+        before = server.history_snapshot_revision()
+        self.assertEqual(server.history_snapshot_revision(), before, 'Read-only version checks never rewrite state')
+
+
+if __name__ == '__main__':
+    unittest.main()

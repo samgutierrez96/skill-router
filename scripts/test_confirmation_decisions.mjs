@@ -207,3 +207,48 @@ for (const text of [
   'Completed work\n\n- Same person\n- Separate customer',
 ]) assert.deepEqual(listed(text),[],text);
 console.log('PASS: Numbered and bulleted asks with slash- or or-separated offers become real controls; trailing explanation, options of a prior question and option labels stay out.');
+
+const callerOffer = 'Who called—Alex Example or Jordan Example?';
+const address = '123 Example Ln, Example City, TX 76177';
+const addressOffer = `Please confirm the property address: ${address}`;
+const lookupBlocker = 'The lookup did not return a verified match, so the escalation and note remain pending.';
+for (const prompt of [callerOffer, callerOffer.replace('—', ': '), callerOffer.replace('Who called', 'Which person called')]) {
+  assert.deepEqual(listed(prompt)[0].options.map(option => option.label),
+    ['Alex Example','Jordan Example','Someone else — provide the name']);
+  assert.equal(listed(prompt)[0].ask,true);
+}
+assert.deepEqual(listed('Who called—Stephanie Or Paul or Jordan Example?')[0].options.slice(0,2).map(option=>option.label),
+  ['Stephanie Or Paul','Jordan Example']);
+const addressPrompt = `Jordan Example is the caller. ${addressOffer}. ${lookupBlocker}`;
+assert.deepEqual(listed(addressPrompt)[0].options, [
+  {label:'Confirm address',answer:`Confirmed address: ${address}`},
+  {label:'Enter corrected address',answer:'Enter corrected address'},
+]);
+assert.equal(context.needsListedValue(listed(addressPrompt)[0].options[1]),true);
+assert.equal(listed(addressOffer+'?').length,1);
+assert.equal(listed(addressOffer).length,1,'An imperative needs no question mark');
+assert.equal(listed(addressOffer.replace('Example Ln', 'Example St.')).length,1,'Street abbreviations do not truncate the value');
+assert.equal(listed(addressOffer.replace('TX 76177', 'OR 97035')).length,1,'The state OR is not an alternative delimiter');
+assert.equal(listed(callerOffer+'\n\n'+addressOffer).length,2,'Caller and address stay independent');
+assert.doesNotMatch(listed(callerOffer)[0].options[0].answer,/address|merge|post|confirm/i);
+assert.doesNotMatch(listed(addressPrompt)[0].options[0].answer,/verified|match|sent|posted|Jordan/i);
+const remaining = detail({detail:addressPrompt,question:addressPrompt});
+assert.match(remaining,/Jordan Example is the caller/);
+assert.match(remaining,/lookup did not return a verified match/);
+assert.doesNotMatch(remaining,/Please confirm|123 Example/);
+assert.doesNotMatch(remaining,/\.\s*\./,'Removing a displayed confirmation leaves no stray punctuation');
+assert.equal(listed(callerOffer+'\n\nPlease confirm the street address.').length,1,'Unknown facts do not become confirmations');
+for (const prompt of [callerOffer,addressOffer]) {
+  for (const quoted of [`The customer said: ${prompt}`, `“${prompt}”`, '> '+prompt, '```\n'+prompt+'\n```']) {
+    assert.deepEqual(listed(quoted),[],quoted);
+  }
+}
+for (const prompt of [
+  'Who called—Alex Example or Alex Example?', 'Who called—Alex Example or post the note?',
+  'Who called—Alex Example or Jordan Example?'.replace(' or ', ' and '),
+  'Please confirm the property address.', 'Please confirm the property address: unknown.',
+  addressOffer+' or another property?', addressOffer+' if it is the right one.',
+  addressOffer.replace('123 Example', '123 Example or 456 Other'),
+  'Do not '+addressOffer, 'If it matches, '+addressOffer,
+]) assert.deepEqual(listed(prompt),[],prompt);
+console.log('PASS: Direct caller alternatives and supplied-address confirmations become scoped controls; unknown facts, lookup blockers, quotes and conditional values remain separate.');

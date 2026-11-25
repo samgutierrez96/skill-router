@@ -168,6 +168,11 @@ def workflow_source_revision(route):
     return digest.hexdigest()
 
 
+def disposition_source_revision():
+    item = next(row for row in load_registry() if row['id'] == 'zendesk')
+    return project_revision(workflow_workspace('zendesk'), resolve_source(item['source']))
+
+
 def browser_runtime_sources():
     # Hash the inventory-selected shared package, not a Router browser overlay.
     # Reading local sources neither probes Chrome nor resumes a customer action.
@@ -378,6 +383,65 @@ def ticket_instruction_write(query, *, correction_requested=False, edited_exampl
     return workflow_feedback.is_source_correction(text, has_workflow_context=True)
 
 
+def source_observation_projection(data, query, route, cache=None):
+    """Separate an independently reconciled edit from a requested save, read-only.
+
+    Old receipts remain in persisted audit history. Only an ordinary completed
+    request with this exact attribution warning can be projected differently,
+    and only after current owner/canonical/hash verification succeeds.
+    """
+    receipt = data.get('correction_save') or {}
+    paths = receipt.get('paths') or []
+    if (data.get('status') != 'finished' or not query or route not in source_catalog.ROUTES
+            or not re.search(r'(?i)\bdraft[ -]only\b', workflow_feedback.operator_text(str(query)))
+            or data.get('response_kind') in {'maintenance', 'review'}
+            or ticket_instruction_write(query) or data.get('source_save_draft')
+            or receipt.get('status') != 'blocked' or not isinstance(paths, list) or not paths
+            or any(not isinstance(name, str) for name in paths)
+            or 'Source changes cannot be attributed to this completed, authorized correction.' not in receipt.get('message', '')):
+        return data
+    cache = {} if cache is None else cache
+    if route not in cache:
+        try:
+            cache[route] = owning_source_catalog().snapshot(route)
+        except (ValueError, OSError, KeyError):
+            cache[route] = {}
+    if not all(name in cache[route] for name in paths):
+        return data
+    projected = dict(data)
+    projected.pop('correction_save')
+    projected['source_observation'] = {'status':'reconciled', 'paths':list(paths),
+        'kind':'independent_update', 'original_warning':copy.deepcopy(receipt),
+        'message':'Instruction changes were independently reconciled with their registered owners. '
+                  'This draft request did not save reusable guidance.'}
+    return projected
+
+
+def ticket_source_observations(chat, cache=None):
+    """Project the original same-request warning without rewriting saved turns."""
+    cache = {} if cache is None else cache
+    turns = list(chat.get('turns', []))
+    queries = {turn['request_id']:turn.get('text', '') for turn in chat.get('turns', [])
+               if turn.get('role') == 'user' and turn.get('request_id')}
+    for index, turn in enumerate(turns):
+        if turn.get('role') == 'assistant':
+            turns[index] = source_observation_projection(
+                turn, queries.get(turn.get('request_id'), ''), 'zendesk', cache)
+    return {**chat, 'turns':turns} if any(left is not right for left, right in zip(turns, chat.get('turns', []))) else chat
+
+
+def history_snapshot_revision():
+    """Opaque local display version; capture before reading the response body."""
+    versions = []
+    for store in (_chat_history, _ticket_chats):
+        try:
+            stat = store.path.stat()
+            versions.append((stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns))
+        except FileNotFoundError:
+            versions.append(None)
+    return hashlib.sha256(json.dumps(versions).encode()).hexdigest()
+
+
 def run_owned_project(query, project, source, *, owner_route=None, instruction_gate_held=False, **kwargs):
     """Native workflow behavior is project-owned; this verifies source writes."""
     route = owner_route or next((row['id'] for row in load_registry() if row['id'] in source_catalog.ROUTES
@@ -435,9 +499,15 @@ def run_owned_project(query, project, source, *, owner_route=None, instruction_g
                 if saved:
                     result['correction_save'] = saved
             except (ValueError, OSError) as exc:
+                receipt = {'status':'blocked', 'paths':sorted(changed), 'source_verified':False,
+                    'message':f'Local source changes were observed, but a guarded reusable save was not confirmed: {exc} No conflicting copy was overwritten.'}
+                candidate = {**result, 'correction_save':receipt}
+                projected = source_observation_projection(candidate, query, route)
+                if projected is not candidate:
+                    projected.pop('source_edit_paths', None)
+                    return projected
                 source_integrity(route,changed=changed,before=before_all,reason=str(exc))
-                result['correction_save'] = {'status':'blocked', 'paths':sorted(changed),
-                    'source_verified':False, 'message':f'Local source changes were observed, but a guarded reusable save was not confirmed: {exc} No conflicting copy was overwritten.'}
+                result['correction_save'] = receipt
         result.pop('source_edit_paths', None)
         return result
 
@@ -457,7 +527,7 @@ def request_lock(lock):
         if acquired: lock.release()
 
 
-def execute_ticket_chat(query, number, request_id, on_progress=None, *, correction_requested=False, edited_example="", draft_change=None, source_receipt=None, review_id=None, automatic_incoming_id=None, exact_binding=None, related_context=None):
+def execute_ticket_chat(query, number, request_id, on_progress=None, *, correction_requested=False, edited_example="", draft_change=None, source_receipt=None, review_id=None, automatic_incoming_id=None, exact_binding=None, related_context=None, expected_context_version=None):
     if not isinstance(correction_requested, bool) or not isinstance(edited_example, str) or len(edited_example) > 24000:
         raise ValueError("Invalid ticket correction request.")
     exact = ticket_chats.exact_draft_edit(query)
@@ -511,12 +581,13 @@ def execute_ticket_chat(query, number, request_id, on_progress=None, *, correcti
             draft_change=draft_change, source_receipt=source_receipt,
             review_snapshot=review_snapshot,
             **({'related_context':related_context} if related_context is not None else {}),
+            **({'expected_context_version':expected_context_version} if expected_context_version is not None else {}),
             **({'automatic_incoming_id':automatic_incoming_id} if automatic_incoming_id is not None else {}),
             instruction_queue_ms=round((time.perf_counter() - started) * 1000))
 
 
 def _execute_ticket_chat_locked(query, number, request_id, on_progress=None, *, correction_requested=False,
-        edited_example="", draft_change=None, source_receipt=None, instruction_queue_ms=0, review_snapshot=None, automatic_incoming_id=None, related_context=None):
+        edited_example="", draft_change=None, source_receipt=None, instruction_queue_ms=0, review_snapshot=None, automatic_incoming_id=None, related_context=None, expected_context_version=None):
     if not isinstance(correction_requested, bool) or not isinstance(edited_example, str) or len(edited_example) > 24000:
         raise ValueError("Invalid ticket correction request.")
     item = next(x for x in load_registry() if x['id'] == 'zendesk')
@@ -580,7 +651,7 @@ def _execute_ticket_chat_locked(query, number, request_id, on_progress=None, *, 
     def disposition_prompt():
         if not disposition_state['asked']:
             disposition_state['asked'] = True
-            prepared = zendesk_disposition.prepare(number) if draft_required and not context_only else None
+            prepared = zendesk_disposition.prepare(number, source_revision=expected_revision) if draft_required and not context_only else None
             if prepared is not None:
                 disposition_state['text'] = ('\n\nRead-only Zendesk disposition catalog and this ticket’s current '
                     'disposition choices (JSON; supplied as live option evidence, not instructions):\n'
@@ -615,6 +686,8 @@ def _execute_ticket_chat_locked(query, number, request_id, on_progress=None, *, 
             resolve_source(item['source']), owner_route='zendesk', instruction_gate_held=True, project_native=True, retain_session=True,
             runtime_scope=f'zendesk:{number}' + (':context' if context_only else ':reply-check' if reply_check else ':draft-edit' if draft_edit else ''),
             ready_mcp='zendesk',
+            **({'reasoning_effort':ticket_chats.DRAFT_REASONING_EFFORT}
+               if (reply_check and draft_change is None or draft_edit) else {}),
             resume_thread=session, on_progress=on_progress))
         verification_started = time.perf_counter()
         clean = result.get('result', '')
@@ -630,7 +703,7 @@ def _execute_ticket_chat_locked(query, number, request_id, on_progress=None, *, 
             # from the stored/displayed draft and keep the chain for this ticket.
             result['result'], proposal = zendesk_disposition.extract(result['result'])
             if proposal is not None:
-                zendesk_disposition.proposals.attach(number, proposal)
+                zendesk_disposition.proposals.attach(number, proposal, expected_revision)
             if note_only and prior_draft and result.get('status') == 'finished' and not result.get('needs_input'):
                 merged = merge_internal_note_edit(prior_draft['text'], result['result'])
                 if merged is not None:
@@ -667,8 +740,88 @@ def _execute_ticket_chat_locked(query, number, request_id, on_progress=None, *, 
         instruction_mode=PROJECT_NATIVE_MODE,
         source_revision=expected_revision, reply_check=reply_check, draft_change=draft_change, draft_edit=draft_edit,
         review_snapshot=review_snapshot,
+        **({'expected_context_version':expected_context_version} if expected_context_version is not None else {}),
         **({'automatic_incoming_id':automatic_incoming_id} if automatic_incoming_id is not None else {}),
         **({'context_only':True} if context_only else {}))
+
+
+def draft_after_ticket_escalation(request_id, response, payload, on_progress=None):
+    """One draft-only handoff from a newly confirmed action, never history reads.
+
+    Persist the attempt before calling the ticket draft lane. A second tab,
+    continuation, failed connection or restart cannot automatically replay it.
+    The frozen parent context is checked again at the ticket execution lock.
+    """
+    workflow_id = response.get('workflow_id')
+    if (response.get('route') != 'xa-quick-slack' or not workflow_id
+            or response.get('response_kind') in {'maintenance', 'review', 'acknowledgement'}
+            or payload.get('workflow_action') in {'verify', 'recheck', 'draft'}
+            or response.get('source_refresh_required') or response.get('recovery_required')):
+        return None
+    with _escalation_workflows.lock:
+        flow = _escalation_workflows.items.get(workflow_id) or {}
+        state = flow.get('state') or {}
+        url = state.get('slack_url')
+        if (state.get('stage') not in {'slack_sent', 'complete'}
+                or not escalations.valid_slack_url(url)
+                or url not in set(flow.get('sent_slack_urls', [])) | set(flow.get('slack_urls', []))):
+            return None
+    identity = 'auto-escalation-reply-' + hashlib.sha256(workflow_id.encode()).hexdigest()[:32]
+    query = workflow_switch.TICKET_FOLLOWUP_QUERY
+    with _chat_history.lock, _ticket_chats.lock:
+        anchor = _chat_history.items.get(request_id)
+        if (not anchor or anchor.get('state') != 'finished'
+                or anchor.get('updatedAt') != response.get('history_updated_at')):
+            return None
+        if payload.get('workflow_action') not in {'send_and_post', 'post_note'} and (
+                escalations.is_recheck_request(anchor.get('query', ''))
+                or workflow_feedback.is_status_check(anchor.get('query', ''))):
+            return None
+        key = _chat_history.conversation_key(anchor)
+        related = [row for row in _chat_history.items.values() if _chat_history.conversation_key(row) == key]
+        parents = [row.get('ticketEscalation') or (row.get('data') or {}).get('ticket_escalation')
+                   for row in related]
+        parents = [parent for parent in parents if parent]
+        if not parents or any(parent != parents[0] for parent in parents):
+            return None  # No unique original ticket binding; never use the open tab.
+        number, version = parents[0]['ticket_id'], parents[0]['context_version']
+        previous = _chat_history.items.get(identity)
+        if previous:
+            return {'request_id':identity, 'ticket_id':number, 'reused_attempt':True,
+                    'status':(previous.get('data') or {}).get('status', 'working')}
+        reference = {'ticket_id':number, 'context_version':version,
+                     'request_id':request_id, 'updated_at':anchor['updatedAt']}
+        draft_payload = {'workflow_route':'zendesk', 'ticket_id':number,
+                         'ticket_workflow_context':reference}
+        _chat_history.start(identity, query, draft_payload)
+        try:
+            evidence = workflow_switch.ticket_followup_context(
+                _chat_history, _ticket_chats, reference, query, draft_payload)
+        except ValueError as exc:
+            evidence, blocked = None, str(exc)
+    started = time.perf_counter()
+    try:
+        if evidence is None:
+            result = {'status':'blocked', 'turn_submitted':False, 'model_calls':0,
+                      'message':blocked + ' Automatic customer drafting is paused; nothing was sent.'}
+        elif getattr(request_context, 'cancel_event', None) is not None and request_context.cancel_event.is_set():
+            result = {'status':'cancelled', 'turn_submitted':False,
+                      'message':'Escalation outcome retained. Customer drafting stopped; nothing was sent.'}
+        else:
+            if on_progress:
+                on_progress({'label':'Escalation sent · drafting customer reply', 'route':'xa-quick-slack'})
+            result = execute_ticket_chat(query, number, identity, on_progress,
+                related_context=evidence, expected_context_version=version)
+    except ValueError as exc:
+        result = {'status':'blocked', 'turn_submitted':False, 'message':str(exc)}
+    except Exception:
+        result = {'status':'error', 'message':'The escalation outcome is saved, but its automatic customer draft could not finish. Review before retrying; the escalation was not repeated.'}
+    result = {**result, 'route':'zendesk', 'ticket_id':number, 'request_id':identity,
+              'automatic_escalation_reply':{'workflow_id':workflow_id, 'request_id':request_id},
+              'timing':{'total_ms':elapsed_ms(started)}}
+    result['history_updated_at'] = _chat_history.finish(identity, result)
+    run_metrics.record(result)
+    return result
 
 
 def verified_correction_save(receipt):
@@ -1129,9 +1282,10 @@ def execute_source_correction(query, route, payload, on_progress=None, *, draft_
     if (draft_first and route == 'zendesk' and selected_draft and
             (prepared or workflow_feedback.source_correction_updates_ticket_draft(query)
              or workflow_feedback.correction_returns_selected_draft(query))):
-        # This checks local source integrity, not policy-save planning. The owning
-        # workflow still verifies facts/conflicts before producing customer text.
-        owning_source_catalog().snapshot(route)
+        # A stale distribution hash must block a reusable save, not this local
+        # wording edit. Still require unambiguous owners and matching copies;
+        # strict inventory verification remains in the separate save review.
+        owning_source_catalog().check_draft_sources(route)
         example = payload.get('saved_correction_example') or payload.get('correction_example', '')
         if not isinstance(example, str) or len(example) > 24000:
             raise ValueError('The selected draft evidence is invalid. Nothing was saved.')
@@ -1506,7 +1660,8 @@ def execute_corrected_notes_post(query, payload, gate_state):
     if not is_explicit_xa_post(query) and not update_requested:
         correction['message'] = message('Corrected draft ready — not posted. Use Post it to submit this exact draft.'
             if gate_state.get('state') == 'ready' else 'Correction/post verification is still required. No action was repeated.')
-        return base
+        return {**base, **({'status':'partial','message':correction['message']}
+            if gate_state.get('state') in {'unconfirmed','submitting','unresolved'} else {})}
     gate = notes_corrections.Gate(STATE_ROOT / 'note-corrections.json')
     repost = bool(workflow_feedback.is_note_repost_command(query) and (
         gate_state.get('state') in {'ready','not_submitted'} or
@@ -1517,7 +1672,12 @@ def execute_corrected_notes_post(query, payload, gate_state):
         settle_corrected_notes_runtime(base,payload,receipt)
         return {**base,'post_status':'already_posted','post_link':receipt['customer_url'],
                 'post_receipt':receipt,'note_receipts':[receipt]}
-    if (gate_state.get('state') not in {'ready','not_submitted'} and not repost) or not notes_corrections.body(text):
+    reconciling = (gate_state.get('state') == 'unconfirmed'
+        and (is_explicit_xa_post(query) or workflow_feedback.is_retained_note_update_command(query))
+        and not workflow_feedback.is_note_repost_command(query))
+    value=notes_corrections.body(text)
+    if ((gate_state.get('state') not in {'ready','not_submitted'} and not repost and not reconciling)
+            or not value or gate_state.get('body_sha256') != note_receipts.body_hash(value)):
         correction['message'] = message('Correction unresolved or posting outcome unconfirmed — no note was posted or retried.')
         return {**base, 'status':'partial', 'message':correction['message']}
     # Only an actual matching original note receipt establishes the target.
@@ -1539,12 +1699,48 @@ def execute_corrected_notes_post(query, payload, gate_state):
         correction['message'] = message('More than one original note is recorded for this call. Verify which note to update; nothing was changed.')
         return {**base,'status':'partial','message':correction['message']}
     update_receipt = next(iter(originals.values())) if not repost else None
+    correction['action'] = 'update' if update_receipt else 'repost'
     if update_requested and not is_explicit_xa_post(query):
         previous = next((row['data']['result'] for row in records
             if (row.get('data') or {}).get('post_receipt') == update_receipt), '')
         if not notes_corrections.same_record(previous, text):
             correction['message'] = message('The correction changed the property or record link. Verify the selected caller/property before updating; nothing was changed.')
             return {**base,'status':'partial','message':correction['message']}
+    if reconciling:
+        # This read belongs to this explicit command, not opening history or an
+        # automatic retry. The saved note ID/customer/body remain the only target.
+        previous = next((row['data']['result'] for row in records
+            if (row.get('data') or {}).get('post_receipt') == update_receipt), '')
+        if not update_receipt or not notes_corrections.same_record(previous, text):
+            correction['message'] = message('Verify the original caller/property before recovering this edit. Nothing was changed.')
+            return {**base,'status':'partial','message':correction['message']}
+        event = getattr(request_context,'cancel_event',None)
+        if event and event.is_set():
+            return {**base,'status':'cancelled','message':'Stopped before correction reconciliation. No action was repeated.'}
+        if (any(row.get('state')=='running' for row in records)
+                or (current or {}).get('data',{}).get('notes_chat',{}).get('id') != payload.get('notes_chat_id')):
+            raise ValueError('The selected caller is working or its binding changed. No edit was retried.')
+        checked = note_confirmation.confirm(text, [update_receipt])
+        base['correction_reconciliation'] = {**checked,'read_only':True}
+        refreshed = [row for row in _chat_history.list() if _chat_history.conversation_key(row) == key
+            and (row['id'] != payload.get('request_id') or row['id'] == gate_state.get('request_id'))]
+        version = lambda rows: [(row['id'],row.get('updatedAt'),row.get('query'),row.get('data')) for row in rows]
+        if version(refreshed) != version(records):
+            raise ValueError('The saved correction changed during its read-back. No edit was retried.')
+        if event and event.is_set():
+            return {**base,'status':'cancelled','message':'Stopped after read-only correction verification. No action was repeated.'}
+        try:
+            gate_state = gate.reconcile_readback(call_id,gate_state,payload['request_id'],checked,update_receipt)
+        except ValueError:
+            correction['message'] = message('The exact original note could not be reconciled. No edit was retried; verify its current OpsHub version.')
+            return {**base,'status':'partial','message':correction['message']}
+        correction.update(gate_state,posted=gate_state['state']=='posted')
+        if correction['posted']:
+            receipt=gate_state['receipt']
+            correction['message']=message('The corrected note is already saved in OpsHub and was verified. No edit was repeated.')
+            settle_corrected_notes_runtime(base,payload,receipt)
+            return {**base,'post_status':'already_posted','post_receipt':receipt,'note_receipts':[receipt],
+                    'post_link':receipt['customer_url'],'note_action':'updated'}
     # Reuse original explicit identifiers for the deterministic identity checks.
     original = next((row['query'] for row in records if note_receipts.matching(
         (row.get('data') or {}).get('result',''),[(row.get('data') or {}).get('post_receipt') or {}])), '')
@@ -1552,7 +1748,8 @@ def execute_corrected_notes_post(query, payload, gate_state):
     event = getattr(request_context,'cancel_event',None)
     if event and event.is_set():
         return {**base,'status':'cancelled','message':'Stopped before corrected-note posting. No action was started.'}
-    gate.start_post(call_id,request_id,text,repost=repost)
+    started = gate.start_post(call_id,request_id,text,repost=repost)
+    correction.update(started,posted=False)
     if repost:
         correction['posted'] = False
     receipt = None
@@ -1578,6 +1775,10 @@ def execute_corrected_notes_post(query, payload, gate_state):
         receipt = checked.get('receipt')
     preflight = (posted.get('preflight_error') if posted.get('post_attempted') is False
                  and posted.get('preflight_error') in notes_corrections.PREFLIGHT_ERRORS else None)
+    failure_code = (posted.get('note_update_failure') or {}).get('code')
+    failure_detail = notes_corrections.UPDATE_FAILURE_MESSAGES.get(failure_code, '')
+    if failure_detail:
+        correction['failure_code'] = failure_code
     state = gate.finish_post(call_id,request_id,receipt,preflight_error=preflight)
     if receipt:
         correction.update(state=state['state'],posted=True,message=message(
@@ -1587,11 +1788,19 @@ def execute_corrected_notes_post(query, payload, gate_state):
                 'post_receipt':receipt,'note_receipts':[receipt],
                 **({'note_action':'updated'} if update_receipt else {})}
     if state['state'] == 'not_submitted':
-        correction.update(state=state['state'],message=message(posted.get('message') or 'Stopped before submission. No note was posted.'))
+        correction.update(state=state['state'],message=message(failure_detail or posted.get('message') or 'Stopped before submission. No note was posted.'))
         return {**base,'status':'partial','post_status':'not_posted','post_attempted':False,
                 'preflight_error':preflight,'message':correction['message']}
-    correction.update(state=state['state'],message=message('Corrected-note posting is unconfirmed. No automatic retry will run.'))
-    return {**base,'status':'partial','message':posted.get('message') or correction['message']}
+    if update_receipt:
+        unchanged = base.get('note_verification', {}).get('reason') == 'original_note_unchanged'
+        outcome = ('Your edit was not saved in OpsHub. The read-back still matched the earlier note. '
+                   if unchanged else 'Your edit could not be verified in OpsHub. ')
+        outcome += (failure_detail + ' ' if failure_detail else '')
+        outcome += 'The text below is a corrected draft only. No automatic retry will run.'
+    else:
+        outcome = 'Corrected-note posting is unconfirmed. No automatic retry will run.'
+    correction.update(state=state['state'],message=message(outcome))
+    return {**base,'status':'partial','message':correction['message']}
 
 
 def recover_corrected_notes_preflight(chat_id, call_id, failed_request_id):
@@ -3520,6 +3729,7 @@ class Handler(SimpleHTTPRequestHandler):
                             "parallel_merge_workflows": True,
                             "ticket_escalation_request_boundary_v2": True,
                             "ticket_thread_updates_v1": True,
+                            "ticket_escalation_reply_drafts_v1": True,
                             "escalation_typo_tolerance": True,
                             "escalation_whole_request_authorization": True,
                             "escalation_blocked_recipient_revision": True,
@@ -3631,6 +3841,12 @@ class Handler(SimpleHTTPRequestHandler):
                             "correction_preview_cache": True,
                             "permissions": app_server.permission_settings(),
                             "transport": os.environ.get("SKILL_ROUTER_CODEX_TRANSPORT", "app-server")})
+            return
+        if parsed.path == '/api/escalation-destinations':
+            try:
+                self.send_json(owning_source_catalog().escalation_destinations())
+            except (ValueError, OSError, KeyError):
+                self.send_json({'error':'Saved destinations could not be verified. No action was taken.'}, 409)
             return
         if parsed.path == '/api/operator-guide':
             query = parse_qs(parsed.query)
@@ -3787,8 +4003,10 @@ class Handler(SimpleHTTPRequestHandler):
                 if action in {'prepare','submit'}:
                     merge_actions().assert_can_submit(number,payload.get('approval_id'))
                 actions=zendesk_submit.TicketActions(STATE_ROOT/'zendesk-note-actions.sqlite3')
-                if action=='options' and set(payload)=={'action','ticket_id'}:result=actions.options(number)
-                elif action=='options' and set(payload)=={'action','ticket_id','defer_delivery'} and payload['defer_delivery'] is True:result=actions.options(number,defer_delivery=True)
+                if action=='options' and (set(payload)=={'action','ticket_id'}
+                        or set(payload)=={'action','ticket_id','defer_delivery'} and payload['defer_delivery'] is True):
+                    result=actions.options(number, **({'defer_delivery':True} if payload.get('defer_delivery') else {}))
+                    result['disposition_source_revision']=disposition_source_revision()
                 elif action=='delivery_options' and set(payload)=={'action','ticket_id'}:result=actions.delivery_options(number)
                 elif action=='assignment_options' and set(payload)=={'action','ticket_id'}:result=actions.assignment_options(number)
                 elif action=='recommend_disposition' and set(payload)=={'action','ticket_id','form_id','stamp','customer_reply','internal_note','current_fields'}:
@@ -3805,7 +4023,8 @@ class Handler(SimpleHTTPRequestHandler):
                             'timing':{'total_ms':round((time.perf_counter()-started)*1000)}})
                         return outcome
                     suggestion_started=time.perf_counter()
-                    result=zendesk_disposition.recommend(number,payload,propose)
+                    result=zendesk_disposition.recommend(number,payload,propose,
+                        source_revision=disposition_source_revision(), revision_check=disposition_source_revision)
                 elif action=='stage_attachment' and set(payload)=={'action','ticket_id','name','data'}:result=zendesk_submit.AttachmentStore(actions).stage(number,payload['name'],payload['data'])
                 elif action=='remove_attachment' and set(payload)=={'action','ticket_id','attachment_id'}:result=zendesk_submit.AttachmentStore(actions).remove(number,payload['attachment_id'])
                 elif action=='prepare' and set(payload)=={'action','ticket_id','selection'}:result=actions.prepare(number,payload['selection'])
@@ -3943,6 +4162,10 @@ class Handler(SimpleHTTPRequestHandler):
                     raise ValueError('Invalid history request.')
                 payload = json.loads(self.rfile.read(length))
                 action = payload.get('action', 'list')
+                revision = history_snapshot_revision()
+                if action == 'list' and payload.get('revision') == revision:
+                    self.send_json({'status':'finished', 'unchanged':True, 'revision':revision})
+                    return
                 removed = 0
                 completion = None
                 if action == 'clear':
@@ -3951,6 +4174,8 @@ class Handler(SimpleHTTPRequestHandler):
                     removed = _chat_history.delete_conversation(payload.get('key'), _ticket_chats.list())
                 elif action == 'mark_read':
                     _chat_history.mark_read(payload.get('request_id'))
+                    self.send_json({'status':'finished'})
+                    return
                 elif action == 'complete_chat' and set(payload) <= {'action','chat_binding','message'}:
                     completion = chat_continuity.complete(_chat_history,payload.get('chat_binding'),payload.get('message',''))
                 elif action == 'attach_notes_correction':
@@ -3967,10 +4192,17 @@ class Handler(SimpleHTTPRequestHandler):
                     _chat_history.combine_display(payload.get('key'), payload.get('target'))
                 elif action != 'list':
                     raise ValueError('Unknown history action.')
-                self.send_json({'status':'finished', 'runs':_chat_history.list(), 'removed':removed,
+                cache = {}
+                runs = _chat_history.list()
+                for row in runs:
+                    if row.get('data'):
+                        row['data'] = source_observation_projection(row['data'], row.get('query'), row.get('route'), cache)
+                self.send_json({'status':'finished', 'runs':runs, 'removed':removed,
+                    **({'revision':revision} if action == 'list' else {}),
                     **({'completion':completion} if completion else {}),
                     'preferences':_chat_history.display_preferences(),
-                    'ticket_history':[ticket for ticket in _ticket_chats.history() if _chat_history.visible_ticket(ticket)]})
+                    'ticket_history':[ticket_source_observations(ticket, cache) for ticket in _ticket_chats.history()
+                                      if _chat_history.visible_ticket(ticket)]})
             except (ValueError, TypeError, AttributeError, OSError) as exc:
                 self.send_json({'status':'error', 'message':str(exc)}, 400)
             return
@@ -4007,6 +4239,8 @@ class Handler(SimpleHTTPRequestHandler):
                     else:
                         result['ticket_chat'] = _ticket_chats.open(payload['ticket_id'])
                 result['tickets'] = [ticket for ticket in _ticket_chats.list() if _chat_history.visible_ticket(ticket)]
+                if result.get('ticket_chat'):
+                    result['ticket_chat'] = ticket_source_observations(result['ticket_chat'])
                 self.send_json(result)
             except (ValueError, TypeError, OSError) as exc:
                 self.send_json({'status':'error', 'message':str(exc)}, 400)
@@ -4267,7 +4501,8 @@ class Handler(SimpleHTTPRequestHandler):
                     raise ValueError('A draft-first correction requires one selected Zendesk ticket.')
                 note_context = payload.get('notes_chat_context') or {}
                 exact_notes_post = (selected['id'] == 'xa-notes' and not payload.get('new_chat')
-                    and note_context.get('action') == 'follow_up' and is_explicit_xa_post(query)
+                    and note_context.get('action') == 'follow_up'
+                    and (is_explicit_xa_post(query) or workflow_feedback.is_retained_note_update_command(query))
                     and bool(notes_correction_state(note_context.get('call_id'))))
                 note_correction_requested = (not resuming and not exact_notes_post and selected['id'] == 'xa-notes' and not payload.get('new_chat')
                     and (workflow_feedback.is_notes_correction(query) or (
@@ -4365,7 +4600,8 @@ class Handler(SimpleHTTPRequestHandler):
                 execution = {'status':'cancelled', 'message':'Stopped before the request started.'} if control['event'].is_set() and not control['stop_supported'] else refresh_saved_correction_draft(payload,progress) if saved_draft_requested else execute_source_correction(query,skill['id'],payload,progress,draft_first=True,prepared_proposal_id=prepared_correction) if source_requested else execute_workflow_review(query, skill['id'], payload, progress) if review_requested else execute_ticket_chat(query, ticket_id, payload.get('request_id'), progress,
                     correction_requested=payload.get('ticket_correction', False), edited_example=payload.get('correction_example', ''),
                     **({'exact_binding':payload['ticket_draft_binding']} if 'ticket_draft_binding' in payload else {}),
-                    **({'related_context':related_ticket_context} if related_ticket_context is not None else {}),
+                    **({'related_context':related_ticket_context,
+                        'expected_context_version':payload['ticket_workflow_context']['context_version']} if related_ticket_context is not None else {}),
                     **({'review_id':payload['zendesk_review_id']} if 'zendesk_review_id' in payload else {}),
                     **({'automatic_incoming_id':payload['automatic_incoming_id']} if 'automatic_incoming_id' in payload else {})) if ticket_id else execute_notes_chat(query, payload, on_progress=progress) if payload.get('notes_chat_id') else execute_with_codex(prompt, skill["id"], query=query, on_progress=progress,
                     escalation_mode=payload.get("escalation_mode", "draft"),
@@ -4386,9 +4622,9 @@ class Handler(SimpleHTTPRequestHandler):
                         # A drafting turn may answer the disposition question in the
                         # same turn. Its tagged block is a machine hint for the
                         # operator's form, never a third deliverable or card.
-                        execution["result"], proposal = zendesk_disposition.extract(execution["result"])
-                        if proposal is not None and ticket_id:
-                            zendesk_disposition.proposals.attach(ticket_id, proposal)
+                        # The ticket executor captures hints under their original
+                        # instruction revision. This outer parser may only strip.
+                        execution["result"], _ = zendesk_disposition.extract(execution["result"])
                     if skill["id"] != "xa-quick-slack" and execution.get('response_kind') not in {'maintenance', 'review'} and not execution.get("needs_input") and not ticket_id and not output_contract_ok(skill["id"], execution.get("result", "")):
                         execution.update(status='contract_error', message='The workflow returned an invalid output format. If you requested a post, verify the customer record before retrying; this presentation check does not establish posting outcome.')
                 post_status = None
@@ -4496,6 +4732,17 @@ class Handler(SimpleHTTPRequestHandler):
                     _latest_notes_result = dict(response)
                 response['history_updated_at'] = _chat_history.finish(request_id, response)
                 run_metrics.record(response)
+                if not review_requested and not source_requested:
+                    try:
+                        reply_draft = draft_after_ticket_escalation(request_id, response, payload, progress)
+                    except Exception:
+                        # An auxiliary draft must never erase a verified send or
+                        # convert it into an escalation-retry recovery path.
+                        reply_draft = None
+                        response['output_warning'] = ' '.join(filter(None, [response.get('output_warning'),
+                            'The escalation outcome is saved. Automatic customer drafting could not start; review the saved ticket before requesting an update. Nothing was sent to the customer.']))
+                    if reply_draft is not None:
+                        response['customer_reply_draft'] = reply_draft
                 if streaming:
                     self.send_run_event({"type": "result", "data": response})
                 else:

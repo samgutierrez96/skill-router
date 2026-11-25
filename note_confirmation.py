@@ -101,12 +101,18 @@ def confirm(text, originals, reader=None):
         if not isinstance(rows, list):
             raise ValueError()
         matches = [row for row in rows if isinstance(row, dict) and row.get('id') == identity]
-        verified = (len(matches) == 1 and matches[0].get('contextIdentifier') == customer
+        exact_target = (len(matches) == 1 and matches[0].get('contextIdentifier') == customer
             and matches[0].get('contextType', 'CONTACT') == 'CONTACT'
-            and isinstance(matches[0].get('body'), str)
-            and note_receipts.body_hash(matches[0]['body']) == expected['body_sha256'])
+            and isinstance(matches[0].get('body'), str))
+        observed_hash = note_receipts.body_hash(matches[0]['body']) if exact_target else None
+        verified = exact_target and observed_hash == expected['body_sha256']
+        original_unchanged = exact_target and not verified and any(
+            row.get('note_id') == identity and row.get('customer_url') == url
+            and row.get('body_sha256') == observed_hash for row in originals if isinstance(row, dict))
         result = ({'status':'confirmed', 'receipt':expected} if verified else
-                  {'status':'unconfirmed', 'reason':'note_read_mismatch'})
+                  {'status':'unconfirmed', 'reason':'original_note_unchanged' if original_unchanged else 'note_read_mismatch'})
+        if exact_target:
+            result['observed_receipt'] = {**expected, 'body_sha256':observed_hash}
     except (ReviewUnavailable, OSError, ValueError, KeyError, TypeError):
         result = {'status':'unconfirmed', 'reason':'note_read_unavailable'}
     return {**result, 'duration_ms':round((time.perf_counter()-started)*1000, 1)}

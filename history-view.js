@@ -1,7 +1,7 @@
 /* Display-only history model. Nothing here is sent to an agent or connector. */
 (function (root) {
   'use strict';
-  const labels = {all:'All conversations', attention:'Needs attention', notes:'Call notes', escalations:'Escalations', zendesk:'Zendesk', merges:'Account merges', verifications:'Agent verification', other:'Other workflows', unclassified:'Unclassified'};
+  const labels = {all:'All conversations', attention:'Needs attention', 'ticket-merges':'Ticket merge review', notes:'Call notes', escalations:'Escalations', zendesk:'Zendesk', merges:'Account merges', verifications:'Agent verification', other:'Other workflows', unclassified:'Unclassified'};
   const workflowNames = {notes:'OpsHub note', escalations:'Escalation', zendesk:'Zendesk ticket', merges:'Account merge', verifications:'Agent verification'};
   const workflowTerms = {notes:'call notes OpsHub note', escalations:'escalate escalated escalating escalation Slack',
     zendesk:'Zendesk ticket', merges:'account merge merges merged merging duplicate accounts profiles',
@@ -349,13 +349,45 @@
     const noteActivity = task && row.workflows?.find(item => item.category === 'notes' && item.confirmed);
     const posted = task ? Boolean(taskNotePost(data) || noteActivity) : receipts.posted || Boolean(data.post_receipt)
       || ['posted','already_posted'].includes(data.post_status) || Boolean(prior);
-    const earlier = (data.response_kind === 'maintenance' && data.draft_edit_draft)
+    const currentCorrection = noteCorrectionPresentation(data);
+    const earlier = !currentCorrection?.confirmed && ((data.response_kind === 'maintenance' && data.draft_edit_draft)
       || (data.note_correction && data.note_correction.state !== 'posted')
-      || prior?.earlier || (task && noteActivity && noteActivity.runId !== row.run?.id);
+      || prior?.earlier || (task && noteActivity && noteActivity.runId !== row.run?.id));
     const checks = [];
     if (!task && receipts.sent) checks.push({action:'slack', label:earlier ? 'Earlier Slack sent' : 'Slack sent'});
-    if (posted) checks.push({action:'note', label:earlier ? 'Earlier note posted' : 'Note posted'});
+    // A historical success is not the outcome of the draft being displayed.
+    // Keep its receipt in history, not a green success badge on an unsaved edit.
+    if (posted && !(currentCorrection && !currentCorrection.confirmed)) {
+      checks.push({action:'note', label:currentCorrection?.confirmed ? 'Edit saved in OpsHub' : earlier ? 'Earlier note posted' : 'Note posted'});
+    }
     return checks;
+  }
+  function noteCorrectionPresentation(data = {}) {
+    const correction = data.note_correction;
+    if (!correction) return null;
+    const receipt = data.post_receipt || correction.receipt;
+    const confirmed = correction.state === 'posted' && correction.posted === true
+      && Boolean(receipt) && (!correction.body_sha256 || correction.body_sha256 === receipt.body_sha256);
+    if (confirmed) return {confirmed:true,tone:'success',attention:false,
+      headline:'Edit saved in OpsHub',draftHeading:'Current note · Edit saved in OpsHub',
+      detail:'The corrected version has a verified OpsHub receipt.'};
+    const unchanged = data.note_verification?.reason === 'original_note_unchanged';
+    const ready = correction.state === 'ready' && data.status !== 'partial';
+    const headline = correction.failure_code === 'operation_review_required' ? 'Edit blocked · Connector review required'
+      : ready ? 'Corrected draft only · Not saved to OpsHub'
+      : unchanged ? 'Edit not saved in OpsHub'
+      : correction.state === 'not_submitted' ? 'Edit not submitted to OpsHub'
+      : correction.state === 'submitting' ? 'Edit saving · Not yet verified'
+      : ['unconfirmed','posted'].includes(correction.state) ? 'Edit not verified in OpsHub'
+      : 'Edit blocked · Not saved to OpsHub';
+    const legacy = /^(?:Corrected-note posting is unconfirmed\. No automatic retry will run\.|Correction unresolved — posting is blocked\. The earlier post is not a corrected-post receipt\.|Corrected (?:draft|note) ready — not posted\.(?: Say “Post it” to post this exact note\.)?)$/i;
+    const concrete = correction.message && !legacy.test(correction.message) ? correction.message : '';
+    return {confirmed:false,tone:ready ? 'draft' : 'attention',attention:!ready,
+      headline,draftHeading:ready ? 'Corrected draft only · Not saved to OpsHub' : 'Corrected draft only · OpsHub edit incomplete',
+      detail:concrete || (ready ? 'This is a corrected draft, not a verified OpsHub save. No note was submitted.'
+        : (unchanged ? 'The read-back still matched the earlier note. '
+        : 'The earlier note’s posting receipt does not confirm this edit. ')
+        + 'The text below is a corrected draft only. No automatic retry will run.')};
   }
   function mentionedWorkflows(value) {
     // Legacy history has no sub-workflow ledger. Index explicit references as
@@ -668,9 +700,8 @@
     }
     if (row.state === 'running') return 'Working';
     if (row.state === 'cancelled') return 'Stopped';
-    if (data.note_correction?.state === 'not_submitted') return 'Not posted · Stopped before submission';
-    if (data.note_correction && data.note_correction.state !== 'posted') return data.note_correction.state === 'ready'
-      ? 'Corrected draft · Not posted' : 'Correction unresolved · Posting blocked';
+    const correction = noteCorrectionPresentation(data);
+    if (correction && !correction.confirmed) return correction.headline;
     const pending = pendingOutcome({route:row.run?.route || (row.category === 'notes' ? 'xa-notes' : row.category === 'escalations' ? 'xa-quick-slack' : ''), ...data});
     if (pending?.blockedOn) return pending.blockedOn + ' blocked'
       + (pending.question ? ' · Reply needed' : ' · Review blocker');
@@ -687,7 +718,7 @@
     // This labels the independently evidenced note, not completion of Alfred,
     // identity validation, an account merge or any other retained action.
     if (taskNotePost(data)) return 'Note posted';
-    if (['posted','already_posted'].includes(data.post_status)) return data.note_action === 'updated' ? 'Updated' : 'Posted';
+    if (['posted','already_posted'].includes(data.post_status)) return data.note_action === 'updated' ? 'Edit saved in OpsHub' : 'Posted';
     if (data.response_kind === 'maintenance' && data.draft_edit_draft && data.workflow) {
       return data.workflow.posted_note ? 'Corrected draft · Earlier note posted' : 'Corrected draft · Not posted';
     }
@@ -720,6 +751,93 @@
     if (day.getTime() === today.getTime()) return 'Today';
     if (day.getTime() === yesterday.getTime()) return 'Yesterday';
     return 'Earlier';
+  }
+  function stripNegatedTicketMergeComparisons(context) {
+    return String(context || '').replace(/\b(?:no|not|without)\s+(?:(?:a|an|the|any|active|current|ongoing|continuing|verified|actual|same)\s+)*(?:split\s+conversation|conversation\s+split\s+across\s+tickets|merge\s+candidate)\b/gi, '');
+  }
+  function ticketMergeRecommendation(context) {
+    // Remove negated comparisons before splitting sentences/lines. Otherwise
+    // "not an active split conversation" (including wrapped text) becomes a
+    // positive keyword hit. Keep other affirmative recommendations eligible;
+    // "No merge was performed" is an action disclaimer, not a rejection.
+    const statements = stripNegatedTicketMergeComparisons(String(context || '').replace(/^>.*$/gm, '')).split(/\n|(?<=[.!?])\s+/);
+    const candidate = /\b(?:(?:possible|potential|proposed|recommended|suggested)\s+(?:ticket\s+)?merge|merge\s+(?:candidate|recommendation|proposal)|recommend(?:ed)?\s+(?:merging|(?:a\s+)?merge)|merge\s+(?:ticket\s+)?#\d+\s+(?:into|→|to)\s*(?:ticket\s+)?#\d+|(?:split conversation|conversation split across tickets))\b/i;
+    const negative = /\b(?:no|not a|without a|ruled out|do not recommend|not recommending)\s+(?:(?:possible|potential|proposed|recommended|suggested)\s+)?(?:ticket\s+)?merg(?:e|ing)\b|\b(?:no|not a)\s+(?:split conversation|merge candidate)\b|\b(?:not recommended|not a match|not related|unrelated|keep (?:them|tickets|these tickets) separate)\b/i;
+    if (!statements.some(part => candidate.test(part) && !negative.test(part))) return '';
+    const section = context.match(/^(?:#{1,6}\s*)?(?:\*\*)?Possible ticket merge(?:\*\*)?\s*:?[^\S\n]*\n([\s\S]*?)(?=^#{1,6}\s|$(?![\s\S]))/im);
+    return (section ? section[1] : context).trim();
+  }
+  function ticketMergeReview(value, number) {
+    // Display-only discovery from the generated internal note/appendix. A link
+    // is not proof of identity, eligibility, direction or action authorization.
+    const body = String(value || '');
+    const fences = [...body.matchAll(/^```[^\r\n]*\r?\n([\s\S]*?)\r?\n```[ \t]*(?=\r?\n|$)/gm)];
+    const context = body.replace(/^```[^\r\n]*\r?\n[\s\S]*?\r?\n```[ \t]*(?=\r?\n|$)/gm, '').replace(/^>.*$/gm, '');
+    const recommendation = ticketMergeRecommendation(context);
+    if (recommendation) return {kind:'suggested',recommendation};
+    const pendingSection=context.match(/^(?:#{1,6}\s*)?(?:\*\*)?Related ticket review needed(?:\*\*)?\s*:?([^]*?)(?=^#{1,6}\s|$(?![^]))/im)?.[1];
+    if ((fences.length !== 2 && pendingSection === undefined) || !/^\d{4,16}$/.test(String(number || ''))) return null;
+    const operator = ((fences.length===2 ? fences[1][1] : '') + '\n\n' + context).replace(/^>.*$/gm, '');
+    const rejected = /\b(?:keep (?:them|tickets|these tickets) separate|unrelated (?:issue|concern|ticket)|(?:no|not a) (?:ticket )?merge (?:needed|required|recommended)|merge (?:unavailable|blocked)|do not (?:merge|recommend merg)|already merged|not (?:a |the )?duplicate (?:request|ticket|conversation))\b/i;
+    const unresolved = /\b(?:unanswered|unresolved|not (?:yet )?(?:answered|resolved|addressed)|still (?:open|pending|waiting)|remains? (?:open|pending)|awaiting (?:a )?(?:reply|response)|needs? (?:a )?(?:reply|response|follow[- ]?up))\b/i;
+    // Answer coverage and ticket consolidation are independent. Old no-reply
+    // drafts may cite the answered duplicate without any merge appendix.
+    // Surface only a neutral review; this does not verify a match or direction.
+    const answered = /\b(?:(?:already|previously)\s+(?:(?:fully|directly)\s+)?(?:answered|resolved|addressed|handled|covered|covers)|(?:this |the )?same (?:question|ask|concern|issue|request)\s+(?:(?:was|is|has been)\s+)?(?:already\s+)?(?:answered|resolved|addressed|handled|covered)|duplicate (?:request|ticket|conversation))\b/i;
+    const noOutstanding = /\b(?:no (?:remaining )?(?:unanswered|unresolved)|nothing remains (?:unanswered|unresolved))\b/i;
+    const ticketLinks = paragraph => [...paragraph.matchAll(/https:\/\/opendoor\.zendesk\.com\/agent\/tickets\/(\d{4,16})(?=$|[\s);\]]|[.,](?=\s|$))/g)];
+    const excluded = new Set();
+    for (const paragraph of context.split(/\n\s*\n/)) {
+      const negated = stripNegatedTicketMergeComparisons(paragraph)!==paragraph;
+      if (!rejected.test(paragraph) && !negated) continue;
+      const matches = ticketLinks(paragraph);
+      // A justified appendix decision applies to the note's candidate too.
+      // Negated historical comparisons without IDs cannot reject other pairs.
+      if (!matches.length && /\b(?:keep (?:them|tickets|these tickets) separate|(?:no|not a) (?:ticket )?merge (?:needed|required|recommended)|merge (?:unavailable|blocked))\b/i.test(paragraph)) return null;
+      for (const match of matches) excluded.add(match[1]);
+    }
+    const links = new Map();
+    for (const paragraph of [...operator.split(/\n\s*\n/),...(pendingSection===undefined?[]:[pendingSection])]) {
+      if ((!answered.test(paragraph) && (!unresolved.test(paragraph) || noOutstanding.test(paragraph)) && paragraph!==pendingSection) || rejected.test(paragraph)
+        || stripNegatedTicketMergeComparisons(paragraph)!==paragraph) continue;
+      for (const match of ticketLinks(paragraph)) {
+        if (match[1] !== String(number) && !excluded.has(match[1])) links.set(match[1], match[0]);
+      }
+    }
+    return links.size ? {kind:'related',tickets:[...links].map(([id,url])=>({id,url}))} : null;
+  }
+  function ticketMergeBlocker(value, number) {
+    // Display a saved operator explanation, not an eligibility determination
+    // or fresh status claim. Never use the customer reply or rewrite history.
+    if (!/^\d{4,16}$/.test(String(number || ''))) return null;
+    const body=String(value || '');
+    const fences=[...body.matchAll(/^```[^\r\n]*\r?\n([\s\S]*?)\r?\n```[ \t]*(?=\r?\n|$)/gm)];
+    const context=body.replace(/^```[^\r\n]*\r?\n[\s\S]*?\r?\n```[ \t]*(?=\r?\n|$)/gm,'').replace(/^>.*$/gm,'');
+    const paragraphs=context.split(/\n\s*\n/).map(part=>part.trim());
+    const labeled=/^(?:#{1,6}\s*)?(?:\*\*)?Merge (?:unavailable|blocked)(?:\*\*)?\s*:/i;
+    const explicit=paragraphs.find(part=>labeled.test(part));
+    const legacy=paragraphs.find(part=>/\bno (?:ticket )?merge (?:needed|possible)\b/i.test(part)
+      && /\b(?:is|was|already|has been)\s+(?:already\s+)?closed\b/i.test(part.replace(/\b(?:not|never)\s+(?:already\s+)?closed\b/gi,''))
+      && !/\b(?:historical|unrelated|different support episode|already merged)\b/i.test(part));
+    if (!explicit && (!legacy || fences.length!==2)) return null;
+    const explanation=(explicit ? explicit.replace(labeled,'') : legacy).trim();
+    if (!explanation) return null;
+    const links=part=>[...new Map([...part.matchAll(/https:\/\/opendoor\.zendesk\.com\/agent\/tickets\/(\d{4,16})(?=$|[\s);\]]|[.,](?=\s|$))/g)]
+      .filter(match=>match[1]!==String(number)).map(match=>[match[1],{id:match[1],url:match[0]}])).values()];
+    const exact=links(explanation),note=fences.length===2 ? links(fences[1][1].replace(/^>.*$/gm,'')) : [];
+    // An unqualified reason cannot choose between several note-only links.
+    return {kind:'blocked',explanation,tickets:exact.length ? exact : note.length===1 ? note : []};
+  }
+  function ticketMergeForRow(row) {
+    if (!row.ticketId || handled(row) || ticketResolved(row)) return null;
+    const draft = [...(row.ticketTurns || [])].reverse().find(turn=>ticketDraftBoxes(turn));
+    const run = [...(row.runs || [])].filter(run=>run.state === 'finished'
+      && !['review','maintenance'].includes(run.data?.response_kind))
+      .sort((a,b)=>(b.updatedAt || b.createdAt || 0)-(a.updatedAt || a.createdAt || 0))[0];
+    const value = draft && (!run || Number(draft.at || 0)*1000 >= Number(run.updatedAt || run.createdAt || 0))
+      ? draft.text : run?.data?.result || draft?.text;
+    const review=ticketMergeReview(value,row.ticketId);
+    return review && !root.TicketMerge?.reviewCompleted?.(row.ticketId,review) ? review : null;
   }
   function ticketResolved(row) {
     const ticket = row.ticketStatus;
@@ -864,13 +982,15 @@
     // Live terminal status finishes the ticket's attention lifecycle, not the
     // individual request's receipts. Keep errors/unsaved guidance in its history.
     if (ticketResolved(row)) return '';
+    if (ticketMergeForRow(row)) return 'Related tickets need merge review. Nothing has been merged.';
     if (row.currentDraft) {
       if (row.pendingDraftSourceSave) return 'Your requested future-use guidance save is still unresolved.';
       return '';
     }
     const pending = pendingOutcome({route:row.run?.route || (row.category === 'notes' ? 'xa-notes' : row.category === 'escalations' ? 'xa-quick-slack' : ''), ...data});
     if (pending) return pending.headline + ': ' + text(pending.question || pending.detail);
-    if (data.note_correction && ['unresolved','submitting','unconfirmed'].includes(data.note_correction.state)) return 'The correction or its posting outcome is unresolved. Do not repeat the earlier post.';
+    const correction = noteCorrectionPresentation(data);
+    if (correction?.attention) return correction.headline + ': ' + correction.detail;
     if (row.state === 'error' || ['error','contract_error','timeout','configuration_error'].includes(data.status)) return 'The last request could not finish. Review it before trying again.';
     if (data.correction_save?.status === 'blocked') return 'Your requested guidance change has not been saved.';
     if (data.status === 'partial') return 'Only part of the request finished. Check what still needs to be done.';
@@ -973,7 +1093,7 @@
       return normalize(query).split(/\s+/).filter(Boolean).every(word => matches(row.searchText,word)
         || aliases.includes(word) || word.length >= 3 && aliases.some(alias => alias.startsWith(word)));
     }
-    return rows.filter(row => (scope === 'all' || (scope === 'attention' ? needsAttention(row)
+    return rows.filter(row => (scope === 'all' || (scope === 'ticket-merges' ? Boolean(ticketMergeForRow(row)) : scope === 'attention' ? needsAttention(row)
       : row.category === scope || row.workflowCategories?.includes(scope))) && matchesConversation(row)).map(row => {
       let part = query && [...row.parts,...(row.relatedParts || [])].find(part => matches(part.value, query));
       if (!part && (query || workflowNames[scope] && scope !== row.category)) {
@@ -1020,16 +1140,21 @@
         return [id, {...item, checking:checking.has(id), stale:Boolean(item?.stale || item && now() - item.checkedAt >= 60000)}];
       }));
     }
-    function refresh(ids, force = false) {
+    function refresh(ids, force = false, priority = null) {
       const numbers = [...new Set(ids.map(String))].filter(id => /^[1-9][0-9]{4,14}$/.test(id));
-      if (inflight) return force ? inflight.then(() => refresh(numbers, true)) : inflight;
+      if (inflight) return force ? inflight.then(() => refresh(numbers, true, priority)) : inflight;
       const due = numbers.filter(id => force || !items.has(id) || items.get(id).restored || now() - items.get(id).checkedAt >= 30000);
       if (!due.length) return Promise.resolve();
       for (const id of due) checking.add(id);
       inflight = Promise.resolve().then(async () => {
         changed();
-        for (let start = 0; start < due.length; start += 100) {
-          const batch = due.slice(start, start + 100);
+        // The current ticket must not wait behind hundreds of saved records.
+        // This changes read order only; a cached hint still proves no action.
+        const foreground = due.includes(priority) ? [priority] : [];
+        const remaining = due.filter(id => !foreground.includes(id));
+        const batches = foreground.length ? [foreground] : [];
+        for (let start = 0; start < remaining.length; start += 100) batches.push(remaining.slice(start,start+100));
+        for (const batch of batches) {
           try {
             const data = await request({ticket_ids:batch});
             if (data.status !== 'finished' || !Array.isArray(data.tickets)) throw Error('Status unavailable');
@@ -1059,11 +1184,13 @@
     }
     return {snapshot, refresh};
   }
-  const api = {labels, category, key, displayKey, handled, matches, excerpt, inputQuestion, reportedBlocker, escalationState, escalationReceipts, taskNotePost, workflowChecks, confirmedNoteRefresh, confirmedEscalationRefresh, pendingOutcome, sourceSavePresentation, latestTicketSourceReview, pendingTicketCorrection, ticketDraftBoxes, ticketDraftOutcome, ticketDraftFailure, ticketDraftSupersedes, status, activity, activityTime, attentionReason, needsAttention, ticketResolved, ticketOpen, ticketTone, ticketOwnership, ticketTooltip, dateGroup, group, needsResponse, awaitingAgent, awaitingAnswer, waitingOnPerson, waitRank, waitTime, replyTime, replyDraftReady, createSidebarLayout, build, filter, createStatusTracker};
+  const api = {labels, category, key, displayKey, handled, matches, excerpt, inputQuestion, reportedBlocker, escalationState, escalationReceipts, taskNotePost, workflowChecks, confirmedNoteRefresh, confirmedEscalationRefresh, pendingOutcome, sourceSavePresentation, latestTicketSourceReview, pendingTicketCorrection, ticketDraftBoxes, ticketDraftOutcome, ticketDraftFailure, ticketDraftSupersedes, ticketMergeRecommendation, ticketMergeReview, ticketMergeForRow, status, activity, activityTime, attentionReason, needsAttention, ticketResolved, ticketOpen, ticketTone, ticketOwnership, ticketTooltip, dateGroup, group, needsResponse, awaitingAgent, awaitingAnswer, waitingOnPerson, waitRank, waitTime, replyTime, replyDraftReady, createSidebarLayout, build, filter, createStatusTracker};
   api.originalWorkflowId = originalWorkflowId;
+  api.ticketMergeBlocker = ticketMergeBlocker;
   Object.assign(api, {handledNoteTarget, noteObservation, noteObservationRefresh});
   api.canCheckNoteStatus = canCheckNoteStatus;
   api.priorNotePost = priorNotePost;
+  api.noteCorrectionPresentation = noteCorrectionPresentation;
   api.contactWorkflowLabel = contactWorkflowLabel;
   Object.assign(api, {withoutManualFormReminders, workflowTicketHandoff});
   Object.assign(api, {workflowNames, mentionedWorkflows, workflowActivities});

@@ -540,6 +540,25 @@ try{
   // Automatic read-only suggestions start once the mounted draft is ready, so
   // opening Disposition shows a finished chain instead of a spinners-long wait.
   dispositionAutofill=true;
+  schema.fields.find(f=>f.id===101).options.push({value:'synthetic_misc',name:'General/Misc/Other'});
+  schema.fields.push(field(104,'General disposition',[['synthetic_junk','Spam/Junk']]));
+  schema.conditions.push({parent_field_id:101,value:'synthetic_misc',child_fields:[{id:104,is_required:true,required_on_statuses:{type:'ALL_STATUSES'}}]});
+  dispositionFields={'101':'synthetic_misc'};
+  const beforePartialSubmit=countAction('submit'),beforePartialPrepare=countAction('prepare');
+  await render('Synthetic isolated courtesy acknowledgment, no prior answer established.');await load();
+  await page.waitForFunction(()=>document.querySelector('[data-disposition-suggestion-status]').textContent.includes('filled in below'));
+  assert.equal(await page.getByLabel('Disposition contact',{exact:true}).inputValue(),'synthetic_misc','A supported fallback contact is filled even when its child remains unknown');
+  assert.equal(await page.getByLabel('General disposition',{exact:true}).inputValue(),'','An isolated acknowledgment without a prior answer does not become Spam/Junk');
+  assert.match(await page.locator('[data-submit-review-hint]').textContent(),/General disposition/,'The unresolved child remains visible');
+  assert.equal(countAction('submit'),beforePartialSubmit);assert.equal(countAction('prepare'),beforePartialPrepare,'An automatic suggestion never reviews or posts');
+  dispositionFields={'101':'synthetic_misc','104':'synthetic_junk'};
+  await render('Synthetic verified answer followed by closing thanks only, no remaining ask.');await load();
+  await page.waitForFunction(()=>document.querySelector('[data-disposition-suggestion-status]').textContent.includes('filled in below'));
+  assert.equal(await page.getByLabel('Disposition contact',{exact:true}).inputValue(),'synthetic_misc');
+  assert.equal(await page.getByLabel('General disposition',{exact:true}).inputValue(),'synthetic_junk','The owner-supported post-answer closing-thanks pair fills both fields');
+  assert.equal(countAction('submit'),beforePartialSubmit);assert.equal(countAction('prepare'),beforePartialPrepare,'Closing-thanks suggestions still need explicit review and approval');
+  schema.fields.find(f=>f.id===101).options.pop();schema.fields.pop();schema.conditions.pop();
+  dispositionFields={'101':'agent','102':'resolved'};
   let beforeAuto=countAction('recommend_disposition'),beforeAutoSubmit=countAction('submit');
   await render('Synthetic automatic chain.');
   await page.waitForFunction(()=>document.querySelector('[aria-label="What to submit"]'));
@@ -572,7 +591,8 @@ try{
   dispositionValues=null;
   dispositionFields={'101':'agent','102':'resolved'};prefilled=true;beforeAuto=countAction('recommend_disposition');
   await render('Synthetic retained complete chain.');await load();
-  assert.equal(countAction('recommend_disposition'),beforeAuto,'A complete retained chain needs no model turn');
+  await page.waitForFunction(()=>document.querySelector('[data-disposition-suggestion-status]').textContent.includes('filled in below'));
+  assert.equal(countAction('recommend_disposition'),beforeAuto+1,'A complete saved chain is reassessed once for the current draft');
   prefilled=false;
   dispositionGate=new Promise(resolve=>releaseDisposition=resolve);
   await render('Synthetic automatic stale-selection guard.');await load();

@@ -8,9 +8,10 @@
     let card=null,panel=null,options=null,approval=null,version=0,busy=false,completed=false;
     let mode='internal_note',modeExplicit=false,smsProvider='',statusChoice='unchanged',statusExplicit=false,edits={},assignmentEdit=null,assignmentPendingUser=null,choiceSequence=0,closeChoice=null;
     let attachments=[],attachmentBusy=false,attachmentGeneration=0;
-    let optionsGeneration=0,optionsLoading=false,preparing=false,assignmentLoading=false;
+    let optionsGeneration=0,optionsLoading=false,initialReplyCheck=false,preparing=false,assignmentLoading=false;
     let deliveryLoading=false,verifying=false;
     let dispositionLoading=false,dispositionMessage='',dispositionAttempted=false,dispositionAutoRetry=false,dispositionAutoRuns=0;
+    let suggestedFields=new Set();
     let savedActions=[],settingsDialog=null,boundView=null,actionRow=null;
     let handoffIntent=null;
     const mergeHold=()=>current().mergeHold===undefined?options?.merge_hold:current().mergeHold;
@@ -59,6 +60,7 @@
     };
     const usableReply=()=>Boolean(draftText(0).trim())&&!noReply(draftText(0));
     const replyNeedsVerification=()=>usableReply()&&!sentReply();
+    const replyCheckPending=()=>replyNeedsVerification()&&(initialReplyCheck||optionsLoading||deliveryLoading);
     // Outbound delivery and ticket disposition are independent. An unavailable
     // SMS send must not hide reviewed disposition/status or internal-note actions.
     const externalReply=()=>Boolean(options&&!replyAllowed()&&usableReply()&&!sentReply()&&!pendingAction());
@@ -168,10 +170,11 @@
       // receipt (or no-reply disposition) earns the full completion display.
       const wasCompleted=completed;completed=value;
       const missingReply=value&&replyNeedsVerification();
+      const checkingReply=missingReply&&replyCheckPending();
       completionPresentation(value,category);
       panel.classList.toggle('ticket-submit-completed',value&&!missingReply);
-      panel.querySelector('h3').textContent=missingReply?'Reply needs review':value?'✓ Done':'Disposition & submit';
-      panel.querySelector('.ticket-submit-header p').textContent=missingReply?'Ticket status is confirmed; the current reply is not confirmed sent.':value?`${category==='closed'?'Closed':'Solved'} in Zendesk. This ticket is complete.`:'Choose how to finish this ticket. You stay in control of the final action.';
+      panel.querySelector('h3').textContent=checkingReply?'Checking saved reply…':missingReply?'Reply needs review':value?'✓ Done':'Disposition & submit';
+      panel.querySelector('.ticket-submit-header p').textContent=checkingReply?'Loading saved submission evidence. Nothing is being resent.':missingReply?'Ticket status is confirmed; the current reply is not confirmed sent.':value?`${category==='closed'?'Closed':'Solved'} in Zendesk. This ticket is complete.`:'Choose how to finish this ticket. You stay in control of the final action.';
       panel.querySelector('[data-submit-options]').hidden=value;
       panel.querySelector('[data-submit-load]').hidden=value;
       panel.querySelector('[data-next-open]').hidden=!value||missingReply;
@@ -179,7 +182,8 @@
       if(actionRow)actionRow.hidden=value;
       if(value){
         approval=null;closeReview();closeSettings();
-        if(!wasCompleted)panel.querySelector('[data-submit-status]').textContent=missingReply
+        if(!wasCompleted)panel.querySelector('[data-submit-status]').textContent=checkingReply
+          ?'Checking saved submission evidence. Nothing is being resent.' :missingReply
           ?'The current reply has no matching verified send receipt. Nothing was resent or reopened.'
           :'No further submission is needed. You can move on to an open ticket.';
       }else if(wasCompleted&&!pendingAction()){
@@ -208,13 +212,15 @@
         });
         toggle.textContent='View previous drafts & context';banner.append(toggle);output.prepend(banner);
       }
-      const missingReply=replyNeedsVerification(),label=category==='closed'?'Closed':'Solved';
+      const missingReply=replyNeedsVerification(),checkingReply=missingReply&&replyCheckPending(),label=category==='closed'?'Closed':'Solved';
       banner.className=missingReply?'ticket-draft-saved':'ticket-completion';
-      banner.toggleAttribute('data-ticket-reply-unverified',missingReply);
-      const title=missingReply?`Ticket marked ${label} · Reply not confirmed sent`:'✓ Ticket complete';
+      banner.toggleAttribute('data-ticket-reply-unverified',missingReply&&!checkingReply);
+      banner.toggleAttribute('data-ticket-reply-checking',checkingReply);
+      const title=checkingReply?`Ticket ${label} · Checking saved reply…`:missingReply?`Ticket marked ${label} · Reply not confirmed sent`:'✓ Ticket complete';
       if(banner.querySelector('h2').textContent!==title)banner.querySelector('h2').textContent=title;
       banner.querySelector('button').hidden=missingReply;
-      const text=missingReply
+      const text=checkingReply
+        ?`Ticket #${boundView.ticket} is ${label} in Zendesk. Loading saved submission evidence; nothing is being resent or reopened.` :missingReply
         ?`Ticket #${boundView.ticket} is ${label} in Zendesk, but the current draft has no matching verified send receipt. A status/disposition-only update does not send either draft. Check Zendesk before any further send; nothing was resent or reopened.`
         :`Ticket #${boundView.ticket} · ${label} in Zendesk. No further submission is needed.`;
       const detail=banner.querySelector('[role="status"] p');if(detail.textContent!==text)detail.textContent=text;
@@ -668,6 +674,16 @@
         input.dataset.fieldId=id;input.setAttribute('aria-label',field.title);input.required=required.has(id);input.setAttribute('aria-required',String(required.has(id)));
         const update=()=>{
           edits[id]=field.type==='checkbox'?input.checked:input.multiple?[...input.selectedOptions].map(n=>n.value):input.value;
+          // A manual child choice also accepts its visible parent branch. Do
+          // not let a later automatic proposal hide that choice by changing it.
+          const manual=new Set([id]);
+          for(let i=0;i<options.context.schema.fields.length;i++)for(const condition of options.context.schema.conditions)
+            if(condition.child_fields.some(child=>manual.has(String(child.id))))manual.add(String(condition.parent_field_id));
+          const currentValues=branch().values;
+          for(const key of manual){
+            if(edits[key]===undefined&&currentValues[key]!==undefined)edits[key]=currentValues[key];
+            suggestedFields.delete(key);
+          }
           invalidate();if(options.context.schema.conditions.some(c=>String(c.parent_field_id)===id)){
             const scroll=settingsDialog.querySelector('.ticket-disposition-scroll'),top=scroll.scrollTop;
             renderFields();scroll.scrollTop=top;
@@ -870,7 +886,10 @@
       for(let i=0;i<schema.fields.length;i++)for(const condition of schema.conditions)
         if(ids.has(String(condition.parent_field_id)))for(const child of condition.child_fields)ids.add(String(child.id));
       const {values,visible}=branch();
-      if(!schema.fields.some(f=>ids.has(String(f.id))&&visible.has(String(f.id))&&f.editable&&!f.system&&f.type==='tagger'&&!values[String(f.id)]))return;
+      // A complete saved chain can describe an older message. Reassess it once
+      // for this draft as well; only explicit current-review choices are locks.
+      if(!schema.fields.some(f=>ids.has(String(f.id))&&visible.has(String(f.id))&&f.editable&&!f.system&&f.type==='tagger'
+          &&(!values[String(f.id)]||edits[String(f.id)]===undefined)))return;
       // Automatic attempts start as soon as the draft is ready. Typing,
       // reopening or an uncertain result must not queue repeated model turns,
       // so only a draft that moved under a running automatic attempt earns the
@@ -878,16 +897,20 @@
       if(dispositionAutoRuns>=2||dispositionAttempted&&!dispositionAutoRetry)return;
       dispositionAttempted=true;void suggestDisposition(true);
     }
+    function operatorDispositionFields(){
+      const fields={},visible=branch().visible;
+      for(const field of options.context.schema.fields){
+        const id=String(field.id);
+        if(field.editable&&!field.system&&field.type==='tagger'&&visible.has(id)&&edits[id]!==undefined&&!suggestedFields.has(id))fields[id]=edits[id];
+      }
+      return fields;
+    }
     async function suggestDisposition(auto=false){
       if(!selected(boundView)||!options||optionsLoading||dispositionLoading||busy||completed||current().busy||current().staleDraft||pendingAction()||approval?.state==='ready')return;
       if(auto){if(dispositionAutoRuns>=2)return;dispositionAutoRuns++;dispositionAutoRetry=false;}
       const view=current(),target=panel,generation=optionsGeneration;
       const reply=draftText(0),note=draftText(1),snapshot=JSON.stringify({...options.values,...edits}),chosenStatus=statusChoice;
-      const currentFields={};
-      for(const field of options.context.schema.fields){
-        const id=String(field.id);
-        if(field.editable&&!field.system&&field.type==='tagger'&&branch().visible.has(id)&&edits[id]!==undefined)currentFields[id]=edits[id];
-      }
+      const currentFields=operatorDispositionFields();
       const statusNode=()=>panel?.querySelector('[data-disposition-suggestion-status]');
       dispositionLoading=true;dispositionMessage=(auto?'Finding the disposition automatically':'Finding the full disposition')+' from Zendesk’s live options… Nothing will be submitted.';
       if(statusNode())statusNode().textContent=dispositionMessage;refreshActions();
@@ -898,7 +921,8 @@
         if(!selected(view)||panel!==target||generation!==optionsGeneration)return;
         const draftMoved=reply!==draftText(0)||note!==draftText(1);
         if(busy||completed||current().busy||current().staleDraft||pendingAction()||approval?.state==='ready'
-            ||draftMoved||snapshot!==JSON.stringify({...options.values,...edits})||chosenStatus!==statusChoice){
+            ||draftMoved||snapshot!==JSON.stringify({...options.values,...edits})||chosenStatus!==statusChoice
+            ||JSON.stringify(currentFields)!==JSON.stringify(operatorDispositionFields())){
           // A draft that is still settling is not an operator decision, so an
           // automatic suggestion tries again instead of making the operator
           // click Suggest for an answer they already waited for.
@@ -908,16 +932,23 @@
         }
         if(result.ticket_id!==view.ticket||result.form_id!==options.context.schema.form_id||result.stamp!==options.context.stamp
             ||!result.fields||typeof result.fields!=='object'||Array.isArray(result.fields))throw Error('The suggestion did not match this ticket’s current form. Refresh details.');
-        const originalEdits=edits,candidate={...edits};
+        const originalEdits=edits,candidate={...edits},candidateSuggested=new Set();
+        // Suggestions are replaceable advice, not operator choices. Keep all
+        // manual selections but remove the prior automatic proposal. Persisted
+        // values remain evidence and may be replaced for operator review.
+        for(const id of suggestedFields)delete candidate[id];
         for(const [id,value] of Object.entries(result.fields)){
           const field=options.context.schema.fields.find(field=>String(field.id)===id);
           if(!field?.editable||field.system||field.type!=='tagger'||!field.options.some(option=>option.value===value))throw Error('The suggestion contained an unavailable Zendesk choice. Your selections were kept.');
-          const existing={...options.values,...edits}[id];
+          const existing=candidate[id];
           if(existing&&existing!==value)throw Error('The suggestion changed an existing selection. Your choices were kept.');
+          if(!(id in candidate))candidateSuggested.add(id);
           candidate[id]=value;
         }
         edits=candidate;
         if(Object.keys(result.fields).some(id=>!branch().visible.has(id))){edits=originalEdits;throw Error('The suggestion mixed disposition branches. Your choices were kept.');}
+        suggestedFields=candidateSuggested;
+        if(typeof result.source_revision==='string'&&result.source_revision)options.disposition_source_revision=result.source_revision;
         invalidate();panel.querySelector('[data-submit-fields]').replaceChildren();renderFields();
         dispositionMessage=(Object.keys(result.fields).length?'Suggested disposition choices are filled in below. Check or change before review; unresolved fields stay open. ':'No supported disposition could be selected. ')+String(result.reason||'');
       }catch(error){if(selected(view)&&panel===target&&generation===optionsGeneration)dispositionMessage='Disposition could not be suggested. Your selections were kept; nothing was submitted. '+error.message;}
@@ -963,7 +994,8 @@
     }
     async function load(){
       if(busy||attachmentBusy||completed&&!replyNeedsVerification()||optionsLoading)return;
-      const view=current(),target=panel,generation=++optionsGeneration;optionsLoading=true;assignmentLoading=false;deliveryLoading=false;
+      const priorOptions=options,priorEdits={...edits},priorSuggested=new Set(suggestedFields),priorMessage=dispositionMessage;
+      const view=current(),target=panel,generation=++optionsGeneration;optionsLoading=true;initialReplyCheck=false;assignmentLoading=false;deliveryLoading=false;
       dispositionLoading=false;dispositionMessage='';
       invalidate();
       panel.querySelector('[data-submit-load]').disabled=true;refreshActions();
@@ -971,11 +1003,23 @@
       try{const data=await readRequest({action:'options',ticket_id:view.ticket,defer_delivery:true},seconds=>{
         if(panel===target&&selected(view)&&generation===optionsGeneration)panel.querySelector('[data-submit-status]').textContent=`Loading ticket form, status and delivery checks… ${seconds}s. Nothing sent or posted.`;
       });if(!selected(view)||panel!==target||generation!==optionsGeneration)return;
-        if(data.ticket_id!==view.ticket)throw Error('Ticket options did not match.');options=data;edits={};assignmentEdit=null;assignmentPendingUser=null;
-        statusChoice='unchanged';statusExplicit=false;
+        if(data.ticket_id!==view.ticket)throw Error('Ticket options did not match.');
+        const sameContext=priorOptions&&priorOptions.context.stamp===data.context.stamp
+          &&priorOptions.context.schema.form_id===data.context.schema.form_id
+          &&priorOptions.context.requester?.id===data.context.requester?.id;
+        const guidanceChanged=Boolean(priorOptions&&data.disposition_source_revision
+          &&priorOptions.disposition_source_revision!==data.disposition_source_revision);
+        options=data;edits={};suggestedFields=new Set();
+        if(sameContext)for(const [id,value] of Object.entries(priorEdits)){
+          if(priorSuggested.has(id)&&guidanceChanged)continue;
+          edits[id]=value;if(priorSuggested.has(id))suggestedFields.add(id);
+        }
+        if(guidanceChanged||!sameContext){dispositionAttempted=false;dispositionAutoRetry=false;dispositionAutoRuns=0;}
+        if(sameContext&&!guidanceChanged)dispositionMessage=priorMessage;
+        if(!sameContext){assignmentEdit=null;assignmentPendingUser=null;statusChoice='unchanged';statusExplicit=false;modeExplicit=false;}
         smsProvider=options.context.sms?.allowed?smsProviderKey():'';
         savedActions=(data.saved_actions||[]).filter(row=>row.ticket_id===view.ticket);
-        mode=replyAllowed()&&draftText(0).trim()&&!noReply(draftText(0))?replyMode():usableReply()?'fields_only':'internal_note';modeExplicit=false;statusChoice='unchanged';approval=null;
+        if(!modeExplicit)mode=replyAllowed()&&draftText(0).trim()&&!noReply(draftText(0))?replyMode():usableReply()?'fields_only':'internal_note';approval=null;
         if(sentAction(mode))mode='fields_only';
         defaultReplyStatus();
         panel.querySelector('[data-submit-review]').replaceChildren();renderOptions();
@@ -1071,7 +1115,8 @@
       output.querySelector('[data-ticket-completion]')?.remove();delete output.dataset.ticketComplete;delete output.dataset.showCompletedDrafts;
       output.querySelector('[data-ticket-submission-outcome]')?.remove();
       output.querySelector('[data-ticket-current-status]')?.remove();
-      ++version;++attachmentGeneration;++optionsGeneration;closeSettings();panel?.remove();settingsDialog=null;actionRow=null;optionsLoading=false;assignmentLoading=false;dispositionLoading=false;dispositionMessage='';dispositionAttempted=false;dispositionAutoRetry=false;dispositionAutoRuns=0;attachments=[];attachmentBusy=false;savedActions=[];card=next;panel=null;options=null;approval=null;edits={};assignmentEdit=null;assignmentPendingUser=null;completed=false;statusExplicit=false;closeReview();boundView=view;if(!card)return;
+      ++version;++attachmentGeneration;++optionsGeneration;closeSettings();panel?.remove();settingsDialog=null;actionRow=null;optionsLoading=false;initialReplyCheck=false;assignmentLoading=false;dispositionLoading=false;dispositionMessage='';dispositionAttempted=false;dispositionAutoRetry=false;dispositionAutoRuns=0;suggestedFields=new Set();attachments=[];attachmentBusy=false;savedActions=[];card=next;panel=null;options=null;approval=null;edits={};assignmentEdit=null;assignmentPendingUser=null;completed=false;statusExplicit=false;closeReview();boundView=view;if(!card)return;
+      initialReplyCheck=usableReply();
       panel=make('section');panel.className='ticket-submit-panel ticket-submit-dock';panel.setAttribute('aria-label','Zendesk disposition and submission');
       const target=panel,guard=handler=>()=>{if(panel===target&&selected(view))return handler();};
       const header=make('div');header.className='ticket-submit-header';const intro=make('div');intro.append(make('h3','Disposition & submit'),make('p','Choose how to finish this ticket. You stay in control of the final action.'));header.append(intro);

@@ -441,13 +441,33 @@ async function runOpshubPost(query, note, approval = null) {
         || !/^[a-f0-9]{64}$/.test(prior.body_sha256 || '')) {
       return rejected('customer_mismatch','The original note receipt is invalid. Nothing was updated.');
     }
-    const result = await opshubClient.callTool('call_operation', {
-      operation_name:'UpdateCustomerNote',
-      variables:{id:prior.note_id, contextType:'CONTACT', body:approvedBody},
-    });
+    let result;
+    try {
+      result = await opshubClient.callTool('call_operation', {
+        operation_name:'UpdateCustomerNote',
+        variables:{id:prior.note_id, contextType:'CONTACT', body:approvedBody},
+      });
+    } catch {
+      // No raw connector diagnostics or caller data leave this path. A lost
+      // response is uncertain, not permission to create, delete, or retry.
+      return {status:'partial',post_attempted:true,note_update_failure:{code:'connection_error'},
+        message:'The OpsHub edit response was interrupted. The corrected draft is not a verified saved edit.'};
+    }
     const id = result?.notes?.updateNote?.note?.id;
-    if (result?._error || result?._dry_run || result?.errors?.length || id !== prior.note_id) {
-      return {status:'partial',message:'The note update was not verified. No replacement or deletion was attempted. Check OpsHub before retrying.'};
+    if (result?._error || result?._dry_run || result?.dry_run || result?.gate || result?.isError || result?.errors?.length || id !== prior.note_id) {
+      const diagnostics = JSON.stringify([result?._error,result?.errors]).toLowerCase();
+      const reviewRequired = result?.gate === 'UNREVIEWED_SOURCE_MUTATION' && result?.dry_run === true;
+      const code = reviewRequired ? 'operation_review_required'
+        : result?._dry_run === true || result?.dry_run === true ? 'preview_only'
+        : /operation_not_(?:yet_)?captured|unknown operation/.test(diagnostics) ? 'operation_unavailable'
+        : /forbidden|unauthorized|permission|access.denied/.test(diagnostics) ? 'access_denied'
+        : result?._error || result?.errors?.length || result?.isError ? 'connector_rejected'
+        : id ? 'receipt_mismatch' : 'missing_receipt';
+      const notSubmitted = ['preview_only','operation_review_required'].includes(code);
+      return {status:'partial',post_attempted:!notSubmitted,note_update_failure:{code},
+        ...(notSubmitted ? {preflight_error:reviewRequired ? 'operation_review_required' : 'update_preview'} : {}),
+        message:reviewRequired ? 'The OpsHub connector requires human review of its note-edit operation. The edit was not submitted.'
+          : 'The OpsHub edit was not verified. No replacement, deletion, or automatic retry was attempted.'};
     }
     return {status:'finished',result:note,note_receipts:[{
       note_id:id,customer_url:prior.customer_url,body_sha256:approval.body_sha256,

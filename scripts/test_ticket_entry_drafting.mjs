@@ -73,6 +73,7 @@ try {
     latest_customer_message:{id:101,author_id:42,body:'Synthetic verified customer message.'}}));
   assert.equal(await page.locator('[data-incoming-draft]').textContent(),'Reading ticket…');
   assert.equal(await page.locator('[data-incoming-draft]').isDisabled(),true);
+  assert.equal(await page.locator('[data-incoming-draft]').isVisible(),false,'Preflight uses existing progress, not a second draft button');
   await page.evaluate(()=>document.querySelector('#query').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true})));
   assert.equal(runs().length,0,'Duplicate entry during the read cannot start a run');
   holdRead=false;heldReads.splice(0).forEach(resolve=>resolve());
@@ -91,6 +92,7 @@ try {
   assert.equal(await page.locator('#ticket-reply-needed').isVisible(),false,'No second draft click is demanded');
   assert.equal(await page.locator('#output .copy-card').first().isVisible(),true);
   assert.equal(await page.locator('[data-incoming-draft]').textContent(),'View draft');
+  assert.equal(await page.locator('[data-incoming-draft]').isVisible(),false,'A matching saved draft needs no additional draft/view button');
   assert.equal(await page.locator('#ticket-incoming script').count(),0);
   await page.evaluate(()=>openTicket('5123456'));
   await page.waitForFunction(()=>!ticketsLoading);
@@ -132,11 +134,14 @@ try {
   assert.equal(await page.locator('#ticket-reply-needed').isVisible(),false);
   await page.evaluate(()=>TicketReview.instance.choose({ticket_id:'5123461'},'reply-draft',false,true));
   assert.equal(runs().length,2,'A stale or programmatic action cannot bypass cached ownership');
+  await page.setViewportSize({width:1000,height:900});
+  await page.waitForFunction(()=>document.querySelector('#ticket-incoming').dataset.conversationSurface==='inline');
   await page.locator('.ticket-incoming-summary').click();
   await page.getByRole('button',{name:'View full message',exact:true}).click();
   await page.waitForFunction(()=>document.querySelector('#ticket-reply-status').textContent.includes('Assigned elsewhere'));
   assert.equal(await page.locator('#ticket-reply-draft').isVisible(),false,'The full-message preview is read-only too');
   await page.locator('#ticket-reply-close').click();
+  await page.setViewportSize({width:1440,height:900});
   // Read-side revalidation catches assignment changes after an old button.
   await page.evaluate(()=>{
     TicketReview.instance.showIdentity({ticket_id:'5123461',status:'open',ownership:'yours',draft_allowed:true,incoming_id:101,

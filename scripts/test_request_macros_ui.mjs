@@ -52,7 +52,7 @@ try{
     suggestions:document.querySelector('#request-macros').getBoundingClientRect().toJSON(),
     position:getComputedStyle(document.querySelector('#request-macros')).position,
   }));
-  assert(placement.suggestions.top>=placement.input.bottom,'Suggestions stay below the text being composed, never over the conversation');
+  assert(placement.suggestions.bottom<=placement.input.top,'Suggestions stay above the text being composed, in their own layout space');
   assert.equal(placement.position,'static','Suggestions participate in layout rather than overlaying work');
   assert((await menu.getByRole('option').count())<=3,'Ordinary typing gets a compact predictive strip');
   assert.match(await menu.locator('.macro-wording').first().textContent(),/final offer/,'Preview the actual wording, not only a macro title');

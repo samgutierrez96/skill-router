@@ -1,6 +1,6 @@
 // Isolated, headless synthetic inbox. Never attaches to working Chrome.
 import assert from 'node:assert/strict';
-import {createServer} from 'node:http';
+import {createServer, artifactPath} from './browser_fixture.mjs';
 import {once} from 'node:events';
 import {readFile} from 'node:fs/promises';
 import {createRequire} from 'node:module';
@@ -164,10 +164,31 @@ try {
   heldReads.get('5123457')();
   await page.waitForFunction(() => [...requestRuns().values()].filter(run => run.stage==='Drafting…').length===2);
   await page.waitForFunction(() => document.querySelector('#ticket-incoming').dataset.ticketId==='5123457');
-  assert.equal(await page.locator('#ticket-incoming').isVisible(),true,'Customer message is readable while draft generation is still held');
+  assert.equal(await page.locator('#ticket-incoming').isVisible(),false,'Auto-drafting does not repeat the message/progress card beside the rail');
+  assert.equal(await page.locator('[data-incoming-draft]').isVisible(),false,'A running draft has no manual drafting button');
+  assert.match(await page.locator('#thread-rail-scroll').innerText(),/Synthetic customer message/,'The customer conversation stays readable in the rail');
+  for (const width of [1440,390]) for (const theme of ['light','dark']) {
+    await page.setViewportSize({width,height:900});
+    await page.evaluate(theme => document.documentElement.dataset.theme=theme,theme);
+    await page.waitForFunction(wide => document.querySelector('#ticket-incoming').dataset.conversationSurface===(wide?'rail':'inline'),width>=1200);
+    assert.equal(await page.locator('[data-incoming-draft]').isVisible(),false);
+    assert.equal(await page.locator('.ticket-incoming-footer').isVisible(),false,'Progress never renders a duplicate manual action');
+    assert.equal(await page.locator('#ticket-incoming').isVisible(),width<1200,'Narrow windows retain access to the in-place conversation');
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth>innerWidth),false);
+    if (process.env.DRAFT_FALLBACK_SCREENSHOTS) {
+      const path=await artifactPath(`auto-drafting-${width}-${theme}.png`);
+      await page.screenshot({path}); console.log(path);
+    }
+  }
+  await page.setViewportSize({width:1440,height:900});
   assert.equal(reading('5123457'),1,'No extra read is needed when preflight completes');
   await page.evaluate(() => openTicket('5123456'));
   assert.equal(await page.locator('#ticket-incoming').getAttribute('data-ticket-id'),'5123456','Returning to a running draft immediately restores its verified message');
+  await page.evaluate(() => openTicket('5123458'));
+  await page.waitForFunction(() => document.querySelector('#ticket-incoming').dataset.draftState==='queued');
+  assert.equal(await page.locator('#ticket-incoming').isVisible(),false,'Waiting for a drafting slot is not a failed draft');
+  assert.equal(await page.locator('[data-incoming-draft]').isVisible(),false,'Queued automatic work has no premature manual action');
+  assert.match(await page.locator('#thread-rail-scroll').innerText(),/Synthetic customer message/);
   await page.evaluate(() => startNewChat(false));
   assert.equal(runs().length,2); assert.equal(peak,2);
   assert.match(await page.locator('#request-list [data-conversation-key="ticket:5123456"]').textContent(),/Drafting/);
@@ -217,6 +238,14 @@ try {
   assert(await page.evaluate(() => [...requestRuns().values()].some(run => run.ticketId==='5123460'
     && run.data.message==='Synthetic evidence expired. No draft started.' && !run.data.reply_check_draft)),
     'An unbound early error preserves the real cause instead of inventing a cross-ticket mismatch');
+  await page.evaluate(id => openTicket(id),failure);
+  await page.waitForFunction(() => document.querySelector('#ticket-incoming').dataset.draftState==='fallback');
+  assert.equal(await page.getByRole('button',{name:'Retry draft',exact:true}).isVisible(),true,'A failed automatic attempt offers one deliberate retry');
+  assert.equal(await page.locator('.ticket-incoming-context').isVisible(),false,'A fallback does not duplicate the right-rail message');
+  assert.match(await page.locator('[data-incoming-help]').innerText(),/could not finish/);
+  if (process.env.DRAFT_FALLBACK_SCREENSHOTS) {
+    const path=await artifactPath('auto-draft-failed.png');await page.screenshot({path});console.log(path);
+  }
   // A changed preflight message does not draft using the stale queued ID.
   mismatch = '5123461'; ids.push(mismatch); messages.set(mismatch,101); await tick(); await settled(mismatch);
   assert.equal(runs().length,5);
@@ -276,7 +305,9 @@ try {
     assert.equal(nextRequest.workflow_action,undefined,'Automatic work stays draft-only');
     await page.waitForFunction(() => document.querySelector('[data-incoming-draft]')?.textContent==='Drafting…');
     assert.equal(await page.locator('[data-incoming-draft]').isDisabled(),true);
-    assert.equal(await page.locator('#ticket-incoming').isVisible(),true,'The new customer message remains readable while drafting');
+    assert.equal(await page.locator('#ticket-incoming').isVisible(),false,'Follow-up drafting does not restore the duplicate card');
+    assert.equal(await page.locator('[data-incoming-draft]').isVisible(),false);
+    assert.match(await page.locator('#thread-rail-scroll').innerText(),/Synthetic customer message/,'The new message remains readable in the rail');
     assert.equal(await page.locator('#output .copy-card').first().isVisible(),false,'Previous message drafts remain hidden during generation');
     const completed = page.waitForFunction(({id,incoming}) => [...requestRuns().values()].some(run =>
       run.ticketId===id && run.payload?.automatic_incoming_id===incoming && run.state==='finished'),

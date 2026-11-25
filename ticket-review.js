@@ -1,7 +1,7 @@
 /* Read-only picker. Ticket IDs come from connector records, never model prose. */
 (function (root) {
   'use strict';
-  function create({document, request, select, current, draft, hasEdits, confirmDiscard, ticketBusy = () => false, ticketWorkLabel = () => 'Working…', ticketDrafted = () => false, replyDrafted = () => false, checkExisting = async () => false, openRunning = () => {}, onMessageState = () => {}, ticketStatus = () => null, threadRail = null}) {
+  function create({document, request, select, current, draft, hasEdits, confirmDiscard, ticketBusy = () => false, ticketQueued = () => false, ticketWorkLabel = () => 'Working…', ticketDrafted = () => false, replyDrafted = () => false, checkExisting = async () => false, openRunning = () => {}, onMessageState = () => {}, onFreshMessage = () => {}, ticketStatus = () => null, threadRail = null}) {
     const dialog = document.querySelector('#ticket-inbox');
     const list = document.querySelector('#ticket-inbox-list');
     const status = document.querySelector('#ticket-inbox-status');
@@ -26,6 +26,13 @@
     const opshubViews = new Map();
     const activities = new Map();
     const draftFailures = new Map();
+    let messageReadLimitedUntil = 0;
+    function messageReadLimitError() {
+      const error = Error('Zendesk message reads are paused until its reported retry time. Saved drafts are unchanged.');
+      error.errorKind = 'rate_limited';
+      error.retryAfter = Math.max(1,Math.ceil((messageReadLimitedUntil-Date.now())/1000));
+      return error;
+    }
     let incomingSignature = null, lastRefresh = null, pendingRefresh = null;
     // The rail renders one ticket at a time: the active conversation's owner.
     let railTicket = null, railState = null;
@@ -81,7 +88,12 @@
       // A visible message and a draft preflight may need the same ticket at
       // once. Share only the in-flight read, never a settled approval snapshot.
       if (pendingTicketReads.has(number)) return pendingTicketReads.get(number);
-      const pending = Promise.resolve(request({action:'read',ticket_id:number}));
+      if (Date.now() < messageReadLimitedUntil) return Promise.reject(messageReadLimitError());
+      const pending = Promise.resolve().then(()=>request({action:'read',ticket_id:number})).catch(error=>{
+        if (error.errorKind === 'rate_limited') messageReadLimitedUntil = Math.max(messageReadLimitedUntil,
+          Date.now() + Math.max(1000,(Number(error.retryAfter)||60)*1000));
+        throw error;
+      });
       pendingTicketReads.set(number,pending);
       const settled = () => {
         if (pendingTicketReads.get(number) === pending) pendingTicketReads.delete(number);
@@ -407,10 +419,9 @@
       // One conversation surface at a time: the reply rail when the window has
       // room for it, otherwise the in-place chain narrow windows already had.
       railTicket = ticket.ticket_id; railState = state; placedWide = wideEnough();
-      // When the rail takes the conversation out of this column, the message
-      // being answered is rendered here so the evidence behind the draft never
-      // depends on the rail being open. Narrow windows keep the chain in place,
-      // where that same message is already a bubble.
+      // Keep the message available to supporting Details, but do not repeat its
+      // card beside the desktop conversation rail. Narrow windows retain the
+      // in-place chain and the existing Thread control opens a collapsed rail.
       if (placedWide && message) details.append(make('p', message.body, 'ticket-incoming-message'));
       const chain = showConversation(ticket, state, {rail:placedWide});
       if (threadRail) {
@@ -470,7 +481,7 @@
       if (view.route !== 'zendesk' || !validId(view.ticket)) return;
       const key = `${view.ticket}:${view.version}`;
       if (pendingRefresh?.key === key) return pendingRefresh.promise;
-      if (!force && lastRefresh?.key === key && Date.now() - lastRefresh.at < 15000) return;
+      if (!force && lastRefresh?.key === key && lastRefresh.ok !== false && Date.now() - lastRefresh.at < 15000) return;
       const cached = previews.get(view.ticket);
       const revision = previewRevision(cached);
       const loading = lastRefresh?.key !== key;
@@ -503,15 +514,27 @@
             throw Error('The latest customer message could not be verified.');
           }
           pendingRefresh = null;
+          if (lastRefresh?.key === key) lastRefresh.ok = true;
           showIdentity(data.ticket);
+          // A fresh connector read can see an incoming reply before inbox
+          // discovery/activity catches up. Rendering saved history never emits
+          // this signal; the app's shared scheduler owns all drafting guards.
+          const latest = previews.get(view.ticket);
+          if (latest?.incoming_id === data.ticket.incoming_id && latest.checked_at === data.ticket.checked_at
+              && Number.isSafeInteger(latest.incoming_id) && latest.incoming_id > 0
+              && message?.id === latest.incoming_id && customerAuthor(latest,message.author_id)
+              && latest.draft_allowed === true && !draftBlocker(latest) && activeStatus(latest.status)) {
+            onFreshMessage(latest);
+          }
           if (liveStatus) {
             liveStatus.hidden = false;
             liveStatus.dataset.refreshState = message ? 'current' : 'no-customer-message';
-            liveStatus.textContent = `${message ? 'Customer messages checked' : 'Ticket checked'} ${new Date().toLocaleTimeString([], {hour:'numeric',minute:'2-digit',second:'2-digit'})}${message ? '' : ' · No verified public customer message in this preview. See ticket details below.'} · Updates every 15 seconds. Drafts are unchanged.`;
+            liveStatus.textContent = `${message ? 'Customer messages checked' : 'Ticket checked'} ${new Date().toLocaleTimeString([], {hour:'numeric',minute:'2-digit',second:'2-digit'})}${message ? '' : ' · No verified public customer message in this preview. See ticket details below.'} · Updates every 15 seconds. Nothing is sent or posted.`;
           }
-        } catch {
+        } catch (error) {
           if (pendingRefresh !== pending || !sameView(view) || document.hidden
               || previewRevision(previews.get(view.ticket)) !== revision) return;
+          if (lastRefresh?.key === key) lastRefresh.ok = false;
           if (!cached && threadRail?.scroll?.querySelector('[data-ticket-conversation-loading]')) {
             threadRail.scroll.replaceChildren(make('p','Customer conversation unavailable. Retry the message read for this ticket.','ticket-review-help'));
             threadRail.setStatus('Conversation unavailable. Nothing was sent.');
@@ -519,7 +542,9 @@
           if (liveStatus) {
             liveStatus.hidden = false;
             liveStatus.dataset.refreshState = 'unavailable';
-            liveStatus.textContent = 'Customer-message refresh unavailable. Showing the last verified preview, if available; retrying every 15 seconds. Drafts are unchanged.';
+            liveStatus.textContent = error.errorKind === 'rate_limited'
+              ? 'Customer-message refresh paused for Zendesk limits. The last verified preview and drafts are unchanged.'
+              : 'Customer-message refresh unavailable. Showing the last verified preview, if available; retrying every 15 seconds. Drafts are unchanged.';
           }
         } finally {
           if (pendingRefresh === pending) pendingRefresh = null;
@@ -640,10 +665,20 @@
         incoming.dataset.draftBlocked=String(Boolean(blocker));
         const title=incoming.querySelector('.ticket-incoming-action-title');
         const missingMessage=incoming.dataset.messageState==='missing';
-        if(title)title.textContent=blocker?'Viewing only':missingMessage?'Draft from the full ticket':'Draft your next reply';
         const state=messageViews.get(messageTicket.ticket_id);
         const matched=messageTicket.incoming_id&&messageTicket.incoming_id===messageTicket.latest_customer_message?.id;
         const ready=matched?replyDrafted(messageTicket.ticket_id,messageTicket.incoming_id):ticketDrafted(messageTicket.ticket_id);
+        const busy=ticketBusy(messageTicket.ticket_id);
+        const queued=!busy&&!ready&&ticketQueued(messageTicket.ticket_id,messageTicket.incoming_id);
+        const failure=!ready&&!busy&&!queued&&draftFailures.get(messageTicket.ticket_id);
+        const fallback=!ready&&!busy&&!queued&&!resolved&&!blocker;
+        incoming.dataset.conversationSurface=wideEnough()?'rail':'inline';
+        incoming.dataset.draftState=resolved?'resolved':blocker?'blocked':ready?'ready':busy?'busy':queued?'queued':'fallback';
+        // Generation progress already has its own surface. This footer is only
+        // a deliberate manual fallback or an actionable access warning.
+        const footer=incoming.querySelector('.ticket-incoming-footer');
+        if(footer)footer.hidden=resolved||(!blocker&&!fallback);
+        if(title)title.textContent=blocker?'Viewing only':failure?'Draft not ready':missingMessage?'Draft from the full ticket':'Draft your next reply';
         incoming.dataset.draftReady=String(ready);
         incoming.dataset.existingDraft=String(ticketDrafted(messageTicket.ticket_id));
         // Grouped draft Details owns this message's expansion. Closing it here
@@ -652,7 +687,7 @@
         const groupedDraft=ready&&incoming.closest('#ticket-draft-context-body');
         if(state&&!state.manual&&!groupedDraft)context.open=false;
         const help=incoming.querySelector('[data-incoming-help]');
-        if(help){const text=blocker||(!ready&&!ticketBusy(messageTicket.ticket_id)&&draftFailures.get(messageTicket.ticket_id))||(missingMessage
+        if(help){const text=blocker||failure||(missingMessage
           ? ready?'Saved drafts are below. The customer-message preview is still unavailable.':'Draft reply checks the full ticket using the existing Zendesk workflow. Drafting never sends or posts.'
           :ready?'Saved customer message · Drafts are below. Nothing is sent by drafting.':matched&&ticketDrafted(messageTicket.ticket_id)?'New customer reply · No draft for this reply yet. Earlier drafts are hidden.':'No draft for this message yet. Drafting never sends or posts.');if(help.textContent!==text)help.textContent=text;}
         onMessageState();
@@ -661,8 +696,9 @@
       if (inlineDraft) {
         const id = incoming.dataset.ticketId, ticket = previews.get(id);
         const saved = ticket && replyDrafted(id, ticket.incoming_id);
-        inlineDraft.textContent = ticketBusy(id) ? ticketWorkLabel(id) : saved ? 'View draft' : 'Draft reply';
-        inlineDraft.hidden = Boolean(draftBlocker(ticket)) || incoming.dataset.ticketResolved === 'true';
+        inlineDraft.textContent = ticketBusy(id) ? ticketWorkLabel(id) : saved ? 'View draft'
+          : draftFailures.has(id) ? 'Retry draft' : 'Draft reply';
+        inlineDraft.hidden = incoming.dataset.draftState !== 'fallback';
         inlineDraft.disabled = inlineDraft.hidden || ticketBusy(id);
       }
       if (workspaceStatus && currentBlocker) {
@@ -679,7 +715,10 @@
       }
       if (workspaceStatus && !currentBlocker && draftFailures.has(current().ticket) && !ticketBusy(current().ticket)) {
         workspaceStatus.textContent = draftFailures.get(current().ticket);
-        workspaceStatus.hidden = false;
+        // The incoming-message footer already shows the compact outcome; the
+        // full error belongs to the saved request, not three repeated banners.
+        workspaceStatus.hidden = !incoming?.hidden && incoming?.dataset.ticketId === current().ticket
+          && incoming?.dataset.draftReady !== 'true';
       }
       for (const row of list.querySelectorAll('[data-ticket-id]')) {
         const id = row.dataset.ticketId;
@@ -764,7 +803,9 @@
       const ready = data?.status === 'finished' && data.reply_check_draft === true;
       const failed = !ready && data?.status !== 'cancelled';
       if (failed) {
-        draftFailures.set(number, data?.message || 'The draft could not finish. Check this ticket’s request outcome before retrying.');
+        draftFailures.set(number, data?.status === 'timeout'
+          ? 'Drafting timed out. Review the saved request below before continuing.'
+          : 'Drafting could not finish. Review the saved request below before retrying.');
         while (draftFailures.size > 50) draftFailures.delete(draftFailures.keys().next().value);
       } else draftFailures.delete(number);
       if (visible()) status.textContent = failed ? `Ticket #${number}: ${draftFailures.get(number)}`
@@ -874,10 +915,12 @@
         flushQueued();
       }
     }
-    async function refreshIfVisible() {
+    async function refreshIfVisible(event = null) {
       await Promise.all([
         visible() && !loading ? load(page) : null,
-        refreshCurrent(true),
+        // The scheduled 15-second tick is a fresh read. Focus/visibility bursts
+        // share the recent read instead of forcing extra requests between ticks.
+        refreshCurrent(!event?.type),
       ]);
     }
     document.querySelector('#ticket-inbox-open').addEventListener('click', () => {
@@ -926,7 +969,7 @@
     });
     return {clear, showIdentity, refreshRail, restoreIdentity:number => {
       if (previews.has(number)) showIdentity(previews.get(number));
-    }, load, choose, prepareDraft, draftOutcome, refreshIfVisible, refreshCurrent, refreshActions};
+    }, load, choose, prepareDraft, readTicket, draftOutcome, refreshIfVisible, refreshCurrent, refreshActions};
   }
   root.TicketReview = {create};
 })(typeof window === 'undefined' ? globalThis : window);

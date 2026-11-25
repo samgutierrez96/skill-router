@@ -7,6 +7,7 @@ const {chromium}=createRequire(import.meta.url)('playwright');
 const root=new URL('../',import.meta.url),number='5123456',source='5123457';
 const reply='Synthetic unsent destination reply.',note='Synthetic unsent internal note.';
 const text='```\n'+reply+'\n```\n\n```\n'+note+'\n```\n\n### Possible ticket merge\nDirection: #'+source+' → #'+number+'\nWhy: Verified same conversation.\nStill needed: Answer the unresolved question.\nNext step: Preview the exact direction.';
+const relatedText='```\n'+reply+'\n```\n\n```\n'+note+' Unanswered related request at https://opendoor.zendesk.com/agent/tickets/'+source+'.\n```';
 const chat={ticket_id:number,context_version:'a'.repeat(20),has_session:true,instruction_mode:'project-native-v1',running:false,
   turns:[{role:'user',text:'Review this synthetic conversation.'},{role:'assistant',status:'finished',incoming_id:20,request_id:'d'.repeat(32),text}]};
 const selection={ticket_id:number,source_ticket_id:source,target_ticket_id:number,context_version:chat.context_version,internal_note:'Verified same conversation.'};
@@ -69,6 +70,10 @@ try{
   await page.locator('[data-ticket-merge-notice]').waitFor();
   await page.waitForFunction(()=>window.TicketMerge?.gateFor('5123456'));
   assert.equal(await page.locator('[data-submit-prepare]').isDisabled(),true);
+  await page.evaluate(value=>{output.className='output visible';renderOutput(value,'zendesk');},relatedText);
+  assert.equal(await page.locator('[data-ticket-merge-notice]').isVisible(),true,'An uncertain receipt does not retire a related review');
+  assert.equal(await page.locator('[data-ticket-merge-result]').count(),0);
+  await page.evaluate(value=>{output.className='output visible';renderOutput(value,'zendesk');},text);
   held=true;await page.locator('[data-merge-open]').click();
   const dialog=page.locator('#ticket-merge-dialog');
   assert.equal(await dialog.locator('[data-merge-preview-button]').isVisible(),false,'Accepted attempt has no inert Preview button');
@@ -89,16 +94,32 @@ try{
   assert.equal(requests.some(row=>row.body.action==='submit'||row.path==='/api/run'),false,'Testing review never sends or generates');
   assert.equal(verifyReads,1);
   // Reopening saved work must not resurrect historical recommendations.
-  await page.reload();await page.waitForFunction(()=>nativeProjectAvailable);await page.evaluate(()=>openTicket('5123456'));
-  await page.locator('[data-ticket-merge-result]').waitFor();
-  assert.equal(await page.locator('[data-ticket-merge-notice]').count(),0);
-  assert.equal(await page.locator('[data-submit-prepare]').isDisabled(),false);
+  // The neutral, directionless card must use the same receipt as the explicit recommendation.
+  for(const savedText of [text,relatedText]){
+    chat.turns[1].text=savedText;
+    await page.reload();await page.waitForFunction(()=>nativeProjectAvailable);await page.evaluate(()=>openTicket('5123456'));
+    await page.locator('[data-ticket-merge-result]').waitFor();
+    assert.equal(await page.locator('[data-ticket-merge-notice]').count(),0);
+    assert.equal(await page.locator('[data-submit-prepare]').isDisabled(),false);
+    assert.equal(await page.locator('[data-merge-open]').count(),0,'A verified review cannot offer another merge');
+  }
+  // The reverse event order (receipt cached before a fresh output render) is equally inert.
+  await page.locator('#query').fill('Synthetic unsent operator context.');
+  await page.evaluate(value=>{output.className='output visible';renderOutput(value,'zendesk');},relatedText);
+  assert.equal(await page.locator('[data-ticket-merge-notice]').count(),0,'Cached completed pair retires a newly rendered related card');
+  assert.match(await page.locator('[data-ticket-merge-result]').innerText(),/Merge verified/);
+  assert.equal(await page.locator('#query').inputValue(),'Synthetic unsent operator context.');
   await page.screenshot({path:await artifactPath('merge-recovered.png'),fullPage:true});
   // A receipt for one pair must not hide a different proposed consolidation.
   await page.evaluate(text=>{output.className='output visible';renderOutput(text,'zendesk');},text.replaceAll(source,'5123458'));
   assert.equal(await page.locator('[data-ticket-merge-notice]').isVisible(),true);
   assert.equal(await page.locator('[data-ticket-merge-notice]').getAttribute('data-merge-source'),'5123458');
+  await page.evaluate(value=>{output.className='output visible';renderOutput(value,'zendesk');},relatedText.replaceAll(source,'5123458'));
+  assert.equal(await page.locator('[data-ticket-merge-notice]').isVisible(),true,'A receipt cannot hide another related pair');
+  await page.evaluate(value=>{output.className='output visible';renderOutput(value,'zendesk');},relatedText.replace(source,source+' and https://opendoor.zendesk.com/agent/tickets/5123458'));
+  assert.equal(await page.locator('[data-ticket-merge-notice]').isVisible(),true,'A partially completed related set still needs review');
+  assert.equal(requests.some(row=>row.path==='/api/run'||row.body.action==='submit'),false,'Status reconciliation never generates, sends or merges');
   assert.equal(verifyReads,1);
   assert.deepEqual(errors,[]);
-  console.log('PASS: retained uncertain merge, automatic read-only verification, no inert preview/remerge, retired recommendation, unchanged drafts, normal destination review and reload recovery.');
+  console.log('PASS: retained uncertain merge, read-only recovery, retired directional/neutral cards after reload and rerender, exact-pair isolation, unchanged drafts/composer and no generation/send/merge replay.');
 }finally{await browser.close();await new Promise(resolve=>fixture.close(resolve));}

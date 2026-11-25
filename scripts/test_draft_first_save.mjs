@@ -48,7 +48,7 @@ const server=createServer(async(req,res)=>{
       if(disconnect){res.destroy();return;}
       res.end(JSON.stringify({type:'result',data:{...base,correction_save:{status:saveStatus,
         source_verified:saveStatus==='saved',paths:saveStatus==='saved'?['/synthetic/owner/AGENTS.md']:[],
-        message:saveStatus==='saved'?'Saved locally and verified.':'Policy conflict remains unresolved; nothing was saved.'}}})+'\n');
+        message:saveStatus==='saved'?'Saved locally and verified.':'Canonical inventory hash is stale. Reconcile before saving: /synthetic/owner/AGENTS.md'}}})+'\n');
       return;
     }
     res.setHeader('Content-Type','application/json');res.end(JSON.stringify(data));return;
@@ -125,7 +125,7 @@ try{
   assert.match(await page.locator('#output').innerText(),/Corrected supported reply/);
   assert.match(await page.locator('#output').textContent(),/Corrected supported note/);
   assert.match(await page.locator('#correction-receipt').innerText(),/Correction save blocked/);
-  assert.match(await page.locator('#correction-receipt').textContent(),/Policy conflict remains unresolved/,'Technical save details are retained, initially collapsed');
+  assert.match(await page.locator('#correction-receipt').textContent(),/Canonical inventory hash is stale/,'Stale source-save bookkeeping stays separate from the corrected drafts');
   assert.equal(await page.locator('#correction-receipt').evaluate(el=>Boolean(el.compareDocumentPosition(document.querySelector('#output'))&Node.DOCUMENT_POSITION_FOLLOWING)),true,'Save blocker appears before the drafts');
   assert.equal(await page.locator('.composer-area #submitted-request').count(),0,'Expanded request cannot crowd the fixed composer');
   await page.keyboard.press('Escape');

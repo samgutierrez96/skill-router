@@ -14,7 +14,8 @@ import time
 import uuid
 import note_receipts
 from escalation_receipts import canonical_slack_url
-from workflow_feedback import operator_text, is_note_post_command
+from workflow_feedback import (operator_text, is_note_post_command,
+                               is_source_correction, is_process_review, is_operator_feedback)
 
 
 # Per-turn transport setting; never change the user's global model defaults.
@@ -276,6 +277,23 @@ def is_recheck_request(query):
 def is_generic_go(query):
     return bool(re.fullmatch(r'(?:please\s+)?(?:go|go ahead|proceed|continue|resume)[.!\s]*',
                              operator_text(query).strip(), re.I))
+
+
+def supplies_property_link(query):
+    """An unquoted stable identifier supplements this retained case, not scope.
+
+    The owning workflow must still verify the linked property, resolve actual
+    mismatches and reconcile uncertain actions. This never authorizes a write.
+    """
+    text = operator_text(query)
+    if not re.search(r'https://opshub\.apps\.opendoor\.com/property/'
+                     r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}'
+                     r'(?=[/\s?#)]|[.,](?:\s|$)|$)', text):
+        return False
+    if re.search(r'\bread[ -]only\b|\b(?:only|just)\s+(?:verify|check|inspect)\b', text):
+        return False
+    return not (is_source_correction(query, has_workflow_context=True)
+                or is_process_review(query) or is_operator_feedback(query))
 
 
 def is_recipient_revision(query):
@@ -672,7 +690,10 @@ class Workflows:
                                 slack_urls=[], sent_slack_urls=[], slack_message_keys=[])
                 pending_stage = item.get('state', {}).get('stage')
                 continuing = (resume or is_continuation(query)) and pending_stage in {'blocked', 'uncertain', 'prepared', 'slack_sent'}
-                mode = "recheck" if rechecking else "post_note" if requested_note else "verify" if action == "verify" else "draft" if action == "draft" else "send_and_post" if action == "send_and_post" else "restore" if item.get('recovery_pending') else choose_mode(query, item["mode"], answering_pending=pending_stage == 'needs_input' or continuing)
+                property_reply = (action in {None, 'reply'}
+                    and pending_stage in {'blocked', 'uncertain', 'prepared'}
+                    and supplies_property_link(query))
+                mode = "recheck" if rechecking else "post_note" if requested_note else "verify" if action == "verify" else "draft" if action == "draft" else "send_and_post" if action == "send_and_post" else "restore" if item.get('recovery_pending') else choose_mode(query, item["mode"], answering_pending=pending_stage == 'needs_input' or continuing or property_reply)
                 if rechecking:
                     query = ('Recheck the current records for this same saved request, including the profile I edited. '
                              'This turn is read-only: do not send, draft, post, merge, clean up or otherwise change records. '
