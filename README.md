@@ -1,3 +1,210 @@
+# Ticket escalation reply entry and answer discovery — November 25, 2026
+
+Structured pending questions now retain an optional typed-answer disclosure;
+the field starts blank instead of exposing generated answer scripts. Known
+choices and required value/name fields keep their existing validation. A custom
+clarification uses the same original caller/workflow, stale-view and duplicate
+guards, without asserting identity or a send/post receipt. Refused continuations
+cannot leave an old generated answer in that custom field.
+
+A compact Answer question shortcut brings a reading-area questionnaire into
+view without submitting it. Ordinary escalation status cards offer Add
+escalation details, focusing the existing saved message box. That box now names
+the escalation context rather than suggesting a new unrelated request. Optional
+typed answers have separate local draft slots, bound to the exact saved request,
+version, question and caller; they survive Zendesk/escalation tab navigation but
+cannot migrate to a changed question or request version. Main ticket/escalation
+composers remain independent. The controls reuse existing Opendoor typography,
+colors and compact toolbar styling.
+
+Explicit alternative clauses with qualifiers now render as scoped answer
+buttons, including a second full auxiliary clause. Quotes, reported text and
+unknown facts retain their existing protections. An independently pending
+question remains answerable even when earlier Slack/note receipts are complete;
+those receipts never create another posting control. Existing automatic
+customer-draft handoffs and draft-only Zendesk return paths are preserved.
+
+Validation: new isolated reply-entry regression; shared parser/submission checks;
+composer, listed/prose/numbered choices, name fields, pending outcomes, dock,
+runtime-refresh, automatic escalation drafts, ticket round-trip, saved completion,
+posting recovery and adaptive-layout browser fixtures; all 17 routing and nine
+fast-path cases; whitespace checks. The 1,349-test isolated Python suite has two
+unrelated source-fingerprint freshness failures in saved Notes wording and
+Escalations runtime-topic evidence (one skip). Their owning sources/bundles were
+not changed here. Browser tests use cached Playwright with private synthetic
+servers, not working Chrome, real records or live connectors.
+
+Saved locally in the canonical workspace on codex/work after fetching the
+repository references and preserving accepted newer local changes. No live
+conversation, ticket, service or browser tab was operated. Client-only changes
+load on the operator's next safe refresh; no service restart is needed. GitHub
+publication remains with the existing 7 p.m. synchronization.
+
+# Guided missing-fact replies and HQI submission receipts - November 25, 2026
+
+The shared pending-question controls now recover mixed labeled missing-fact
+lists, including prompts introduced by an operator-facing request without a
+question mark. Independent fields stay independent. Explicit alternatives and
+contrasting source values become buttons; genuinely unknown facts use labeled
+text entry. Custom alternatives require their actual value. One explicit submit
+retains the selected Notes caller, retained task or Escalation and existing
+stale/duplicate guards. The original response remains collapsed, while its real
+posting outcome and non-question blocker stay visible above the controls.
+
+The runtime now observes successful local OpsHub StartTriageProcess responses
+separately from note receipts. The display adds an independent HQI ticket filed
+checkmark and Open ticket link; it does not infer a create from note wording,
+search results, a task read, a dry run or a screenshot. Receipts survive a later
+note-only continuation of the same original call, and are kept in the saved-call
+recovery context. No report is submitted by viewing the confirmation, selecting
+fields or refreshing history. Older runs without captured evidence remain
+unconfirmed; no live backfill, refile, customer-chat repair or service restart
+was performed. Backend receipt capture needs an explicitly approved idle restart.
+
+The existing note/brand styling is reused. The source-derived wording entries
+are unchanged; only their verified current-owner fingerprint was refreshed after
+a concurrent accepted source update. All work is saved locally for the scheduled
+evening GitHub synchronization, not committed or pushed in this maintenance turn.
+
+Validation: nine receipt/event/thread-isolation tests and seven isolated browser
+suites cover guided HQI input, prose/numbered choices, labeled/custom fields,
+independent sidebar receipts, pending outcomes and display-only choices across
+Notes, retained tasks and Escalations. Submission checks, 17 routing/nine fast
+paths, source-wording freshness, indexed-publication and whitespace checks pass.
+The full provider-free Python run completed 1,358 tests with the previously
+documented unrelated Escalations runtime-topics evidence-hash failure and one
+skip. New-file publication review remains for the evening sync. These fixtures
+do not establish live submission, model performance or activation of the running
+service; no customer record/conversation or live browser was operated.
+
+# Source-owned HQI report and call note - November 25, 2026
+
+The registry-selected XA Post Call Notes skill now supports an explicitly
+requested HQI/Home Feedback report followed by the usual caller note. The
+workflow's fields, MCP submission, report verification and partial-failure
+recovery live in that skill's on-demand reference, not a Router business-rule
+overlay or new agent. Ordinary notes and reported already-filed work retain
+their existing paths. Confirmed reports are reused if only the note remains.
+
+Active/canonical sources and ownership hashes are saved locally. Router's saved
+wording bundle changes only its source fingerprint; all wording entries are
+unchanged. Synthetic source/transport tests and twelve offline acceptance cases
+do not establish model behavior, live permissions, submission success or speed.
+No working browser, customer conversation, report/note or service was operated.
+Publication remains queued for the existing evening synchronization.
+
+Validation: 68 focused Router tests, 24 Notes validator tests, all 41 ordinary
+and 12 HQI synthetic acceptance fixtures, both skill validators, submission,
+17 routing/nine fast-path cases, source/wording/hash checks and both whitespace
+checks pass. All 16 inventoried XA Notes file pairs match. The full isolated
+1,349-test suite retains one already-documented unrelated Escalations
+runtime-topics evidence-hash failure and one skip. The publication guard passed
+for indexed files only; this is not full new-file publication review.
+
+# Property-aware incomplete seller profiles — November 25, 2026
+
+The registered shared account-merge owner now makes a bounded property-seller
+check for an authorized seller/previous-owner task with confirmed missing name
+or primary email and a property supplied or verified for that original request.
+Sufficient reads are reused. Omitted optional fields do not trigger discovery;
+otherwise resolved calls and ordinary drafts keep their existing fast paths.
+Notes, its project adapter and Escalations defer to the same owner, not a Router
+business-rule overlay. Distinct candidates produce a compact profile comparison
+outside copy boxes before independent identity/keeping-contact questions.
+Genuinely blank accounts, repeated UUIDs, no distinct candidate, private-relay
+emails, co-sellers and unavailable property evidence retain separate outcomes.
+
+The existing shared pending-question display already keeps this comparison
+visible while collapsing the full original response. The expanded synthetic
+browser regression verifies 12 combinations: two owner-supplied comparison
+samples across Notes, retained merge tasks and Escalations, with/without an
+existing note. Rendering and email selection do not submit, select identity,
+change targets, alter the note or replay a completed action. No new merge UI,
+production conversation turn, customer action, browser attachment or service
+restart was required. All behavior instructions remain in their owning sources.
+
+Active/canonical owner copies and five inventory hashes are saved locally on
+the existing branches after fetching main. The saved Notes wording bundle's
+full-source fingerprint was refreshed only after confirming all wording,
+conditions and section hashes are unchanged. Publication remains with the
+existing 7 p.m. America/New_York synchronization; no commit or push was made.
+
+Validation: 12 source-owned comparison presentations, submission/independent
+choice checks, 17 routing and nine fast-path cases, three skill validators,
+contact planner and 16 staged merge-action fixtures pass. All 17 relevant
+owner/canonical/inventory pairs and both repository whitespace checks agree.
+The full isolated 1,345-test Python rerun has one unrelated existing failure
+(and one skip): the runtime-topics section fingerprint in
+`escalation-macro-evidence.json` remains stale from earlier topic changes.
+That topic section and its evidence were not changed here. No semantic-model
+evaluation, live lookup/merge, or production rollout test is claimed.
+
+# Typed Slack mention correction — November 25, 2026
+
+The inventory-selected Escalations owner now requires a pure local final-payload
+preflight against verified recipient IDs/types/handles before native Slack
+send/draft calls, including thread replies and coverage groups. Usergroups use
+native subteam syntax, never person-style S IDs. The registered note-completion
+helper preserves this distinction and refuses invalid group-draft preparation;
+lossy search aliases do not establish a working group tag.
+
+`scripts/test_slack_mentions.py` exercises the owning preflight with synthetic
+messages; completion tests cover correct versus malformed group evidence.
+The application adds no parallel business-rule map or global tool interceptor.
+No live customer action, saved conversation, browser or service was operated.
+Changes are saved locally for the existing evening synchronization.
+
+Validation: 25 focused mention/completion checks, submission checks, 17 routing
+and nine fast-path cases, all three owning-skill validators, source/mirror/hash
+readback and both repository whitespace checks pass. The full 1,345-test Python
+suite has two existing reference-freshness failures (one skip): the Notes saved
+wording source digest and the escalation runtime-topics evidence digest from
+earlier topic-source updates. Neither excerpt is changed by this mention
+patch; those unrelated files remain untouched. No live send/render test or
+semantic-model evaluation is claimed. Publication checks remain with evening sync.
+
+# Saved escalation posting recovery and thread reading — November 25, 2026
+
+Failed note-completion preflights retain their exact posting version and offer
+Verify current state instead of stranding the next request in a stale-view loop.
+Legacy saved preflight/stale errors get the same read-only recovery control,
+bound to their original escalation. Stale post commands still cannot execute.
+A subsequent explicitly requested post after a failed preflight uses checked
+recovery with the original caller/property, not a blind direct retry. New
+failures report a safe phase without exposing connector payloads. Unconfirmed
+write attempts retain their durable journal and must be verified before retry.
+
+Auto size releases unused writing space when View thread is opened, while long
+unsent text still grows and manual sizes remain available. No-question status
+cards no longer reserve a reply form. Status/links stay collapsed, meaningful
+blockers remain above the note, and short windows keep compact action controls.
+The thread toolbar scrolls horizontally instead of stacking several rows.
+Opening, resizing and scrolling do not continue a workflow or post anything.
+
+Validation: 208 focused isolated Python checks, submission guards, 17 routing/
+nine fast-path cases, and eight browser fixtures pass. The new recovery fixture
+covers legacy/current errors, one exact workflow-bound read-only verify, unsent
+text, manual sizing and two themes/seven window sizes. Broader Python validation
+ran 1,336 tests (one skipped) and flagged two unrelated stale source-reference
+checks in saved wording/macro evidence; those owners and generated bundles were
+not changed here. Changed Python sources parse and whitespace checks pass.
+
+Saved locally in the canonical workspace on codex/work, reconciled against the
+fetched November 24 nightly snapshot. Activation requires an authorized idle
+service restart and the operator's safe page refresh; neither was performed.
+No customer conversation was changed and no live Slack/note action was retried.
+GitHub publication remains with the existing 7 p.m. synchronization.
+
+Activation follow-up: Sam explicitly approved the idle restart. The final checks
+confirmed zero running saved requests, ticket/Escalation/task/Notes lanes, note
+edits, action submissions and request connections. Restarted only the verified
+port-4178 service with identical executable, arguments, environment, workspace
+and log destination. Replacement health/listener identity and the exact served
+HTML/CSS match were verified. All 8,772 runtime files matched before/after, with
+none added or removed. No browser refresh, model/workflow request, Slack send or
+OpsHub post was initiated. The operator can safely refresh to load the client
+fix; the original saved escalation now has read-only verification available.
+
 # Automatic customer drafts after a confirmed escalation — November 24, 2026
 
 Newly confirmed ticket-bound escalations now start the customer reply/internal

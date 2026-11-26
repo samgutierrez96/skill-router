@@ -421,7 +421,7 @@ class NotesChat:
                     else:
                         result = self.error('The XA thread changed unexpectedly. Verify the current call before continuing.')
                     # Never accept action receipts from a different conversation.
-                    for key in ('post_receipt', 'note_receipts', 'post_status', 'post_link'):
+                    for key in ('post_receipt', 'note_receipts', 'hqi_receipts', 'post_status', 'post_link'):
                         result.pop(key, None)
                 elif result.get('thread_id'):
                     s['thread_id'] = result['thread_id']

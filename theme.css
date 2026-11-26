@@ -46,6 +46,24 @@
 .workspace > .composer-area:has(> .photo-panel:not([hidden]):not([open])) > .composer-heading { grid-column:1 / 3; }
 .workspace > .composer-area > .photo-panel:not([open]) { order:10; grid-column:3; align-self:center; }
 .workspace .composer-area #query { resize:none; max-height:none; }
+/* Reading a saved thread releases unused writing space in Auto only. Long
+   unsent text still grows; a manual height remains the operator's choice. */
+.workspace[data-composer-sizing="auto"]:has(#saved-history[open]:not([hidden])) .composer-area #query { min-height:42px; }
+.workspace[data-composer-sizing="auto"]:has(#saved-history[open]:not([hidden])) .composer-heading { flex-wrap:nowrap; overflow-x:auto; }
+.workspace[data-composer-sizing="auto"]:has(#saved-history[open]:not([hidden])) .composer-heading > * { flex-shrink:0; }
+.composer-area #workflow-panel[data-layout="status"] { grid-template-rows:auto auto; gap:4px; padding:10px 14px; }
+#workflow-panel[data-layout="status"] > .workflow-panel-body { display:contents; }
+#workflow-panel[data-layout="status"] #workflow-question:empty { display:none; }
+.composer-area #workflow-panel[data-layout="actions"] { padding:10px 14px; gap:6px 10px; }
+#workflow-panel[data-layout="actions"]:has(#workflow-question:empty) #workflow-context { grid-row:2; }
+@media (max-height:480px) {
+  .composer-area #workflow-panel[data-layout="status"] { grid-template-columns:minmax(0,1fr) auto; grid-template-rows:auto; padding:6px 10px; }
+  #workflow-panel[data-layout="status"] #workflow-context { grid-area:1 / 2; }
+  #workflow-panel[data-layout="status"] #workflow-context[open] { grid-area:2 / 1 / auto / -1; }
+  .composer-area #workflow-panel[data-layout="actions"]:has(#workflow-question:empty) { grid-template-columns:minmax(0,1fr) auto auto; padding:6px 10px; }
+  #workflow-panel[data-layout="actions"]:has(#workflow-question:empty) #workflow-context { grid-area:1 / 2; }
+  #workflow-panel[data-layout="actions"]:has(#workflow-question:empty) #workflow-buttons { grid-area:1 / 3; }
+}
 #composer-resizer { position:absolute; z-index:3; top:-6px; left:0; right:0; height:13px; cursor:row-resize; touch-action:none; }
 #composer-resizer::after { content:''; position:absolute; top:4px; left:calc(50% - 22px); width:44px; height:3px; border-radius:2px; background:var(--text-subtle,#9D9893); }
 #composer-resizer:hover::after,#composer-resizer:focus-visible::after,

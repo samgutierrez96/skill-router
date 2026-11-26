@@ -636,9 +636,10 @@ class Workflows:
                         not saved_completion or completion_version != saved_completion.get('token')
                         or saved_completion.get('workflow_id') != workflow_id):
                     return {'status':'needs_input', 'workflow_id':workflow_id,
+                        'post_recovery_required':True,
                         'workflow':{**item.get('state', {}), 'stage':'blocked',
-                            'message':'This posting view is stale. Reopen the current saved escalation before posting.'},
-                        'result':'This posting view is stale. Reopen the current saved escalation. Nothing was posted.'}
+                            'message':'This posting view is stale. Use Verify current state to recover this saved escalation without sending or posting.'},
+                        'result':'This posting view is stale. Nothing was posted. Use Verify current state to recover this saved escalation without sending or posting.'}
                 if action != 'verify' and item.get('post_completion_attempt', {}).get('state') == 'submitting':
                     return {'status':'needs_input', 'workflow_id':workflow_id,
                         'workflow':{**item.get('state', {}), 'stage':'uncertain',
@@ -647,7 +648,7 @@ class Workflows:
                 source_changed = bool(source_revision and item.get('source_revision') != source_revision)
                 revised_note = bool(item.get('reviewed_draft') and not note_receipts.matching(
                     item['reviewed_draft'], [item.get('state', {}).get('posted_note') or {}]))
-                post_check = requested_note and (source_changed or revised_note)
+                post_check = requested_note and (source_changed or revised_note or bool(item.get('post_completion_failure')))
                 if source_changed and action != 'verify' and not rechecking and not restoring and not post_check:
                     message = 'The workflow guidance changed while this request was waiting. Click Recheck saved request to check the current records and recover your choices here. This check will not send Slack or post a note.'
                     return {'status':'needs_input', 'source_refresh_required':True,
@@ -779,11 +780,18 @@ class Workflows:
             if use_completion:
                 try:
                     result = completion.post(copy.deepcopy(item), before_write, confirmed)
-                except Exception:
+                except Exception as error:
                     attempted = bool(item.get('post_completion_attempt'))
+                    phase = getattr(error, 'phase', 'unknown')
+                    phase = phase if phase in {'connector_access','saved_note_check','slack_verification','note_submission'} else 'unknown'
+                    item['post_completion_failure'] = {'phase':phase, 'write_attempted':attempted}
+                    detail = {'connector_access':'Connector access could not be established. ',
+                              'saved_note_check':'The saved posting evidence needs a fresh check. ',
+                              'slack_verification':'The sent Slack message could not be verified. '}.get(phase, '')
                     message = ('The note-posting outcome is unconfirmed. Use Verify current state before retrying; no duplicate was attempted.'
-                               if attempted else 'The saved note could not be completed directly. No note was posted. Use Verify current state to resolve the missing or changed evidence.')
+                               if attempted else detail + 'The saved note could not be completed directly. No note was posted. Use Verify current state to resolve the missing or changed evidence.')
                     result = {'status':'partial', 'execution_mode':'direct-post-completion',
+                        'post_recovery_required':True, 'post_completion_failure':copy.deepcopy(item['post_completion_failure']),
                         'result':'```\n' + item['post_completion']['body'] + '\n```\n\nBlocked: ' + message,
                         'message':message}
             else:
@@ -791,6 +799,7 @@ class Workflows:
                 # Only its own newly observed preparation can restore readiness.
                 with self.lock:
                     item.pop('post_completion', None)
+                    item.pop('post_completion_failure', None)
                     item.get('state', {}).pop('post_completion_version', None)
                     self._save()
                 if completion:
@@ -1012,6 +1021,12 @@ class Workflows:
                     preview = expected_body
                     public = ('```\n' + preview + '\n```\n\n' if preview else '') + message
                 state = receipt_backed_state(state)
+                if result.get('post_recovery_required'):
+                    # Keep the exact reviewed version visible after a failed
+                    # preflight. A later explicit post uses checked recovery,
+                    # never another blind direct attempt with the same evidence.
+                    state['stage'] = 'uncertain' if item.get('post_completion_attempt') else 'blocked'
+                    state['post_completion_version'] = item['post_completion']['token']
                 if state['stage'] == 'complete':
                     item['recovery_pending'] = False
                 if state.get('posted_note') and not note_receipts.matching(public, [state['posted_note']]):
@@ -1021,6 +1036,12 @@ class Workflows:
                 result["workflow"] = state
                 item["state"] = state
                 if prepared and state.get('stage') in {'drafted','integration_blocked','approval_blocked'}:
+                    # The provenance-selected owner already bound this exact
+                    # composed draft to its note target. Retain its links before
+                    # a later recovery discards the fast-path snapshot.
+                    item['case_links'] = sorted(set(item.get('case_links', [])) | set(re.findall(
+                        r'https://opshub\.apps\.opendoor\.com/(?:customers|property)/[A-Za-z0-9-]{1,200}',
+                        prepared.get('message', ''))))
                     token = uuid.uuid4().hex
                     item['post_completion'] = {**prepared, 'source_revision':source_revision,
                         'workflow_id':workflow_id, 'origin_request_id':request_id, 'token':token}

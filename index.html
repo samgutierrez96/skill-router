@@ -115,7 +115,7 @@
       .composer-heading .composer-label { margin:0; }
       #composer-guide-open { display:flex; align-items:center; gap:6px; min-height:26px; padding:2px 5px; background:transparent; color:var(--text-muted,#736D68); font-size:11px; font-weight:400; box-shadow:none; transform:none; }
       #composer-guide-open:hover { color:var(--link-color,#0040E6); background:var(--surface-warm,#FAF8F7); }
-      #view-current-thread { min-height:26px; padding:2px 5px; background:transparent; color:var(--link-color,#0040E6); font-size:11px; box-shadow:none; }
+      #view-current-thread, #workflow-reply-shortcut { min-height:26px; padding:2px 5px; background:transparent; color:var(--link-color,#0040E6); font-size:11px; box-shadow:none; }
       .guide-help-icon { display:inline-grid; place-items:center; width:15px; height:15px; border:1px solid var(--border-strong,#DEDAD7); border-radius:50%; font-size:10px; }
       #composer-guide { width:min(740px,calc(100% - 32px)); max-height:84dvh; padding:0; border:1px solid var(--border-strong,#DEDAD7); border-radius:16px; background:var(--surface,#FFFFFF); color:var(--text-body,#403E3C); box-shadow:0 24px 80px #21201F26; font:14px/1.5 'Graphik','DM Sans','Inter',system-ui,sans-serif; }
       #composer-guide[open] { display:flex; flex-direction:column; }
@@ -707,8 +707,9 @@
       .conversation-body > #workflow-panel #workflow-form { display:grid; gap:10px; border-top:1px solid var(--line); padding-top:12px; }
       .conversation-body > #workflow-panel #workflow-form .workflow-submit-row { display:flex; }
       .conversation-body > #workflow-panel #workflow-form #workflow-continue { display:block; }
-      #workflow-form[data-structured-fields="true"] #workflow-answer-details,
       #workflow-form[data-structured-fields="true"] #workflow-help { display:none; }
+      #workflow-form[data-structured-fields="true"] #workflow-answer-details > summary { display:block; }
+      .workspace:not(:has(#workflow-panel:not([hidden]))) #workflow-reply-shortcut { display:none; }
       @media(max-width:540px) { .reply-name-fields { grid-template-columns:minmax(0,1fr); } .conversation-body > #workflow-panel { padding:14px; } }
       @media (max-width:640px) {
         .copy-card { padding:14px 16px; }
@@ -1024,6 +1025,7 @@
           <button type="button" id="copy-feedback-context" class="secondary" aria-label="Copy feedback context" title="Copy the current request, result and status as text. Includes customer details; review before sharing. No model call.">Copy context</button>
           <span id="feedback-copy-status" role="status" aria-live="polite"></span>
         </section>
+        <button id="workflow-reply-shortcut" type="button" hidden aria-controls="workflow-panel">Answer question ↑</button>
         <button id="view-current-thread" type="button" hidden>View thread</button><button id="composer-size-reset" type="button" aria-label="Reset input size" aria-pressed="true" aria-controls="composer-area" title="Use automatic sizing. You can also double-click the divider.">Auto size</button><button id="macro-library-open" type="button" aria-haspopup="dialog" aria-controls="macro-library-panel" aria-label="Approved macros">Macros</button><button id="call-wording-open" type="button" aria-haspopup="dialog" aria-controls="call-wording-panel">Saved wording</button><button id="macro-learning-open" type="button" hidden aria-haspopup="dialog" aria-controls="macro-learning-panel">Macro review</button><button id="composer-guide-open" type="button" aria-label="What can I say?" title="What can I say?" aria-haspopup="dialog" aria-controls="composer-guide"><span class="guide-help-icon" aria-hidden="true">?</span>What can I say?</button></div>
       <div class="correction-mode" id="ticket-correction-mode" hidden><span>Correct this ticket’s draft and internal note. Save the reusable lesson where it belongs.</span><button type="button" id="cancel-ticket-correction">Cancel</button></div>
       <form class="search" id="search-form">
@@ -2056,6 +2058,8 @@
         const names = {'auto':'New chat', 'xa-notes':'Call notes', 'zendesk':'Zendesk tickets', 'xa-quick-slack':'Escalations', 'agent-verification':'Agent verification', 'xa-admin-account-merge':'Account merge'};
         document.querySelector('#workspace-title').textContent = ticketFrame && activeTicket ? `Ticket #${activeTicket}` : names[route] || 'Your workspace';
         document.querySelector('#composer-label').textContent = zendesk && activeTicket ? 'Message' : route === 'xa-notes' ? (notesAction === 'follow_up' ? 'Follow-up for the current caller' : 'Next caller’s shorthand') : 'Message';
+        input.placeholder = route === 'xa-quick-slack' ? 'Add details or reply to this escalation…'
+          : zendesk && activeTicket ? 'Request a change to this ticket’s reply…' : 'Type your next request…';
         const welcome = {'auto':['What’s next?', 'Start with a ticket number, call notes, or a question.'], 'zendesk':['Your tickets, in one place.', 'Enter a ticket number below. Its drafts and follow-ups stay together.'], 'xa-notes':['Ready for your next call.', 'Prepare once, then add your shorthand below.'], 'xa-quick-slack':['Keep the next step moving.', 'Add the call details and who needs to help.']};
         const load = zendesk && activeTicket ? ticketLoadStates.get(activeTicket) : null;
         const copy = zendesk && activeTicket
@@ -3712,21 +3716,52 @@
         workflowPanel.dataset.decisionCount = String(workflowButtons.querySelectorAll('.reply-decision').length);
         workflowPanel.dataset.choiceButtons = workflowForm.dataset.choiceButtons;
         document.querySelector('#workflow-answer-details').open = !structuredFields && workflowForm.dataset.choiceButtons !== 'true' && !multipleDecisions && !compactTask;
+        // Optional typed answers use a separate draft slot from the main
+        // composer. Restore only the same saved request/version/question.
+        const selectedRun = [...requestRuns().values()].find(isCurrentRun);
+        const replyRequest = selectedRun?.id || data.request_id;
+        const replyVersion = selectedRun?.updatedAt || data.history_updated_at;
+        workflowForm.replyDraftKey = !workflowPanel.hidden && !workflowForm.hidden && activeWorkflow
+          && replyRequest && Number.isFinite(replyVersion)
+          ? 'answer:' + JSON.stringify([activeWorkflow, replyRequest, replyVersion,
+            data.notes_chat?.id || '', data.notes_chat?.call_id || '',
+            data.input_question || data.workflow?.question || '']) : '';
+        const customReply = workflowForm.replyDraftKey && readComposerDraft(workflowForm.replyDraftKey);
+        if (customReply) {
+          workflowReply.value = customReply;
+          document.querySelector('#workflow-answer-details').open = true;
+        }
         // Optional typed replies stay outside the scrolling choices. Listed
         // answers continue directly; the final independent choice submits all.
         workflowPanel.append(workflowForm);
         // Reuse the original controls, never clone them or infer new actions.
         // Their existing caller/version/duplicate guards remain authoritative.
         const actions = [...workflowButtons.children].some(button => !button.dataset.viewOnly) && !workflowForm.replyGuard;
-        workflowPanel.dataset.layout = actions ? 'actions' : 'reply';
+        const layout = actions ? 'actions' : workflowForm.hidden ? 'status' : 'reply';
+        workflowPanel.dataset.layout = layout;
         const context = document.querySelector('#workflow-context');
-        context.open = !actions;
+        context.open = layout === 'reply';
         const summary = context.querySelector('summary');
-        if (summary) summary.hidden = !actions;
+        if (summary) summary.hidden = layout === 'reply';
         workflowPanel.scrollTop = 0;
         workflowPanelBody.scrollTop = 0;
+        const replyShortcut = document.querySelector('#workflow-reply-shortcut');
+        replyShortcut.hidden = workflowPanel.hidden || workflowForm.hidden || !activeWorkflow
+          || (!structuredFields && Boolean(workflowForm.replyGuard));
+        replyShortcut.textContent = structuredFields ? 'Answer question ↑' : 'Add escalation details';
         updateWorkflowScrollHint();
       }
+
+      document.querySelector('#workflow-reply-shortcut').addEventListener('click', () => {
+        // Local navigation only. Focus the original guarded controls or the
+        // existing saved composer; never generate an answer or resume a worker.
+        if (workflowPanel.hidden || workflowForm.hidden || !activeWorkflow) return;
+        if (workflowForm.dataset.structuredFields === 'true') {
+          if (!workflowForm.replyGuard?.()) return;
+          workflowPanel.scrollIntoView({block:'start'});
+          workflowButtons.querySelector('button:not(:disabled),input:not(:disabled)')?.focus({preventScroll:true});
+        } else input.focus({preventScroll:true});
+      });
 
       function renderWorkflowContent(data) {
         document.querySelector('#workflow-reply-status').hidden = true;
@@ -3799,6 +3834,8 @@
         workflowPanel.hidden = !state;
         activeWorkflow = data.workflow_id || null;
         if (!state) return;
+        const inputQuestion = state.question || (data.needs_input ? data.input_question : '') || '';
+        const needsReply = Boolean(inputQuestion || state.stage === 'needs_input');
         // Post it is an explicit operator command, not a delivery receipt.
         // Do not depend on native headings or tool-observation formatting to
         // offer the same note-only continuation already available by typing.
@@ -3906,26 +3943,30 @@
           }
         }
         if (activeWorkflow && data.source_refresh_required) addAction('Recheck saved request', 'recheck');
-        else if (activeWorkflow && state.stage === 'uncertain') addAction('Verify current state', 'verify');
+        else if (activeWorkflow && (state.stage === 'uncertain' || data.post_recovery_required
+            || state.stage === 'blocked' && /(?:This posting view is stale|The saved note could not be completed directly)/i.test(state.message || data.result || '')))
+          addAction('Verify current state', 'verify');
         if (activeWorkflow && !receipts.posted && ['integration_blocked', 'approval_blocked'].includes(state.stage) && !state.draft_id) addAction('Create Slack draft', 'draft');
         if (activeWorkflow && !receipts.posted && ['integration_blocked','approval_blocked','drafted'].includes(state.stage) && state.draft_id) addAction('Post it', 'post_note');
         if (activeWorkflow && !receipts.posted && state.stage === 'slack_sent') addAction('Post OpsHub note', 'post_note');
-        workflowQuestion.textContent = state.stage === 'complete' || postedAfterSlack ? '' : state.stage === 'integration_blocked'
+        workflowQuestion.textContent = inputQuestion || (state.stage === 'complete' || postedAfterSlack ? '' : state.stage === 'integration_blocked'
           ? 'Create a Slack draft below, then send it manually in Slack.'
-          : state.question || 'Continue this escalation';
+          : 'Continue this escalation');
         if (!receipts.posted && state.draft_id && ['drafted','integration_blocked','approval_blocked'].includes(state.stage)) workflowQuestion.textContent = 'After sending Slack manually, click Post it';
         if (postedAwaitingSlack) workflowQuestion.textContent = 'The OpsHub note is already posted. Check saved Slack receipts; do not send or post again.';
         if (workflowTicketPost) workflowQuestion.textContent = 'After submitting the ticket or sending the escalation in Slack, click Post it. If unsure whether the note was already posted, verify current state first.';
         if (data.source_refresh_required) workflowQuestion.textContent = 'Recheck the current records here. Nothing will be sent or posted; your remaining choices will appear afterward.';
-        if (activeWorkflow && state.stage === 'needs_input') renderReplyChoices(state.question || '', activeWorkflow, null, data.result || '', data.display_reply_choices);
+        if (activeWorkflow && needsReply) renderReplyChoices(inputQuestion, activeWorkflow, null, data.result || '', data.display_reply_choices);
         if (ticketQuestion) {
           // Choice rendering replaces the button row; keep posting discoverable
           // without allowing an unresolved identity/record choice to be skipped.
           addAction('Post it', 'post_note', '', 'Answer the required question first; do not post to an unverified record.');
           workflowMessage.append(document.createTextNode(' Answer the required question below to continue posting this same escalation.'));
         }
-        workflowForm.hidden = !activeWorkflow || state.stage === 'complete' || postedAfterSlack
-          || (state.stage === 'blocked' && !state.question);
+        workflowForm.hidden = !activeWorkflow || (!needsReply && (state.stage === 'complete' || postedAfterSlack
+          || state.stage === 'blocked'));
+        if (workflowForm.hidden && !state.question && workflowQuestion.textContent === 'Continue this escalation')
+          workflowQuestion.textContent = '';
         workflowReply.value = '';
       }
 
@@ -3981,9 +4022,12 @@
         const pending = HistoryView.pendingOutcome(data);
         if (pending?.question && !data.needs_input && !data.post_receipt
             && !['posted','already_posted'].includes(data.post_status)
-            && (data.notes_chat || data.task_workflow_id)
+            && (data.notes_chat || data.task_workflow_id || data.workflow_id && data.workflow
+              && ['needs_input','prepared','uncertain','blocked'].includes(data.workflow.stage)
+              && !data.workflow.blocker_code && !data.workflow.posted_note)
             && ['finished','partial','needs_input'].includes(data.status)) {
           data = {...data, needs_input:true, input_question:pending.question,
+            ...(data.workflow_id && data.workflow ? {workflow:{...data.workflow,stage:'needs_input',question:pending.question}} : {}),
             message:pending.pendingPost ? 'Posting pending — reply below to continue this call.' : 'Reply below to continue this workflow.'};
         }
         const state = data.workflow;
@@ -4242,6 +4286,46 @@
         return decisions;
       }
 
+      function requestedReplyDecisions(question) {
+        return HistoryView.requestedFields(question).flatMap(group => group.fields.map(field => {
+          const prompt = field.question.replace(/[.]$/, '');
+          const listed = listedReplyDecisions(prompt + '\n' + field.children);
+          if (listed.length === 1) return {...listed[0], source:field.source, ask:true};
+          const labels = field.children.split('\n').map(line => line.match(/^\s*(?:[-*•]|\d+[.)])\s+(.+)$/)?.[1]).filter(Boolean);
+          if (labels.length && labels.length <= 6 && labels.every(label => label.length <= 120 && !label.includes('?'))) {
+            return {question:prompt, source:field.source, ask:true,
+              options:labels.map(label => ({label,answer:label}))};
+          }
+          const colon = prompt.indexOf(':');
+          // Only explicitly offered alternatives become buttons. No application
+          // enum/default is invented for an unknown severity or other fact.
+          const tail = colon > 0 ? prompt.slice(colon + 1).trim() : '';
+          const contrasted = tail.match(/^([^?\n]+)\?\s+(?:the\s+)?(?:record|system|source)\s+also\s+(?:shows|lists)\s+(.+?)\s*$/i);
+          const offer = tail.split('?')[0].trim();
+          const parts = [];
+          let depth = 0, start = 0;
+          for (let at = 0; at < offer.length; at++) {
+            if (offer[at] === '(') depth++;
+            if (offer[at] === ')' && --depth < 0) break;
+            const delimiter = !depth && offer.slice(at).match(/^(?:\s+or\s+|\s+\/\s+)/);
+            if (delimiter) { parts.push(offer.slice(start,at).trim()); at += delimiter[0].length - 1; start = at + 1; }
+          }
+          parts.push(offer.slice(start).trim());
+          const choices = contrasted ? contrasted.slice(1).map(value => value.trim()) : depth === 0 ? parts : [];
+          if (choices.length >= 2 && choices.length <= 6
+              && choices.every(value => value && value.length <= 120 && !/[“”";\n]/.test(value))) {
+            const options = choices.map(value => {
+              const custom = /\b(?:another|other|different|else)\b/i.test(value);
+              const label = value + (custom ? ' — enter details' : '');
+              return {label, answer:value};
+            });
+            if (contrasted) options.push({label:'Enter a different answer',answer:'Enter a different answer'});
+            return {question:prompt, source:field.source, ask:true, options};
+          }
+          return {question:prompt, source:field.source, ask:true, input:true, options:[]};
+        }));
+      }
+
       function confirmationDecisions(question) {
         // Compatibility for native prose: recognize the *shape* of an explicit
         // yes/no question, not a growing list of workflow-specific sentences.
@@ -4271,7 +4355,8 @@
             const clause = value.trim();
             // Explicit binary alternatives remain exact clauses of this one
             // question, never a yes/no that could confirm both alternatives.
-            const alternative = clause.match(new RegExp('^' + auxiliary + '\\s+([^,;:?]+),\\s+or\\s+([^,;:?]+)$', 'i'));
+            const alternative = clause.match(new RegExp('^' + auxiliary + '\\s+([^;:?]+?)(?:,\\s*|\\s+)or\\s+(' + auxiliary + '\\b[^,;:?]+)$', 'i'))
+              || clause.match(new RegExp('^' + auxiliary + '\\s+([^,;:?]+),\\s+or\\s+([^,;:?]+)$', 'i'));
             if (alternative && clause.length <= 350 && !/[“”"]/.test(clause)) {
               const prompt = clause + '?';
               decisions.push({question:prompt, options:alternative.slice(1).map(label => ({label,
@@ -4297,14 +4382,16 @@
       }
 
       function pendingDisplayDetail(pending) {
+        const fields = requestedReplyDecisions(pending.question || '');
         const listed = listedReplyDecisions(pending.question || '');
-        const decisions = listed.length ? listed : confirmationDecisions(pending.question || '');
+        const decisions = fields.length ? fields : listed.length ? listed : confirmationDecisions(pending.question || '');
         if (!decisions.length) return pending.detail;
         const escape = value => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
         // Match the same inline-markup normalization as the choice parser.
         // This display-only summary must not repeat an inline-code/bold prompt
         // just because its original response retained Markdown punctuation.
         let detail = pending.detail.replace(/\*\*|`/g, '');
+        for (const group of HistoryView.requestedFields(pending.question || '')) detail = detail.replace(group.source, '');
         for (const decision of decisions) {
           if (decision.source) {
             detail = detail.replace(decision.source, '');
@@ -4332,12 +4419,15 @@
       async function continueChoiceReply(answer, currentQuestion, caller) {
         if (runInFlight || !currentQuestion()) return;
         if (caller) notesAction = 'follow_up';
-        workflowReply.value = answer;
-        workflowForm.choiceDraft = answer;
+        if (workflowForm.dataset.structuredFields !== 'true') {
+          workflowReply.value = answer;
+          workflowForm.choiceDraft = answer;
+        }
+        const expectedReply = workflowReply.value;
         const attempt = {};
         workflowForm.choiceAttempt = attempt;
         const stillSelected = () => currentQuestion() && workflowForm.choiceAttempt === attempt
-          && workflowReply.value.trim() === answer.trim();
+          && workflowReply.value === expectedReply;
         await runRequest(answer, 'reply', null, null, {continuationGuard:stillSelected});
         // A capability/closed-chat guard can reject before a request starts.
         // Keep its actual reason beside the choices, not only below the fold.
@@ -4375,6 +4465,7 @@
 
       function renderConfirmationDecisions(decisions, currentQuestion, caller) {
         const selected = new Map();
+        const textFields = new Map();
         const needsDetails = new Set();
         const nameFields = new Map();
         const detailFields = new Map();
@@ -4385,6 +4476,7 @@
         function composedReply() {
           return decisions.flatMap((decision, index) => {
             if (!selected.has(index)) return [];
+            if (textFields.has(index)) return [decision.question + '\n' + textFields.get(index).value.trim()];
             const ask = askFields.get(index);
             if (ask && ask.answers.has(selected.get(index))) {
               const value = ask.input.value.trim();
@@ -4405,11 +4497,18 @@
           }).join(structured ? '\n\n' : '\n');
         }
         function syncReply() {
-          workflowReply.value = composedReply();
-          workflowForm.choiceDraft = workflowReply.value;
+          workflowForm.choiceDraft = composedReply();
+          // Structured choices have their own fields. Keep optional free text
+          // blank, instead of exposing a generated answer script to edit.
+          if (!structured) workflowReply.value = workflowForm.choiceDraft;
           workflowForm.choiceAttempt = null;
         }
         if (structured) workflowForm.structuredReply = () => {
+          // An operator may clarify the original request without choosing an
+          // inaccurate option. The same caller/question/version guards apply;
+          // free text is not a receipt or a completed identity decision.
+          const custom = workflowReply.value.trim();
+          if (custom && custom !== (workflowForm.choiceDraft || '').trim()) return custom;
           if (selected.size !== decisions.length) {
             showReplyStatus('Answer each question before submitting.', true);
             return null;
@@ -4460,6 +4559,22 @@
           const legend = document.createElement('legend');
           legend.textContent = decision.question;
           group.append(legend);
+          if (decision.input) {
+            const wrapper = document.createElement('label');
+            wrapper.className = 'reply-name-fields'; wrapper.textContent = 'Your answer';
+            const input = document.createElement('input'); input.type = 'text'; input.maxLength = 2000;
+            input.setAttribute('aria-label', decision.question); input.setAttribute('form', 'workflow-form');
+            input.placeholder = 'Enter the requested detail';
+            textFields.set(index, input);
+            input.addEventListener('input', () => {
+              if (runInFlight || !currentQuestion()) return;
+              if (input.value.trim()) selected.set(index, input.value.trim()); else selected.delete(index);
+              showReplyStatus(''); syncReply();
+              help.textContent = `${selected.size} of ${decisions.length} answered. ${selected.size === decisions.length ? 'Review your answers, then click Submit answer.' : 'Complete the remaining details, then click Submit answer.'}`;
+            });
+            wrapper.append(input); group.append(wrapper); workflowButtons.append(group);
+            continue;
+          }
           const buttons = [];
           let customFields = null;
           let customDetails = null;
@@ -4582,7 +4697,8 @@
           && displayChoices.options.every(label => typeof label === 'string' && label.trim()
             && label.length <= 120 && !/[\r\n?]/.test(label))
           ? [{question, options:displayChoices.options.map(label => ({label, answer:label}))}]
-          : listedReplyDecisions(question);
+          : requestedReplyDecisions(question);
+        if (!listedDecisions.length) listedDecisions = listedReplyDecisions(question);
         // Older snapshots can retain only the prompt in workflow state. Recover
         // its explicit list from that exact prompt onward, including one answer.
         if (!listedDecisions.length && question.trim()) {
@@ -5685,6 +5801,22 @@
           }
         } finally {
           syncTicketReplyPresentation();
+          // Separate successful HQI intake from caller-note posting. Only
+          // receipt-backed artifacts in this original workflow get this link.
+          output.querySelectorAll('[data-hqi-confirmation]').forEach(node => node.remove());
+          const selectedHqiRun = [...requestRuns().values()].find(isCurrentRun);
+          const hqiRun = selectedHqiRun ? {...selectedHqiRun, data} : {route:data.route, data};
+          const reports = HistoryView.hqiReports({category:HistoryView.category(data.route),
+            run:hqiRun, runs:[...requestRuns().values()]});
+          for (const report of reports) {
+            const notice = document.createElement('div'); notice.className = 'history-notice';
+            notice.dataset.hqiConfirmation = ''; notice.setAttribute('role', 'status');
+            notice.title = 'Report submission confirmed. This does not mean the reported issue is resolved.';
+            const label = document.createElement('span'); label.textContent = '✓ HQI ticket filed. ';
+            const link = document.createElement('a'); link.textContent = 'Open ticket';
+            link.href = report.task_url; link.target = '_blank'; link.rel = 'noopener noreferrer';
+            notice.append(label, link); output.prepend(notice);
+          }
           if (data.note_status?.state === 'confirmed' && data.note_status.original_result
               && data.note_status.original_result !== data.result) {
             const prior = document.createElement('details'); prior.className = 'operator-context';
@@ -5971,10 +6103,12 @@
         const panel = document.querySelector('#saved-history');
         if (panel.hidden) return;
         panel.open = true;
+        resizeInput(true);
         panel.scrollIntoView({block:'center'});
         const turns = document.querySelector('#saved-turns');
         turns.scrollTop = turns.scrollHeight;
       });
+      document.querySelector('#saved-history').addEventListener('toggle', () => resizeInput(true));
       function markRunRead(run, renderActivity = true) {
         if (!run || run.state === 'running' || run.seenAt != null || run.readPending) return;
         run.seenAt = Date.now();
@@ -6944,6 +7078,9 @@
               ? ticketReplyBinding(threadAnchor,ticketContext.ticket_id) : chatBinding(threadAnchor);
           } catch (error) { status.textContent=error.message; return; }
         }
+        if (workflowForm.replyDraftKey && query.trim() === workflowReply.value.trim()) {
+          writeComposerDraft(workflowForm.replyDraftKey, '');
+        }
         runInFlight = true;
         document.querySelector('#request-recovery').hidden = true;
         correctionModeTicket = null;
@@ -7011,7 +7148,7 @@
         renderRequestActivity();
         submit.disabled = true;
         submit.textContent = 'Working…';
-        input.placeholder = 'Type your next request…';
+        input.placeholder = route === 'xa-quick-slack' ? 'Add details or reply to this escalation…' : 'Type your next request…';
         resizeInput();
         submittedText.textContent = submittedQuery;
         document.querySelector('#submitted-label').textContent = 'Latest request';
@@ -7316,6 +7453,11 @@
           event.preventDefault();
           workflowForm.requestSubmit();
         }
+      });
+      workflowReply.addEventListener('input', () => {
+        if (runInFlight || workflowPanel.hidden || workflowForm.hidden || !activeWorkflow
+            || (workflowForm.replyGuard && !workflowForm.replyGuard())) return;
+        writeComposerDraft(workflowForm.replyDraftKey, workflowReply.value);
       });
       if (typeof TicketReview !== 'undefined') TicketReview.instance = TicketReview.create({
         document,

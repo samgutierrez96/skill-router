@@ -252,3 +252,20 @@ for (const prompt of [
   'Do not '+addressOffer, 'If it matches, '+addressOffer,
 ]) assert.deepEqual(listed(prompt),[],prompt);
 console.log('PASS: Direct caller alternatives and supplied-address confirmations become scoped controls; unknown facts, lookup blockers, quotes and conditional values remain separate.');
+
+for (const prompt of [
+  'Should I use the retained case, with the assigned advisor, or did you intend a different case?',
+  'Should I use the retained case or should I leave it pending?',
+]) {
+  const [decision] = decisions(prompt);
+  assert.equal(decision.question,prompt);
+  assert.equal(decision.options.length,2);
+  assert.ok(decision.options.every(option=>option.answer.startsWith(`Regarding “${prompt}”: `)));
+  assert.doesNotMatch(decision.options[0].answer,/Yes\.|confirmed|sent|posted/);
+  for (const quoted of ['The customer asked: '+prompt,'“'+prompt+'”','> '+prompt,'```\n'+prompt+'\n```']) {
+    assert.deepEqual(decisions(quoted),[],quoted);
+  }
+}
+assert.deepEqual(decisions('Should primary@example.invalid or alternate@example.invalid be primary?'),[],
+  'A shared-predicate email alternative cannot become a binary confirmation');
+console.log('PASS: Qualified, explicitly offered alternative clauses become scoped buttons without inferring yes/no, identity or action receipts.');

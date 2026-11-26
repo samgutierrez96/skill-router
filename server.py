@@ -1858,7 +1858,7 @@ def saved_notes_context(chat_id, call_id, *, exclude_request_id=None):
         'turns':[{'request_id':row['id'], 'query':row.get('query', ''), 'state':row.get('state'),
                   'response':{key:copy.deepcopy(value) for key,value in (row.get('data') or {}).items()
                       if key in {'result','message','status','post_status','post_receipt','note_receipts',
-                          'note_updates','conversation_evidence','escalation_evidence','needs_input',
+                          'note_updates','hqi_receipts','conversation_evidence','escalation_evidence','needs_input',
                           'input_question','blockers','correction_save','note_correction','workflow_checkpoint'}}}
                  for row in records]}
     if len(json.dumps(context)) > 100000:

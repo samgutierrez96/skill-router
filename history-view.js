@@ -226,14 +226,60 @@
       ...(data.workflow ? {workflow:{...state, stage, question,
         ...(!question && state.stage === 'needs_input' ? {message:'The OpsHub note is not confirmed posted. Use the existing posting or verification controls to continue this same escalation.'} : {})}} : {})};
   }
+  function requestedFields(value) {
+    // Mixed missing-fact lists are independent questions, not answer options.
+    // The workflow supplies the fields; this contains no HQI field/enum rules.
+    const text = String(value || '').replace(/```[\s\S]*?(?:```|$)/g, '')
+      .replace(/^[ \t]*>[^\n]*/gm, '').replace(/\*\*|`/g, '');
+    const lines = text.split('\n'), groups = [];
+    const bullet = /^([ \t]*)(?:[-*•]|\d+[.)])[ \t]+(.+)$/;
+    for (let at = 0; at < lines.length; at++) {
+      const intro = lines[at].trim();
+      if (!/\b(?:please\s+)?(?:provide|enter|confirm|clarify|specify)\b[^:?\n]*:\s*$/i.test(intro)
+          || /[“”"]|\b(?:said|asked|told)\b/i.test(intro)) continue;
+      let end = at + 1;
+      while (end < lines.length && !lines[end].trim()) end++;
+      const first = lines[end]?.match(bullet);
+      if (!first) continue;
+      const indent = first[1].replace(/\t/g, '    ').length;
+      const fields = [];
+      while (end < lines.length) {
+        const match = lines[end].match(bullet);
+        if (!match || match[1].replace(/\t/g, '    ').length !== indent) break;
+        const start = end++, children = [];
+        while (end < lines.length) {
+          const next = lines[end].match(bullet);
+          if (next && next[1].replace(/\t/g, '    ').length > indent) children.push(lines[end++]);
+          else if (!lines[end].trim()) {
+            let look = end + 1;
+            while (look < lines.length && !lines[look].trim()) look++;
+            const upcoming = lines[look]?.match(bullet);
+            if (!upcoming) break;
+            if (upcoming[1].replace(/\t/g, '    ').length > indent) children.push(lines[end++]);
+            else { end = look; break; }
+          } else break;
+        }
+        fields.push({question:match[2].trim(), children:children.join('\n'),
+          source:lines.slice(start, end).join('\n').trimEnd()});
+      }
+      if (!fields.length || fields.length > 6 || !fields.some(field => /[:?]/.test(field.question)) || fields.some(field =>
+          /^(?:yes|no|confirm|cancel|not sure)\b/i.test(field.question)
+          || field.question.length > 500)) continue;
+      groups.push({intro, fields, source:lines.slice(at,end).join('\n').trimEnd()});
+      at = end - 1;
+    }
+    return groups;
+  }
   function inputQuestion(value) {
     const outside = withoutActionHandoffReminders(withoutManualFormReminders(value)
       .replace(/```[\s\S]*?(?:```|$)/g, '').replace(/^[ \t]*>[^\n]*/gm, ''));
     const paragraphs = outside.trim().split(/\n[ \t]*\n/);
     const direct = /(?:^|[.!?,:][ \t]+|\n)[ \t]*(?:(?:[-*•]|\d+[.)])[ \t]+)?(?:which|what|who|where|when|how|should|would|could|can|may|will|do|does|did|is|are|was|were|have|has|had)\b[^\n?]*\?/i;
     const request = /(?:^|[.!?:][ \t]+|\n)[ \t]*(?:please[ \t]+)?(?:provide|enter|select|choose|confirm|clarify|specify|send|share|paste|tell me|let me know)\b[^\n]+/i;
-    const questions = [];
+    const groups = requestedFields(outside);
+    const questions = groups.map(group => group.source);
     for (let index = 0; index < paragraphs.length; index++) {
+      if (groups.some(group => group.source.includes(paragraphs[index].trim()))) continue;
       if (!direct.test(paragraphs[index]) && !request.test(paragraphs[index])) continue;
       const choices = paragraphs[index + 1]?.match(/^(?:[ \t]*(?:[-*•]|\d+[.)])[ \t]+[^?\r\n]+(?:\r?\n|$))+/)?.[0];
       questions.push(paragraphs[index].trim() + (choices ? '\n' + choices.trim() : ''));
@@ -325,14 +371,37 @@
         && item.data.result !== source.data.result);
     return {source, receipt:source.data.post_receipt, earlier};
   }
+  function hqiReports(row) {
+    if (!['notes','escalations','verifications','merges'].includes(row.category)) return [];
+    const run = row.run || {}, data = run.data || {};
+    let members = [run];
+    if (run.route === 'xa-notes') members = notesCallMembers(run, row.runs || []).concat(run);
+    else {
+      const binding = item => item.data?.workflow_id || item.data?.task_workflow_id || item.workflowId;
+      const owner = binding(run);
+      if (owner) members = (row.runs || []).filter(item => item.route === run.route
+        && binding(item) === owner && Number(item.createdAt || 0) <= Number(run.createdAt || 0)).concat(run);
+    }
+    const receipts = members.flatMap(item => Array.isArray(item.data?.hqi_receipts) ? item.data.hqi_receipts : []);
+    const valid = receipts.filter(receipt => receipt?.version === 1 && receipt.operation === 'StartTriageProcess'
+      && receipt.state === 'created' && /^[A-Za-z0-9_-]{1,200}$/.test(receipt.task_id || '')
+      && receipt.task_url === 'https://opshub.apps.opendoor.com/tasks/' + receipt.task_id
+      && /^[A-Za-z0-9_-]{1,100}$/.test(receipt.flip_token || '')
+      && /^[a-f0-9]{64}$/.test(receipt.message_sha256 || ''));
+    return [...new Map(valid.map(receipt => [receipt.task_id, receipt])).values()];
+  }
   function workflowChecks(row) {
+    return [...hqiReports(row).map(receipt => ({action:'hqi', label:'HQI ticket filed', url:receipt.task_url})),
+      ...noteWorkflowChecks(row)];
+  }
+  function noteWorkflowChecks(row) {
     if (!['notes','escalations','verifications','merges'].includes(row.category)) return [];
     const data = row.run?.data || {};
     const observation = noteObservation(row.run);
     if (observation?.state === 'confirmed') {
       const source = [...(row.runs || [])].filter(run => run.id !== row.run.id && run.data?.response_kind !== 'local_completion')
         .sort((a,b)=>Number(b.createdAt || 0)-Number(a.createdAt || 0))[0];
-      const previous = data.response_kind === 'local_completion' && source ? workflowChecks({...row,run:source})
+      const previous = data.response_kind === 'local_completion' && source ? noteWorkflowChecks({...row,run:source})
         : escalationReceipts(data.workflow, data).sent ? [{action:'slack',label:'Slack sent'}] : [];
       return [...previous.filter(item=>item.action !== 'note'), {action:'note',
         label:observation.related ? 'Matching note verified · Another conversation' : 'Note verified in OpsHub'}];
@@ -340,7 +409,7 @@
     if (data.response_kind === 'local_completion') {
       const source = [...(row.runs || [])].filter(run => run.data?.response_kind !== 'local_completion')
         .sort((a,b)=>Number(b.createdAt || 0)-Number(a.createdAt || 0))[0];
-      return source ? workflowChecks({...row,run:source}) : [];
+      return source ? noteWorkflowChecks({...row,run:source}) : [];
     }
     const prior = priorNotePost(row.run, row.runs);
     if (data.source_refresh_required) return prior ? [{action:'note', label:'Earlier note posted'}] : [];
@@ -623,7 +692,7 @@
     const posted = Boolean(data.post_receipt || ['posted','already_posted'].includes(data.post_status)
       || state.posted_note || taskNotePost(data));
     const unverifiedCompletion = state.stage === 'complete' && !posted;
-    const reportedNotPosted = !posted && /(?:^|\n|[.!]\s+)(?:NOT POSTED\b|(?:the (?:OpsHub )?note (?:was |is ))?not posted\b)|\b(?:the )?(?:OpsHub )?note (?:remains|is still) unposted\b/i.test(outside);
+    const reportedNotPosted = !posted && /(?:^|\n|[.!;]\s+)(?:(?:(?:the\s+)?(?:OpsHub\s+)?note\s+(?:(?:was|is)\s+)?)?not posted\b)|\b(?:the )?(?:OpsHub )?note (?:remains|is still) unposted\b|\bneither\s+(?:the\s+)?report\s+nor\s+(?:the\s+)?note\s+(?:has|have)\s+been\s+(?:submitted|posted)\b/i.test(outside);
     // A concrete upstream blocker the workflow itself reported, e.g. "Cleanup
     // is blocked: OpsHub's Save button remains disabled." There the note is not
     // an unverified outcome: it is known not posted until that other step
@@ -1190,6 +1259,8 @@
   Object.assign(api, {handledNoteTarget, noteObservation, noteObservationRefresh});
   api.canCheckNoteStatus = canCheckNoteStatus;
   api.priorNotePost = priorNotePost;
+  api.requestedFields = requestedFields;
+  api.hqiReports = hqiReports;
   api.noteCorrectionPresentation = noteCorrectionPresentation;
   api.contactWorkflowLabel = contactWorkflowLabel;
   Object.assign(api, {withoutManualFormReminders, workflowTicketHandoff});
