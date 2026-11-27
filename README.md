@@ -61,6 +61,16 @@ fields or refreshing history. Older runs without captured evidence remain
 unconfirmed; no live backfill, refile, customer-chat repair or service restart
 was performed. Backend receipt capture needs an explicitly approved idle restart.
 
+Activation follow-up: Sam approved the idle restart. Immediately before stopping
+the exact port-4178 service, saved requests, ticket/Notes/Escalation/task lanes,
+note edits, action submissions and request connections were all zero. The new
+instance uses the same executable, arguments, environment, workspace and log
+destination. Health and served HTML/history assets match the saved update. All
+8,771 checked non-log runtime files are unchanged, with none added or removed.
+No browser reload, model/workflow turn, ticket submission, note post or historical
+receipt backfill was performed. Backend receipt capture is active for new runs;
+the operator can refresh safely after preserving unsent input to load the UI.
+
 The existing note/brand styling is reused. The source-derived wording entries
 are unchanged; only their verified current-owner fingerprint was refreshed after
 a concurrent accepted source update. All work is saved locally for the scheduled
