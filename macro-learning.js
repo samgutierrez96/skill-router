@@ -7,6 +7,15 @@
     opener.hidden=false;
     const el=(tag,cls,text)=>{const node=doc.createElement(tag);if(cls)node.className=cls;if(text!=null)node.textContent=text;return node;};
     const panel=el('dialog','macro-learning-panel');panel.id='macro-learning-panel';panel.setAttribute('aria-labelledby','macro-learning-title');
+    const nudge=el('section','macro-learning-nudge');nudge.id='macro-learning-nudge';nudge.hidden=true;nudge.setAttribute('aria-label','Macro approval reminder');
+    const nudgeIcon=doc.createElementNS('http://www.w3.org/2000/svg','svg');nudgeIcon.setAttribute('class','macro-learning-nudge-icon');nudgeIcon.setAttribute('viewBox','0 0 24 24');nudgeIcon.setAttribute('aria-hidden','true');
+    const iconPath=doc.createElementNS('http://www.w3.org/2000/svg','path');iconPath.setAttribute('d','M12 3.5l1.9 4.7 4.7 1.9-4.7 1.9L12 16.7l-1.9-4.7L5.4 10l4.7-1.9zM18.5 15l.9 2.1 2.1.9-2.1.9-.9 2.1-.9-2.1-2.1-.9 2.1-.9z');
+    nudgeIcon.append(iconPath);
+    const nudgeCopy=el('div','macro-learning-nudge-copy'),nudgeMessage=el('p','macro-learning-nudge-title');nudgeMessage.setAttribute('role','status');nudgeMessage.setAttribute('aria-live','polite');
+    nudgeCopy.append(nudgeMessage,el('p','macro-learning-nudge-detail','Nothing is enabled until you approve the wording.'));
+    const nudgeReview=el('button','primary','Review macros');nudgeReview.type='button';nudgeReview.setAttribute('aria-haspopup','dialog');nudgeReview.setAttribute('aria-controls',panel.id);
+    const nudgeLater=el('button','ghost','Later');nudgeLater.type='button';nudgeLater.setAttribute('aria-label','Remind me about these macros later');
+    nudge.append(nudgeIcon,nudgeCopy,nudgeReview,nudgeLater);opener.parentElement.prepend(nudge);
     const header=el('header','macro-learning-header'),heading=el('div'),title=el('h2',null,'Your learned macros');title.id='macro-learning-title';
     heading.append(title,el('p',null,'Private, generalized writing patterns. Nothing becomes a macro until you approve it. This never posts, sends, verifies or schedules.'));
     const close=el('button',null,'Close');close.type='button';close.setAttribute('aria-label','Close macro review');header.append(heading,close);
@@ -31,6 +40,17 @@
     let data=null,busy=false,loadVersion=0,failed=false,editing=null,feedbackWarning=false,approvedKey=null,limit=50;
     const editorDrafts=new Map();
     const selected=new Map();let combination=null;
+    const dismissed=new Set();
+    const pending=()=>data?.patterns.filter(item=>item.state==='pending')||[];
+    const noticeKey=item=>item.id+':'+item.version;
+    function syncNudge(){
+      const items=pending();
+      nudge.hidden=failed||panel.open||!items.some(item=>!dismissed.has(noticeKey(item)));
+      const message=items.length===1?'1 macro candidate is ready for your approval.':`${items.length} macro candidates are ready for your approval.`;
+      // Polling the same metadata must not repeat a live announcement or
+      // rebuild controls, steal focus, touch a draft or open the dialog.
+      if(nudgeMessage.textContent!==message)nudgeMessage.textContent=message;
+    }
     function syncApproved(){
       const key=JSON.stringify((data?.approved||[]).map(({id,version,label,body,phrase,shortcut,kind,caller,approved_routes})=>({id,version,label,body,phrase,shortcut,kind,caller,approved_routes})).sort((a,b)=>a.id.localeCompare(b.id)));
       if(key!==approvedKey){
@@ -39,6 +59,7 @@
         if(!panel.open&&doc.activeElement===input)composer?.refresh();
       }
       opener.textContent=data?.pending_count?`Macro review (${data.pending_count})`:'Macro review';
+      opener.dataset.pending=String(Boolean(data?.pending_count));
       opener.title=failed?'The learning service needs an update or could not load. Open for details.':'Review private proposed macros';
     }
     function field(form,label,value,tag='input'){
@@ -81,6 +102,7 @@
       return form;
     }
     function render(){
+      syncNudge();
       enabled.disabled=busy||!data;if(!busy)enabled.checked=Boolean(data?.enabled);review.disabled=busy||!data||!data.enabled;reload.disabled=busy;reset.disabled=busy||!data;
       combine.disabled=busy||!data||selected.size<2||selected.size>8||Boolean(combination);
       combine.hidden=data?.template_learning!==true;
@@ -165,11 +187,22 @@
     // Closing the suggestion reader on pointerdown/blur can move the review
     // button before pointerup, swallowing the click. Close only after click.
     opener.addEventListener('pointerdown',event=>{event.preventDefault();event.stopPropagation();});
-    opener.addEventListener('click',()=>{composer?.close();opener.focus({preventScroll:true});if(!panel.open)panel.showModal();load();});
+    function openReview(pendingOnly=false){
+      composer?.close();opener.focus({preventScroll:true});
+      if(pendingOnly){filter.value='pending';search.value='';editing=null;limit=50;}
+      if(!panel.open)panel.showModal();syncNudge();load();
+    }
+    opener.addEventListener('click',()=>openReview());
+    // As with the toolbar opener, defer suggestion blur/layout changes until
+    // after the click so an open suggestion tray cannot swallow either action.
+    for(const button of [nudgeReview,nudgeLater])button.addEventListener('pointerdown',event=>{event.preventDefault();event.stopPropagation();});
+    nudgeReview.addEventListener('click',()=>openReview(true));
+    nudgeLater.addEventListener('click',()=>{for(const item of pending())dismissed.add(noticeKey(item));syncNudge();});
     close.addEventListener('click',()=>panel.close());
     panel.addEventListener('keydown',event=>{if(event.key==='Escape'){event.preventDefault();panel.close();}event.stopPropagation();});
     panel.addEventListener('close',()=>{
       editing=null;
+      syncNudge();
       // A queued close event must not steal focus after the operator has
       // already returned to typing. Native dialog restoration handles opener.
       if(doc.activeElement===doc.body||panel.contains(doc.activeElement))opener.focus({preventScroll:true});
@@ -193,7 +226,7 @@
     // pending patterns remain review data. No request is attached to typing
     // and no history scan occurs on open/load.
     load();
-    return {load,feedback,destroy(){win.clearInterval(timer);win.removeEventListener('focus',foreground);macros.setApproved([]);panel.remove();}};
+    return {load,feedback,destroy(){win.clearInterval(timer);win.removeEventListener('focus',foreground);macros.setApproved([]);panel.remove();nudge.remove();}};
   }
   return {mount};
 });

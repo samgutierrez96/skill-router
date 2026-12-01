@@ -4,11 +4,15 @@
    instead of restating the sidebar's width, so the two can never disagree. */
 main.app-shell { display:grid; --shell-columns:clamp(220px,var(--sidebar-width,260px),min(480px,45vw)) minmax(0,1fr); grid-template-columns:var(--shell-columns); max-width:none; min-height:100dvh; }
 .sidebar { position:sticky; top:0; height:100dvh; max-height:100dvh; padding:18px 12px 12px; border-right:1px solid var(--line); border-bottom:0; overflow:hidden; }
-.sidebar-resizer { display:none; position:absolute; top:0; right:0; bottom:0; width:10px; z-index:3; cursor:col-resize; touch-action:none; outline:none; }
+/* Wide, discoverable edge: the divider, its grip and the tint share one hit band
+   so the sidebar can be resized without hunting for the border pixel. */
+.sidebar-resizer { display:none; position:absolute; top:0; right:0; bottom:0; width:14px; z-index:3; cursor:col-resize; touch-action:none; outline:none; }
 html[data-navigation="expanded"] .sidebar-resizer { display:block; }
-.sidebar-resizer::after { content:''; position:absolute; top:0; bottom:0; right:0; width:2px; background:var(--line); }
-.sidebar-resizer:hover::after,.sidebar-resizer:focus-visible::after,html[data-sidebar-resizing] .sidebar-resizer::after { background:var(--focus-accent,#0040E6); }
-.sidebar-resizer:focus-visible::after { width:3px; }
+.sidebar-resizer::before { content:''; position:absolute; top:50%; right:0; width:6px; height:48px; margin-top:-24px; border-radius:3px; background:var(--text-subtle,#9D9893); opacity:0; transition:opacity 140ms ease,background 140ms ease; }
+.sidebar-resizer::after { content:''; position:absolute; top:0; bottom:0; right:0; width:2px; background:var(--line); transition:background 140ms ease,width 140ms ease; }
+.sidebar-resizer:hover::before,.sidebar-resizer:focus-visible::before,html[data-sidebar-resizing] .sidebar-resizer::before { opacity:.9; background:var(--focus-accent,#0040E6); }
+.sidebar-resizer:hover::after,.sidebar-resizer:focus-visible::after,html[data-sidebar-resizing] .sidebar-resizer::after { background:var(--focus-accent,#0040E6); width:3px; }
+@media (prefers-reduced-motion: reduce) { .sidebar-resizer::before,.sidebar-resizer::after { transition:none; } }
 html[data-sidebar-resizing],html[data-sidebar-resizing] * { cursor:col-resize !important; user-select:none !important; }
 .sidebar-heading { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:10px; }
 .sidebar-heading .brand { margin:0 0 0 4px; gap:9px; font-size:15px; letter-spacing:-.4px; }

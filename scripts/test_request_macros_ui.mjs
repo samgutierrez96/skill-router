@@ -47,6 +47,10 @@ try{
   await page.evaluate(()=>{workflowMode.value='xa-notes';syncXaTools();});
   await query.fill('seller final');await query.focus();
   await menu.waitFor({state:'visible'});
+  await page.evaluate(async()=>{
+    await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+    await Promise.all(document.querySelector('.macro-anchor').getAnimations().map(animation=>animation.finished.catch(()=>{})));
+  });
   const placement=await page.evaluate(()=>({
     input:document.querySelector('#search-form').getBoundingClientRect().toJSON(),
     suggestions:document.querySelector('#request-macros').getBoundingClientRect().toJSON(),

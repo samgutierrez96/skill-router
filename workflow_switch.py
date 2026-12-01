@@ -119,6 +119,8 @@ def is_escalation_request_intent(text):
     return bool(re.search(
         r"\b(?:let'?s|lets|we should|should we|can we|could we|i (?:want|need|would like) to|going to|gonna)\b[^.!?]{0,24}\bescalat(?:e|ing)\b", text)
         or re.search(r'\bescalat(?:e|ing)\b\s+(?:it|this|that|the (?:call|case|ticket|conversation|thread)|over there|there)\b', text)
+        # Match the frontend's separate imperative after a note correction.
+        or re.search(r'(?:^|[.!?;]\s*)(?:please\s+)?escalat(?:e|ing)\s+to\s+\S', text)
         or re.match(r'escalat(?:e|ing)\b', text))
 
 

@@ -18,7 +18,7 @@
     const parsed=rows.map(row=>{
       if(!row||!/^learned-[a-f0-9]{24}$/.test(row.id)||ids.has(row.id)||row.state!=='approved'
           ||!Number.isInteger(row.version)||row.version<1||!['reason','concern','solution','template'].includes(row.kind)
-          ||!Number.isInteger(row.count)||row.count<3
+          ||!Number.isInteger(row.count)||row.count<2
           ||typeof row.label!=='string'||!(/^[a-zA-Z][a-zA-Z ,'’-]{4,89}$/).test(row.label)
           ||!['body','phrase'].every(key=>typeof row[key]==='string'&&/^[a-zA-Z][a-zA-Z ,.?!;:'’()-]{4,399}$/.test(row[key]))
           ||row.shortcut!=null&&(typeof row.shortcut!=='string'||row.shortcut!==''&&!/^[a-zA-Z][a-zA-Z ,.?!;:'’()-]{4,399}$/.test(row.shortcut))

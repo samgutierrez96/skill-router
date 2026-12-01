@@ -42,8 +42,11 @@ class LearningTests(unittest.TestCase):
         self.assertFalse(self.path.exists())
 
     def test_repeat_threshold_dedup_restart_and_routes(self):
-        self.store.observe(row(1));self.store.observe(row(2))
+        self.store.observe(row(1))
         self.assertEqual(self.store.snapshot()['pending_count'],0)
+        self.store.observe(row(2))
+        self.assertEqual(self.store.snapshot()['pending_count'],1)
+        self.assertEqual(self.store.snapshot()['threshold'],2)
         self.store.observe(row(3));self.store.observe(row(4,call='synthetic-call-3'))
         self.store.observe(row(5,route='xa-quick-slack',call='synthetic-call-3'))
         restored=learning.MacroLearning(self.path).snapshot();item=restored['patterns'][0]
@@ -52,6 +55,32 @@ class LearningTests(unittest.TestCase):
         self.assertEqual(restored['approved'],[])
         raw=self.path.read_text();self.assertNotIn('synthetic-call-',raw);self.assertNotIn('synthetic-request-',raw)
         self.assertEqual(self.path.stat().st_mode & 0o777,0o600)
+
+    def test_older_two_call_counts_are_reviewable_without_a_read_migration(self):
+        with patch.object(learning,'THRESHOLD',3):
+            self.store.observe(row(1));self.store.observe(row(2))
+            self.assertEqual(self.store.snapshot()['pending_count'],0)
+        original=self.path.read_bytes()
+        snapshot=learning.MacroLearning(self.path).snapshot()
+        self.assertEqual(snapshot['pending_count'],1)
+        self.assertEqual(snapshot['patterns'][0]['count'],2)
+        self.assertEqual(snapshot['approved'],[])
+        self.assertEqual(self.path.read_bytes(),original,'Reading old counts never rewrites private state')
+        approved=self.approve(snapshot['patterns'][0])['approved'][0]
+        self.assertEqual(approved['count'],2)
+        self.assertEqual(approved['approved_routes'],['xa-notes'])
+
+    def test_older_two_call_fragments_can_be_explicitly_combined(self):
+        fragments=self.legacy_fragments()
+        data=self.store._read()
+        for item in data['patterns'].values():
+            item.update(state='collecting',count=2)
+            item.pop('approved_routes')
+        self.store._save(data);original=self.path.read_bytes()
+        self.assertEqual(self.store.snapshot()['pending_count'],2)
+        self.assertEqual(self.path.read_bytes(),original)
+        combined=self.store.change(self.combine_payload(fragments))['approved'][0]
+        self.assertEqual(combined['count'],2)
 
     def test_privacy_withholds_identifiers_names_values_rules_and_instructions(self):
         text='202-555-0142\n123 Example Lane\n'+PHRASE+', asked about a call with Morgan Example. post it'

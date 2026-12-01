@@ -1,3 +1,95 @@
+# Two-call macro candidates and visible approval reminder — November 30, 2026
+
+Private Notes/Escalations learning now proposes matching safe wording after two
+separate caller/workflow groups instead of three. Existing collecting patterns
+already seen twice become reviewable without a store migration or another call.
+Reads remain read-only. Approvals, rejections, disabled/covered wording, privacy
+filters, same-call deduplication and frozen caller/workflow scopes are preserved.
+This changes the repetition threshold, not normalized-wording matching.
+
+A non-modal banner above the input controls announces the pending candidate
+count with **Review macros** and **Later**. It never opens itself, steals focus,
+rewrites a draft, approves wording or performs customer actions. Later dismisses
+the current ID/version set in page memory, not the candidates themselves; a new
+candidate can surface while repeated metadata reads stay quiet. The existing
+Macro review count is highlighted while approvals remain. New styling follows
+the existing Opendoor theme tokens, warm-grey surfaces and blue accent.
+
+Validation: 28 focused isolated Python learning/API tests, the new guarded
+real-backend reminder UI fixture, existing learning/template UI, composer layout
+and macro-readability fixtures, in-memory learned/template/compound/common macro
+checks, submission handlers, 17 routing/nine fast-path cases, catalog source-hash,
+JavaScript syntax and whitespace checks pass. The indexed-file publication guard
+passes but does not replace final untracked-file review. The broad isolated run
+still includes the previously documented unrelated Escalations `runtime-topics`
+source-reference fingerprint failure, reproduced independently; that owner and
+evidence were not changed. This is not an all-green publication claim.
+
+Saved locally in the canonical workspace on `codex/work`, reconciled against
+fetched repository content while preserving accepted template/motion changes.
+Activation requires an explicitly authorized safe service restart and page
+refresh; maintenance does neither. Private history/state is untouched, and
+GitHub publication remains with the existing 7 p.m. synchronization task.
+
+# Smooth, content-fit composer suggestions — November 30, 2026
+
+Automatic suggestion sizing now measures the visible cards instead of reserving
+the maximum list height for a single match. Long/multiple matches retain bounded
+vertical scrolling and full wording. The tray opens/closes upward over 180 ms
+(120 ms opacity), keeping the existing message field bottom-anchored. Idle Auto
+reserves no empty strip; acceptance keeps only the compact feedback row. Manual
+sizing/dragging stays immediate and reduced-motion preferences disable animation.
+Macro acceptance/undo no longer force a shrink-and-remeasure of the writing
+field. Matching, insertion wording, context preservation, caller/version guards,
+keyboard controls, learning feedback and action permissions are unchanged.
+
+`scripts/test_macro_motion.mjs` uses a separate synthetic server and headless
+browser to sample intermediate opening/closing frames, verify the stationary
+input and content-fit list, and cover click/Tab/undo, stale callers, reduced
+motion and both themes across six viewport sizes. Existing coordinate-based
+layout tests now wait for the actual transition before measuring the resize
+handle. No production app/browser or customer recording content is used in
+fixtures. Existing Opendoor theme colors, typography and cards are preserved.
+
+Saved locally in the canonical workspace on `codex/work` after fetching and
+reviewing repository history, preserving unrelated accepted local changes.
+GitHub commits/push/main integration remain with the scheduled synchronization.
+This is frontend-only: load it with a normal refresh when idle, after preserving
+unsent input. No service restart or working-tab refresh is performed here.
+
+Validation: the new motion fixture passed twice; existing composer layout,
+request-macro UI, macro readability, saved-wording UI and adaptive-composer
+fixtures pass. Macro vocabulary/recognition, submission handlers, 17 routing
+and nine fast-path cases, JavaScript syntax, indexed-file publication guard
+and whitespace checks pass. The broad isolated Python suite ran 1,409 tests
+with one skip and the already documented unrelated Escalations `runtime-topics`
+source-evidence fingerprint failure in `test_request_macro_sources`. That source
+or evidence was not changed; this is not an all-green publication claim.
+
+# Selected-call compound corrections — November 30, 2026
+
+Explicit edits to the selected note/draft, including conversational prefixes and
+remove/delete/replace wording, take precedence over embedded case narration such
+as `the seller wants`. Genuine new-caller narration, contact-led new calls and
+quoted instructions retain the existing isolation guards. This is transport
+recognition only, not new authority to delete, send or post.
+
+A separate `Escalate to ...` imperative following the correction now uses the
+existing exact saved-call handoff in both frontend and backend. The original
+request, action limits and verified caller/receipt context are preserved; no
+latest-caller fallback or context-free escalation is introduced. Synthetic
+submission, selected-chat and workflow-switch regressions cover this path.
+
+Validation: 30 isolated backend tests, the full submission-handler checks, the
+headless selected-chat fixture, 17 routing/nine fast-path cases and
+`git diff --check` pass. The headless fixture uses only synthetic state and its
+own temporary HTTP server, never Sam's browser or production runtime.
+
+Saved locally on `codex/work`; publication remains with the existing nightly
+sync. Backend activation requires a safe service restart and page refresh; this
+maintenance does not restart the running service, reload a working tab, submit a
+live chat turn, or delete/escalate a customer note.
+
 # Notes current-booking lookup ownership — November 30, 2026
 
 Read-only review of the affected saved run verified that Router attached the

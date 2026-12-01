@@ -35,7 +35,14 @@ try{
     window.setInterval=(fn,delay,...args)=>interval([15000,30000].includes(delay)?()=>{}:fn,delay,...args);
   });
   const page=await context.newPage();page.on('pageerror',error=>errors.push(error.message));
-  const settle=()=>page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+  const settle=()=>page.evaluate(async()=>{
+    // Auto suggestions now interpolate. Coordinate-based resize gestures must
+    // start after the actual transition, not at its moving intermediate handle.
+    for(let pass=0;pass<3;pass++){
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+      await Promise.all(document.getAnimations().map(animation=>animation.finished.catch(()=>{})));
+    }
+  });
   const open=async()=>{await page.goto(origin);await page.waitForFunction(()=>window.requestMacroComposer&&notesChat.ready);await settle();};
   const query=page.locator('#query'),menu=page.locator('#request-macros'),handle=page.locator('#composer-resizer');
   const state=()=>page.evaluate(()=>({route:workflowMode.value,caller:notesChat.call_id,workflow:activeWorkflow,

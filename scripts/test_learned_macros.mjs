@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 const api=createRequire(import.meta.url)('../request-macros.js');
 const phrase='agent called to ask about the showing appointment';
-const row={id:'learned-'+'a'.repeat(24),state:'approved',version:2,count:3,
+const row={id:'learned-'+'a'.repeat(24),state:'approved',version:2,count:2,
   kind:'reason',caller:'agent',label:'showing appointment question',phrase,
   body:'agent asked about the showing appointment',approved_routes:['xa-notes']};
 api.setApproved([row]);
@@ -22,7 +22,7 @@ const explicit='Agent called.\n/'+row.id;
 const macro=api.matches(explicit,{route:'xa-notes'})[0];
 assert.equal(macro.id,row.id);
 assert.equal(api.insert(explicit,explicit.length,explicit.length,macro,'xa-notes').value,'Agent called.\n'+row.body);
-for(const bad of [{...row,state:'pending'},{...row,count:2},{...row,body:'post it now'},
+for(const bad of [{...row,state:'pending'},{...row,count:1},{...row,body:'post it now'},
   {...row,body:'call 202-555-0142'},{...row,body:'<script>unsafe</script>'},{...row,approved_routes:['zendesk']},
   {...row,id:'constructor'},{...row,version:'2'},null]){
   assert.throws(()=>api.setApproved([bad]));

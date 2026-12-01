@@ -109,16 +109,24 @@ try{
   await page.waitForFunction(before=>Math.round(document.querySelector('section.workspace').getBoundingClientRect().width)>before,wideWidth);
   assert.equal(await workspaceWidth()>wideWidth,true,'The draft takes the reclaimed width');
   assert.equal(await page.locator('#thread-rail-toggle').isVisible(),true,'A collapsed rail stays reachable');
+  assert.equal((await page.locator('#thread-rail-toggle').textContent()).trim(),'Thread','A closed rail offers a clear reopen label');
   assert.equal(await page.locator('[data-incoming-draft]').isVisible(),false,'Collapsing the rail cannot create another drafting action');
   await page.locator('#thread-rail-toggle').click();
   assert.equal(await rail.isVisible(),true);
   assert.equal(await railState(),'open');
   assert.deepEqual(await ids(),['1','2','3','5']);
+  // The visible chord uses ⌘⌥T, not ⌘⌥B, because Chrome reserves ⌘⌥B for its
+  // Bookmark Manager. The tooltip and the accessible shortcut must agree.
+  assert.match(await page.locator('#thread-rail-toggle').getAttribute('aria-keyshortcuts'),/Meta\+Alt\+T/,
+    'The reopen control advertises a chord Chrome does not take');
+  assert.doesNotMatch(await page.locator('#thread-rail-toggle').getAttribute('aria-keyshortcuts'),/KeyB|Meta\+Alt\+B/,
+    'The old Chrome-conflicting bookmark chord is gone');
 
   // The panel toggles like a side panel in the editor, and the choice survives
-  // a reload. Matched on the physical key because ⌥ changes the character.
+  // a reload. ⌘⌥T (not ⌘⌥B, which opens Chrome's Bookmark Manager). Matched on
+  // the physical key because ⌥ changes the produced character.
   const pressThread=()=>page.evaluate(()=>document.dispatchEvent(new KeyboardEvent('keydown',
-    {key:'\u222b',code:'KeyB',metaKey:true,altKey:true,bubbles:true,cancelable:true})));
+    {key:'\u2020',code:'KeyT',metaKey:true,altKey:true,bubbles:true,cancelable:true})));
   await pressThread();
   await page.waitForFunction(()=>document.querySelector('main.app-shell').dataset.threadRail==='closed');
   assert.equal(await rail.isVisible(),false,'The shortcut hides the thread');

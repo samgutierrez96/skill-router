@@ -1,3 +1,39 @@
+# Two-call macro proposals and visible approval reminder — November 30, 2026
+
+Saved locally in canonical Skill Router on existing `codex/work` after fetching
+and checking current remote source/history. Preserved the accepted local
+complete-template, composer-motion and unrelated pending changes. No skill-owner
+overlay, approved team-library change, customer fixture or private state change.
+
+Private Notes/Escalations learning proposes normalized safe writing after two
+separate call/workflow groups. Older collecting rows counted twice are projected
+as pending without rewriting storage on read and remain explicitly approvable/
+combinable. Existing privacy, dedup, caller/scope, rejected/disabled/covered and
+version guards stay in place. The approved-matcher count guard also accepts two;
+the public catalog fingerprint is refreshed with unchanged catalog entries.
+
+An Opendoor-themed non-modal reminder adds Review macros and Later above input
+controls. Reuses existing metadata reads, never takes focus or opens itself, and
+requires explicit approval. Later dismisses only current ID/versions in page
+memory; a new candidate can surface. Unchanged reads remain quiet, unavailable
+data hides stale reminders, and visible suggestions cannot swallow button clicks.
+
+Validation: 28 isolated focused Python tests; the new real-backend/headless
+reminder fixture (passed twice), existing learning/template UI, composer layout,
+readability, learned/template/compound/common matcher checks, submission handlers,
+17 routing/nine fast paths, catalog/syntax and whitespace checks pass. Light/dark
+and mobile screenshots were visually checked outside the repository. Indexed-file
+publication guard passes, not a complete untracked-file publication review.
+The broader isolated suite still includes the previously documented unrelated
+Escalations `runtime-topics` source-reference fingerprint failure, independently
+reproduced. No business source/evidence was changed to suppress that check.
+
+Activation requires an explicitly authorized safe service restart and page
+refresh. Neither was performed, and no live request was submitted or replayed.
+No commit, push or main integration; publication awaits the existing 7 p.m.
+America/New_York sync with its final review/checks. Private learned data stays
+excluded from GitHub.
+
 # Showing/access evidence-first source correction — November 30, 2026
 
 Notes now checks caller/property-matched showing and access appointment evidence

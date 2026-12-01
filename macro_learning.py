@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parent
 ROUTES = {'xa-notes', 'xa-quick-slack'}
 KINDS = {'reason', 'concern', 'solution', 'template'}
 CALLERS = {'caller', 'seller', 'agent', 'buyer', 'appraiser', 'inspector', 'vendor', 'neighbor'}
-THRESHOLD = 3
+THRESHOLD = 2
 MAX_PATTERNS = 500
 MAX_ORIGINS = 20000
 _locks = {}
@@ -160,6 +160,12 @@ def extract_clauses(text, catalog):
 
 def pattern_id(kind, caller, phrase):
     return 'learned-' + hashlib.sha256((kind+'\n'+(caller or '')+'\n'+normalized(phrase)).encode()).hexdigest()[:24]
+
+
+def review_state(item):
+    # Apply the current threshold to older counts without migrating storage on
+    # read. Rejections, approvals, disabled and covered wording stay untouched.
+    return 'pending' if item['state'] == 'collecting' and item['count'] >= THRESHOLD else item['state']
 
 
 def extract(text, catalog):
@@ -323,7 +329,8 @@ class MacroLearning:
                         or not all(safe_text(item.get(key), words, label=key=='label') for key in ('phrase', 'body', 'label'))
                         or item.get('state') not in {'collecting','pending','approved','rejected','disabled','covered'}):
                     raise LearningUnavailable('Private learning data needs review. No learned macros were loaded.')
-                patterns.append({k:copy.deepcopy(v) for k,v in item.items() if k != 'feedback'})
+                patterns.append({**{k:copy.deepcopy(v) for k,v in item.items() if k != 'feedback'},
+                                 'state':review_state(item)})
             patterns.sort(key=lambda p:(p['state'] != 'pending', -p['count'], p['id']))
             return {'format':1, 'template_learning':True, 'revision':data['revision'], 'settings_version':data['settings_version'],
                     'enabled':data['enabled'], 'threshold':THRESHOLD,
@@ -350,7 +357,7 @@ class MacroLearning:
                     raise ValueError('Choose two to eight reviewed fragments to combine.')
                 selected = [data['patterns'].get(s['id']) for s in sources]
                 if any(not p or p['version']!=s['expected_version'] or p['count']<THRESHOLD
-                       or p['state'] not in {'approved','pending'} or p['kind']=='template' for s,p in zip(sources,selected)):
+                       or review_state(p) not in {'approved','pending'} or p['kind']=='template' for s,p in zip(sources,selected)):
                     raise ValueError('A selected fragment changed. Review the combination again before approving.')
                 callers = {p['caller'] for p in selected if p['caller']}
                 routes = set.intersection(*(set(p.get('approved_routes',[]) if p['state']=='approved' else p['routes']) for p in selected))
@@ -391,7 +398,7 @@ class MacroLearning:
                     raise ValueError('This proposal changed or was removed. Reopen it before continuing.')
                 common = {'action','id','expected_version'}
                 if action == 'approve':
-                    if set(payload) not in (common|{'label','body','phrase','kind'},common|{'label','body','phrase','kind','shortcut'}) or item['state'] not in {'pending','rejected','disabled','approved'} or item['count'] < THRESHOLD:
+                    if set(payload) not in (common|{'label','body','phrase','kind'},common|{'label','body','phrase','kind','shortcut'}) or review_state(item) not in {'pending','rejected','disabled','approved'} or item['count'] < THRESHOLD:
                         raise ValueError('Choose one pending or disabled proposal to review.')
                     if item.get('combined_from') and payload.get('kind')!='template':
                         raise ValueError('Keep combined wording together as a complete call template.')

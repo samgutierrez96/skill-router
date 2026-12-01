@@ -538,29 +538,34 @@ for (const word of ['estate', 'escalator', 'calculate', 'escalationish', 'deesca
 }
 
 // A workflow correction carries opaque caller identity, not editable customer facts.
-vm.runInContext('clearForm(); selectedXaRoute = null; activeTicket = null; newChatPending = false;', context);
-context.workflowMode.value = 'xa-notes';
-context.input.value = 'Synthetic caller. Draft only.';
-const selectedNote = submitRequest(event);
-finish('Synthetic original note', {route:'xa-notes', notes_chat:{id:'switch-chat',call_id:'switch-call'}});
-await selectedNote;
-const selectedRun = vm.runInContext('[...requestRuns().values()].find(isCurrentRun)', context);
-context.input.value = 'You were supposed to escalte to Test Advisor lol';
-const switchedNote = submitRequest(event);
-assert.equal(payloads.at(-1).workflow_route, 'xa-quick-slack');
-assert.deepEqual(payloads.at(-1).workflow_switch, {request_id:selectedRun.id, chat_id:'switch-chat',call_id:'switch-call'});
-assert.equal(payloads.at(-1).notes_chat_context, undefined, 'The new workflow must not resume the Notes project');
-assert.equal(payloads.at(-1).review_context_id, undefined, 'Workflow reviews cannot substitute for an operational switch');
-assert.equal(payloads.at(-1).escalation_mode, 'send_and_post');
-finish('Synthetic escalation', {route:'xa-quick-slack',workflow_id:'switched-escalation',workflow:{stage:'needs_input'}});
-await switchedNote;
-assert.equal(context.workflowMode.value, 'xa-quick-slack');
+for (const query of ['You were supposed to escalte to Test Advisor lol',
+  'Actually remove this note. The seller wants to ask about appliances. Escalate to Test Advisor; draft only.']) {
+  vm.runInContext('clearForm(); selectedXaRoute = null; activeTicket = null; newChatPending = false;', context);
+  context.workflowMode.value = 'xa-notes';
+  context.input.value = 'Synthetic caller. Draft only.';
+  const selectedNote = submitRequest(event);
+  finish('Synthetic original note', {route:'xa-notes', notes_chat:{id:'switch-chat',call_id:'switch-call'}});
+  await selectedNote;
+  const selectedRun = vm.runInContext('[...requestRuns().values()].find(isCurrentRun)', context);
+  context.input.value = query;
+  const switchedNote = submitRequest(event);
+  assert.equal(payloads.at(-1).workflow_route, 'xa-quick-slack');
+  assert.deepEqual(payloads.at(-1).workflow_switch, {request_id:selectedRun.id, chat_id:'switch-chat',call_id:'switch-call'});
+  assert.equal(payloads.at(-1).notes_chat_context, undefined, 'The new workflow must not resume the Notes project');
+  assert.equal(payloads.at(-1).review_context_id, undefined, 'Workflow reviews cannot substitute for an operational switch');
+  assert.equal(payloads.at(-1).escalation_mode, 'send_and_post', 'Transport preserves the selected mode');
+  assert.equal(payloads.at(-1).query, query, 'Routing never rewrites the operator request or drops draft-only limits');
+  finish('Synthetic escalation', {route:'xa-quick-slack',workflow_id:'switched-escalation',workflow:{stage:'needs_input'}});
+  await switchedNote;
+  assert.equal(context.workflowMode.value, 'xa-quick-slack');
+}
 console.log('PASS: correction switches the selected Notes caller to Escalations with bound identity.');
 
 // Main-composer revisions must behave like replies to the selected escalation.
 const retainedId = 'switched-escalation';
 for (const query of ["lol dont say XA is asking. I'm posting the ticket, so use first person instead.",
   'Correct the draft: keep the complete workflow field pack.', 'Save this correction moving forward.',
+  'Actually, please replace this note. The seller wants to ask about appliances. Draft only.',
   'tell me to escalate to Test Listing Partner next time. save where it needs to be saved',
   'Also, just for clarification, I would be the Owner for this workflow.']) {
   context.input.value = query;
@@ -1174,6 +1179,11 @@ for (const query of [
   'fix the note. refreshed the seller’s offer as well',
   'Could you edit the original OpsHub note?',
   'Update the note. Seller said the assessment was complete.',
+  'actually remove this note. the seller wants to ask about appliances. escalate to Test Advisor.',
+  'Actually, can you please delete the posted OpsHub note? The seller asked about appliances.',
+  'Please actually replace this draft. The agent said the appointment was cancelled.',
+  'Remove this note. Seller wants to ask a different question.',
+  'Rewrite the original note. Customer said the date was wrong.',
 ]) {
   context.continuationQuery = query;
   assert.equal(vm.runInContext('isNotesFollowupQuery(continuationQuery)',context),true,query);
@@ -1186,6 +1196,11 @@ for (const query of [
   'Caller said "look for it".', '> look for it', '```\nlook for it\n```',
   '"why didnt you attach the report"', 'Look for a different property.',
   'Actually, the agent called about a showing.',
+  'Actually, new caller. Remove this note. Seller wants to ask about appliances.',
+  'Seller called to remove a note and escalate to Test Advisor.',
+  'The seller said "actually remove this note".',
+  '> Actually remove this note. Seller wants to ask about appliances.',
+  '```\nActually remove this note. Seller wants to ask about appliances.\n```',
 ]) {
   context.continuationQuery = query;
   assert.equal(vm.runInContext('isNotesFollowupQuery(continuationQuery)',context),false,query);
@@ -1214,7 +1229,8 @@ context.fetch = (url, options) => {
     status:'finished',route:'xa-notes',notes_chat:context.notesChat,
     result:'Synthetic corrected note',...extra})});});
 };
-for (const query of ['You were supposed to include the appointment details.', 'post it again']) {
+for (const query of ['You were supposed to include the appointment details.',
+  'Actually remove this note. The seller wants to ask about appliances. Draft only.', 'post it again']) {
   context.input.value = query;
   const turn = submitRequest(event);
   await submitRequest(event);
@@ -1233,8 +1249,8 @@ for (const query of ['You were supposed to include the appointment details.', 'p
   assert.equal(recoveryElements.get('#saved-turns').children.at(-1).children[1].textContent,
     'Synthetic corrected note','Same-chat history refreshes with the latest result');
 }
-assert.equal(continuityPayloads.length,2,'Double Enter must not replay a correction or repost');
-assert.equal(vm.runInContext('conversationRows()[0].runs.length',context),3);
+assert.equal(continuityPayloads.length,3,'Double Enter must not replay a correction or repost');
+assert.equal(vm.runInContext('conversationRows()[0].runs.length',context),4);
 
 // A source-only save keeps the caller, but cannot claim a post or become one.
 context.input.value = "The timing line is redundant. Don't mention it unless I say it. Let's save where this needs to be saved.";
