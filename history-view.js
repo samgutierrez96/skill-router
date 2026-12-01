@@ -515,6 +515,11 @@
     else if (row.run?.data?.response_kind === 'local_completion' && !entries.get('notes')?.confirmed) {
       add('notes', 'Posting not verified', row.run.id);
     }
+    if (row.ticketNoteVerification) {
+      const verified = row.ticketNoteVerification.state === 'confirmed';
+      add('notes',verified ? 'Verified in OpsHub' : 'Current verification unavailable',
+        row.ticketNoteVerification.origin_request_id || row.run?.id,verified);
+    }
     for (const part of row.parts || []) for (const kind of part.workflowMention === false ? [] : mentionedWorkflows(part.value)) {
       add(kind, 'Mentioned · Not confirmed', part.runId, false, true);
     }
@@ -836,6 +841,20 @@
     const section = context.match(/^(?:#{1,6}\s*)?(?:\*\*)?Possible ticket merge(?:\*\*)?\s*:?[^\S\n]*\n([\s\S]*?)(?=^#{1,6}\s|$(?![\s\S]))/im);
     return (section ? section[1] : context).trim();
   }
+  function ticketHistoryLinks(value, number) {
+    // Internal-note/appendix references are read-only lookup hints, independent
+    // of merge eligibility. Never take history links from the customer draft.
+    const body=String(value || '');
+    const fences=[...body.matchAll(/^```[^\r\n]*\r?\n([\s\S]*?)\r?\n```[ \t]*(?=\r?\n|$)/gm)];
+    const appendix=body.replace(/^```[^\r\n]*\r?\n[\s\S]*?\r?\n```[ \t]*(?=\r?\n|$)/gm,'');
+    const context=((fences.length===2?fences[1][1]:'')+'\n'+appendix).replace(/^>.*$/gm,'');
+    const ids=[...context.matchAll(/https:\/\/opendoor\.zendesk\.com\/agent\/tickets\/([1-9][0-9]{4,14})(?=$|[\s);\]]|[.,](?=\s|$))/g)]
+      .map(match=>match[1]);
+    if (ticketMergeRecommendation(appendix)) {
+      for (const pair of appendix.matchAll(/#([1-9][0-9]{4,14})\s*(?:→|\binto\b|\bto\b)\s*#?([1-9][0-9]{4,14})\b/g)) ids.push(pair[1],pair[2]);
+    }
+    return [...new Set(ids.filter(id=>id!==String(number)))].slice(0,3);
+  }
   function ticketMergeReview(value, number) {
     // Display-only discovery from the generated internal note/appendix. A link
     // is not proof of identity, eligibility, direction or action authorization.
@@ -1087,7 +1106,8 @@
       key:`ticket:${ticket.ticket_id}`, ticketId:ticket.ticket_id, category:'zendesk',
       ticketOpenedAt:(ticket.updated || 0) * 1000,
       updated:(ticket.updated || 0) * 1000, state:ticket.running ? 'running' : ticket.interrupted ? 'error' : 'finished',
-      runs:[], ticketTurns:[], unread:false, inboxSummary:ticket.inbox_summary});
+      runs:[], ticketTurns:[], unread:false, inboxSummary:ticket.inbox_summary,
+      ticketNoteVerification:root.TicketNoteStatus?.observation(ticket)});
     for (const run of runs) {
       const id = displayKey(run, preferences), prior = groups.get(id) || {key:id, runs:[], ticketTurns:[], unread:false, updated:0};
       prior.runs.push(run);
@@ -1107,6 +1127,9 @@
           row.inboxSummary = {...row.inboxSummary,created_at:ticket.inbox_summary.created_at};
         }
         row.ticketTurns = ticket.turns || [];
+        const observed = root.TicketNoteStatus?.observation(ticket);
+        if (observed && (!row.ticketNoteVerification || observed.checked_at >= row.ticketNoteVerification.checked_at))
+          row.ticketNoteVerification = observed;
         if (row.run && ticketDraftSupersedes(ticket,row.run)) {
           row.currentDraft = ticketDraftOutcome(ticket);
           row.pendingDraftSourceSave = pendingTicketCorrection(ticket.ticket_id,row.runs);
@@ -1256,6 +1279,7 @@
   const api = {labels, category, key, displayKey, handled, matches, excerpt, inputQuestion, reportedBlocker, escalationState, escalationReceipts, taskNotePost, workflowChecks, confirmedNoteRefresh, confirmedEscalationRefresh, pendingOutcome, sourceSavePresentation, latestTicketSourceReview, pendingTicketCorrection, ticketDraftBoxes, ticketDraftOutcome, ticketDraftFailure, ticketDraftSupersedes, ticketMergeRecommendation, ticketMergeReview, ticketMergeForRow, status, activity, activityTime, attentionReason, needsAttention, ticketResolved, ticketOpen, ticketTone, ticketOwnership, ticketTooltip, dateGroup, group, needsResponse, awaitingAgent, awaitingAnswer, waitingOnPerson, waitRank, waitTime, replyTime, replyDraftReady, createSidebarLayout, build, filter, createStatusTracker};
   api.originalWorkflowId = originalWorkflowId;
   api.ticketMergeBlocker = ticketMergeBlocker;
+  api.ticketHistoryLinks = ticketHistoryLinks;
   Object.assign(api, {handledNoteTarget, noteObservation, noteObservationRefresh});
   api.canCheckNoteStatus = canCheckNoteStatus;
   api.priorNotePost = priorNotePost;

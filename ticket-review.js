@@ -24,6 +24,7 @@
     const pendingTicketReads = new Map();
     const messageViews = new Map();
     const opshubViews = new Map();
+    const relatedIds = new Map(), relatedViews = new Map();
     const activities = new Map();
     const draftFailures = new Map();
     let messageReadLimitedUntil = 0;
@@ -141,6 +142,55 @@
       const phone = (value || '').replace(/[\s().-]/g,'');
       return /^\+[1-9][0-9]{7,14}$/.test(phone) ? phone : '';
     };
+    const relatedKey = ticket => JSON.stringify([opshubKey(ticket),relatedIds.get(ticket.ticket_id) || []]);
+    function setRelatedTickets(number, ids) {
+      if (!validId(number) || current().ticket !== number || current().route !== 'zendesk') return;
+      const selected=[...new Set((Array.isArray(ids)?ids:[]).filter(id=>validId(id)&&id!==number))].slice(0,3).sort();
+      const changed=JSON.stringify(relatedIds.get(number)||[])!==JSON.stringify(selected);
+      relatedIds.set(number,selected);
+      while (relatedIds.size>50) relatedIds.delete(relatedIds.keys().next().value);
+      const ticket=previews.get(number);
+      if (ticket) {
+        if (changed) showIncoming(ticket);
+        if (selected.length) void loadRelated(ticket);
+      }
+    }
+    async function loadRelated(ticket, force=false) {
+      const ids=relatedIds.get(ticket.ticket_id) || [], key=relatedKey(ticket), view=current();
+      const previous=relatedViews.get(key);
+      if (!ids.length || previous?.status==='loading' || !sameView(view) || view.ticket!==ticket.ticket_id) return;
+      if (!force && previous && (previous.status!=='connected' || Date.now()-previous.at<60000)) return;
+      const pending={...previous,status:'loading',message:'Loading linked ticket history…'};
+      relatedViews.set(key,pending); showIncoming(ticket);
+      try {
+        const data=await request({action:'related-threads',ticket_id:ticket.ticket_id,related_ticket_ids:ids});
+        if (!sameView(view) || relatedViews.get(key)!==pending || key!==relatedKey(previews.get(view.ticket)||ticket)) return;
+        const validMessage=message=>message && message.public===true && Number.isSafeInteger(message.id)&&message.id>0
+          && Number.isSafeInteger(message.author_id)&&message.author_id>0 && typeof message.body==='string'&&message.body.length<=6000;
+        if (data.status!=='finished' || data.read_only!==true || data.ticket_id!==ticket.ticket_id
+            || data.requester_id!==ticket.requester_id
+            || data.requester_email!==(ticket.requester_email||'').trim().toLowerCase()
+            || data.requester_phone!==opshubPhone(ticket.requester_phone)
+            || JSON.stringify(data.related_ticket_ids)!==JSON.stringify(ids)
+            || !Array.isArray(data.tickets) || !Array.isArray(data.unavailable)
+            || data.tickets.length+data.unavailable.length!==ids.length
+            || new Set([...data.tickets,...data.unavailable].map(row=>row?.ticket_id)).size!==ids.length
+            || [...data.tickets,...data.unavailable].some(row=>!ids.includes(row?.ticket_id))
+            || data.tickets.some(row=>row.read_only!==true || !Number.isSafeInteger(row.requester_id)||row.requester_id<=0
+              || !Array.isArray(row.comments)||row.comments.length>12||!row.comments.every(validMessage)
+              || !Array.isArray(row.customer_author_ids)||row.customer_author_ids.length!==1||row.customer_author_ids[0]!==row.requester_id)) {
+          throw Error('Linked history did not match this ticket and requester. No history was connected.');
+        }
+        relatedViews.set(key,{status:data.unavailable.length?'unavailable':'connected',at:Date.now(),data});
+      } catch (error) {
+        if (sameView(view) && relatedViews.get(key)===pending) relatedViews.set(key,
+          {status:'unavailable',at:Date.now(),message:error.message || 'Linked ticket history is unavailable.'});
+      } finally {
+        if (relatedViews.get(key)===pending) relatedViews.delete(key);
+        while (relatedViews.size>30) relatedViews.delete(relatedViews.keys().next().value);
+        if (sameView(view)) showIncoming(previews.get(view.ticket)||ticket);
+      }
+    }
     async function loadOpshub(ticket, force = false) {
       const key = opshubKey(ticket), previous = opshubViews.get(key), view = current();
       if (previous?.status === 'loading' || !sameView(view) || view.ticket !== ticket.ticket_id
@@ -198,6 +248,15 @@
         // The latest requester message may precede the bounded recent comments.
         else messages.unshift(latest);
       }
+      for (const history of relatedViews.get(relatedKey(ticket))?.data?.tickets || []) {
+        const ids=new Set();
+        for (const comment of history.comments) {
+          if (ids.has(comment.id)) continue;
+          ids.add(comment.id);
+          messages.push({...comment,history_ticket_id:history.ticket_id,history_status:history.status,
+            history_customer:customerAuthor(history,comment.author_id),history_requester_name:history.requester_name});
+        }
+      }
       const texts = opshubViews.get(opshubKey(ticket))?.data?.messages || [];
       // Group likely mirror copies for DISPLAY only. Require complete exact text,
       // the same side of this verified customer's thread, timestamps within one
@@ -206,7 +265,7 @@
       const body = message => message.body.replace(/\r\n?/g,'\n').trim();
       const matches = messages.map(message => texts.filter(text => {
         const a=Date.parse(message.created_at),b=Date.parse(text.created_at);
-        return !message.truncated && !text.truncated && body(message) && body(message)===body(text)
+        return !message.history_ticket_id && !message.truncated && !text.truncated && body(message) && body(message)===body(text)
           && customerAuthor(ticket,message.author_id)===(text.direction==='inbound')
           && Number.isFinite(a) && Number.isFinite(b) && Math.abs(a-b)<=60000;
       }));
@@ -226,31 +285,39 @@
     }
     function messageBubble(ticket, message) {
       const opshub = message.source === 'opshub';
-      const customer = opshub ? message.direction === 'inbound' : customerAuthor(ticket, message.author_id);
+      const historical = Boolean(message.history_ticket_id);
+      const customer = opshub ? message.direction === 'inbound' : historical ? message.history_customer : customerAuthor(ticket, message.author_id);
       const bubble = make('li', undefined, `ticket-chat-message ${customer ? 'ticket-chat-customer' : 'ticket-chat-reply'}`);
       if (message.id != null) bubble.dataset.messageId = message.id;
       bubble.dataset.messageSource = opshub ? 'opshub' : 'zendesk';
       bubble.dataset.messageSources = (message.displaySources || [bubble.dataset.messageSource]).join(' ');
+      if (!opshub) bubble.dataset.ticketId=message.history_ticket_id || ticket.ticket_id;
       if (message.displayRecords) bubble.dataset.messageRecords = JSON.stringify(message.displayRecords);
       const meta = make('div', undefined, 'ticket-chat-meta');
       // A non-requester author is not necessarily the current operator or even
       // an employee. Do not invent a name, role, delivery status or “You” label.
-      const source = make('span',message.displaySources ? 'Zendesk · OpsHub SMS' : opshub ? 'OpsHub · SMS' : 'Zendesk','ticket-chat-source');
+      const source = make(historical?'a':'span',historical ? `Zendesk #${message.history_ticket_id} · ${message.history_status || 'History'}`
+        : message.displaySources ? 'Zendesk · OpsHub SMS' : opshub ? 'OpsHub · SMS' : 'Zendesk','ticket-chat-source');
+      if (historical) {
+        source.href=`https://opendoor.zendesk.com/agent/tickets/${message.history_ticket_id}`;
+        source.target='_blank';source.rel='noopener noreferrer';
+        source.title='Historical conversation · Read only. The current reply target is unchanged.';
+      }
       if (message.displaySources) source.title='Matching text from both sources, shown once. Original message records are unchanged.';
       meta.append(make('span', opshub && message.sender_name ? message.sender_name
-        : customer ? ticket.requester_name || 'Customer' : 'Public reply'),source);
+        : customer ? (historical ? message.history_requester_name : ticket.requester_name) || 'Customer' : 'Public reply'),source);
       const date = message.created_at && new Date(message.created_at);
       if (date && Number.isFinite(date.getTime())) {
         const time = make('time', date.toLocaleString([], {month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}));
         time.dateTime = date.toISOString(); meta.append(time);
       }
       bubble.append(meta, make('p', message.body || 'No message text · Attachments may be available in Zendesk.', 'ticket-chat-text'));
-      if (!opshub && message.id != null && message.id === ticket.latest_customer_message?.id && customer) bubble.append(make('span', 'Replying to this Zendesk message', 'ticket-chat-latest'));
+      if (!opshub && !historical && message.id != null && message.id === ticket.latest_customer_message?.id && customer) bubble.append(make('span', 'Replying to this Zendesk message', 'ticket-chat-latest'));
       if (message.truncated) {
         const full = make('p', 'Message shortened · ', 'ticket-chat-full');
         const link = make('a', opshub ? 'Read the rest in OpsHub' : 'Read the rest in Zendesk');
         link.href = opshub ? `https://opshub.apps.opendoor.com/customers/${opshubViews.get(opshubKey(ticket)).data.customer_id}`
-          : `https://opendoor.zendesk.com/agent/tickets/${ticket.ticket_id}`;
+          : `https://opendoor.zendesk.com/agent/tickets/${message.history_ticket_id || ticket.ticket_id}`;
         link.target = '_blank'; link.rel = 'noopener noreferrer'; full.append(link); bubble.append(full);
       }
       return bubble;
@@ -264,7 +331,6 @@
       const messages = conversationMessages(ticket);
       if (!messages.length) {
         chain.append(make('p', 'No public messages were retrieved in this preview. Private comments and other channels are not shown here.', 'thread-chat-empty'));
-        return chain;
       }
       // The rail scrolls, so the whole retrieved conversation stays in one
       // list. The narrower in-place fallback keeps its earlier-messages fold.
@@ -286,9 +352,10 @@
       const recent = make('ol', undefined, 'ticket-chat-list');
       recent.append(...(rail ? messages : messages.slice(-3)).map(message => messageBubble(ticket, message))); chain.append(recent);
       const linked = opshubViews.get(opshubKey(ticket));
+      const history=relatedViews.get(relatedKey(ticket));
       const coverage = make('p', `${Array.isArray(ticket.comments) ? 'Recent public messages from Zendesk'
         : conversationLoading(ticket) ? 'Saved customer message · Loading earlier messages…'
-          : 'Latest customer message only · Earlier messages unavailable'}${linked?.data ? ' + OpsHub SMS' : ''} · Drafts and internal notes are not shown.${ticket.omitted_comments > 0 || linked?.data?.omitted_messages > 0 ? ' Some earlier history is not included.' : ''} Other channels are not included.`, 'ticket-chat-coverage');
+          : 'Latest customer message only · Earlier messages unavailable'}${history?.data?.tickets.length ? ' + linked ticket history' : ''}${linked?.data ? ' + OpsHub SMS' : ''} · Drafts and internal notes are not shown.${ticket.omitted_comments > 0 || linked?.data?.omitted_messages > 0 || history?.data?.tickets.some(row=>row.omitted_comments>0||row.partial) ? ' Some earlier history is not included.' : ''} Other channels are not included.`, 'ticket-chat-coverage');
       if (conversationLoading(ticket)) { coverage.dataset.conversationLoading = ''; coverage.setAttribute('role','status'); }
       chain.append(coverage);
       const connection = make('div',undefined,'ticket-chat-connection');
@@ -308,6 +375,20 @@
       connection.append(outcome);
       if (linked?.data?.unverified_messages) connection.append(make('span','Some messages had unverified direction, time or delivery and were not included.','ticket-chat-coverage'));
       chain.append(connection);
+      if ((relatedIds.get(ticket.ticket_id)||[]).length) {
+        const details=make('div',undefined,'ticket-chat-connection');
+        details.dataset.relatedHistory='';
+        if (history?.status==='unavailable') {
+          const retry=make('button','Retry linked history','secondary');retry.type='button';
+          retry.addEventListener('click',()=>{void loadRelated(ticket,true);});details.append(retry);
+        }
+        const labels=(history?.data?.tickets || []).map(row=>`#${row.ticket_id} (${row.status || 'history'})`);
+        const text=make('span',labels.length ? `Linked history: ${labels.join(', ')}. Read only; replying on #${ticket.ticket_id}.`
+          : history?.message || 'Loading linked ticket history…','ticket-chat-coverage');
+        text.setAttribute('role','status');details.append(text);
+        for (const row of history?.data?.unavailable || []) details.append(make('span',`#${row.ticket_id}: ${row.message}`,'ticket-chat-coverage'));
+        chain.append(details);
+      }
       return chain;
     }
     function railHeader(ticket) {
@@ -361,7 +442,7 @@
         ticket.requester_id, ticket.customer_author_ids, ticket.requester_name, ticket.incoming_id, ticket.status, ticket.subject, ticket.channel,
         ticket.ownership, ticket.draft_allowed, ticket.draft_blocker,
         ticket.comments, ticket.omitted_comments, ticket.requester_email, ticket.requester_phone,
-        opshubViews.get(opshubKey(ticket)), conversationLoading(ticket)]);
+        opshubViews.get(opshubKey(ticket)), relatedIds.get(ticket.ticket_id), relatedViews.get(relatedKey(ticket)), conversationLoading(ticket)]);
       // An unchanged poll must preserve focus, text selection and scroll.
       if (signature === incomingSignature) { refreshActions(); return; }
       incomingSignature = signature;
@@ -472,8 +553,9 @@
       // and ticket history. Full-ticket access remains in the message dialog.
       if (notice) preview.append(make('p', notice, 'ticket-review-help'));
       preview.hidden = !notice;
-      if (customerAuthor(ticket, ticket.latest_customer_message?.author_id)
+      if (Number.isSafeInteger(ticket.requester_id) && ticket.requester_id>0
           && (ticket.requester_email || opshubPhone(ticket.requester_phone))) void loadOpshub(ticket);
+      if ((relatedIds.get(ticket.ticket_id)||[]).length) void loadRelated(ticket);
     }
     async function refreshCurrent(force = false) {
       if (document.hidden) return;
@@ -967,7 +1049,7 @@
         showIncoming(ticket);
       }, 150);
     });
-    return {clear, showIdentity, refreshRail, restoreIdentity:number => {
+    return {clear, showIdentity, refreshRail, setRelatedTickets, restoreIdentity:number => {
       if (previews.has(number)) showIdentity(previews.get(number));
     }, load, choose, prepareDraft, readTicket, draftOutcome, refreshIfVisible, refreshCurrent, refreshActions};
   }

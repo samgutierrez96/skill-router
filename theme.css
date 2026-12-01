@@ -273,7 +273,7 @@ html[data-theme="dark"] {
   font-weight:500;
 }
 /* A recognizable next-step card, separate from the red outcome and white note. */
-.composer-area > #workflow-panel[data-layout="reply"] > h2::before {
+#workflow-panel[data-layout="reply"] > h2::before {
   content:'Your next step';
   display:block;
   margin-bottom:3px;
@@ -284,11 +284,53 @@ html[data-theme="dark"] {
   text-transform:uppercase;
 }
 .composer-area > #workflow-panel[data-layout="reply"] > h2 { font-size:14px; }
+/* Short pending reviews read as one outcome → answer sequence. The new-request
+   composer stays bottom anchored; long deliverables retain their action dock. */
+.conversation-body > #workflow-panel[data-placement="inline"] {
+  gap:12px;
+  margin:12px 0 16px;
+  padding:16px;
+  border-radius:12px;
+  border-left:3px solid var(--focus-accent,#0040E6);
+  box-shadow:0 2px 8px #00000006;
+}
+#workflow-panel[data-placement="inline"] > h2 { font-size:14px; color:var(--channel-ink); }
+#workflow-panel[data-placement="inline"][data-quiet-context="true"] #workflow-context { display:none; }
+.conversation-body > #workflow-panel[data-placement="inline"] .workflow-buttons { display:grid; grid-template-columns:minmax(0,1fr); gap:8px; }
+#workflow-panel[data-placement="inline"] .workflow-buttons > button { min-width:0; text-align:left; overflow-wrap:anywhere; }
+#workflow-panel[data-placement="inline"] #workflow-question { line-height:1.55; }
+#workflow-panel[data-placement="inline"] #workflow-form:has(.workflow-answer-details:not([open])) { padding-top:0; border:0; }
+#workflow-panel[data-placement="inline"][data-choice-buttons="true"] #workflow-continue { min-height:40px; }
+#workflow-panel[data-placement="inline"][data-choice-buttons="true"]:not(:has(#workflow-answer-details[open])) .workflow-submit-row { display:none; }
+#workflow-panel[data-placement="inline"] .workflow-answer-details > summary { padding:4px 0; font-size:12px; }
+#workflow-panel[data-placement="inline"] #workflow-help { display:none; }
+#output:has(+ #workflow-panel[data-placement="inline"]:not([hidden])) {
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  gap:8px 12px;
+  padding:0;
+  background:transparent;
+}
+#output:has(+ #workflow-panel[data-placement="inline"]:not([hidden])) [data-workflow-blocker] { flex-basis:100%; margin:0; padding:12px 16px; }
+#output:has(+ #workflow-panel[data-placement="inline"]:not([hidden])) [data-workflow-blocker] pre { line-height:1.55; }
+#output:has(+ #workflow-panel[data-placement="inline"]:not([hidden])) .original-question-response { flex:1; margin:0; }
+#output:has(+ #workflow-panel[data-placement="inline"]:not([hidden])) .original-question-response[open] { flex-basis:100%; }
+#output:has(+ #workflow-panel[data-placement="inline"]:not([hidden])) > button.secondary { min-height:32px; padding:5px 10px; background:transparent; font-size:12px; }
+@media (prefers-reduced-motion:no-preference) {
+  #workflow-panel[data-placement="inline"] { animation:review-reveal 160ms ease-out; }
+  #workflow-panel button.secondary { transition:background-color 140ms ease,border-color 140ms ease; }
+  @keyframes review-reveal { from { opacity:.7; } to { opacity:1; } }
+}
+@media (prefers-reduced-motion:reduce) {
+  #workflow-panel,#workflow-panel button.secondary { animation:none; transition:none; }
+}
 #workflow-panel #workflow-buttons > button.secondary {
   border:1px solid var(--action-border);
   background:var(--card-surface);
   color:var(--text-strong,#21201F);
   box-shadow:0 1px 2px #00000006;
+  transform:none;
 }
 #workflow-panel #workflow-buttons > button.secondary:hover {
   background:var(--surface-selected,#DFEAF8);

@@ -5,9 +5,24 @@
     "route": "xa-notes",
     "label": "XA Post Call Notes",
     "path": "Documents/ChatGPT Work/XA Post Call Notes/skills/xa-notes/SKILL.md",
-    "sha256": "5e43f92c7512e483a0d6edd94ae7492e62d4e57e00ec61e5bb78cd42df1feecb"
+    "sha256": "6dfa8d6a3032e46feaf14b694913552a004023bb646942a6de01e9239c6230a7"
   },
   "entries": [
+    {
+      "id": "4b8e0d58aff53f06",
+      "title": "Inspection scheduler referral",
+      "section": "PART 4 — Access and identity verification",
+      "aliases": [
+        "inspection scheduler",
+        "inspection scheduling company",
+        "scheduler for an inspection"
+      ],
+      "context": "Keep the inspection scheduler distinct from the inspector. When the XA reports\nthis referral, use the wording below without adding verification, a completed\nbooking or a code provided by the XA. Preserve any different or additional\nguidance actually stated on the call.\n\n> Advised the scheduler to have the inspector contact the buyer's agent for the access code or call us directly.\n\nSource: Sam's requested reusable call wording, November 30, 2026. This records\nthe referral given, not completed verification, scheduling or code sharing.",
+      "wording": [
+        "Advised the scheduler to have the inspector contact the buyer's agent for the access code or call us directly."
+      ],
+      "section_sha256": "49cd982a7145b5f414899b099d4d44378efcdbec515c7c50c1f7a31801827bda"
+    },
     {
       "id": "79ab94c4351ce663",
       "title": "Appraisal scheduler referral",
@@ -499,12 +514,12 @@
       "title": "Close of escrow window (coe)",
       "section": "PART 9 — Templates",
       "aliases": [],
-      "context": "The standard window remains 21 to 60 days for a non-homebuilder seller;\nLennar/homebuilder partners retain the separate 21 to 120 day baseline in Part 6.\nUse the current offer's available closing options and Part 6's dated cohort\nguard. The holiday/year-end January 2027 date floor is an additional restriction\nfor affected offers, not a permanent replacement of the standard range.\n\nChoose only the example that matches what the XA actually told the caller.\nUse the holiday example only when the XA stated the affected offer's January\nearliest closing and discussed the holiday timing. Never add January or a\nholiday explanation to an unrelated call, infer an offer cohort, or promise\nthat the standard minimum is currently available. Preserve explicitly stated\ncompleted-call wording; ordinary Notes does not add research or a new lookup.\n\n### Standard window example\n\n```\nProperty Address: N/A\n\nReason for Call: Seller called with questions about their close of escrow date.\n\nCustomer Concerns: Seller wanted to know how far out they could set the closing.\n\nSolution Offered: Explained the standard close of escrow window is 21 to 60 days. Let the seller know the home needs to be vacant by close of escrow.\n\nFollow Up Link: N/A\n```\n\n### Holiday/year-end example - only when stated\n\n```\nProperty Address: N/A\n\nReason for Call: Seller called with questions about closing during the holiday period.\n\nCustomer Concerns: Seller wanted to understand why January was the earliest available closing for their affected offer.\n\nSolution Offered: Explained the standard close of escrow window is 21 to 60 days and the holiday restriction making January 2027 the earliest available closing for their affected offer. Let the seller know the home needs to be vacant by close of escrow.\n\nFollow Up Link: N/A\n```",
+      "context": "The standard window remains 21 to 60 days for a non-homebuilder seller;\nLennar/homebuilder partners retain the separate 21 to 120 day baseline in Part 6.\nUse the current offer's available closing options and Part 6's dated cohort\nguard. The later year-end rollout is cohort-specific: post-cutoff normal dates\nmay be available with an additional earlier-date fee. January-only wording is\nnot the default for all new offers or a replacement of the standard range.\n\nChoose only the example that matches what the XA actually told the caller.\nUse the holiday example only when the XA stated the affected offer's January\nearliest closing and discussed the holiday timing. Never add January or a\nholiday explanation to an unrelated call, infer an offer cohort, or promise\nthat the standard minimum is currently available. Preserve explicitly stated\ncompleted-call wording; ordinary Notes does not add research or a new lookup.\n\n### Standard window example\n\n```\nProperty Address: N/A\n\nReason for Call: Seller called with questions about their close of escrow date.\n\nCustomer Concerns: Seller wanted to know how far out they could set the closing.\n\nSolution Offered: Explained the standard close of escrow window is 21 to 60 days. Let the seller know the home needs to be vacant by close of escrow.\n\nFollow Up Link: N/A\n```\n\n### Holiday/year-end example - only when stated\n\n```\nProperty Address: N/A\n\nReason for Call: Seller called with questions about closing during the holiday period.\n\nCustomer Concerns: Seller wanted to understand why January was the earliest available closing for their affected offer.\n\nSolution Offered: Explained the standard close of escrow window is 21 to 60 days and the holiday restriction making January 2027 the earliest available closing for their affected offer. Let the seller know the home needs to be vacant by close of escrow.\n\nFollow Up Link: N/A\n```",
       "wording": [
         "Explained the standard close of escrow window is 21 to 60 days. Let the seller know the home needs to be vacant by close of escrow.",
         "Explained the standard close of escrow window is 21 to 60 days and the holiday restriction making January 2027 the earliest available closing for their affected offer. Let the seller know the home needs to be vacant by close of escrow."
       ],
-      "section_sha256": "8ea843064c518d4d28c476d05ea6014645bf54cb5f9bdfa060fff77bc6058d00"
+      "section_sha256": "9224234b6ae3d946ca94813b5e21205afe7215a19768f86e653a508deae4cbc4"
     },
     {
       "id": "78bfe75db7199956",

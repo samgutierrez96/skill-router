@@ -34,6 +34,8 @@ import notes_corrections
 import knowledge_research
 import correction_evidence
 import ticket_chats
+import ticket_actions
+import ticket_note_status
 import chat_history
 import chat_continuity
 import zendesk_corrections
@@ -41,6 +43,7 @@ import workflow_feedback
 import workflow_switch
 import workflow_resume
 import zendesk_review
+import opshub_links
 import zendesk_status
 import zendesk_notes
 import zendesk_submit
@@ -152,6 +155,16 @@ def owning_source_catalog():
     repository = Path(os.environ.get('SKILL_ROUTER_SKILL_REPOSITORY', ROOT.parent.parent / 'agent-skills'))
     registry = [{**row, 'source':str(resolve_source(row['source']))} for row in load_registry()]
     return source_catalog.SourceCatalog(repository, Path.home(), registry)
+
+
+def ticket_action_note_owner():
+    """Resolve the registered note owner, never a same-named global/cache copy."""
+    owner = resolve_source(next(row['source'] for row in load_registry() if row['id'] == 'xa-notes'))
+    sources = owning_source_catalog().snapshot('xa-notes')
+    source = sources.get(str(owner))
+    if not source:
+        raise ValueError('The registered caller-note owner could not be verified. Nothing was started.')
+    return {'note_owner_source':str(owner), 'note_owner_revision':source_catalog.digest(source['text'])}
 
 
 def workflow_source_revision(route):
@@ -374,6 +387,8 @@ def ticket_instruction_write(query, *, correction_requested=False, edited_exampl
     """
     if correction_requested or edited_example:
         return True
+    if workflow_feedback.ticket_draft_recovery(query):
+        return False
     text = str(query or '').strip()
     if text.startswith('Correct & remember:'):
         return True
@@ -527,7 +542,7 @@ def request_lock(lock):
         if acquired: lock.release()
 
 
-def execute_ticket_chat(query, number, request_id, on_progress=None, *, correction_requested=False, edited_example="", draft_change=None, source_receipt=None, review_id=None, automatic_incoming_id=None, exact_binding=None, related_context=None, expected_context_version=None):
+def execute_ticket_chat(query, number, request_id, on_progress=None, *, correction_requested=False, edited_example="", draft_change=None, source_receipt=None, review_id=None, automatic_incoming_id=None, exact_binding=None, related_context=None, expected_context_version=None, action_context_version=None):
     if not isinstance(correction_requested, bool) or not isinstance(edited_example, str) or len(edited_example) > 24000:
         raise ValueError("Invalid ticket correction request.")
     exact = ticket_chats.exact_draft_edit(query)
@@ -583,15 +598,46 @@ def execute_ticket_chat(query, number, request_id, on_progress=None, *, correcti
             **({'related_context':related_context} if related_context is not None else {}),
             **({'expected_context_version':expected_context_version} if expected_context_version is not None else {}),
             **({'automatic_incoming_id':automatic_incoming_id} if automatic_incoming_id is not None else {}),
+            **({'action_context_version':action_context_version} if action_context_version is not None else {}),
             instruction_queue_ms=round((time.perf_counter() - started) * 1000))
 
 
 def _execute_ticket_chat_locked(query, number, request_id, on_progress=None, *, correction_requested=False,
-        edited_example="", draft_change=None, source_receipt=None, instruction_queue_ms=0, review_snapshot=None, automatic_incoming_id=None, related_context=None, expected_context_version=None):
+        edited_example="", draft_change=None, source_receipt=None, instruction_queue_ms=0, review_snapshot=None, automatic_incoming_id=None, related_context=None, expected_context_version=None, action_context_version=None):
     if not isinstance(correction_requested, bool) or not isinstance(edited_example, str) or len(edited_example) > 24000:
         raise ValueError("Invalid ticket correction request.")
     item = next(x for x in load_registry() if x['id'] == 'zendesk')
     expected_revision = project_revision(workflow_workspace('zendesk'), resolve_source(item['source']))
+    ticket_action = None
+    public_ticket = _ticket_chats.open(number)
+    if (not (correction_requested or draft_change is not None or related_context is not None or source_receipt is not None)
+            and (ticket_actions.intent(query) or public_ticket.get('pending_ticket_action'))):
+        with _ticket_chats.lock:
+            saved_ticket = _ticket_chats.items[number]
+            ticket_action = ticket_actions.resolve(query, saved_ticket, request_id)
+            if ticket_action:
+                if edited_example:
+                    raise ValueError('Save the current draft edits before filing or posting. Your unsaved work was not overwritten.')
+                if not action_context_version or action_context_version != _ticket_chats._context_version(saved_ticket):
+                    return {'status':'needs_input', 'needs_input':True, 'needs_clean_session':True,
+                        'turn_submitted':False, 'ticket_id':number,
+                        'message':'Reopen this ticket’s current conversation before filing or posting. Nothing was started.'}
+                expected_context_version = action_context_version
+    if ticket_action:
+        owning_source_catalog().snapshot('zendesk')
+        note_owner = ticket_action_note_owner()
+        if (ticket_action.get('note_owner_revision')
+                and ticket_action['note_owner_revision'] != note_owner['note_owner_revision']):
+            raise ValueError('The pending note owner changed. Verify existing outcomes before continuing; nothing was replayed.')
+        ticket_action.update(note_owner)
+        checked = zendesk_review.read_ticket(number)
+        review_snapshot = checked.get('ticket') if isinstance(checked, dict) else None
+        if (not isinstance(checked, dict) or checked.get('status') != 'finished' or not isinstance(review_snapshot, dict)
+                or review_snapshot.get('ticket_id') != number or not ticket_actions.review_allowed(ticket_action, review_snapshot)):
+            raise ValueError('The original ticket/requester could not be verified for this action. Nothing was started.')
+        old_review = saved_ticket.get('ticket_review') or {}
+        if old_review.get('requester_id') and old_review['requester_id'] != review_snapshot.get('requester_id'):
+            raise ValueError('This ticket’s requester changed. Verify the original case before filing or posting.')
     draft_only_review = ((source_receipt or {}).get('draft_only') is True
         and (source_receipt or {}).get('status') in {'blocked', 'case_only'}
         and (source_receipt or {}).get('classification') in {'needs_context', 'case_only', 'conflict'})
@@ -603,15 +649,15 @@ def _execute_ticket_chat_locked(query, number, request_id, on_progress=None, *, 
             or query != ticket_chats.correction_draft_query(number,draft_change)):
         raise ValueError('Verify the source correction before requesting its updated drafts.')
     reply_check = (draft_change is not None or query == ticket_chats.reply_check_query(number)) and not correction_requested and not edited_example
-    draft_edit = (not reply_check and not correction_requested and not edited_example
+    draft_edit = (not ticket_action and not reply_check and not correction_requested and not edited_example
                   and workflow_feedback.is_ticket_draft_edit(query))
     note_only = ((draft_edit and workflow_feedback.is_internal_note_only_edit(query))
         or (draft_change is not None and workflow_feedback.is_internal_note_only_edit(
             draft_change, allow_source_save=True)))
     prior_draft = ticket_chats.latest_draft(_ticket_chats.open(number).get('turns', [])) if note_only else None
-    context_only = (not reply_check and not draft_edit and not correction_requested
+    context_only = (not ticket_action and not reply_check and not draft_edit and not correction_requested
                     and ticket_chats.conversation_snapshot.context_question(query))
-    draft_required = not context_only and (reply_check or draft_edit or workflow_feedback.requires_ticket_draft(
+    draft_required = not ticket_action and not context_only and (reply_check or draft_edit or workflow_feedback.requires_ticket_draft(
         query, has_session=bool(_ticket_chats.open(number).get('has_session')),
         correction_requested=correction_requested, edited_example=bool(edited_example)))
     if draft_required:
@@ -684,7 +730,7 @@ def _execute_ticket_chat_locked(query, number, request_id, on_progress=None, *, 
         snapshot_ms = round((time.perf_counter() - verification_started) * 1000)
         result = dict(run_owned_project(request_text, project,
             resolve_source(item['source']), owner_route='zendesk', instruction_gate_held=True, project_native=True, retain_session=True,
-            runtime_scope=f'zendesk:{number}' + (':context' if context_only else ':reply-check' if reply_check else ':draft-edit' if draft_edit else ''),
+            runtime_scope=f'zendesk:{number}' + (':action:' + ticket_action['origin_request_id'] if ticket_action else ':context' if context_only else ':reply-check' if reply_check else ':draft-edit' if draft_edit else ''),
             ready_mcp='zendesk',
             **({'reasoning_effort':ticket_chats.DRAFT_REASONING_EFFORT}
                if (reply_check and draft_change is None or draft_edit) else {}),
@@ -710,7 +756,7 @@ def _execute_ticket_chat_locked(query, number, request_id, on_progress=None, *, 
                     result.update(result=merged, internal_note_only=True, customer_reply_preserved=True)
         if saved['status'] != 'not_applicable':
             result['correction_save'] = saved
-        draft_required = not context_only and (reply_check or draft_edit or workflow_feedback.requires_ticket_draft(query, has_session=bool(session),
+        draft_required = not context_only and (bool(ticket_action) or reply_check or draft_edit or workflow_feedback.requires_ticket_draft(query, has_session=bool(session),
             correction_requested=correction_requested, edited_example=bool(edited_example)))
         if not draft_required:
             result['response_kind'] = 'conversation'
@@ -739,6 +785,7 @@ def _execute_ticket_chat_locked(query, number, request_id, on_progress=None, *, 
                   if correction_requested or edited_example or review_snapshot is not None else None,
         instruction_mode=PROJECT_NATIVE_MODE,
         source_revision=expected_revision, reply_check=reply_check, draft_change=draft_change, draft_edit=draft_edit,
+        **({'ticket_action':ticket_action} if ticket_action else {}),
         review_snapshot=review_snapshot,
         **({'expected_context_version':expected_context_version} if expected_context_version is not None else {}),
         **({'automatic_incoming_id':automatic_incoming_id} if automatic_incoming_id is not None else {}),
@@ -3730,6 +3777,8 @@ class Handler(SimpleHTTPRequestHandler):
                             "ticket_escalation_request_boundary_v2": True,
                             "ticket_thread_updates_v1": True,
                             "ticket_escalation_reply_drafts_v1": True,
+                            "ticket_incident_actions_v1": True,
+                            "ticket_opshub_note_verification_v1": True,
                             "escalation_typo_tolerance": True,
                             "escalation_whole_request_authorization": True,
                             "escalation_blocked_recipient_revision": True,
@@ -4138,6 +4187,9 @@ class Handler(SimpleHTTPRequestHandler):
                 elif action == 'opshub-thread' and set(payload) == {'action', 'ticket_id'}:
                     import opshub_messages
                     result = opshub_messages.read_thread(payload['ticket_id'])
+                elif action == 'related-threads' and set(payload) == {'action', 'ticket_id', 'related_ticket_ids'}:
+                    import related_ticket_messages
+                    result = related_ticket_messages.read_threads(payload['ticket_id'], payload['related_ticket_ids'])
                 elif action == 'activity' and set(payload) == {'action', 'ticket_ids'}:
                     import ticket_activity
                     result = ticket_activity.read_activity(payload['ticket_ids'])
@@ -4150,6 +4202,53 @@ class Handler(SimpleHTTPRequestHandler):
             except (ValueError, TypeError, OSError):
                 # Connector errors can contain private payloads; do not echo them.
                 self.send_json({'status':'error', 'message':'Ticket review could not load. Check the local Zendesk connection. No ticket was changed.'}, 400)
+            return
+        if parsed.path == '/api/opshub-links':
+            origin = self.headers.get('Origin')
+            host = urlparse('http://' + self.headers.get('Host', '')).hostname
+            if (host not in {'127.0.0.1', 'localhost'} or self.headers.get('Sec-Fetch-Site') == 'cross-site'
+                    or origin and origin not in {f'http://127.0.0.1:{PORT}', f'http://localhost:{PORT}'}):
+                self.send_json({'status':'error', 'message':'Use the local Skill Router page.'}, 403)
+                return
+            try:
+                length = int(self.headers.get('Content-Length', '0'))
+                if not 0 < length <= 4096 or self.headers.get_content_type() != 'application/json':
+                    raise ValueError('Invalid link request.')
+                payload = json.loads(self.rfile.read(length))
+                if (not isinstance(payload, dict) or set(payload) - {'address', 'email', 'phone', 'ticket_id'}
+                        or not isinstance(payload.get('address'), str) or not payload['address'].strip()):
+                    raise ValueError('Invalid link request.')
+                email = payload.get('email') if isinstance(payload.get('email'), str) else ''
+                phone = payload.get('phone') if isinstance(payload.get('phone'), str) else ''
+                customer_uuid = ''
+                # Bind the customer link to the ticket requester, not an unrelated
+                # address contact: the Zendesk requester's external_id is the
+                # OpsHub customer UUID. Bounded read-only Zendesk lookups only.
+                if isinstance(payload.get('ticket_id'), str) and payload['ticket_id'].isdigit():
+                    try:
+                        record = zendesk_review.client.call('get_ticket', {'ticket_id': int(payload['ticket_id'])})
+                        ticket = record.get('ticket', record) if isinstance(record, dict) else {}
+                        requester_id = ticket.get('requester_id') if isinstance(ticket, dict) else None
+                        if type(requester_id) is int and requester_id > 0:
+                            users = zendesk_review.client.call('get_users', {'user_ids': [requester_id]})
+                            row = next((u for u in (users.get('users') or [])
+                                        if isinstance(u, dict) and u.get('id') == requester_id), None)
+                            if isinstance(row, dict):
+                                external = row.get('external_id')
+                                if isinstance(external, str) and re.fullmatch(
+                                        r'[0-9a-fA-F-]{36}', external.strip()):
+                                    customer_uuid = external.strip()
+                                email = email or (row.get('email') or '')
+                                phone = phone or (row.get('phone') or '')
+                    except zendesk_review.ReviewUnavailable:
+                        pass
+                # Read-only, bounded, role-safe: exact address + requester reads only.
+                self.send_json(opshub_links.resolve(payload['address'].strip()[:200],
+                    email=email, phone=phone, customer_uuid=customer_uuid))
+            except zendesk_review.ReviewUnavailable as exc:
+                self.send_json({'status':'error', 'message':str(exc), 'error_kind':exc.code}, 400)
+            except (ValueError, TypeError, OSError):
+                self.send_json({'status':'error', 'message':'OpsHub links could not be resolved. Nothing was changed.'}, 400)
             return
         if parsed.path == '/api/chat-history':
             origin = self.headers.get('Origin')
@@ -4206,6 +4305,32 @@ class Handler(SimpleHTTPRequestHandler):
             except (ValueError, TypeError, AttributeError, OSError) as exc:
                 self.send_json({'status':'error', 'message':str(exc)}, 400)
             return
+        if parsed.path == '/api/ticket-note-status':
+            hosts = {f'127.0.0.1:{self.server.server_port}',f'localhost:{self.server.server_port}'}
+            if (self.headers.get('Host') not in hosts or self.headers.get('Origin') not in {None,*('http://'+host for host in hosts)}
+                    or self.headers.get('Sec-Fetch-Site') == 'cross-site'):
+                self.send_json({'status':'error','message':'Use the local ticket screen.'},403)
+                return
+            try:
+                length = int(self.headers.get('Content-Length','0'))
+                if not 0 < length <= 20000:
+                    raise ValueError('Invalid ticket note verification request.')
+                payload = json.loads(self.rfile.read(length))
+                common = {'action','ticket_id','context_version'}
+                if not isinstance(payload,dict):
+                    raise ValueError('Invalid ticket note verification request.')
+                candidate = None
+                if payload.get('action') == 'register' and set(payload) == common | {'origin_request_id','receipt','body'}:
+                    candidate = {key:payload[key] for key in ('origin_request_id','receipt','body')}
+                elif payload.get('action') != 'check' or set(payload) != common:
+                    raise ValueError('Only receipt registration or read-only note verification is supported. Nothing was posted.')
+                number = zendesk_review.ticket_id(payload.get('ticket_id'))
+                observed = ticket_note_status.refresh(_ticket_chats,number,payload.get('context_version'),candidate=candidate)
+                self.send_json({'status':'finished','read_only':True,'ticket_id':number,
+                    'context_version':payload['context_version'],'opshub_note_status':observed})
+            except (ValueError,TypeError,OSError) as exc:
+                self.send_json({'status':'error','message':str(exc)},400)
+            return
         if parsed.path == '/api/ticket-chats':
             origin = self.headers.get('Origin')
             if origin and origin not in {f'http://127.0.0.1:{PORT}', f'http://localhost:{PORT}'}:
@@ -4219,6 +4344,12 @@ class Handler(SimpleHTTPRequestHandler):
                 if not isinstance(payload, dict):
                     raise ValueError('Invalid ticket request.')
                 result = {'status':'finished'}
+                if payload.get('ticket_id') and payload.get('action') in {None,'open'}:
+                    with _ticket_chats.lock:
+                        original = _ticket_chats.items.get(payload['ticket_id'])
+                        binding = _ticket_chats._context_version(original) if original and not original.get('running') and original.get('opshub_note_tracking') else None
+                    if binding:
+                        ticket_note_status.refresh(_ticket_chats,payload['ticket_id'],binding)
                 if payload.get('ticket_id'):
                     if payload.get('action') == 'save_draft':
                         started = time.perf_counter()
@@ -4603,7 +4734,8 @@ class Handler(SimpleHTTPRequestHandler):
                     **({'related_context':related_ticket_context,
                         'expected_context_version':payload['ticket_workflow_context']['context_version']} if related_ticket_context is not None else {}),
                     **({'review_id':payload['zendesk_review_id']} if 'zendesk_review_id' in payload else {}),
-                    **({'automatic_incoming_id':payload['automatic_incoming_id']} if 'automatic_incoming_id' in payload else {})) if ticket_id else execute_notes_chat(query, payload, on_progress=progress) if payload.get('notes_chat_id') else execute_with_codex(prompt, skill["id"], query=query, on_progress=progress,
+                    **({'automatic_incoming_id':payload['automatic_incoming_id']} if 'automatic_incoming_id' in payload else {}),
+                    **({'action_context_version':payload['ticket_action_context_version']} if 'ticket_action_context_version' in payload else {})) if ticket_id else execute_notes_chat(query, payload, on_progress=progress) if payload.get('notes_chat_id') else execute_with_codex(prompt, skill["id"], query=query, on_progress=progress,
                     escalation_mode=payload.get("escalation_mode", "draft"),
                     workflow_id=payload.get("workflow_id"), workflow_action=payload.get("workflow_action"),
                     **({'completion_version':payload['post_completion_version']} if 'post_completion_version' in payload else {}),

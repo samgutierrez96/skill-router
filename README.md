@@ -1,3 +1,213 @@
+# Notes current-booking lookup ownership — November 30, 2026
+
+Read-only review of the affected saved run verified that Router attached the
+exact updated registered Notes source, preserved both required lookup identifiers,
+and received genuine empty visit lists without a reported connector error. The
+model stopped after `get_assessment_visits`; the response was not manufactured
+by a Router scheduling rule or a dropped current-booking payload. Private run
+contents and identifiers are not included in source or fixtures.
+
+The owning Notes package now routes unresolved slots through its on-demand
+current-booking reference: Showami handoff tasks and the qualified offer's legacy
+booking, distinguishing booked timestamps from availability, pending tasks,
+completed/historical entries, conflicts and access failures. Canonical/active
+sources, project adapter, synthetic acceptance samples and inventory hashes are
+reconciled locally; Router's saved-wording fingerprint follows that owner.
+No application runtime scheduling rule was added. Isolated transport regressions
+check exact-source refresh, on-demand reference invalidation, retained caller and
+posting intent, unchanged blockers and absence of invented post receipts.
+
+These source/transport and synthetic expected-output checks are not a fresh-model
+or live appointment-retrieval acceptance run. This maintenance does not submit a
+customer-conversation turn, book/rebook, post a note, rewrite saved history, restart
+the service or refresh a working browser. Saved unanswered calls remain pending.
+The next separately authorized continuation picks up the changed owner through
+the existing source-revision path. Saved locally; GitHub publication remains with
+the 7 p.m. America/New_York synchronization task.
+
+Validation: 216 focused isolated Router tests, 29 offline validator regressions,
+27 synthetic scheduling output/trace samples, both skill entrypoint validators,
+submission checks, 17 routing/nine fast-path cases, and 18 Notes
+owner/mirror/inventory records pass. Saved-call post-continuity and runtime-refresh
+headless fixtures pass using cached Playwright and synthetic servers. The broader
+isolated suite ran 1,386 tests with one skip and the known unrelated Escalations
+runtime-topics fingerprint failure. The existing Notes reuse browser test reaches
+a separate stale wording assertion: it expects "not posted" while the display
+says "Not saved to OpsHub"/"No note was submitted". That template/assertion and
+Escalations evidence were not changed. Indexed-file publication and whitespace
+checks pass; this is not an all-green publication or live acceptance claim.
+
+# Known-address OpsHub link resolution — November 30, 2026
+
+Operator correction: once a case shows a full street address, the OpsHub person
+and property links should be resolved from it — not left as "link not verified."
+The earlier panel stopped at the retained label, and my previous note wrongly
+attributed the gap to an OpsHub role denial; that was a probe of the wrong tool
+surface. The app's own OpsHub connector resolves both real addresses and the
+requester, so the review is corrected here.
+
+`opshub_links.py` adds a bounded, read-only resolver: an exact address match
+creates the property link, the ticket requester's Zendesk `external_id` (its
+OpsHub customer UUID) creates the customer link, engagement types supply a
+conservative transaction side only when all agree, and contact search is the
+fallback. Ambiguous, unmatched or incomplete inputs return an explicit blocker
+instead of a guessed link. It never sends, posts, merges, notes, edits records or
+calls a model. A new `/api/opshub-links` endpoint binds the requester server-side
+so the customer link can never attach to an unrelated address contact.
+
+`conversation-view.js` now keeps a known name/address visible without a URL,
+extracts retained record text from older/stopped drafts, upgrades a known case in
+place once links resolve, and caches the result per case for the session. Links
+carry `target=_blank`/`rel=noopener noreferrer`, labels stay inert text, and a
+re-render never re-hits the connector or flickers back to "not verified."
+`index.html` calls the upgrade after the panel renders; tests cover matched,
+unmatched, ambiguous, incomplete, changed-case and HTML-injection inputs, both
+themes and narrow widths, and confirm the copy boxes and unsent text are
+untouched and no model/record action is taken.
+
+The registry-selected Zendesk `FAST-INDEX.md` no longer reads as an
+appendix-only-research ban for this step: resolving a known case address and its
+requester to OpsHub links is case verification, done once and cached. The active
+source, canonical copy and provenance hash are reconciled. Existing agent-skills
+and Zendesk working trees were left intact; unrelated edits preserved.
+
+Validation: `scripts/test_opshub_links.py` (7 focused resolver tests),
+`test_ticket_record_context.mjs`, `test_supporting_details.mjs`,
+`test_submission.mjs`, 84 focused Python tests, 17 routing / nine fast-path
+regressions, both skill validators, publication guard, and whitespace checks on
+all three repositories pass. The running service is not restarted by this local
+save. **Activation follow-up:** Sam explicitly approved the idle restart.
+Immediately before stopping, running ticket chats and running/queued history runs
+were both zero, and the composer/answer box held no unsent text or open editors.
+Only the exact port-4178 service was replaced (PID 68458 -> 61393) with the same
+executable, arguments, environment and log destination; the old process exited
+cleanly. The three served static assets already matched disk, so only the new
+Python endpoint needed the restart. Verified live: POST /api/opshub-links returns
+200 and resolved the original cases' customer/property links and transaction side.
+Customer identities, addresses and ticket identifiers are excluded from this
+publication copy. A bad Origin is rejected 403, a missing address 400, and an
+unmatched address returns not_matched without a fabricated property link.
+Original drafts retained their prior bindings and text; nothing was sent or posted.
+The operator tab was refreshed to load the current client; startup normalized a
+few runtime state files (same 8,772-file inventory) with drafts preserved.
+Publication remains with the 7 p.m. America/New_York sync.
+
+# Read OpsHub walkthrough schedules before asking — November 30, 2026
+
+Corrected the registered Notes source, not a Router business-rule overlay. The
+new scheduling-detail requirement asked for missing facts before its optional,
+post-only OpsHub read, and its tool allowlist/project fast paths omitted that
+read. The owning skill now requires retained same-call evidence or one bounded
+read of the matched OpsHub assessment visit before asking for an IWT date,
+window or necessary zone, including drafts with scoped caller/property context.
+Explicit no-new-lookups, ambiguous identity/visits and access failures preserve
+focused questions and concrete blockers. It never books/rebooks or infers post
+authority. Canceled/replaced visits, unrelated callers and operator-local time
+zones cannot silently supply the slot.
+
+The active skill, CORE and project adapter match their agent-skills canonical
+copies; the test-only validator/fixtures and six inventory hashes are reconciled.
+The source-derived wording bundle's fingerprint was regenerated without changing
+its saved wording. Source/loading tests verify Router selects this exact owner
+and invalidates changed context without a maintenance model turn or live replay.
+No application backend change, service restart, customer conversation mutation
+or working-browser operation was needed. Existing saved questions were not
+answered, rerun or marked handled by this maintenance.
+
+Validation: 244 focused isolated Router tests, 28 offline validator regressions,
+21 synthetic scheduling expected-output/trace samples, both entrypoint validators,
+actual submission handlers, 17 routing/nine fast-path cases and owner/mirror/hash
+checks pass. Expected samples are not fresh-model or live-action acceptance.
+The broad isolated suite ran 1,377 tests with one skip and the pre-existing
+unrelated Escalations runtime-topics evidence-fingerprint failure in
+`test_request_macro_sources`; that source/reference was not changed.
+Saved locally on the existing branches; publication checks, commits, pushes and
+main integration remain with the scheduled 7 p.m. America/New_York sync.
+
+# Known-address recovery and older saved-draft context — November 30, 2026
+
+Known names/addresses now remain visible as inert text when an OpsHub URL is
+missing or invalid. Older internal-note output without the new context labels
+can supply its exact retained person/address text; the display does not read
+customer-reply prose or invent a verified identity/link. This covers preserved
+older/stopped drafts without changing their copy boxes, recovery controls,
+merge warning, original requests, unsent work or outcomes.
+
+Wording revisions can retain an earlier supplied link only from the same saved
+inbound version and exact matching person/property labels. Missing/conflicting
+bindings and changed cases do not inherit links; prior stage/check fields are
+not promoted to a fresh verification. Rendering performs no model, record lookup,
+continuation, send/post, merge or saved-history mutation.
+
+The owning Zendesk AGENTS and follow-up cards now require the narrow missing
+address/property and requester/customer identity checks on record-grounded
+work. This is required case verification, not optional appendix decoration.
+Draft-only bans writes, not needed reads; explicit no-new-lookups and genuine
+access/identity blockers remain. Verified links and original check evidence
+carry through wording edits without repeating sufficient retrieval. Four active/
+canonical owners and inventory hashes match on the existing agent-skills branch.
+
+Validation: 165 isolated focused tests, both skill validators, submission checks,
+17 routing/nine fast paths and four isolated headless browser suites pass. The
+fixtures cover unlabelled older/stopped notes, known text without URLs, safe/inert
+links, same-inbound link retention, changed/ambiguous cases, fresh-stage exclusion,
+copy/composer preservation, themes and responsive layout. The full isolated
+suite ran 1,364 tests with one skip and the previously documented unrelated
+Escalations runtime-topics evidence-fingerprint failure. Source/contract checks
+verify loading and revision tracking, not generated-model or live acceptance.
+Indexed-file publication/whitespace checks pass; final publication review remains
+with the scheduled evening sync. No commit, push or main integration.
+
+A scoped read-only attempt to fill missing links on the operator-selected older
+case could not verify property/customer links through the available OpsHub
+lookup connector: its property-address tool denied the current Support-role
+access. No URL was fabricated, no stopped request was retried, no draft was
+rewritten and no external record action was taken. Actual case details remain
+private, outside source/fixtures. No service restart or working-browser refresh
+was performed during this follow-up; client changes await a safe page refresh.
+
+# OpsHub identity links and stage-grounded replies — November 30, 2026
+
+Saved the operator-authorized exact-ticket reply/internal-note correction first
+through the existing version-bound local draft-save endpoint, before source or UI
+changes. The correction was read back against its original ticket/request/version;
+no customer reply, internal note, assignment, status change or escalation was sent
+or posted. Case details remain in private runtime history, not repository fixtures.
+No maintenance prompt was submitted to a production workflow composer.
+
+Ticket drafts now promote retained labeled person/full-address OpsHub links,
+transaction side, stage and check/evidence context into an always-visible panel.
+The shared display uses strict OpsHub URL paths, inert labels, new-tab links and
+existing brand/theme tokens; it performs no new record read, generation or action.
+Missing historical context stays unavailable, never inferred or backfilled. Known
+record context precedes copy boxes; the compact empty-history hint follows them
+so old drafts remain above the fold. Copy text and unsent work remain unchanged.
+
+The inventory-selected Zendesk AGENTS, Fast Index, document-follow-up card,
+stage-gate passage and acceptance scenarios now route appraisal/report intake
+through seller/acquisition-versus-buyer/resale identification and current qualified
+transaction evidence. Confirmed final-offer issuance is distinct from assessment
+completion, Finalizing, bare status labels, email subjects and an open call task.
+Business guidance remains in the owner, not a Router rule overlay. Active/canonical
+copies and five inventory hashes match on their existing branches; fetched remote
+main was inspected and earlier accepted local scheduling edits preserved.
+
+Validation: 164 focused isolated Python tests, the 13-test updated source-contract
+suite, source/mirror/hash verification, both skill validators, submission checks,
+17 routing/nine fast paths, and four synthetic headless browser suites (record
+context, supporting details, conversation history, inline draft saves) pass.
+The full isolated suite ran 1,363 tests with one skip and the previously documented
+unrelated Escalations runtime-topics evidence-fingerprint failure. Indexed-file
+publication and both repository whitespace checks pass; untracked publication
+review remains for the evening task. These checks use local authoritative packages,
+not a clean hosted install or generated-model/live-action acceptance.
+
+Saved locally in Router codex/work and agent-skills codex/zendesk-current-refresh.
+No service restart or working-tab refresh; client changes load at the operator's
+next safe refresh, and the source revision is checked on subsequent requests.
+No commit, push or main integration; GitHub publication remains with the existing
+7 p.m. America/New_York synchronization task.
+
 # Ticket escalation reply entry and answer discovery — November 25, 2026
 
 Structured pending questions now retain an optional typed-answer disclosure;
@@ -7576,6 +7786,128 @@ sections below are historical where they say New chat resets call notes.
 
 # Skill Router
 
+## Same-ticket property reports and OpsHub notes — November 30, 2026
+
+Standalone, recognized case links now enter the current-instructions read-only
+context lane, including when the saved draft or pending action uses an older
+revision. The supplied link is inspected as evidence for the selected ticket,
+not posting authority. The original action session, pending request, saved drafts
+and independent outcomes remain intact; no filing or posting is resumed by a
+link alone. The owning incident recipe also requires automatic reuse/retrieval
+of matching report evidence before asking the operator for a permalink.
+Isolated regressions cover stale pending actions, unchanged drafts, fresh
+read-only scope and rejection of external/command-bearing link inputs. These
+local changes require a separately authorized safe service restart to activate;
+they do not modify a running ticket or publish to GitHub.
+
+Follow-up validation: 167 focused isolated tests, submission checks and all
+17 routing/9 fast-path regressions passed. Zendesk's 51 inventoried local sources
+and canonical copies verified, skill validation passed, and both repository
+diff checks were clean. The full 1,397-test suite retained two failures outside
+this change: the saved call-wording bundle differs from the current XA Notes
+owner, and escalation macro `runtime-topics` evidence has a stale section hash
+(one test skipped). Those unrelated source bundles were not rewritten here.
+Publication checks, commits and pushes remain deferred to the scheduled sync.
+
+The page's exact **Update draft** recovery envelope is also explicitly
+draft-only at the transport boundary. Its quoted pending request cannot trigger
+source planning, acquire an instruction-write lease, or authorize an action.
+The literal `Apply this pending operator request` label previously collided
+with reusable-source detection. A synthetic HTTP regression now proves this
+request produces both draft boxes in a fresh draft-edit session while preserving
+the stale action session; appended unquoted commands are not accepted as that
+fixed envelope. All 96 focused routing/feedback/action checks and the draft-intent
+control check passed. This fix is locally saved and also awaits activation.
+
+Activation follow-up: Sam explicitly approved the idle restart. One active
+call-note request was left untouched until it finished. Immediately before
+stopping the exact port-4178 service, saved requests, current/archived/parallel
+Notes lanes, ticket/escalation/task workflows, action journals and active request
+connections were all idle. The replacement reused the original executable,
+arguments, environment, workspace and log destination. Its health response and
+served page were verified; all 8,773 checked non-log runtime files were unchanged,
+with none added or removed. Both backend fixes above are active. No working tab
+was refreshed and no customer/workflow turn, report refile or note post was
+replayed. Local source changes remain pending the scheduled GitHub sync.
+
+Note-action lifecycle follow-up: the action admission check now distinguishes
+an inactive Zendesk drafting lane from the separately authorized OpsHub CONTACT
+note. A Solved/Closed ticket with a verified positive requester ID may enter the
+note-only workflow without reopening Zendesk; the original-requester comparison,
+frozen context/version, current caller verification, duplicate reconciliation,
+owner permissions and independent note receipt still apply. This exception does
+not permit incident filing, sending, drafting on an assigned-elsewhere active
+ticket, deleted-ticket actions or a changed requester. The fix is saved locally
+and needs its own approved idle activation; the earlier restart predates it.
+
+Ticket note verification follow-up: ticket-bound OpsHub CONTACT notes now have
+a separate receipt observation, independent of Zendesk send/disposition status,
+workflow completion, source-save blockers and immutable historical answers.
+Outside completions can be reconciled through a same-origin receipt-registration
+endpoint only when the frozen request/version, original caller contact, property,
+first three note fields, full-body hash, current CONTACT record, exact note ID
+and call-time evidence all match. The endpoint and automatic checks perform
+reads only: no model turn, create/update, refile, send or conversation append.
+Normal ticket actions retain their actual MCP note body/receipt for the same
+automatic path; assistant prose is never sufficient. Opening the original idle
+ticket, focus and visible polling refresh the bounded read-back. Checks share a
+30-second cache, expire after 60 seconds, and lose their current confirmation
+when the connection, note, caller or context no longer matches.
+
+The existing warm-grey/blue visual system is reused for a visible verification
+panel with checked time, customer link and a collapsed copyable note. Only the
+same original note-check answer is superseded in the current display; the full
+old answer remains unchanged in history. Independent source/Slack/send blockers
+and unsaved input remain. Synthetic headless browser coverage verifies failure,
+expiry, preserved drafts/input, no cross-ticket completion/navigation and zero
+generation/post requests. Receipt/status, submission, existing-draft and sidebar
+checks passed; all 17 routing and nine fast paths passed. The full 1,406-test
+run retained the same two unrelated source-bundle failures documented above
+(one skipped). Publication remains with the scheduled 7 p.m. sync.
+
+Activation/reconciliation follow-up: Sam explicitly authorized the idle restart
+and original-ticket verification repair. An open request caused the first
+restart check to cancel safely. After all saved/current/archived/parallel lanes,
+action journals and request connections were idle, only the verified port-4178
+service was replaced (76164 → 79652), retaining its executable, arguments,
+environment, workspace and log destination. The new capability and served
+HTML/status/history assets verified; all 8,773 checked non-log runtime files were
+unchanged by restart, with none added or removed. The existing original-case
+receipt was then reconciled through the new read-only endpoint. Only that
+ticket's separate verification metadata changed; every original turn, draft
+binding, work version, saved conversation and unrelated ticket was unchanged.
+No model turn, OpsHub write, refile, send, working-tab refresh or historical
+answer rewrite occurred. The Solved/Closed note-only admission fix is active
+too. The operator can safely refresh after preserving unsent input to load the
+new panel; the old working tab was deliberately left untouched.
+
+An explicit incident/home issue filing request or related OpsHub note post now
+stays in the selected, rendered Zendesk conversation. The server checks its
+frozen context version and live requester, then uses an action-specific session
+separate from drafting. Already-filed plus post is note-only; historical requests
+remain evidence, and source changes invalidate pending action continuations.
+The registry-selected Zendesk `recipes/incident-report.md` owns report selection,
+schema/identity gates, note posting and immediate two-box follow-up drafting.
+Router owns transport and independent report/note receipts, not business rules.
+The Zendesk reply/internal note remain drafts; report filing is not resolution.
+
+Validation: isolated ticket-action/session/receipt checks and the real-page
+synthetic browser fixture cover the recorded routing failure without customer
+fixtures, working Chrome, live-model actions, service restart or replay.
+The feature capability prevents an updated page from submitting these actions
+to an older service. Activation requires an explicitly authorized safe service
+restart and page refresh; local saves do not mean the running process updated.
+GitHub publication remains with the scheduled 7 p.m. synchronization.
+
+Activation follow-up: Sam explicitly approved the idle restart. All saved
+request, ticket, current/archived Notes, Escalation and task lanes were idle,
+with no active request connection immediately before shutdown. Only the exact
+port-4178 service was replaced, preserving its executable, arguments,
+environment, working directory and existing log destination. The new service
+advertises `ticket_incident_actions_v1`; the original saved ticket record was
+unchanged. A separate agent-owned Router tab is used for the authorized live
+workflow; the operator's working browser/composer was not refreshed or reused.
+
 Unresolved related tickets are discoverable through **Ticket merge review** in
 the conversation filter and a neutral card above the draft, even for saved drafts
 that mentioned the unanswered ticket only in the internal note. See
@@ -11169,3 +11501,55 @@ unsent work; no backend restart is needed. No working browser, live record,
 customer conversation, model/connector action or running service was used for
 testing. No commit or push was performed. GitHub publication remains with the
 existing 7 p.m. America/New_York synchronization.
+
+## Linked closed-ticket history stays in the reply thread — November 30, 2026
+
+The conversation rail now reads public messages from Zendesk tickets referenced
+by the selected saved internal note or operator appendix, including closed and
+solved tickets that cannot participate in a merge. References are lookup hints
+only: a bounded read verifies the original ticket's current requester and each
+linked requester by exact user ID or non-conflicting exact email/full phone.
+Names, property links and generated wording do not establish that match.
+The read never starts a model, saves a chat, merges, sends, posts or changes status.
+
+Historical bubbles carry the source ticket number, status and direct link;
+shortened messages link to that source, not the current ticket. Messages remain
+chronological alongside current-ticket comments and independently verified OpsHub
+SMS. Namespaced comment IDs preserve distinct messages from different tickets.
+Only the original current-ticket customer message receives the reply marker;
+older history never becomes a reply target, draft approval or merge authorization.
+Drafts and internal notes stay excluded, and the saved merge-unavailable reason
+remains visible. OpsHub matching requires a verified requester contact, not an
+incoming public comment or an active ticket status.
+
+Reads cover up to three linked tickets, twelve public comments/24,000 body
+characters per linked ticket, with shortened/partial history disclosed. Failed
+or ambiguous connections retain a visible explanation and read-only retry.
+Existing view/version/requester guards prevent late history from crossing to
+another ticket; unrelated drafts, composers and reading surfaces remain intact.
+The same history renders in the existing narrow-window fallback. Existing
+Opendoor components and palette are reused; no new styling system was added.
+
+Synthetic coverage: `scripts/test_related_ticket_messages.py` and
+`scripts/test_related_ticket_history.mjs` exercise closed/solved history,
+cross-ticket identity checks, private-note exclusion, bounded/partial reads,
+source links, comment-ID collisions, OpsHub without an inbound comment,
+unavailable histories, stale navigation, unchanged unsent text and no operational
+actions. Browser tests use a separate headless fixture, not working Chrome.
+
+Validation: the focused history/identity tests, isolated history and merge
+discovery/rail/message-loading/switching/missing-message fixtures, submission
+handlers, 17 routing/nine fast-path checks, JavaScript syntax and whitespace pass.
+The wider Python run reported one unrelated escalation macro-source hash mismatch
+and one skip across 1,373 tests. Two older browser suites also remain non-green:
+the message-chain test expects a 44px desktop draft button where the pre-existing
+compact CSS specifies 36px, and the inbox-review fixture times out waiting for its
+saved-draft lookup failure. Those sources, styles and tests were not changed to
+hide failures. Tests use locally configured dependencies, not a clean hosted setup.
+
+Saved in the canonical Router workspace on existing `codex/work`, after fetching
+and reviewing `origin/main` and preserving unrelated local work. This adds a
+backend history route: activation requires an explicitly approved idle service
+restart and an operator-safe page refresh after preserving unsent work. No live
+record, saved conversation or running service was changed for testing. No commit
+or push was performed; publication remains with the existing 7 p.m. sync.

@@ -17,16 +17,17 @@
     const ids=new Set();
     const parsed=rows.map(row=>{
       if(!row||!/^learned-[a-f0-9]{24}$/.test(row.id)||ids.has(row.id)||row.state!=='approved'
-          ||!Number.isInteger(row.version)||row.version<1||!['reason','concern','solution'].includes(row.kind)
+          ||!Number.isInteger(row.version)||row.version<1||!['reason','concern','solution','template'].includes(row.kind)
           ||!Number.isInteger(row.count)||row.count<3
           ||typeof row.label!=='string'||!(/^[a-zA-Z][a-zA-Z ,'’-]{4,89}$/).test(row.label)
           ||!['body','phrase'].every(key=>typeof row[key]==='string'&&/^[a-zA-Z][a-zA-Z ,.?!;:'’()-]{4,399}$/.test(row[key]))
-          ||/\b(?:post it|send it|merge|always|must|policy|guarantee|mandatory)\b/i.test(row.body+' '+row.phrase)
+          ||row.shortcut!=null&&(typeof row.shortcut!=='string'||row.shortcut!==''&&!/^[a-zA-Z][a-zA-Z ,.?!;:'’()-]{4,399}$/.test(row.shortcut))
+          ||/\b(?:post(?![-\s]+(?:sale|close|closing)\b)|send (?:it|(?:the )?(?:note|escalation|message))|merge|always|must|policy|guarantee|mandatory)\b/i.test(row.body+' '+row.phrase+' '+(row.shortcut||''))
           ||row.caller!=null&&!learnedRoles.has(row.caller)
           ||!Array.isArray(row.approved_routes)||!row.approved_routes.length
           ||row.approved_routes.some(route=>!['xa-notes','xa-quick-slack'].includes(route)))throw new Error('Invalid approved macro');
       ids.add(row.id);
-      return Object.freeze({id:row.id,label:row.label,starter:row.body,aliases:row.phrase,
+      return Object.freeze({id:row.id,label:row.label,starter:row.body,aliases:row.phrase,shortcut:row.shortcut||'',
         kind:row.kind,caller:row.caller||undefined,routes:Object.freeze([...row.approved_routes]),
         origin:'approved-learning',learningVersion:row.version,matchType:'similar',family:'approved-learning',
         patternId:row.id,patternVersion:row.version});
@@ -412,16 +413,38 @@
     return [...new Set(ids)].map(id=>catalog.find(m=>m.id===id)).filter(Boolean)
       .map(m=>Object.freeze({...m,matchType:'similar',patternId:'current-call-'+m.id,patternVersion:1}));
   }
+  function callFragment(text) {
+    const value=String(text||'');
+    const role=[...value.matchAll(/(^|\n|[.!?]\s+)(?:(?:an?|the)\s+)?(?:seller|agent|buyer|appraiser|inspector|vendor|neighbor|caller)\b/gi)].at(-1);
+    const start=role?role.index+role[1].length:value.lastIndexOf('\n')+1;
+    return {text:value.slice(start),start};
+  }
+  // An authorization is not a call topic. In particular, "post i" must not
+  // fall back to propane/post-sale keywords while the operator finishes it.
+  const authorizationTail=text=>/(?:^|[\s,;.!?])(?:post(?:\s+(?:i(?:t)?|t(?:h(?:e)?)?(?:\s+n(?:o(?:t(?:e)?)?)?)?))?|send\s+i(?:t)?)[\s.!?]*$/i.test(text);
   function matches(text,context={}) {
+    if(authorizationTail(String(text||'')))return [];
     if(['auto','xa-notes','xa-quick-slack'].includes(context.route||'auto')&&typeof text==='string'&&text.length<=12000){
       const part=fragment(text).text,slash=part.match(/(?:^|\s)\/([a-z0-9-]+)$/i),caller=statedCaller(text)?.toLowerCase();
-      const query=normalize(part),signal=searchWords(part).filter(word=>word.length>=3&&!learnedRoles.has(word));
-      const personal=approvedMacros.filter(m=>(!m.caller||m.caller===caller)
-          &&((context.route||'auto')==='auto'||m.routes.includes(context.route)))
-        .map(m=>({m,score:slash?(m.id===slash[1]?1000:m.id.startsWith(slash[1])?500:0)
-          :signal.length>=2&&query.length>=8&&(normalize(m.aliases).startsWith(query)||normalize(m.aliases)===query)?700:0}))
+      const scoped=approvedMacros.filter(m=>(!m.caller||m.caller===caller)
+        &&((context.route||'auto')==='auto'||m.routes.includes(context.route)));
+      const canonical=value=>normalize(value).replace(/\b(?:i|we)\b/g,'').replace(/\s+/g,' ').trim();
+      const whole=canonical(callFragment(text).text);
+      // Do not re-offer wording already present, or let its smaller fragments
+      // take over after the complete template has been typed/inserted.
+      if(!slash&&scoped.some(m=>m.kind==='template'&&(' '+whole+' ').includes(' '+canonical(m.starter)+' ')))return [];
+      const personal=scoped.map(m=>{
+          const query=m.kind==='template'?whole:normalize(part);
+          const signal=searchWords(query).filter(word=>word.length>=3&&!learnedRoles.has(word));
+          const alias=m.kind==='template'?canonical(m.aliases):normalize(m.aliases),shortcut=normalize(m.shortcut);
+          const score=slash?(m.id===slash[1]?1000:m.id.startsWith(slash[1])?500:0)
+            :query.length>=8&&signal.length>=1&&shortcut&&shortcut.startsWith(query)?850
+            :signal.length>=2&&query.length>=8&&alias.startsWith(query)?(m.kind==='template'?800:700):0;
+          return {m,score};
+        })
         .filter(hit=>hit.score).sort((a,b)=>b.score-a.score);
       if(personal.length&&(!personal[1]||personal[0].score>personal[1].score))return [personal[0].m];
+      if(personal.some(hit=>hit.m.kind==='template'))return []; // Ambiguous complete templates do not pick a fragment instead.
     }
     const direct=keywordMatches(text,context),line=fragment(text).text.trim();
     const contextual=contextualMatches(text,context);
@@ -449,6 +472,15 @@
     if(privateSlash){
       const before=value.slice(0,start-privateSlash[1].length),after=value.slice(start);
       return {value:before+starter+after,cursor:before.length+starter.length};
+    }
+    if(macro.origin==='approved-learning'&&macro.kind==='template'&&start===end&&start===value.length){
+      const whole=callFragment(value),query=normalize(whole.text);
+      // Only replace a literal prefix or the exact approved shortcut. A
+      // meaning-level match still adds wording so extra facts cannot vanish.
+      if(query&&(normalize(starter).startsWith(query)||query===normalize(macro.shortcut))){
+        const next=value.slice(0,whole.start)+starter;
+        return {value:next,cursor:next.length};
+      }
     }
     // A meaning-level match need not account for every fact in the clause.
     // Explicit selection therefore ADDS wording; it never rewrites those facts.
@@ -515,7 +547,8 @@
       const similar=items.some(item=>item.matchType==='similar');
       panel.dataset.similar=String(similar);
       const heading=doc.createElement('p');heading.className='macro-heading';heading.textContent=similar
-        ?(items.every(m=>m.kind==='reason')?'Similar call type':'Suggested call wording')+' · Tab adds wording; your text is kept · Shift+Esc hides this type'
+        ?items.every(m=>m.kind==='template')?'Complete call template · Tab to insert · Nothing runs · Shift+Esc hides this type'
+        :(items.every(m=>m.kind==='reason')?'Similar call type':'Suggested call wording')+' · Tab adds wording; your text is kept · Shift+Esc hides this type'
         :'Suggested wording · Tab to insert · Esc to dismiss';panel.append(heading);
       const list=doc.createElement('div');list.id='request-macro-list';list.setAttribute('role','listbox');list.setAttribute('aria-label','Call macros');list.setAttribute('aria-orientation','vertical');
       items.forEach((m,i)=>{
@@ -531,9 +564,9 @@
           node.textContent=part;wording.append(node);
         }
         button.title=preview;button.setAttribute('aria-label',m.label);
-        const field={reason:'Reason',concern:'Concern',solution:'Solution'}[m.kind];
+        const field={reason:'Reason',concern:'Concern',solution:'Solution',template:'Complete call'}[m.kind];
         const shortcut=doc.createElement('small');shortcut.textContent=m.origin==='approved-learning'
-          ?field+' · approved by you · add wording':m.matchType==='similar'
+          ?field+' · approved by you'+(m.kind==='template'?' · insert template':' · add wording'):m.matchType==='similar'
           ?field+' · reviewed pattern · add wording':m.stage
           ?'Status · '+m.stage+' · /'+m.id:field+' · /'+m.id;button.append(label,wording,shortcut);
         button.addEventListener('pointerdown',e=>e.preventDefault());
@@ -568,7 +601,8 @@
       const prior={...snapshot,owner};
       const next=insert(input.value,snapshot.start,snapshot.end,m,c.route);
       close();input.value=next.value;input.focus({preventScroll:true});input.setSelectionRange(next.cursor,next.cursor);
-      undo={...prior,inserted:next.value};onEdit();status.textContent=m.matchType==='similar'
+      undo={...prior,inserted:next.value};onEdit();status.textContent=m.kind==='template'
+        ?'Complete call template inserted. Earlier context is kept. Nothing has run. Ctrl/⌘+Z to undo.':m.matchType==='similar'
         ?'Call wording added; your original text is kept. Nothing has run. Ctrl/⌘+Z to undo.'
         :m.kind==='solution'
         ?'Solution wording inserted. Keep it only if that is what you did. Nothing has run. Ctrl/⌘+Z to undo.'

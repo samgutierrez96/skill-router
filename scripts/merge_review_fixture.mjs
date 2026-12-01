@@ -34,6 +34,11 @@ export async function createMergeReviewFixture(){
       else if(path==='/api/zendesk-status')data.tickets=(payload.ticket_ids||[]).map(ticket_id=>({ticket_id,status:'open',label:'Open',ownership:'yours',available:true}));
       else if(path==='/api/zendesk-review'&&payload.action==='discover')Object.assign(data,{tickets:[],saved_tickets:chats,has_more:false});
       else if(path==='/api/zendesk-review'&&payload.action==='activity')data.tickets=[];
+      else if(path==='/api/zendesk-review'&&payload.action==='related-threads')Object.assign(data,{
+        read_only:true,ticket_id:payload.ticket_id,requester_id:42,requester_email:'',requester_phone:'',
+        related_ticket_ids:payload.related_ticket_ids,unavailable:[],
+        tickets:payload.related_ticket_ids.map(ticket_id=>({ticket_id,status:'closed',read_only:true,
+          requester_id:42,requester_name:'Alex Example',customer_author_ids:[42],comments:[]}))});
       else if(path==='/api/zendesk-review'&&payload.action==='read')data.ticket={ticket_id:payload.ticket_id,status:'open',channel:'email',
         requester_id:42,requester_name:'Alex Example',ownership:'yours',draft_allowed:true,checked_at:Date.now(),
         latest_customer_message:{id:101,author_id:42,body:'Synthetic customer message: could you explain the offer decision?',created_at:new Date().toISOString()}};

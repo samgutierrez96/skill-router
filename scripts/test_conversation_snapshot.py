@@ -28,6 +28,45 @@ def envelope(**changes):
 
 
 class SnapshotTests(unittest.TestCase):
+    def test_pasted_case_link_is_read_only_even_with_stale_pending_action(self):
+        isolate_app_state(self)
+        chats = server._ticket_chats
+        draft = '```\nSynthetic reply\n```\n\n```\nSynthetic internal note\n```'
+        chats.execute(TICKET, 'Ticket #'+TICKET, lambda q,s: {
+            'status':'finished', 'session_id':'old-action-session', 'result':draft},
+            request_id='initial', instruction_mode='old', source_revision='old')
+        pending = {'kind':'opshub_note', 'origin_request_id':'original-post',
+                   'original_request':'Post the note'}
+        chats.items[TICKET]['pending_ticket_action'] = pending.copy()
+        chats.items[TICKET]['ticket_action_sessions'] = {'original-post': {
+            'session_id':'pending-old-session', 'instruction_mode':'old', 'source_revision':'old'}}
+        link = 'https://opendoor.enterprise.slack.com/archives/CTEST/p1700000000000000'
+        with patch.object(server, 'run_project', return_value={
+                'status':'finished', 'thread_id':'evidence-session',
+                'result':'The supplied link was checked. Posting remains unconfirmed.'}) as run:
+            result = server.execute_ticket_chat(link,TICKET,'pasted-evidence')
+        self.assertEqual(result['status'],'finished',result)
+        self.assertTrue(result['context_only'])
+        self.assertNotIn('ticket_action',result)
+        self.assertIsNone(run.call_args.kwargs['resume_thread'])
+        self.assertEqual(run.call_args.kwargs['runtime_scope'],'zendesk:'+TICKET+':context')
+        self.assertIn(link,run.call_args.args[0])
+        self.assertIn('not a command to continue a pending action',run.call_args.args[0])
+        self.assertEqual(chats.items[TICKET]['pending_ticket_action'],pending)
+        self.assertEqual(chats.items[TICKET]['session_id'],'old-action-session')
+        self.assertEqual(latest_draft(chats.items[TICKET]['turns'])['text'],draft)
+        self.assertEqual(chats.items[TICKET]['turns'][-2]['text'],link)
+
+    def test_only_standalone_trusted_case_links_enter_the_evidence_lane(self):
+        link = 'https://opendoor.enterprise.slack.com/archives/CTEST/p1700000000000000'
+        for value in (link, URL, 'https://opshub.apps.opendoor.com/customers/fixture-customer'):
+            self.assertEqual(snapshot.evidence_link(value),value)
+            self.assertTrue(snapshot.context_question(value))
+        for value in (link+' post it', 'post it '+link, link+'\nfile a report',
+                link+'?token=secret',link.replace('opendoor.enterprise.slack.com','other.slack.com'),
+                link.replace('https:','http:'),link.replace('.com/','.com.evil.example/')):
+            self.assertFalse(snapshot.evidence_link(value),value)
+
     def test_server_context_route_uses_fresh_read_only_scope(self):
         isolate_app_state(self)
         server._ticket_chats.execute(TICKET,'Ticket #'+TICKET,lambda q,s:{'status':'finished',

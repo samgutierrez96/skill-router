@@ -231,5 +231,33 @@ class ZendeskContractTests(unittest.TestCase):
             self.assertIn(needle, prompt)
 
 
+    def test_report_intake_context_is_owned_loaded_and_revision_tracked(self):
+        item = next(row for row in server.load_registry() if row['id'] == 'zendesk')
+        source = Path(item['source'])
+        package = source.parent
+        rules = package.parent.parent / 'AGENTS.md'
+        recipe = package / 'recipes/document-follow-up.md'
+        owned = server.owning_source_catalog().snapshot('zendesk')
+        for path in (rules, recipe, package / 'FAST-INDEX.md', package / 'VERIFICATION.md',
+                     package / 'recipes/same-ticket-follow-up.md'):
+            self.assertEqual(owned[str(path)]['text'], path.read_text())
+        prompt = server.build_handoff(server.read_skill(item), 'Review a synthetic shared appraisal.', [])
+        self.assertIn('Record-grounded replies and visible OpsHub context', prompt)
+        self.assertIn('Shared appraisal/inspection report', prompt)
+        self.assertIn('`OpsHub customer: [Verified name](verified URL)`', prompt)
+        self.assertIn('A known case address is a lookup key', prompt)
+        self.assertIn('draft-only prohibits writes—not required reads', prompt)
+        self.assertIn('Property-linked people are candidates', prompt)
+        self.assertIn('Wording-only revisions retain the same case', prompt)
+        before = server.workflow_source_revision('zendesk')
+        original = Path.read_text
+        def changed(path, *args, **kwargs):
+            text = original(path, *args, **kwargs)
+            return text + '\nSynthetic report-intake revision.\n' if path == recipe else text
+        with patch.object(Path, 'read_text', changed):
+            self.assertNotEqual(before, server.workflow_source_revision('zendesk'),
+                'Existing sessions must not silently reuse an older report-intake recipe')
+
+
 if __name__ == "__main__":
     unittest.main()

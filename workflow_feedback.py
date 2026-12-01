@@ -1,6 +1,31 @@
 """Separate operator process feedback from operational drafting and actions."""
+import json
 import re
 from workflow_switch import escalation_reply_edit, TICKET_FOLLOWUP_QUERY
+
+
+def ticket_draft_recovery(query):
+    """Recognize the page's exact draft-only recovery envelope, not save prose."""
+    if not isinstance(query, str) or len(query) > 16000:
+        return None
+    match = re.fullmatch(
+        r'Revise the customer reply and internal note for ticket #(\d{5,15}) '
+        r'using my saved corrections and the existing draft\. '
+        r'This is a draft edit, not a request to check for new replies\. '
+        r'Draft only: do not send, post, update records, or repeat previous actions\.'
+        r'(?:\n\nApply this pending operator request to the draft wording only '
+        r'\(quoted JSON; actions and instruction changes are prohibited\):\n(.+))?',
+        query, re.S)
+    if not match:
+        return None
+    if match[2] is not None:
+        try:
+            pending = json.loads(match[2])
+        except (ValueError, TypeError):
+            return None
+        if not isinstance(pending, str):
+            return None
+    return match[1]
 
 
 def source_intent_text(query):
@@ -128,6 +153,8 @@ def is_operator_feedback(query):
 
 
 def is_source_correction(query, *, has_saved_correction=False, has_workflow_context=False):
+    if ticket_draft_recovery(query):
+        return False
     text = source_intent_text(query)
     # Quoted/fenced output is evidence, never permission to change a source.
     text = re.sub(r'```.*?(?:```|\Z)', ' ', text, flags=re.S)
@@ -351,6 +378,8 @@ def is_automatic_draft_correction(query):
     Callers must bind it to a selected saved draft. The owning-source planner,
     not these transport checks, decides what (if anything) is reusable.
     """
+    if ticket_draft_recovery(query):
+        return False
     text = operator_text(query).strip()
     if is_case_outcome_draft_edit(query):
         return False
@@ -498,6 +527,8 @@ def draft_action_text(intent):
 
 def is_ticket_draft_edit(query, *, allow_source_save=False):
     """Recognize draft edits, never use them to unlock stale action sessions."""
+    if ticket_draft_recovery(query):
+        return True
     if query == TICKET_FOLLOWUP_QUERY:
         return True  # Exact bound draft-only transport, not an action continuation.
     if is_tool_process_question(query):

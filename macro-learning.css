@@ -24,6 +24,14 @@
 .macro-learning-count { color:var(--text-muted,#736D68); font-size:11px; }
 .macro-learning-body { padding:8px 10px; background:var(--surface-warm,#FAF8F7); border-radius:6px; }
 .macro-learning-actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:10px; }
+.macro-learning-select { display:flex; align-items:center; gap:8px; margin:8px 0; font-size:12px; }
+.macro-learning-select input { width:16px; height:16px; flex:none; }
+.macro-learning-preview { padding:12px; border:1px solid var(--border-strong,#DEDAD7); border-radius:8px; background:var(--surface-warm,#FAF8F7); overflow-wrap:anywhere; }
+.macro-learning-preview h4 { margin:0 0 8px; font-size:13px; font-weight:500; }
+.macro-learning-preview p { white-space:pre-wrap; }
+.macro-learning-combination:not([hidden]) { flex:1 1 auto; min-height:160px; overflow:auto; padding:0 20px 16px; }
+.macro-learning-combination:not([hidden]) ~ .macro-learning-list { display:none; }
+.macro-learning-advanced summary { cursor:pointer; font-size:12px; }
 .macro-learning-form { display:grid; gap:8px; margin-top:12px; padding-top:12px; border-top:1px solid var(--border-strong,#DEDAD7); }
 .macro-learning-form label { display:block; font-size:12px; }
 .macro-learning-form p { color:var(--text-muted,#736D68); font-size:11px; }
@@ -33,4 +41,4 @@
 .macro-learning-status { flex:none; margin:0; padding:10px 20px; border-top:1px solid var(--border-strong,#DEDAD7); font-size:12px; }
 .macro-learning-status:empty { display:none; }
 .macro-learning-panel :is(button,input,select,textarea):focus-visible { outline:2px solid var(--focus-accent,#0040E6); outline-offset:2px; }
-@media(max-width:540px) { .macro-learning-panel { max-height:calc(100dvh - 16px); } .macro-learning-header,.macro-learning-controls,.macro-learning-summary,.macro-learning-list,.macro-learning-privacy,.macro-learning-status { padding-left:12px; padding-right:12px; } .macro-learning-header h2 { font-size:18px; } }
+@media(max-width:540px) { .macro-learning-panel { max-height:calc(100dvh - 16px); } .macro-learning-header,.macro-learning-controls,.macro-learning-summary,.macro-learning-list,.macro-learning-combination:not([hidden]),.macro-learning-privacy,.macro-learning-status { padding-left:12px; padding-right:12px; } .macro-learning-header h2 { font-size:18px; } }

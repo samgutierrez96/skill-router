@@ -134,6 +134,106 @@ class LearningTests(unittest.TestCase):
         self.assertEqual(current['body'],'Agent asked about the showing appointment.')
         self.assertEqual(current['label'],'Showing Appointment Question')
 
+    def test_compound_calls_collect_as_one_template_without_authorization(self):
+        text=PHRASE+', reviewed appointment details, scheduled the appointment. post it.'
+        extracted=learning.extract(text,learning.load_catalog())
+        self.assertEqual(len(extracted),1)
+        self.assertEqual(extracted[0]['kind'],'template')
+        self.assertEqual(extracted[0]['caller'],'agent')
+        self.assertNotIn('post',extracted[0]['body'])
+        self.assertIn('reviewed appointment details',extracted[0]['body'])
+        for i in range(3):self.store.observe(row(i,query=text))
+        snapshot=self.store.snapshot()
+        self.assertEqual(snapshot['pending_count'],1)
+        self.assertEqual(snapshot['approved'],[])
+        item=snapshot['patterns'][0]
+        approved=self.approve(item,kind='template',body=item['body'],shortcut='agent viewing')['approved'][0]
+        self.assertEqual(approved['shortcut'],'agent viewing')
+        self.assertEqual(approved['body'],item['body'])
+        before=self.path.read_bytes()
+        for field,value in [('shortcut','post it'),('body',item['body']+', post the note'),('body',item['body']+' post'),('shortcut','buyer viewing')]:
+            with self.subTest(field=field),self.assertRaises(ValueError):
+                self.approve(approved,kind='template',body=approved['body'],**{field:value}) if field!='body' else self.approve(approved,kind='template',body=value)
+            self.assertEqual(self.path.read_bytes(),before)
+        self.assertEqual(learning.extract(text.replace('post it.','post.'),learning.load_catalog())[0]['body'],item['body'])
+
+    def test_templates_do_not_join_different_callers_or_withheld_private_clauses(self):
+        catalog=learning.load_catalog()
+        clauses=learning.extract(PHRASE+'\nbuyer called about the showing appointment',catalog)
+        self.assertEqual(len(clauses),2)
+        self.assertTrue(all(p['kind']!='template' for p in clauses))
+        clauses=learning.extract(PHRASE+', spoke with Morgan Example, reviewed appointment details. post it',catalog)
+        self.assertEqual(len(clauses),1)
+        self.assertNotIn('morgan',clauses[0]['body'])
+        self.assertNotIn('post',clauses[0]['body'])
+        item=self.approve()['approved'][0]
+        self.store.observe(row(20,query=PHRASE+', reviewed appointment details'))
+        self.assertEqual(next(p for p in self.store.snapshot()['approved'] if p['id']==item['id']),item,
+                         'Collecting a complete template never migrates or disables an existing approval')
+
+    def legacy_fragments(self):
+        data=self.store._read()
+        clauses=learning.extract_clauses(PHRASE+', reviewed appointment details',learning.load_catalog())
+        self.assertEqual(len(clauses),2)
+        for clause in clauses:
+            data['patterns'][clause['id']]={**clause,'label':'appointment details','version':1,'state':'approved',
+                'covered_by':None,'count':3,'routes':['xa-notes','xa-quick-slack'],
+                'approved_routes':['xa-notes'],'accepted':4,'not_this_call':1,'feedback':[]}
+        self.store._save(data)
+        return self.store.snapshot()['approved']
+
+    def combine_payload(self,fragments):
+        fragments=sorted(fragments,key=lambda p:p['kind']!='reason')
+        return {'action':'combine','sources':[{'id':p['id'],'expected_version':p['version']} for p in fragments],
+                'label':'appointment details','phrase':', '.join(p['phrase'] for p in fragments),
+                'body':', '.join(p['body'] for p in fragments),'shortcut':'agent viewing'}
+
+    def test_combine_is_explicit_atomic_scoped_and_preserves_legacy_feedback(self):
+        fragments=self.legacy_fragments();before=self.path.read_bytes()
+        self.store.snapshot();self.assertEqual(self.path.read_bytes(),before,'Reading does not migrate old approvals')
+        payload=self.combine_payload(fragments)
+        result=self.store.change(payload)
+        self.assertEqual(len(result['approved']),1)
+        template=result['approved'][0]
+        self.assertEqual(template['kind'],'template');self.assertEqual(template['caller'],'agent')
+        self.assertEqual(template['approved_routes'],['xa-notes'],'Observed but unapproved routes cannot expand the combination')
+        self.assertEqual(template['shortcut'],'agent viewing')
+        self.assertEqual(set(template['combined_from']),{p['id'] for p in fragments})
+        for p in result['patterns']:
+            if p['id'] in template['combined_from']:
+                self.assertEqual((p['state'],p['version'],p['accepted'],p['not_this_call']),('disabled',2,4,1))
+        saved=self.path.read_bytes()
+        with self.assertRaises(ValueError):self.store.change(payload)
+        self.assertEqual(self.path.read_bytes(),saved,'A repeated combination cannot rewrite or create anything')
+        self.store.observe(row(30,query=payload['phrase']))
+        self.assertEqual(len(self.store.snapshot()['approved']),1)
+        self.assertTrue(all(p['state']=='disabled' for p in self.store.snapshot()['patterns'] if p['id'] in template['combined_from']))
+
+    def test_invalid_combinations_leave_every_fragment_untouched(self):
+        fragments=self.legacy_fragments();payload=self.combine_payload(fragments)
+        bad_sources=copy.deepcopy(payload['sources']);bad_sources[0]['expected_version']=999
+        for changes in [{'sources':bad_sources},{'sources':[payload['sources'][0]]*2},
+                        {'body':payload['body']+', post it'},{'shortcut':'person@example.invalid'},
+                        {'phrase':'buyer called about the showing appointment'},{'run':True}]:
+            before=self.path.read_bytes()
+            with self.subTest(changes=changes),self.assertRaises(ValueError):self.store.change({**payload,**changes})
+            self.assertEqual(self.path.read_bytes(),before)
+        for mode in ['caller','scope']:
+            data=self.store._read();item=data['patterns'][fragments[0]['id']]
+            if mode=='caller':item['caller']='buyer'
+            else:item['approved_routes']=['xa-quick-slack']
+            self.store._save(data);before=self.path.read_bytes()
+            with self.assertRaises(ValueError):self.store.change(payload)
+            self.assertEqual(self.path.read_bytes(),before)
+            item['caller']='agent';item['approved_routes']=['xa-notes'];self.store._save(data)
+
+    def test_new_observed_route_invalidates_an_unreviewed_approval_scope(self):
+        item=self.repeated()
+        self.store.observe(row(10,route='xa-quick-slack'))
+        before=self.path.read_bytes()
+        with self.assertRaises(ValueError):self.approve(item)
+        self.assertEqual(self.path.read_bytes(),before)
+
     def test_solution_patterns_keep_explicit_caller_and_long_labels_stay_valid(self):
         catalog=learning.load_catalog()
         agent=learning.extract('agent called to view listing, verified info',catalog)[-1]

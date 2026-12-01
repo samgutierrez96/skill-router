@@ -1,3 +1,146 @@
+# Showing/access evidence-first source correction — November 30, 2026
+
+Notes now checks caller/property-matched showing and access appointment evidence
+before asking for missing slot details, including `verified info` expansions.
+The business rule and on-demand `reference/viewing-schedule.md` belong to the
+registry-selected XA Notes owner in agent-skills, not a Router overlay.
+Caller-scoped `ListEventsForCustomers` is a captured read query in the configured
+connector. Identity-only lookups, event occurrence timestamps, ID-only tours
+and IWT records cannot establish a showing slot. Concrete missing/conflicting/
+unavailable evidence keeps its focused question and original pending intent.
+
+The active owner, CORE, project adapter, supporting reference, synthetic samples
+and provenance hashes match their canonical local copies on existing
+`codex/zendesk-current-refresh`; Router remains on existing `codex/work`.
+Fetched main/history were checked without discarding accepted pending changes.
+Router adds source-refresh coverage and rebuilds its source-derived wording
+bundle only; no duplicated workflow rules or application service changes.
+
+Validation: 168 focused isolated Router tests plus six saved-wording tests,
+30 offline validator regressions, 37 expected scheduling output/trace samples
+(ten new showing/access cases), both skill entrypoint validators, 19 Notes
+owner/mirror/hash records, submission checks, 17 routing/nine legacy formatter
+cases and both repository whitespace checks pass. Optional headless continuity
+fixtures were not run: this shell cannot resolve Playwright. These checks do
+not establish generated-model or live retrieval success. No working browser,
+customer conversation, existing note, booking, send/post, service restart,
+commit or push occurred. Publication/integration awaits the existing 7 p.m.
+America/New_York synchronization task.
+
+# Known-address recovery and older saved-draft context — November 30, 2026
+
+Known names/addresses now remain visible as inert text when an OpsHub URL is
+missing or invalid. Older internal-note output without the new context labels
+can supply its exact retained person/address text; the display does not read
+customer-reply prose or invent a verified identity/link. This covers preserved
+older/stopped drafts without changing their copy boxes, recovery controls,
+merge warning, original requests, unsent work or outcomes.
+
+Wording revisions can retain an earlier supplied link only from the same saved
+inbound version and exact matching person/property labels. Missing/conflicting
+bindings and changed cases do not inherit links; prior stage/check fields are
+not promoted to a fresh verification. Rendering performs no model, record lookup,
+continuation, send/post, merge or saved-history mutation.
+
+The owning Zendesk AGENTS and follow-up cards now require the narrow missing
+address/property and requester/customer identity checks on record-grounded
+work. This is required case verification, not optional appendix decoration.
+Draft-only bans writes, not needed reads; explicit no-new-lookups and genuine
+access/identity blockers remain. Verified links and original check evidence
+carry through wording edits without repeating sufficient retrieval. Four active/
+canonical owners and inventory hashes match on the existing agent-skills branch.
+
+Validation: 165 isolated focused tests, both skill validators, submission checks,
+17 routing/nine fast paths and four isolated headless browser suites pass. The
+fixtures cover unlabelled older/stopped notes, known text without URLs, safe/inert
+links, same-inbound link retention, changed/ambiguous cases, fresh-stage exclusion,
+copy/composer preservation, themes and responsive layout. The full isolated
+suite ran 1,364 tests with one skip and the previously documented unrelated
+Escalations runtime-topics evidence-fingerprint failure. Source/contract checks
+verify loading and revision tracking, not generated-model or live acceptance.
+Indexed-file publication/whitespace checks pass; final publication review remains
+with the scheduled evening sync. No commit, push or main integration.
+
+A scoped read-only attempt to fill missing links on the operator-selected older
+case could not verify property/customer links through the available OpsHub
+lookup connector: its property-address tool denied the current Support-role
+access. No URL was fabricated, no stopped request was retried, no draft was
+rewritten and no external record action was taken. Actual case details remain
+private, outside source/fixtures. No service restart or working-browser refresh
+was performed during this follow-up; client changes await a safe page refresh.
+
+# OpsHub identity links and stage-grounded replies — November 30, 2026
+
+Saved the operator-authorized exact-ticket reply/internal-note correction first
+through the existing version-bound local draft-save endpoint, before source or UI
+changes. The correction was read back against its original ticket/request/version;
+no customer reply, internal note, assignment, status change or escalation was sent
+or posted. Case details remain in private runtime history, not repository fixtures.
+No maintenance prompt was submitted to a production workflow composer.
+
+Ticket drafts now promote retained labeled person/full-address OpsHub links,
+transaction side, stage and check/evidence context into an always-visible panel.
+The shared display uses strict OpsHub URL paths, inert labels, new-tab links and
+existing brand/theme tokens; it performs no new record read, generation or action.
+Missing historical context stays unavailable, never inferred or backfilled. Known
+record context precedes copy boxes; the compact empty-history hint follows them
+so old drafts remain above the fold. Copy text and unsent work remain unchanged.
+
+The inventory-selected Zendesk AGENTS, Fast Index, document-follow-up card,
+stage-gate passage and acceptance scenarios now route appraisal/report intake
+through seller/acquisition-versus-buyer/resale identification and current qualified
+transaction evidence. Confirmed final-offer issuance is distinct from assessment
+completion, Finalizing, bare status labels, email subjects and an open call task.
+Business guidance remains in the owner, not a Router rule overlay. Active/canonical
+copies and five inventory hashes match on their existing branches; fetched remote
+main was inspected and earlier accepted local scheduling edits preserved.
+
+Validation: 164 focused isolated Python tests, the 13-test updated source-contract
+suite, source/mirror/hash verification, both skill validators, submission checks,
+17 routing/nine fast paths, and four synthetic headless browser suites (record
+context, supporting details, conversation history, inline draft saves) pass.
+The full isolated suite ran 1,363 tests with one skip and the previously documented
+unrelated Escalations runtime-topics evidence-fingerprint failure. Indexed-file
+publication and both repository whitespace checks pass; untracked publication
+review remains for the evening task. These checks use local authoritative packages,
+not a clean hosted install or generated-model/live-action acceptance.
+
+Saved locally in Router codex/work and agent-skills codex/zendesk-current-refresh.
+No service restart or working-tab refresh; client changes load at the operator's
+next safe refresh, and the source revision is checked on subsequent requests.
+No commit, push or main integration; GitHub publication remains with the existing
+7 p.m. America/New_York synchronization task.
+
+# Confirmed scheduling details saved locally — November 30, 2026
+
+The inventory-selected Notes, compact/detailed Escalations, Bot Tasks, final-offer
+appointment and Zendesk scheduling/drafting sources now record the confirmed
+calendar date, time/full window and known time zone for every new/rescheduled
+appointment. Missing/conflicting slot facts prompt a focused question before
+finalizing/posting; existing, requested, link-only and uncertain outcomes retain
+their actual status. Original case identity, call-date anchor, pending authority
+and completed receipts carry forward. No additional booking/send/post authority.
+
+The owning sources and canonical agent-skills mirrors/hashes are saved on their
+existing branch after reconciliation with fetched main. Router changed only its
+source-derived `call-wording.json` display bundle and this maintenance status;
+there is no Router scheduling-rule overlay or application logic change. No
+working browser, service, production runtime state, past note, customer record
+or saved conversation was operated. Start the next caller in a fresh chat so
+the edited source is loaded without replaying completed work.
+
+Validation: six skill validators, 26 offline validator tests, 41 existing/13 new
+scheduling/12 HQI acceptance samples, 226 focused isolated Router tests, submission,
+17 routing/nine legacy formatter regressions, 13 owner/mirror/hash pairs plus the
+detailed local Escalations hash, saved-wording freshness and both whitespace
+checks pass. These use configured authoritative local packages, not a clean
+hosted installation or generated-model/live-action acceptance. Full isolated
+suite: 1,362 tests, one skip and the already-documented unrelated Escalations
+runtime-topics evidence-fingerprint failure. The indexed-file publication guard
+passed; it does not review unstaged/untracked publication additions. No commit,
+push, restart or main integration; GitHub sync remains with the existing
+7 p.m. America/New_York task.
+
 # Negated ticket-merge comparison fix saved locally — November 24, 2026
 
 The shared display detector no longer treats "not an active split conversation"
