@@ -8,12 +8,12 @@ const template={id:'learned-'+'b'.repeat(24),state:'approved',version:2,count:3,
 const reason={...template,id:'learned-'+'a'.repeat(24),kind:'reason',phrase:phrase.split(',')[0],body:phrase.split(',')[0],shortcut:''};
 api.setApproved([reason,template]);
 for(const text of ['agent called to ask about the showing app','agent called to ask about the showing appointment, rev',
-  'Agent called to ask about the showing appointment. Reviewed appointment det','agent viewing']){
+  'Agent called to ask about the showing appointment. Reviewed appointment det','agent viewing','agent view']){
   const found=api.matches(text,{route:'xa-notes'});
   assert.equal(found.length,1,text);assert.equal(found[0].id,template.id,text);
   const draft='Synthetic retained context.\n'+text;
   const next=api.insert(draft,draft.length,draft.length,found[0],'xa-notes');
-  assert.equal(next.value,'Synthetic retained context.\n'+phrase,'Only a proven literal prefix or explicit shortcut is completed');
+  assert.equal(next.value,'Synthetic retained context.\n'+phrase,'Only a proven literal wording/trigger prefix is completed');
 }
 const sameLine='Synthetic retained context. agent viewing';
 assert.equal(api.insert(sameLine,sameLine.length,sameLine.length,api.matches(sameLine,{route:'xa-notes'})[0],'xa-notes').value,

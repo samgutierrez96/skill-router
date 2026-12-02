@@ -14,6 +14,46 @@
     if (route === 'agent-verification') return 'verifications';
     return 'unclassified';
   }
+  function conversationIntent(query) {
+    // Presentation only: use an explicit operator change, never assistant prose,
+    // quoted caller speech or the ordinary final "post it" escalation step.
+    const source = String(query || '').toLowerCase().replace(/’/g, "'")
+      .replace(/\bdont\b/g, "don't")
+      .replace(/```[\s\S]*?(?:```|$)/g, ' ').replace(/^\s*>[^\n]*/gm, ' ')
+      .replace(/^[ \t]*(?:property address|reason for call|customer concerns|solution offered|follow up link):[^\n]*/gm, ' ')
+      .replace(/"[^"\n]*"|“[^”\n]*”|(?<!\w)'[^'\n]+'(?!\w)|`[^`\n]+`/g, ' ');
+    let intent = null, cancellation = false;
+    for (let clause of source.split(/[.!?;\n]+/)) {
+      clause = clause.trim();
+      if (/\b(?:caller|customer|seller|buyer|agent)\s+(?:called|said|says|asked|wants)\b|\b(?:save|remember|instructions?|guidance|example|hypothetical)\b/.test(clause)
+          || /^(?:if|when|why|how|should|what|could|would|did|can i|can we)\b/.test(clause)) continue;
+      if (/\b(?:do not|don't|never)\s+(?:cancel|skip|drop|switch|change|convert|make)\b/.test(clause)) continue;
+      const note = /\b(?:(?:call|opshub|post.call)\s+)?note\b/.test(clause);
+      const cancelled = /\b(?:do not|don't|never|no need to)\s+escalate\b|\b(?:no need for|don't need|do not need)\s+(?:(?:an?|the)\s+)?(?:escalation|slack)\b|\b(?:cancel|skip|drop)\s+(?:(?:the|this|that)\s+)?(?:escalation|slack)\b|\bno\s+escalation\b|\bnot\s+(?:an?\s+)?escalation\b|\bescalation\s+(?:(?:is|was)\s+)?(?:not needed|not required|cancelled|canceled)\b|\b(?:do not|don't)\s+send\s+(?:(?:the|this|that)\s+)?(?:slack|escalation)\b/.test(clause);
+      const noteType = /\b(?:this|that|it)\s+(?:is|was|should be|should've been|should have been)\s+(?:(?:just|only)\s+)?(?:an?\s+)?(?:(?:call|opshub|post.call)\s+)?note\b|\b(?:switch|change|convert|make)\s+(?:(?:this|that|it|the call|the workflow)\s+)?(?:from\s+(?:an?\s+)?escalation\s+)?(?:to|into)\s+(?:(?:just|only)\s+)?(?:an?\s+)?(?:(?:call|opshub|post.call)\s+)?note\b/.test(clause);
+      cancellation ||= cancelled;
+      if (note && (cancellation || noteType) && !/\b(?:not|isn't|is not|don't|do not)\s+(?:just\s+|only\s+)?(?:an?\s+)?(?:(?:call|opshub)\s+)?note\b|\b(?:don't|do not|never)\s+(?:switch|change|convert|make|post)\b/.test(clause)) intent = 'notes';
+      else if (!cancelled && /(?:^|\b(?:actually|now|please|instead|also)\s+)(?:escalate\b|send\s+(?:(?:the|this|that)\s+)?(?:slack|escalation)\b)|\b(?:switch|change|convert)\s+(?:(?:this|that|it)\s+)?(?:back\s+)?to\s+(?:an?\s+)?escalation\b/.test(clause)) {intent = 'escalations'; cancellation = false;}
+    }
+    return intent;
+  }
+  function conversationCategory(run, runs = []) {
+    const fallback = category(run?.route, run?.ticketId);
+    if (fallback !== 'escalations') return fallback;
+    // Combined sidebar rows, unrelated callers and later turns cannot change
+    // the selected original workflow/version. Transport IDs stay untouched.
+    const owner = originalWorkflowId(run);
+    const members = runs.filter(item => originalWorkflowId(item) === owner && key(item) === key(run)
+      && category(item.route, item.ticketId) === 'escalations'
+      && Number(item.createdAt || 0) <= Number(run.createdAt || 0));
+    if (!members.some(item => item.id === run.id)) members.push(run);
+    let result = fallback;
+    for (const item of members.sort((a,b)=>Number(a.createdAt || 0)-Number(b.createdAt || 0))) {
+      if (['review','maintenance'].includes(item.data?.response_kind)) continue;
+      result = conversationIntent(item.query) || result;
+    }
+    return result;
+  }
   function followupCallId(payload) {
     return !payload?.new_chat && payload?.notes_chat_context?.action === 'follow_up' ? payload.notes_chat_context.call_id : null;
   }
@@ -467,7 +507,13 @@
       if (/\b(?:do not|don't|never|did not|didn't|no need to)\s+(?:\w+\s+){0,2}(?:merge|escalate|verify)\b|\bno (?:account )?merge\b/i.test(sentence)) continue;
       if (/\b(?:accounts?|profiles?|customers?)\s+merg(?:e|es|ed|ing)\b|\bmerg(?:e|es|ed|ing)\b[^;\n]{0,65}\b(?:accounts?|profiles?|duplicates?)\b|\bduplicate (?:accounts?|profiles?)\b/i.test(sentence)) found.add('merges');
       if (/\bagent[ -]verification\b|\bverify (?:this |the |an? )?agent\b|\bagent(?: status)?\s*[:—-]?\s+(?:was |is |has been )?verified\b(?!\s+(?:info(?:rmation)?|details|identity|caller)\b)|\bAlfred (?:case|verification|review)\b/i.test(sentence)) found.add('verifications');
-      if (/\bescalat(?:e|es|ed|ing|ions?)\b/i.test(sentence)) found.add('escalations');
+      // A negated reference is not a sub-workflow, even in an older copyable
+      // note. Keep actual requests/receipts independent of this prose index.
+      const escalationText = sentence
+        .replace(/\b(?:no|not an?|without(?: an?)?)\s+(?:(?:actual|new|additional|further)\s+)*escalations?\b/gi, '')
+        .replace(/\bescalations?\s+(?:(?:was|were|is|are|has been|have been)\s+)?(?:not|never)\s+(?:needed|required|requested|performed|sent|submitted)\b/gi, '')
+        .replace(/\bescalations?\s*[:—-]\s*(?:none|not applicable|not needed)\b/gi, '');
+      if (/\bescalat(?:e|es|ed|ing|ions?)\b/i.test(escalationText)) found.add('escalations');
       if (/\bOpsHub (?:post.call )?note\b/i.test(sentence)) found.add('notes');
     }
     return [...found];
@@ -486,7 +532,8 @@
     }
     const ordered = [...(row.runs || [])].sort((a,b) => Number(a.updatedAt || a.createdAt || 0) - Number(b.updatedAt || b.createdAt || 0));
     for (const run of ordered) {
-      const data = run.data || {}, kind = category(data.route || data.task_route || run.route);
+      const data = run.data || {}, routed = category(data.route || data.task_route || run.route);
+      const kind = routed === 'escalations' ? conversationCategory(run, row.runs) : routed;
       if (data.response_kind === 'local_completion') continue;
       const maintenance = ['review','maintenance'].includes(data.response_kind);
       const pending = !maintenance && (pendingOutcome({route:run.route,...data}) || data.needs_input || ['partial','needs_input','error','timeout','contract_error'].includes(data.status)
@@ -559,6 +606,8 @@
     }
     if (!entries.has(row.category) && workflowNames[row.category]) add(row.category,
       row.category === 'zendesk' ? 'See ticket status' : 'Outcome not confirmed', row.run?.id);
+    if (row.category === 'notes' && category(row.run?.route) === 'escalations'
+        && !entries.get('escalations')?.confirmed) entries.delete('escalations');
     return [...entries.values()];
   }
   function connectRelatedWorkflows(rows) {
@@ -691,6 +740,8 @@
     if (!['xa-notes','xa-quick-slack','xa-admin-account-merge','agent-verification'].includes(data.route || data.task_route)
         || ['maintenance','review'].includes(data.response_kind) || data.status === 'cancelled') return null;
     const state = data.workflow || {};
+    const authExpired = state.blocker_code === 'opshub_auth_expired'
+      || data.blockers?.includes('opshub_auth_expired');
     const checked = data.note_status?.version === 1 && data.note_status.state === 'confirmed' && data.note_status.pending_reason;
     const outside = checked ? data.message || state.message || ''
       : String(data.result || '').replace(/```[\s\S]*?(?:```|$)/g, '').replace(/^[ \t]*>[^\n]*/gm, '').trim();
@@ -709,7 +760,7 @@
     const reported = reportedBlocker(data);
     const documentationPending = (data.task_route || data.route) === 'agent-verification'
       && /\bIDV note\s*:[^\n.]{0,180}\b(?:pending|unconfirmed|not (?:posted|confirmed|verified))\b/i.test(outside);
-    const blocked = reported || documentationPending || data.needs_input || ['partial','needs_input','error','timeout','contract_error'].includes(data.status)
+    const blocked = authExpired || reported || documentationPending || data.needs_input || ['partial','needs_input','error','timeout','contract_error'].includes(data.status)
       || ['needs_input','blocked','uncertain','integration_blocked','approval_blocked'].includes(state.stage)
       || (state.stage === 'slack_sent' && !posted);
     const reportedPending = /\b(?:posting|(?:OpsHub|IDV|XA) note)\b[^.!?\n]{0,45}\b(?:pending|blocked|unconfirmed|not confirmed)\b/i.test(outside);
@@ -718,13 +769,14 @@
     // Older output-contract fallbacks copied a whole failure into the question
     // slot. Recover actual questions only; a connection failure is not a choice.
     const question = (retainedQuestion.trim() === String(data.result || '').trim()
-      ? inputQuestion(retainedQuestion) : retainedQuestion) || (!posted && !state.blocker_code
+      ? inputQuestion(retainedQuestion) : retainedQuestion) || (!posted && (!state.blocker_code || authExpired)
       && !['integration_blocked','approval_blocked','drafted'].includes(state.stage) ? inputQuestion(outside) : '');
     if (!blocked && !question && !pendingPost) return null;
-    const slackCheck = posted && !question && !reported
+    const slackCheck = posted && !question && !reported && !authExpired
       && ['integration_blocked','approval_blocked','uncertain'].includes(state.stage)
       && [undefined, '', 'mcp_externally_shared_channel_restricted', 'approval_rejected'].includes(state.blocker_code);
     const headline = slackCheck ? 'OpsHub note posted · Slack verification pending'
+      : authExpired ? 'Blocked — OpsHub connection expired'
       : reported?.auth ? 'Blocked — OpsHub connection expired (reported)'
       : upstreamBlocked && !posted ? 'Action required · ' + upstreamBlocked + ' blocked'
       : pendingPost
@@ -796,6 +848,7 @@
     if (data.response_kind === 'maintenance' && data.draft_edit_draft && data.workflow) {
       return data.workflow.posted_note ? 'Corrected draft · Earlier note posted' : 'Corrected draft · Not posted';
     }
+    if (row.category === 'notes' && escalationReceipts(data.workflow, data).posted) return 'Note posted';
     if (['complete','slack_sent'].includes(data.workflow?.stage)) {
       const receipts = escalationReceipts(data.workflow);
       if (receipts.posted) return receipts.sent ? 'Slack sent · Note posted' : 'Note posted';
@@ -1142,6 +1195,7 @@
       // A newer finished turn must not hide another turn or server-side job still working.
       if (row.runs.some(run => run.state === 'running') || workingTickets.has(row.ticketId)) row.state = 'running';
       const preference = preferences[row.key] || {};
+      if (row.run) row.category = conversationCategory(row.run, row.runs);
       const input = row.runs.find(run => run.query && !/^(?:post it|check for new replies|correct)/i.test(run.query))?.query || row.run?.query;
       row.title = preference.title || (row.ticketId ? `Ticket #${row.ticketId}` : excerpt(input, '', 65) || labels[row.category]);
       row.pinned = Boolean(preference.pinned);
@@ -1278,6 +1332,7 @@
   }
   const api = {labels, category, key, displayKey, handled, matches, excerpt, inputQuestion, reportedBlocker, escalationState, escalationReceipts, taskNotePost, workflowChecks, confirmedNoteRefresh, confirmedEscalationRefresh, pendingOutcome, sourceSavePresentation, latestTicketSourceReview, pendingTicketCorrection, ticketDraftBoxes, ticketDraftOutcome, ticketDraftFailure, ticketDraftSupersedes, ticketMergeRecommendation, ticketMergeReview, ticketMergeForRow, status, activity, activityTime, attentionReason, needsAttention, ticketResolved, ticketOpen, ticketTone, ticketOwnership, ticketTooltip, dateGroup, group, needsResponse, awaitingAgent, awaitingAnswer, waitingOnPerson, waitRank, waitTime, replyTime, replyDraftReady, createSidebarLayout, build, filter, createStatusTracker};
   api.originalWorkflowId = originalWorkflowId;
+  Object.assign(api, {conversationIntent, conversationCategory});
   api.ticketMergeBlocker = ticketMergeBlocker;
   api.ticketHistoryLinks = ticketHistoryLinks;
   Object.assign(api, {handledNoteTarget, noteObservation, noteObservationRefresh});

@@ -98,13 +98,15 @@ try{
   await page.waitForFunction(()=>document.querySelector('#ticket-submit-review').open);
   await page.evaluate(()=>{view.ticketStatus={status:'solved'};instance.refreshStatus();});
   while(!release)await new Promise(resolve=>setTimeout(resolve,10));release();held=false;
-  await page.locator('[data-ticket-reply-unverified]').waitFor();
+  await page.locator('.ticket-submit-completed').waitFor();
   assert.equal(await page.locator('#ticket-submit-review').evaluate(node=>node.open),false);
-  assert.equal(await page.locator('.ticket-submit-completed').count(),0,'Solved alone cannot confirm the current reply');
-  assert.equal(await page.locator('#output').getAttribute('data-ticket-complete'),null);
-  assert.match(await page.locator('[data-ticket-reply-unverified]').textContent(),/Reply not confirmed sent/);
-  assert.equal(await page.locator('[data-next-open]').isVisible(),false);
-  assert.equal(await page.locator('.copy-card pre').first().isVisible(),true,'An unverified reply remains copyable');
+  assert.equal(await page.locator('#output').getAttribute('data-ticket-complete'),'true','Solved completes the ticket, not the saved reply');
+  assert.equal(await page.locator('[data-next-open]').isVisible(),true);
+  assert.deepEqual(await page.evaluate(()=>instance.draftDeliveryState().confirmed),[],
+    'Completion never marks the current reply sent');
+  await page.getByRole('button',{name:'View previous drafts & context',exact:true}).click();
+  assert.match(await page.locator('.ticket-completion-history').innerText(),/Sending of the saved reply draft is not verified/);
+  assert.equal(await page.locator('.copy-card pre').first().isVisible(),true,'Historical reply remains copyable on demand');
   assert.equal(count('submit'),3);
   // A confirmed status-only solve cannot borrow an earlier inbound's reply.
   state='solved';
@@ -112,9 +114,10 @@ try{
     mode:'fields_only',body:'',context:context(),plan:{status:'solved'},
     ticket_update_verified:true,current_ticket_status:'solved',delivery_state:'not_applicable'});
   await open();
-  await page.locator('[data-ticket-reply-unverified]').waitFor();
-  assert.equal(await page.locator('.ticket-submit-completed').count(),0);
-  assert.doesNotMatch(await page.locator('[data-ticket-completion]').innerText(),/Ticket complete|No further submission/);
+  await page.locator('.ticket-submit-completed').waitFor();
+  assert.match(await page.locator('[data-ticket-completion]').innerText(),/Ticket complete/);
+  assert.deepEqual(await page.evaluate(()=>instance.draftDeliveryState().confirmed),[],
+    'A status-only solve cannot borrow the earlier incoming message’s reply receipt');
   assert.equal(count('submit'),3,'Status-only recovery never sends the missing reply');
   // The status-only review also makes the omitted reply explicit before approval.
   state='open';await open();

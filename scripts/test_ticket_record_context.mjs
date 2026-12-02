@@ -4,7 +4,7 @@ import {createServer} from 'node:http';
 import {readFile} from 'node:fs/promises';
 import {createRequire} from 'node:module';
 const require=createRequire(import.meta.url), {chromium}=require('playwright');
-const {recordContext,upgradeRecordLinks}=require('../conversation-view.js');
+const {recordContext,upgradeRecordLinks,propertyStageProfiles}=require('../conversation-view.js');
 const customer='https://opshub.apps.opendoor.com/customers/synthetic-customer';
 const property='https://opshub.apps.opendoor.com/property/synthetic-address/flip/synthetic-flip/acquisition';
 const reply='Hi Alex,\n\nYour final offer is ready to review in your dashboard.';
@@ -84,7 +84,9 @@ try{
   assert.equal(await panel.locator('a').first().getAttribute('target'),'_blank');
   assert.equal(await panel.locator('a').first().getAttribute('rel'),'noopener noreferrer');
   assert.match(await panel.textContent(),/Seller \/ Acquisition.*Final offer ready/s);
-  assert.match(await panel.textContent(),/Checked: November 30, 2026/);
+  assert.match(await panel.textContent(),/Last checked: November 30, 2026/);
+  assert.doesNotMatch(await panel.textContent(),/Completed finalization|Context retained with this draft/,'Internal evidence/process prose stays out of the banner');
+  assert.match(await panel.getAttribute('data-record-context'),/Completed finalization/,'Hiding evidence never deletes saved context');
   assert.equal(await page.locator('#draft-panel-customer-reply > pre').textContent(),reply);
   assert.equal(await page.locator('#draft-panel-internal-note > pre').textContent(),note);
   await page.locator('#query').fill('Unsent synthetic request stays untouched.');
@@ -100,6 +102,124 @@ try{
     await page.getByRole('tab',{name:'Customer reply',exact:true}).click();
   }
   assert.equal(await page.locator('#query').inputValue(),'Unsent synthetic request stays untouched.');
+  const buyerContext='\nOpsHub customer: [Alex Example]('+customer+')\nOpsHub property: [123 Example St, Testville, CA 90000]('+property+')\nTransaction side: Buyer, confirmed by operator.\nCurrent stage: Sold\nStage checked: December 1, 2026, 11:00 AM EST\nStage evidence: Retained matched property page; buyer confirmation supplied by operator.';
+  for(const theme of ['light','dark'])for(const width of [1280,390]){
+    await page.setViewportSize({width,height:1000});
+    await page.evaluate(({pair,buyerContext,theme})=>{document.documentElement.dataset.theme=theme;renderOutput(pair+buyerContext,'zendesk');draftReader.scrollTop=0;},{pair,buyerContext,theme});
+    assert.equal(await panel.locator('.ticket-record-role').textContent(),'Buyer');
+    assert.equal(await panel.locator('.ticket-record-stage-value').textContent(),'Sold');
+    assert.doesNotMatch(await panel.textContent(),/Retained matched|operator|Seller|Acquisition/);
+    assert.match(await panel.textContent(),/Last checked: December 1, 2026/);
+    assert.equal(await panel.locator('[data-record-kind="customer"] > span:first-child').textContent(),'Person');
+    assert.equal(await page.locator('#draft-panel-customer-reply > pre').textContent(),reply);
+    assert.equal(await page.locator('#draft-panel-internal-note > pre').textContent(),note);
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+    if(process.env.OPSHUB_CONTEXT_SCREENSHOT)await panel.screenshot({path:process.env.OPSHUB_CONTEXT_SCREENSHOT.replace('.png','-buyer-'+theme+'-'+width+'.png')});
+  }
+  // Arbitrary accessible synthetic colors, not an OpsHub Sold-to-green mapping.
+  const observedTag={label:'Sold',property_url:property,checked_at:'December 1, 2026, 11:00 AM EST',background:'#EBF5EE',foreground:'#166534',border:'#007F5E'};
+  const taggedContext=buyerContext+'\nStage tag: '+JSON.stringify(observedTag);
+  for(const theme of ['light','dark'])for(const width of [1280,390]){
+    await page.setViewportSize({width,height:1000});
+    await page.evaluate(({pair,taggedContext,theme})=>{document.documentElement.dataset.theme=theme;renderOutput(pair+taggedContext,'zendesk');draftReader.scrollTop=0;},{pair,taggedContext,theme});
+    const badge=panel.locator('.ticket-record-stage-value');
+    assert.equal(await badge.getAttribute('data-tag-matched'),'true');
+    assert.deepEqual(await badge.evaluate(el=>{const css=getComputedStyle(el);return {background:css.backgroundColor,foreground:css.color};}),{background:'rgb(235, 245, 238)',foreground:'rgb(22, 101, 52)'},'The observed color pair is preserved in either theme');
+    assert.equal(await badge.textContent(),'Sold','Stage text remains available without color');
+    assert.doesNotMatch(await panel.textContent(),/Stage tag|background|foreground|#[A-Fa-f0-9]{6}/,'Color metadata is not visible prose');
+    assert.equal(await page.locator('#draft-panel-customer-reply > pre').textContent(),reply);
+    assert.equal(await page.locator('#draft-panel-internal-note > pre').textContent(),note);
+    assert.equal(await page.locator('#query').inputValue(),'Unsent synthetic request stays untouched.');
+    if(process.env.OPSHUB_CONTEXT_SCREENSHOT)await panel.screenshot({path:process.env.OPSHUB_CONTEXT_SCREENSHOT.replace('.png','-tag-'+theme+'-'+width+'.png')});
+  }
+  for(const changed of [taggedContext.replace('Current stage: Sold','Current stage: Pending close'),taggedContext.replace('"Sold"','"Pending close"'),buyerContext]){
+    await page.evaluate(({pair,changed})=>renderOutput(pair+changed,'zendesk'),{pair,changed});
+    assert.equal(await panel.locator('.ticket-record-stage-value').getAttribute('data-tag-matched'),null,'Unknown or mismatched colors stay neutral after rerender');
+    assert.equal(await panel.locator('.ticket-record-stage-value').getAttribute('style'),null,'No previous inline colors survive a new render');
+  }
+  const headerTokens={
+    violet:{light:'oklch(54.1% .281 293.009)',dark:'oklch(70.2% .183 293.541)',fill:'oklch(60.6% .25 292.717)'},
+    amber:{light:'oklch(66.6% .179 58.318)',dark:'oklch(82.8% .189 84.429)',fill:'oklch(76.9% .188 70.08)'},
+    emerald:{light:'oklch(59.6% .145 163.225)',dark:'oklch(76.5% .177 163.223)',fill:'oklch(69.6% .17 162.48)'},
+    sky:{light:'oklch(58.8% .158 241.966)',dark:'oklch(74.6% .16 232.661)',fill:'oklch(68.5% .169 237.323)'},
+    blue:{light:'oklch(54.6% .245 262.881)',dark:'oklch(70.7% .165 254.624)',fill:'oklch(62.3% .214 259.815)'},
+    orange:{light:'oklch(64.6% .222 41.116)',dark:'oklch(75% .183 55.934)',fill:'oklch(70.5% .213 47.604)'},
+    red:{light:'oklch(57.7% .245 27.325)',dark:'oklch(70.4% .191 22.216)',fill:'oklch(63.7% .237 25.331)'},
+    gray:{light:'oklch(55.1% .027 264.364)',dark:'oklch(70.7% .022 261.325)',fill:'oklch(55.1% .027 264.364)'},
+  };
+  const expectedHeaderColors=async (palette,theme)=>page.evaluate(({palette,theme})=>{
+    // Isolated fixture swatch, never the live OpsHub browser. Compare computed
+    // colors using the exact source tokens, including alpha/color-mix handling.
+    const swatch=document.createElement('span');swatch.style.color=palette[theme];
+    swatch.style.background='color-mix(in oklab,'+palette.fill+' 10%,transparent)';
+    document.body.append(swatch);const css=getComputedStyle(swatch);
+    const result=[css.color,css.backgroundColor];swatch.remove();return result;
+  },{palette,theme});
+  for(const theme of ['light','dark'])for(const width of [1280,390])for(const [label,tone,palette] of [
+    ['Sent Estimated','estimated','violet'],
+    ['Finalizing','finalizing','amber'],
+    ['Accepted','accepted','amber'],
+    ['Sent Final','final','emerald'],
+  ]){
+    await page.setViewportSize({width,height:1000});
+    const preset=buyerContext.replace('Transaction side: Buyer, confirmed by operator.','Transaction side: Acquisition').replace('Current stage: Sold','Current stage: '+label);
+    await page.evaluate(({pair,preset,theme})=>{document.documentElement.dataset.theme=theme;renderOutput(pair+preset,'zendesk');draftReader.scrollTop=0;},{pair,preset,theme});
+    const badge=panel.locator('.ticket-record-stage-value');
+    assert.equal(await badge.getAttribute('data-stage-tone'),tone);
+    assert.equal(await badge.getAttribute('data-tag-matched'),null,'A source-defined palette is not a fresh property verification receipt');
+    assert.deepEqual(await badge.evaluate(el=>{const css=getComputedStyle(el);return [css.color,css.backgroundColor];}),await expectedHeaderColors(headerTokens[palette],theme));
+    if(label.startsWith('Sent ')){
+      assert.equal(await panel.locator('.ticket-record-transport').textContent(),'Sent');
+      assert.equal(await badge.textContent(),label.slice(5));
+      assert.deepEqual(await panel.locator('.ticket-record-transport').evaluate(el=>{const css=getComputedStyle(el);return [css.color,css.backgroundColor];}),await expectedHeaderColors(headerTokens.sky,theme));
+    }
+    if(process.env.OPSHUB_CONTEXT_SCREENSHOT)await panel.screenshot({path:process.env.OPSHUB_CONTEXT_SCREENSHOT.replace('.png','-'+tone+'-'+theme+'-'+width+'.png')});
+    assert.match(await panel.getAttribute('data-record-context'),new RegExp('"current stage":"'+label+'"'),'Splitting header tags does not rewrite the retained stage');
+    assert.equal(await page.locator('#draft-panel-customer-reply > pre').textContent(),reply);
+    assert.equal(await page.locator('#draft-panel-internal-note > pre').textContent(),note);
+  }
+  const statusCases=Object.entries(propertyStageProfiles).flatMap(([type,profile])=>profile.states.flatMap(state=>[state.label,state.code].map(label=>({type,process:profile.label,state,label}))));
+  for(const theme of ['light','dark'])for(const width of [1280,390]){
+    await page.setViewportSize({width,height:1000});
+    const failures=await page.evaluate(({cases,pair,reply,note,customer,property,headerTokens,theme})=>{
+      document.documentElement.dataset.theme=theme;
+      const failures=[];
+      for(const item of cases){
+        const appendix='\nOpsHub customer: [Alex Example]('+customer+')\nOpsHub property: [123 Example St, Testville, CA 90000]('+property+')\nTransaction side: '+(item.type==='DIRECT_OFFER'?'Acquisition':'Resale')+'\nCurrent stage: '+item.label+'\nStage checked: December 1, 2026, 11:00 AM EST\nStage tag scope: properties\nStage PE type: '+item.type;
+        renderOutput(pair+appendix,'zendesk');
+        const panel=output.querySelector('.ticket-record-context');
+        const badge=panel?.querySelector('.ticket-record-stage-value');
+        const swatch=document.createElement('span'),palette=headerTokens[item.state.color];
+        swatch.style.color=palette[theme];swatch.style.background='color-mix(in oklab,'+palette.fill+' 10%,transparent)';
+        document.body.append(swatch);
+        const actual=badge&&getComputedStyle(badge),expected=getComputedStyle(swatch);
+        const valid=badge?.dataset.stageColor===item.state.color&&badge.dataset.stageProfile===item.type
+          &&actual.color===expected.color&&actual.backgroundColor===expected.backgroundColor
+          &&badge.textContent===item.state.label&&panel.querySelector('.ticket-record-kind')?.textContent===item.process
+          &&document.querySelector('#draft-panel-customer-reply > pre')?.textContent===reply
+          &&document.querySelector('#draft-panel-internal-note > pre')?.textContent===note
+          &&document.querySelector('#query')?.value==='Unsent synthetic request stays untouched.'
+          &&document.documentElement.scrollWidth<=innerWidth;
+        if(!valid)failures.push(item.type+'/'+item.label);
+        swatch.remove();
+      }
+      return failures;
+    },{cases:statusCases,pair,reply,note,customer,property:property.replace(/\/acquisition$/,''),headerTokens,theme});
+    assert.deepEqual(failures,[],'All 61 typed statuses (labels and codes) render correct theme colors with unchanged drafts/input at '+theme+'/'+width);
+  }
+  for(const [type,label]of [['DIRECT_OFFER','Entered Contract'],['RESALE_BUYER_OFFER','In Contract'],['RESALE_BUYER_OFFER','Contingencies Released'],['INVENTORY','Sold'],['ASSESSMENT','Completed']]){
+    await page.evaluate(({pair,customer,property,type,label})=>{
+      renderOutput(pair+'\nOpsHub customer: [Alex Example]('+customer+')\nOpsHub property: [123 Example St, Testville, CA 90000]('+property+')\nTransaction side: '+(type==='DIRECT_OFFER'?'Acquisition':'Resale')+'\nCurrent stage: '+label+'\nStage checked: December 1, 2026, 11:00 AM EST\nStage tag scope: properties\nStage PE type: '+type,'zendesk');draftReader.scrollTop=0;
+    },{pair,customer,property:property.replace(/\/acquisition$/,''),type,label});
+    if(process.env.OPSHUB_CONTEXT_SCREENSHOT)await panel.screenshot({path:process.env.OPSHUB_CONTEXT_SCREENSHOT.replace('.png','-'+type+'-'+label.replace(/ /g,'-')+'.png')});
+  }
+  await page.evaluate(({pair,buyerContext})=>renderOutput(pair+buyerContext.replace('Current stage: Sold','Current stage: Previously displayed Sold; not rechecked.'),'zendesk'),{pair,buyerContext});
+  assert.match(await panel.locator('.ticket-record-stage-value').textContent(),/not rechecked/,'A historical Sold label is not promoted to a fresh property check');
+  assert.equal(await panel.locator('.ticket-record-stage-value').getAttribute('data-recorded'),'false');
+  assert.equal(await panel.locator('.ticket-record-stage-value').getAttribute('data-tag-matched'),null);
+  assert.doesNotMatch(await panel.textContent(),/Retained matched|operator/);
+  await page.evaluate(({pair,buyerContext})=>renderOutput(pair+buyerContext.replace('Current stage: Sold','Current stage: Unverified').replace('Retained matched property page; buyer confirmation supplied by operator.','OpsHub resale read failed: permission denied.'),'zendesk'),{pair,buyerContext});
+  assert.match(await panel.textContent(),/OpsHub resale read failed: permission denied/,'Concrete unresolved-stage blockers remain visible');
   await page.evaluate(legacyPair=>renderOutput(legacyPair,'zendesk'),legacyPair);
   assert.match(await panel.textContent(),/Alex Example/);
   assert.match(await panel.textContent(),/123 Example Ln, Testville, CA 90000/);
@@ -118,11 +238,16 @@ try{
     assert.equal(await panel.getByRole('link',{name:'Alex Example ↗',exact:true}).getAttribute('href'),customer);
     assert.equal(await panel.getByRole('link',{name:'123 Example St, Testville, CA 90000 ↗',exact:true}).getAttribute('href'),property);
     assert.equal(await panel.getByText('OpsHub link not verified',{exact:true}).count(),0);
+    assert.equal(await panel.locator('[data-record-kind="customer"] > span:first-child').textContent(),'Person','Link upgrades preserve field labels');
     assert.equal(await page.locator('#draft-panel-customer-reply > pre').textContent(),reply);
     assert.equal(await page.locator('#draft-panel-internal-note > pre').textContent(),note);
     assert.equal(await page.locator('#query').inputValue(),'Unsent synthetic request stays untouched.');
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
   }
+  await page.evaluate(pair=>renderOutput(pair+'\nOpsHub customer: Alex Example\nOpsHub property: 123 Example St, Testville, CA 90000','zendesk'),pair);
+  await page.waitForFunction(()=>document.querySelector('.ticket-record-context')?.querySelectorAll('a').length===2);
+  assert.doesNotMatch(await panel.textContent(),/Seller \/ Acquisition/,'Property link enrichment cannot infer this caller’s transaction side from old seller engagements');
+  assert.match(await panel.textContent(),/Stage not provided/,'A resolved property link does not prove a lifecycle check');
   // An address the resolver cannot match uniquely keeps the known text and the
   // "not verified" note; it never becomes a guessed link.
   await page.evaluate(pair=>renderOutput(pair+'\nOpsHub customer: Alex Example\nOpsHub property: 9 Nowhere Rd, Testville, CA 90000','zendesk'),pair);
@@ -157,5 +282,5 @@ try{
   assert.equal(await page.locator('.ticket-record-context').count(),0,'Non-ticket output does not inherit ticket identity');
   assert.equal(calls.filter(c=>c.path==='/api/run'||/save|send|post|submit/.test(c.payload.action||'')).length,0,'Presentation performs no generation, record read or mutation');
   assert.deepEqual(errors,[]);
-  console.log('Ticket record context: known text without URLs, inert labels, safe links, retained stage, copy integrity, themes, responsive layout and cross-ticket isolation passed.');
+  console.log('Ticket record context: compact buyer/Sold status, hidden process prose, truthful freshness, role isolation, known labels, safe links, copy integrity, themes, responsive layout and cross-ticket isolation passed.');
 }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}

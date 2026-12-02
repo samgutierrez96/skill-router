@@ -8,7 +8,7 @@
     let card=null,panel=null,options=null,approval=null,version=0,busy=false,completed=false;
     let mode='internal_note',modeExplicit=false,smsProvider='',statusChoice='unchanged',statusExplicit=false,edits={},assignmentEdit=null,assignmentPendingUser=null,choiceSequence=0,closeChoice=null;
     let attachments=[],attachmentBusy=false,attachmentGeneration=0;
-    let optionsGeneration=0,optionsLoading=false,initialReplyCheck=false,preparing=false,assignmentLoading=false;
+    let optionsGeneration=0,optionsLoading=false,preparing=false,assignmentLoading=false;
     let deliveryLoading=false,verifying=false;
     let dispositionLoading=false,dispositionMessage='',dispositionAttempted=false,dispositionAutoRetry=false,dispositionAutoRuns=0;
     let suggestedFields=new Set();
@@ -60,7 +60,6 @@
     };
     const usableReply=()=>Boolean(draftText(0).trim())&&!noReply(draftText(0));
     const replyNeedsVerification=()=>usableReply()&&!sentReply();
-    const replyCheckPending=()=>replyNeedsVerification()&&(initialReplyCheck||optionsLoading||deliveryLoading);
     // Outbound delivery and ticket disposition are independent. An unavailable
     // SMS send must not hide reviewed disposition/status or internal-note actions.
     const externalReply=()=>Boolean(options&&!replyAllowed()&&usableReply()&&!sentReply()&&!pendingAction());
@@ -166,26 +165,22 @@
     }
     function completion(value,category='solved'){
       if(!panel)return;
-      // A resolved ticket locks submission, but only a matching current reply
-      // receipt (or no-reply disposition) earns the full completion display.
+      // Ticket completion follows Zendesk status, not whether an old local
+      // draft was sent. Actual uncertain attempts still block via refreshStatus
+      // and show(); completion never manufactures a delivery/posting receipt.
       const wasCompleted=completed;completed=value;
-      const missingReply=value&&replyNeedsVerification();
-      const checkingReply=missingReply&&replyCheckPending();
       completionPresentation(value,category);
-      panel.classList.toggle('ticket-submit-completed',value&&!missingReply);
-      panel.querySelector('h3').textContent=checkingReply?'Checking saved reply…':missingReply?'Reply needs review':value?'✓ Done':'Disposition & submit';
-      panel.querySelector('.ticket-submit-header p').textContent=checkingReply?'Loading saved submission evidence. Nothing is being resent.':missingReply?'Ticket status is confirmed; the current reply is not confirmed sent.':value?`${category==='closed'?'Closed':'Solved'} in Zendesk. This ticket is complete.`:'Choose how to finish this ticket. You stay in control of the final action.';
+      panel.classList.toggle('ticket-submit-completed',value);
+      panel.querySelector('h3').textContent=value?'✓ Done':'Disposition & submit';
+      panel.querySelector('.ticket-submit-header p').textContent=value?`${category==='closed'?'Closed':'Solved'} in Zendesk. This ticket is complete.`:'Choose how to finish this ticket. You stay in control of the final action.';
       panel.querySelector('[data-submit-options]').hidden=value;
       panel.querySelector('[data-submit-load]').hidden=value;
-      panel.querySelector('[data-next-open]').hidden=!value||missingReply;
+      panel.querySelector('[data-next-open]').hidden=!value;
       panel.querySelector('[data-ticket-disposition]').hidden=value;
       if(actionRow)actionRow.hidden=value;
       if(value){
         approval=null;closeReview();closeSettings();
-        if(!wasCompleted)panel.querySelector('[data-submit-status]').textContent=checkingReply
-          ?'Checking saved submission evidence. Nothing is being resent.' :missingReply
-          ?'The current reply has no matching verified send receipt. Nothing was resent or reopened.'
-          :'No further submission is needed. You can move on to an open ticket.';
+        if(!wasCompleted)panel.querySelector('[data-submit-status]').textContent='No further submission is needed. You can move on to an open ticket.';
       }else if(wasCompleted&&!pendingAction()){
         options=null;edits={};panel.querySelector('[data-submit-options]').replaceChildren();
         panel.querySelector('[data-submit-status]').textContent='Load the current ticket details before making any further changes.';
@@ -212,22 +207,15 @@
         });
         toggle.textContent='View previous drafts & context';banner.append(toggle);output.prepend(banner);
       }
-      const missingReply=replyNeedsVerification(),checkingReply=missingReply&&replyCheckPending(),label=category==='closed'?'Closed':'Solved';
-      banner.className=missingReply?'ticket-draft-saved':'ticket-completion';
-      banner.toggleAttribute('data-ticket-reply-unverified',missingReply&&!checkingReply);
-      banner.toggleAttribute('data-ticket-reply-checking',checkingReply);
-      const title=checkingReply?`Ticket ${label} · Checking saved reply…`:missingReply?`Ticket marked ${label} · Reply not confirmed sent`:'✓ Ticket complete';
-      if(banner.querySelector('h2').textContent!==title)banner.querySelector('h2').textContent=title;
-      banner.querySelector('button').hidden=missingReply;
-      const text=checkingReply
-        ?`Ticket #${boundView.ticket} is ${label} in Zendesk. Loading saved submission evidence; nothing is being resent or reopened.` :missingReply
-        ?`Ticket #${boundView.ticket} is ${label} in Zendesk, but the current draft has no matching verified send receipt. A status/disposition-only update does not send either draft. Check Zendesk before any further send; nothing was resent or reopened.`
-        :`Ticket #${boundView.ticket} · ${label} in Zendesk. No further submission is needed.`;
+      const label=category==='closed'?'Closed':'Solved';
+      const text=`Ticket #${boundView.ticket} · ${label} in Zendesk. No further submission is needed.`;
       const detail=banner.querySelector('[role="status"] p');if(detail.textContent!==text)detail.textContent=text;
-      if(missingReply){
-        delete output.dataset.ticketComplete;delete output.dataset.showCompletedDrafts;
-        banner.querySelector('.ticket-completion-history').hidden=true;
-      }else output.dataset.ticketComplete='true';
+      const history=banner.querySelector('.ticket-completion-history');
+      const historyText='Previous drafts are kept for reference. '+(replyNeedsVerification()
+        ?'Sending of the saved reply draft is not verified. ':'')
+        +'Ticket status does not confirm that a draft was sent, a note was posted or a merge was performed.';
+      if(history.textContent!==historyText)history.textContent=historyText;
+      output.dataset.ticketComplete='true';
     }
     function refreshStatus(){
       // Live ticket status is not proof that an uncertain write succeeded.
@@ -247,7 +235,8 @@
     function refreshActions(){
       if(!panel)return;
       if(completed){
-        const category=options?.context.ticket_status||current().ticketStatus?.status;
+        const ticket=current().ticketStatus;
+        const category=ticket&&!ticket.stale&&!ticket.unavailable?ticket.status:options?.context.ticket_status;
         if(['solved','closed'].includes(category))completion(true,category);
       }
       // Report the independently verified ticket status even when the saved
@@ -995,7 +984,7 @@
     async function load(){
       if(busy||attachmentBusy||completed&&!replyNeedsVerification()||optionsLoading)return;
       const priorOptions=options,priorEdits={...edits},priorSuggested=new Set(suggestedFields),priorMessage=dispositionMessage;
-      const view=current(),target=panel,generation=++optionsGeneration;optionsLoading=true;initialReplyCheck=false;assignmentLoading=false;deliveryLoading=false;
+      const view=current(),target=panel,generation=++optionsGeneration;optionsLoading=true;assignmentLoading=false;deliveryLoading=false;
       dispositionLoading=false;dispositionMessage='';
       invalidate();
       panel.querySelector('[data-submit-load]').disabled=true;refreshActions();
@@ -1115,8 +1104,7 @@
       output.querySelector('[data-ticket-completion]')?.remove();delete output.dataset.ticketComplete;delete output.dataset.showCompletedDrafts;
       output.querySelector('[data-ticket-submission-outcome]')?.remove();
       output.querySelector('[data-ticket-current-status]')?.remove();
-      ++version;++attachmentGeneration;++optionsGeneration;closeSettings();panel?.remove();settingsDialog=null;actionRow=null;optionsLoading=false;initialReplyCheck=false;assignmentLoading=false;dispositionLoading=false;dispositionMessage='';dispositionAttempted=false;dispositionAutoRetry=false;dispositionAutoRuns=0;suggestedFields=new Set();attachments=[];attachmentBusy=false;savedActions=[];card=next;panel=null;options=null;approval=null;edits={};assignmentEdit=null;assignmentPendingUser=null;completed=false;statusExplicit=false;closeReview();boundView=view;if(!card)return;
-      initialReplyCheck=usableReply();
+      ++version;++attachmentGeneration;++optionsGeneration;closeSettings();panel?.remove();settingsDialog=null;actionRow=null;optionsLoading=false;assignmentLoading=false;dispositionLoading=false;dispositionMessage='';dispositionAttempted=false;dispositionAutoRetry=false;dispositionAutoRuns=0;suggestedFields=new Set();attachments=[];attachmentBusy=false;savedActions=[];card=next;panel=null;options=null;approval=null;edits={};assignmentEdit=null;assignmentPendingUser=null;completed=false;statusExplicit=false;closeReview();boundView=view;if(!card)return;
       panel=make('section');panel.className='ticket-submit-panel ticket-submit-dock';panel.setAttribute('aria-label','Zendesk disposition and submission');
       const target=panel,guard=handler=>()=>{if(panel===target&&selected(view))return handler();};
       const header=make('div');header.className='ticket-submit-header';const intro=make('div');intro.append(make('h3','Disposition & submit'),make('p','Choose how to finish this ticket. You stay in control of the final action.'));header.append(intro);

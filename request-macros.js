@@ -437,9 +437,10 @@
           const query=m.kind==='template'?whole:normalize(part);
           const signal=searchWords(query).filter(word=>word.length>=3&&!learnedRoles.has(word));
           const alias=m.kind==='template'?canonical(m.aliases):normalize(m.aliases),shortcut=normalize(m.shortcut);
+          const wording=m.kind==='template'?canonical(m.starter):normalize(m.starter);
           const score=slash?(m.id===slash[1]?1000:m.id.startsWith(slash[1])?500:0)
             :query.length>=8&&signal.length>=1&&shortcut&&shortcut.startsWith(query)?850
-            :signal.length>=2&&query.length>=8&&alias.startsWith(query)?(m.kind==='template'?800:700):0;
+            :signal.length>=2&&query.length>=8&&(alias.startsWith(query)||wording.startsWith(query))?(m.kind==='template'?800:700):0;
           return {m,score};
         })
         .filter(hit=>hit.score).sort((a,b)=>b.score-a.score);
@@ -471,47 +472,52 @@
     const privateSlash=macro.origin==='approved-learning'&&left.match(/(?:^|\s)(\/[a-z0-9-]*)$/i);
     if(privateSlash){
       const before=value.slice(0,start-privateSlash[1].length),after=value.slice(start);
-      return {value:before+starter+after,cursor:before.length+starter.length};
+      return {value:before+starter+after,cursor:before.length+starter.length,effect:'replace'};
     }
-    if(macro.origin==='approved-learning'&&macro.kind==='template'&&start===end&&start===value.length){
-      const whole=callFragment(value),query=normalize(whole.text);
-      // Only replace a literal prefix or the exact approved shortcut. A
-      // meaning-level match still adds wording so extra facts cannot vanish.
-      if(query&&(normalize(starter).startsWith(query)||query===normalize(macro.shortcut))){
-        const next=value.slice(0,whole.start)+starter;
-        return {value:next,cursor:next.length};
+    const atEnd=start===end&&start===value.length;
+    if(macro.origin==='approved-learning'&&atEnd){
+      const part=macro.kind==='template'?callFragment(value):fragment(value),query=normalize(part.text);
+      // All approved kinds can finish their literal wording/trigger prefix.
+      // Replace only that matched span; keep earlier clauses and identifying
+      // lines. Copy approved text verbatim, including case and punctuation.
+      if(query&&(normalize(starter).startsWith(query)||normalize(macro.aliases).startsWith(query)
+          ||normalize(macro.shortcut).startsWith(query))){
+        const next=value.slice(0,part.start)+starter;
+        return {value:next,cursor:next.length,effect:'complete'};
       }
+    }
+    const part=fragment(value),line=part.text;
+    const candidates=[starter,starter.replace('their final offer','the final offer')];
+    const completion=atEnd&&line.trim()&&!macro.stage
+      ? candidates.find(text=>text.toLowerCase().startsWith(line.toLowerCase()+' '))
+        ||candidates.find(text=>text.toLowerCase().startsWith(line.toLowerCase())) : null;
+    if(completion){
+      const next=value+completion.slice(line.length);
+      return {value:next,cursor:next.length,effect:'complete'};
     }
     // A meaning-level match need not account for every fact in the clause.
     // Explicit selection therefore ADDS wording; it never rewrites those facts.
     if(macro.matchType==='similar') {
       const next=value+(value&&!/\n$/.test(value)?'\n':'')+starter;
-      return {value:next,cursor:next.length};
+      return {value:next,cursor:next.length,effect:'add'};
     }
     const slash=left.match(/(?:^|\s)(\/[a-z-]*)$/i);
     if(slash) {
       const before=value.slice(0,start-slash[1].length),after=value.slice(start);
-      return {value:before+starter+after,cursor:before.length+starter.length};
+      return {value:before+starter+after,cursor:before.length+starter.length,effect:'replace'};
     }
     if(macro.stage&&macro.stage!=='follow-up') {
       const next=value+(value&&!/\n$/.test(value)?'\n':'')+starter;
-      return {value:next,cursor:next.length};
+      return {value:next,cursor:next.length,effect:'add'};
     }
-    // Complete a plain-language prefix, keeping the operator's caller role,
-    // spelling/case and all earlier details. Solutions enter only through this
-    // explicit selection; never infer one from a reason or run an action.
-    const part=fragment(value),line=part.text;
-    const candidates=[starter,starter.replace('their final offer','the final offer')];
-    const completion=start===end&&start===value.length&&line.trim()
-      ? candidates.find(text=>text.toLowerCase().startsWith(line.toLowerCase()+' '))
-        ||candidates.find(text=>text.toLowerCase().startsWith(line.toLowerCase())) : null;
+    // Shorthand can replace only its current clause; a paired solution adds
+    // to the reason. Selection never infers or runs an external action.
     const shorthand=start===end&&start===value.length&&searchWords(line).length&&directMatch(macro,searchWords(line))
       &&matches(line,{route,retained:true}).some(item=>item.id===macro.id);
     const join=macro.kind==='solution'&&family(line)===macro.family?', ':'\n';
-    const next=completion?value+completion.slice(line.length)
-      :shorthand?value.slice(0,part.start)+starter
+    const next=shorthand?value.slice(0,part.start)+starter
       :value+(value&&!/\n$/.test(value)?join:'')+starter;
-    return {value:next,cursor:next.length};
+    return {value:next,cursor:next.length,effect:shorthand?'replace':'add'};
   }
   function create({input,panel,status,getContext,onEdit,onAvailabilityChange,onMacroUse,onMacroReject}) {
     const doc=input.ownerDocument;
@@ -548,7 +554,7 @@
       panel.dataset.similar=String(similar);
       const heading=doc.createElement('p');heading.className='macro-heading';heading.textContent=similar
         ?items.every(m=>m.kind==='template')?'Complete call template · Tab to insert · Nothing runs · Shift+Esc hides this type'
-        :(items.every(m=>m.kind==='reason')?'Similar call type':'Suggested call wording')+' · Tab adds wording; your text is kept · Shift+Esc hides this type'
+        :(items.every(m=>m.kind==='reason')?'Similar call type':'Suggested call wording')+' · Tab inserts wording; extra facts are kept · Shift+Esc hides this type'
         :'Suggested wording · Tab to insert · Esc to dismiss';panel.append(heading);
       const list=doc.createElement('div');list.id='request-macro-list';list.setAttribute('role','listbox');list.setAttribute('aria-label','Call macros');list.setAttribute('aria-orientation','vertical');
       items.forEach((m,i)=>{
@@ -565,9 +571,11 @@
         }
         button.title=preview;button.setAttribute('aria-label',m.label);
         const field={reason:'Reason',concern:'Concern',solution:'Solution',template:'Complete call'}[m.kind];
+        const effect=insert(input.value,input.selectionStart,input.selectionEnd,m,getContext().route).effect;
+        const editLabel=effect==='add'?'add wording':'complete typed wording';
         const shortcut=doc.createElement('small');shortcut.textContent=m.origin==='approved-learning'
-          ?field+' · approved by you'+(m.kind==='template'?' · insert template':' · add wording'):m.matchType==='similar'
-          ?field+' · reviewed pattern · add wording':m.stage
+          ?field+' · approved by you · '+editLabel:m.matchType==='similar'
+          ?field+' · reviewed pattern · '+editLabel:m.stage
           ?'Status · '+m.stage+' · /'+m.id:field+' · /'+m.id;button.append(label,wording,shortcut);
         button.addEventListener('pointerdown',e=>e.preventDefault());
         button.addEventListener('click',()=>accept(i));list.append(button);
@@ -602,7 +610,8 @@
       const next=insert(input.value,snapshot.start,snapshot.end,m,c.route);
       close();input.value=next.value;input.focus({preventScroll:true});input.setSelectionRange(next.cursor,next.cursor);
       undo={...prior,inserted:next.value};onEdit();status.textContent=m.kind==='template'
-        ?'Complete call template inserted. Earlier context is kept. Nothing has run. Ctrl/⌘+Z to undo.':m.matchType==='similar'
+        ?'Complete call template inserted. Earlier context is kept. Nothing has run. Ctrl/⌘+Z to undo.':next.effect==='complete'
+        ?'Call wording completed in place. Earlier context is kept. Nothing has run. Ctrl/⌘+Z to undo.':m.matchType==='similar'
         ?'Call wording added; your original text is kept. Nothing has run. Ctrl/⌘+Z to undo.'
         :m.kind==='solution'
         ?'Solution wording inserted. Keep it only if that is what you did. Nothing has run. Ctrl/⌘+Z to undo.'

@@ -72,6 +72,52 @@ try{
   assert.equal(await menu.isVisible(),false);
   assert.equal(await query.evaluate(el=>el===document.activeElement),true);
   await query.press('ControlOrMeta+z');assert.equal(await query.inputValue(),'seller final');
+  // Reproduce the recorded learned-reason failure with synthetic data. All
+  // acceptance methods finish the current clause, not append a duplicate line.
+  const learned={id:'learned-'+'d'.repeat(24),state:'approved',version:2,count:2,
+    kind:'reason',caller:'seller',label:'assessment next steps',
+    phrase:'seller called for next steps to complete the assessment and hodw',
+    body:'seller called for next steps to complete the assessment and hodw',
+    approved_routes:['xa-notes','xa-quick-slack']};
+  await page.evaluate(row=>RequestMacros.setApproved([row]),learned);
+  const learnedContext='202-555-0142\n123 Example Lane\n';
+  const beforeCompletion=calls.length;
+  for(const mode of ['auto','xa-notes','xa-quick-slack','new-chat']){
+    await page.evaluate(mode=>{workflowMode.value=mode==='new-chat'?'auto':mode;newChatPending=mode==='new-chat';syncXaTools();},mode);
+    for(const accept of ['click','Tab','Enter']){
+      const draft=learnedContext+'seller called for next ste';
+      await query.fill(draft);await query.focus();await menu.waitFor({state:'visible'});
+      assert.equal(await menu.getByRole('option').count(),1);
+      assert.match(await menu.getByRole('option').locator('small').textContent(),/approved by you · complete typed wording/);
+      assert.equal(await query.inputValue(),draft,'Suggestions remain passive until selected');
+      const destination=await context();
+      if(screenshotFolder&&mode==='xa-notes'&&accept==='click')await page.screenshot({path:screenshotFolder+'/learned-prefix-before.png'});
+      if(accept==='click')await menu.getByRole('option').click();
+      else if(accept==='Enter'){await query.press('ArrowDown');await query.press('Enter');}
+      else await query.press('Tab');
+      assert.equal(await query.inputValue(),learnedContext+learned.body,'Selection completes on the existing line while preserving caller/property context');
+      assert.equal(await query.evaluate(el=>el.selectionStart),learnedContext.length+learned.body.length);
+      assert.equal(await query.evaluate(el=>el===document.activeElement),true);
+      assert.equal(await menu.isVisible(),false);
+      assert.match(await page.locator('#request-macro-status').textContent(),/completed in place/);
+      assert.deepEqual(await context(),destination);
+      if(screenshotFolder&&mode==='xa-notes'&&accept==='click')await page.screenshot({path:screenshotFolder+'/learned-prefix-after.png'});
+      await query.press('ControlOrMeta+z');assert.equal(await query.inputValue(),draft);
+      assert.deepEqual(await context(),destination);
+    }
+  }
+  // Keep all qualifiers when the current text is not a proven prefix, and
+  // keep the exact caller/draft/approval binding immediately before acceptance.
+  await query.fill(learnedContext+'seller called for next ste');
+  await page.evaluate(row=>RequestMacros.setApproved([{...row,version:3}]),learned);
+  await menu.getByRole('option').click();
+  assert.equal(await query.inputValue(),learnedContext+'seller called for next ste','A stale approved recommendation cannot rewrite the draft');
+  await query.fill(learnedContext+'seller called for next steps');
+  await page.evaluate(()=>{notesChat.call_id='learned-other-synthetic-caller';});
+  await query.press('Tab');
+  assert.equal(await query.inputValue(),learnedContext+'seller called for next steps','Completion cannot follow a changed caller');
+  assert.equal(calls.length,beforeCompletion,'Completion, undo and stale selections make no API/model/action requests');
+  await page.evaluate(caller=>{RequestMacros.setApproved([]);notesChat.call_id=caller;workflowMode.value='xa-notes';newChatPending=false;syncXaTools();},before.caller);
   const combined='Fictional caller context.\nseller called to discuss their final offer, sched';
   await query.fill(combined);
   assert.match(await menu.getByRole('option').first().textContent(),/^Scheduled final offer call/);
@@ -435,6 +481,12 @@ try{
     assert.deepEqual(await context(),owner,'Natural access recognition preserves its bound workflow');
     await query.press('ControlOrMeta+z');
     await query.fill('Fictional unsent line.\n'.repeat(20));
+    // Measure the settled height, not a frame in the tray/composer transition.
+    // Actual motion is covered separately by test_macro_motion.mjs.
+    await page.evaluate(async()=>{
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+      await Promise.all(document.getAnimations().map(animation=>animation.finished.catch(()=>{})));
+    });
     const expanded=await query.boundingBox();assert(expanded.height<=240,'Long drafts remain bounded');
     await query.fill('Keep this draft');
     assert.equal((await query.boundingBox()).height,expanded.height,'Deleting text does not bounce the field back down');

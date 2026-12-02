@@ -1,3 +1,92 @@
+# Explicit escalation-to-note display conversion — local, December 1, 2026
+
+Saved a display-only conversation-type projection in history-view.js and the
+frontend. Explicitly converting the selected escalation to note-only now updates
+its badge, filters, header and continuation language. A confirmed note on a legacy
+prepared stage shows Note posted; a clean posted-note view has no redundant
+escalation continuation form. Merely posting the note in a real escalation does
+not convert it. Original transport/workflow IDs and action guards remain intact.
+No business-rule overlay, receipt migration or production chat repair was added.
+Historical confirmed Slack delivery stays visible; independent blockers,
+questions, pending source saves and unsaved note revisions remain unresolved.
+
+Validation: new pure-history and isolated headless-interface suites pass; existing
+history/multi-workflow, submission, contact-label, display-resolution, reply-draft,
+escalation-completion, sidebar receipt, workflow-resume, pending-outcome and typed
+reply suites pass. The sidebar fixture awaits its existing pointer-safe render.
+99 focused safe Python checks, 17 routing/nine fast-path cases and whitespace
+checks pass. Full safe run: 1,417 tests, one skip, only the two already documented
+Notes saved-wording / Escalations runtime-topics fingerprint failures. Browser
+fixtures use bundled Playwright via NODE_PATH and synthetic loopback APIs only.
+Publication validation remains deferred to the scheduled end-of-day workflow.
+
+Saved locally on existing `codex/work` after reviewing fetched remote history;
+unrelated work preserved. No live browser operation, customer history mutation,
+model continuation, note post, Slack send, service restart or active-page refresh.
+Frontend activation requires a normal idle refresh, not a backend restart.
+No commit/push/main integration; publication awaits the existing 7 p.m. sync.
+
+# Full typed status-color integration — local, December 1, 2026
+
+Implemented all 61 Properties type/status combinations across eight namespaces,
+plus 14 acquisition header labels and supported combined state/progress displays.
+Uses the verified corpus, actual theme tokens, process-type chips and exact
+label/code matching; unknown/conflicting/stale metadata remains neutral. Prior
+stages, links or caller roles cannot supply a missing process namespace.
+
+Zendesk output scope/type fields and shared current-record/MCP-coverage guidance
+are saved in their inventory-selected owners with matching canonical copies and
+hashes. No Router business-rule overlay or live customer workflow continuation.
+The reference's pending-integration notice is updated to reflect the local save.
+Validation: all 61 Properties combinations (labels/codes/legacy forms) and 14
+acquisition header states pass pure matching/fingerprint checks. The headless
+fixture passes 488 typed-state renders across both themes/two widths, plus
+existing context, Details, draft tabs/history, copy/input and isolation checks.
+Submission handlers, 17 routing/nine fast-path cases, both skill validators,
+source/canonical/inventory verification, indexed publication guard and whitespace
+checks pass. Full safe suite: 1,416 tests, one skip, the same two unrelated
+Notes saved-wording / Escalations runtime-topics fingerprint failures. No claim
+of an all-green publication or generated-model/live workflow acceptance run.
+No commit/push, service restart, working-tab refresh, send, post or history edit.
+Existing evening synchronization owns publication.
+
+# Observed stage-tag color handoff — local, December 1, 2026
+
+Saved optional exact property/stage/check-bound color metadata rendering and its
+Zendesk source-owned output instruction. Active/canonical adapter and inventory
+hash agree. Sam explicitly authorized direct header inspection. Live styles and
+loaded header code now verify Estimated violet, Sent sky, shared amber for
+Finalizing/Accepted, and Final emerald. Replaced provisional/screenshot-picked
+pairs with exact theme-aware source tokens and 10% alpha fills. Unknown, stale,
+ambiguous or other-side labels remain neutral; no broad stage inference.
+Only read-only OpsHub/browser inspection occurred; temporary tab closed, existing
+tabs and customer records preserved. Sanitized palette provenance is in design.
+Readability/CSS validation, synthetic theme/layout and ownership/contract checks,
+submission and routing tests pass. Not generated-model tag-capture acceptance.
+No commit, push, service restart, refresh or customer action; evening sync pending.
+
+# OpsHub banner and buyer/resale context — local, December 1, 2026
+
+Saved the compact theme-aware record banner, role/stage separation, hidden process
+prose, visible concrete verification gaps and original-time freshness labels.
+Link enrichment cannot infer caller side from historical property engagements.
+Synthetic UI regressions preserve copy boxes, unsent work, missing-context draft
+position, safe links and ticket isolation. The follow-up broadens the owning
+Zendesk and shared opshub-context requirement to current process side and exact
+stage for property/status work generally, independently of caller role, with
+historical/current, no-new-lookups and no-lookup draft boundaries preserved.
+Active sources and agent-skills mirrors/inventory agree locally; no Router overlay.
+Generalization follow-up: 173 focused isolated source/transport/contract checks and
+three skill validators pass; not a live/model property-stage acceptance run.
+
+Focused checks, submission/routing regressions, skill validation, whitespace and
+indexed publication guard pass. Full safe suite: 1,412 tests, one skip, two
+untouched owner-fingerprint failures (Notes saved wording; Escalations
+runtime-topics), reproduced independently. No all-green publication claim.
+No live lookup/continuation, customer draft/status edit, restart or working-tab
+refresh. Router/agent-skills fetches succeeded; legacy Zendesk remote is unavailable.
+No commit/push/integration; existing evening sync owns publication.
+
 # Two-call macro proposals and visible approval reminder — November 30, 2026
 
 Saved locally in canonical Skill Router on existing `codex/work` after fetching

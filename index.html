@@ -700,15 +700,36 @@
       .conversation-body > #workflow-panel .workflow-links:empty { display:none; }
       .conversation-body > #workflow-panel .workflow-buttons { margin:0; }
       .reply-name-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; margin-top:12px; }
-      .ticket-record-context { grid-column:1 / -1; margin:0 0 14px; padding:12px 14px; border:1px solid var(--line); border-radius:8px; background:var(--surface); font-size:13px; overflow-wrap:anywhere; }
+      .ticket-record-context { grid-column:1 / -1; margin:0 0 16px; padding:16px 18px; border:1px solid var(--line); border-radius:12px; background:var(--surface); font-size:13px; line-height:1.5; overflow-wrap:anywhere; }
       .ticket-record-context p { margin:0; }
       .ticket-record-context-empty { padding:0; border:0; background:transparent; margin-bottom:10px; }
       .ticket-record-caption, .ticket-record-missing { color:var(--muted); font-size:12px; }
-      .ticket-record-links { display:flex; flex-wrap:wrap; gap:10px 28px; margin:8px 0; }
+      .ticket-record-heading { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px 16px; margin-bottom:14px; }
+      .ticket-record-brand { display:flex; align-items:center; gap:8px; font-size:12px; font-weight:500; color:var(--muted); }
+      .ticket-record-brand::before { content:''; width:6px; height:6px; border-radius:50%; background:var(--link-color,#0040E6); }
+      .ticket-record-stage { display:flex; flex-wrap:wrap; align-items:center; gap:6px; font-size:11px; }
+      .ticket-record-role, .ticket-record-kind, .ticket-record-stage-value, .ticket-record-transport { padding:3px 9px; border-radius:6px; background:var(--surface-warm,#FAF8F7); color:var(--muted); font-weight:500; }
+      /* Exact loaded OpsHub header tokens (Dec 1, 2026): light 600/dark 400,
+         500 at 10% fill. Finalizing and Accepted use the same amber style. */
+      .ticket-record-stage [data-stage-color="violet"] { --opshub-tag-ink:oklch(54.1% .281 293.009); --opshub-tag-dark-ink:oklch(70.2% .183 293.541); --opshub-tag-fill:oklch(60.6% .25 292.717); }
+      .ticket-record-stage [data-stage-color="amber"] { --opshub-tag-ink:oklch(66.6% .179 58.318); --opshub-tag-dark-ink:oklch(82.8% .189 84.429); --opshub-tag-fill:oklch(76.9% .188 70.08); }
+      .ticket-record-stage [data-stage-color="emerald"] { --opshub-tag-ink:oklch(59.6% .145 163.225); --opshub-tag-dark-ink:oklch(76.5% .177 163.223); --opshub-tag-fill:oklch(69.6% .17 162.48); }
+      .ticket-record-stage [data-stage-color="sky"] { --opshub-tag-ink:oklch(58.8% .158 241.966); --opshub-tag-dark-ink:oklch(74.6% .16 232.661); --opshub-tag-fill:oklch(68.5% .169 237.323); }
+      .ticket-record-stage [data-stage-color="blue"] { --opshub-tag-ink:oklch(54.6% .245 262.881); --opshub-tag-dark-ink:oklch(70.7% .165 254.624); --opshub-tag-fill:oklch(62.3% .214 259.815); }
+      .ticket-record-stage [data-stage-color="orange"] { --opshub-tag-ink:oklch(64.6% .222 41.116); --opshub-tag-dark-ink:oklch(75% .183 55.934); --opshub-tag-fill:oklch(70.5% .213 47.604); }
+      .ticket-record-stage [data-stage-color="red"] { --opshub-tag-ink:oklch(57.7% .245 27.325); --opshub-tag-dark-ink:oklch(70.4% .191 22.216); --opshub-tag-fill:oklch(63.7% .237 25.331); }
+      .ticket-record-stage [data-stage-color="gray"] { --opshub-tag-ink:oklch(55.1% .027 264.364); --opshub-tag-dark-ink:oklch(70.7% .022 261.325); --opshub-tag-fill:oklch(55.1% .027 264.364); }
+      .ticket-record-stage [data-stage-color] { color:var(--opshub-tag-ink); background:color-mix(in oklab,var(--opshub-tag-fill) 10%,transparent); border-radius:999px; }
+      html[data-theme="dark"] .ticket-record-stage [data-stage-color] { color:var(--opshub-tag-dark-ink); }
+      .ticket-record-links { display:grid; grid-template-columns:minmax(110px,.7fr) minmax(0,2fr); gap:12px 24px; }
       .ticket-record-link { display:grid; gap:4px; min-width:0; }
-      .ticket-record-link > span:first-child { color:var(--muted); font-size:12px; }
-      .ticket-record-link a { color:var(--link-color,#0040E6); text-decoration:underline; text-underline-offset:3px; }
-      .ticket-record-context .ticket-record-stage { margin:6px 0; }
+      .ticket-record-link > span:first-child { color:var(--muted); font-size:11px; }
+      .ticket-record-link a { width:fit-content; color:var(--link-color,#0040E6); text-decoration:none; text-underline-offset:3px; border-radius:3px; }
+      .ticket-record-link a:hover { text-decoration:underline; }
+      .ticket-record-link a:focus-visible { outline:2px solid var(--focus-accent,#0040E6); outline-offset:3px; }
+      .ticket-record-context .ticket-record-checked { margin-top:12px; padding-top:10px; border-top:1px solid var(--line); font-size:11px; }
+      .ticket-record-context .ticket-record-warning { margin-top:8px; }
+      @media(max-width:540px) { .ticket-record-context { padding:14px; } .ticket-record-links { grid-template-columns:minmax(0,1fr); } }
       .reply-name-fields label { display:grid; gap:6px; min-width:0; margin:0; font-size:13px; }
       .reply-name-fields input { width:100%; min-width:0; min-height:42px; padding:9px 10px; border:1px solid var(--line); border-radius:6px; background:var(--surface,#fff); color:var(--ink); font:inherit; }
       .reply-name-fields input:focus { outline:2px solid var(--focus-accent,#0040E6); outline-offset:1px; }
@@ -1237,6 +1258,7 @@
       let notesHistoryCount = 0;
 
       let activeTicket = null;
+      let ticketStatusTracker = null;
       let correctionModeTicket = null;
       // Set when the operator arrives at the Escalations workflow from an open
       // ticket, so the ticket's saved context can be attached to the handoff.
@@ -1779,8 +1801,12 @@
       }
       // A ticket hand-off needs the ticket's saved context, not just its number.
       // Reopening after a service update supplies it; a stale or busy ticket does not.
+      function selectedTicketResolved() {
+        const ticket = ticketStatusTracker?.snapshot()[activeTicket];
+        return Boolean(ticket && !ticket.stale && !ticket.unavailable && ['solved','closed'].includes(ticket.status));
+      }
       function ticketEscalationHandoff() {
-        if (!activeTicket || runInFlight || !ticketEscalationAvailable) return null;
+        if (!activeTicket || runInFlight || !ticketEscalationAvailable || selectedTicketResolved()) return null;
         const chat = ticketChatFor({ticket_id:activeTicket});
         return chat && chat.context_version && !chat.running ? chat : null;
       }
@@ -1788,6 +1814,13 @@
         const button = document.querySelector('#ticket-escalate');
         if (!button) return;
         const chat = ticketEscalationHandoff();
+        const route = selectedXaRoute || workflowMode.value;
+        const resolved = selectedTicketResolved();
+        button.hidden = route === 'zendesk' && resolved;
+        // A finished ticket is not an escalation. Keep real retained escalation
+        // controls available in their own workflow, independent of ticket status.
+        document.querySelector('#escalation-controls').hidden = !(route === 'xa-quick-slack' && displayedConversationType() !== 'notes'
+          || (route === 'zendesk' && Boolean(activeTicket) && !resolved));
         button.disabled = !chat;
         button.textContent = 'Escalate…';
         button.title = !ticketEscalationAvailable
@@ -2089,10 +2122,6 @@
         document.querySelector('#ticket-context').hidden = !zendesk || !activeTicket;
         document.querySelector('#ticket-history').hidden = !zendesk || !activeTicket || !document.querySelector('#ticket-turns').childElementCount;
         syncTicketEscalate();
-        // Keep the escalation action choosable before a hand-off, not only after
-        // one, so "Draft only" is a real decision at the moment it matters.
-        const handoffPossible = route === 'xa-quick-slack' || (zendesk && Boolean(activeTicket));
-        document.querySelector('#escalation-controls').hidden = !handoffPossible;
         // A ticket hand-off starts as a draft: a destination that needs its own
         // Slack workflow form is then never sent as a plain channel message by
         // surprise. An explicit change here still wins for this ticket.
@@ -2105,9 +2134,10 @@
           : '“Draft it” always leaves Slack unsent.';
         document.querySelector('.photo-panel').hidden = route !== 'xa-quick-slack';
         const names = {'auto':'New chat', 'xa-notes':'Call notes', 'zendesk':'Zendesk tickets', 'xa-quick-slack':'Escalations', 'agent-verification':'Agent verification', 'xa-admin-account-merge':'Account merge'};
-        document.querySelector('#workspace-title').textContent = ticketFrame && activeTicket ? `Ticket #${activeTicket}` : names[route] || 'Your workspace';
+        const noteOnly = route === 'xa-quick-slack' && displayedConversationType() === 'notes';
+        document.querySelector('#workspace-title').textContent = ticketFrame && activeTicket ? `Ticket #${activeTicket}` : noteOnly ? 'Call notes' : names[route] || 'Your workspace';
         document.querySelector('#composer-label').textContent = zendesk && activeTicket ? 'Message' : route === 'xa-notes' ? (notesAction === 'follow_up' ? 'Follow-up for the current caller' : 'Next caller’s shorthand') : 'Message';
-        input.placeholder = route === 'xa-quick-slack' ? 'Add details or reply to this escalation…'
+        input.placeholder = noteOnly ? 'Add details or reply to this call note…' : route === 'xa-quick-slack' ? 'Add details or reply to this escalation…'
           : zendesk && activeTicket ? 'Request a change to this ticket’s reply…' : 'Type your next request…';
         const welcome = {'auto':['What’s next?', 'Start with a ticket number, call notes, or a question.'], 'zendesk':['Your tickets, in one place.', 'Enter a ticket number below. Its drafts and follow-ups stay together.'], 'xa-notes':['Ready for your next call.', 'Prepare once, then add your shorthand below.'], 'xa-quick-slack':['Keep the next step moving.', 'Add the call details and who needs to help.']};
         const load = zendesk && activeTicket ? ticketLoadStates.get(activeTicket) : null;
@@ -3909,8 +3939,18 @@
         const replyShortcut = document.querySelector('#workflow-reply-shortcut');
         replyShortcut.hidden = workflowPanel.hidden || workflowForm.hidden || !activeWorkflow
           || (!structuredFields && Boolean(workflowForm.replyGuard));
-        replyShortcut.textContent = structuredFields ? 'Answer question ↑' : 'Add escalation details';
+        replyShortcut.textContent = structuredFields ? 'Answer question ↑' : displayedConversationType(data) === 'notes' ? 'Add note details' : 'Add escalation details';
         updateWorkflowScrollHint();
+      }
+
+      function displayedConversationType(data) {
+        if (!data && newChatPending) return HistoryView.category(selectedXaRoute || workflowMode.value);
+        const runs = [...requestRuns().values()];
+        const selected = data?.request_id ? runs.find(run => run.id === data.request_id) : runs.find(isCurrentRun);
+        if (!selected || data && !(data.request_id === selected.id
+            || data.workflow_id && data.workflow_id === (selected.data?.workflow_id || selected.workflowId)))
+          return HistoryView.category(data?.route);
+        return HistoryView.conversationCategory(selected, runs);
       }
 
       document.querySelector('#workflow-reply-shortcut').addEventListener('click', () => {
@@ -3987,9 +4027,10 @@
           workflowReply.value = '';
           return;
         }
-        workflowReply.placeholder = 'Answer a question or add details for this escalation…';
+        const noteOnly = displayedConversationType(data) === 'notes';
+        workflowReply.placeholder = noteOnly ? 'Answer a question or add details for this call note…' : 'Answer a question or add details for this escalation…';
         workflowContinue.textContent = 'Submit answer';
-        workflowHelp.textContent = 'Replies and corrections in either message box stay with this escalation. Use New chat for a different caller. Required public channels can be joined automatically; connector restrictions still apply.';
+        workflowHelp.textContent = noteOnly ? 'Replies and corrections stay with this caller and the original workflow history. Use New chat for a different caller.' : 'Replies and corrections in either message box stay with this escalation. Use New chat for a different caller. Required public channels can be joined automatically; connector restrictions still apply.';
         const state = data.source_refresh_required && data.workflow
           ? {stage:'blocked', message:data.message || data.workflow.message} : data.workflow ? HistoryView.escalationState(data) : null;
         workflowPanel.hidden = !state;
@@ -4009,6 +4050,13 @@
         workflowHeading.textContent = profileLabel && profileLabel !== 'Customer profile review'
           ? profileLabel + ' — reply needed' : labels[state.stage] || 'Escalation';
         const receipts = HistoryView.escalationReceipts(state);
+        const settledNoteOnly = noteOnly && receipts.posted && !pending && !needsReply
+          && !data.recovery_required && !data.blockers?.length && !state.blocker_code
+          && !(data.response_kind === 'maintenance' && data.draft_edit_draft)
+          && !HistoryView.noteCorrectionPresentation(data)?.attention
+          && !['blocked','unverified','pending','cancelled'].includes(data.correction_save?.status);
+        if (noteOnly) workflowHeading.textContent = receipts.posted ? 'OpsHub note posted'
+          : pending ? 'Call note needs attention' : 'Call note prepared';
         const postedAfterSlack = state.stage === 'slack_sent' && receipts.posted
           && !data.needs_input && !state.question && !state.blocker_code && !data.recovery_required;
         if (receipts.posted && ['complete','slack_sent'].includes(state.stage)) workflowHeading.textContent = receipts.heading;
@@ -4024,10 +4072,12 @@
         if (workflowTicketPost && state.stage === 'prepared') workflowHeading.textContent = 'Escalation ready · OpsHub note pending';
         if (state.draft_id && ['integration_blocked', 'approval_blocked'].includes(state.stage)) workflowHeading.textContent = 'Left in Slack drafts';
         if (postedAwaitingSlack) workflowHeading.textContent = 'OpsHub note posted · Confirm Slack delivery';
+        if (settledNoteOnly) workflowHeading.textContent = 'OpsHub note posted';
         workflowMessage.replaceChildren();
         workflowMessage.textContent = state.message || data.message || '';
         if (state.blocker_code === 'reported_blocker') workflowMessage.textContent = 'Resolve the blocker shown above before continuing this escalation. No action is retried automatically.';
         if (draftRevisionOnly) workflowMessage.textContent = 'This revision is draft-only and has not been posted. Earlier action receipts remain unchanged.';
+        if (settledNoteOnly) workflowMessage.textContent = 'The OpsHub note has a confirmed posting receipt. This call is note-only.';
         highlightChannelNames(workflowMessage);
         for (const [confirmed, label] of [
           [receipts.sent, draftRevisionOnly ? '✓ Earlier Slack message sent' : '✓ Slack message sent'],
@@ -4112,7 +4162,8 @@
         if (activeWorkflow && !receipts.posted && state.stage === 'slack_sent') addAction('Post OpsHub note', 'post_note');
         workflowQuestion.textContent = inputQuestion || (state.stage === 'complete' || postedAfterSlack ? '' : state.stage === 'integration_blocked'
           ? 'Create a Slack draft below, then send it manually in Slack.'
-          : 'Continue this escalation');
+          : noteOnly ? 'Continue this call note' : 'Continue this escalation');
+        if (settledNoteOnly) workflowQuestion.textContent = '';
         if (!receipts.posted && state.draft_id && ['drafted','integration_blocked','approval_blocked'].includes(state.stage)) workflowQuestion.textContent = 'After sending Slack manually, click Post it';
         if (postedAwaitingSlack) workflowQuestion.textContent = 'The OpsHub note is already posted. Check saved Slack receipts; do not send or post again.';
         if (workflowTicketPost) workflowQuestion.textContent = 'After submitting the ticket or sending the escalation in Slack, click Post it. If unsure whether the note was already posted, verify current state first.';
@@ -4124,7 +4175,7 @@
           addAction('Post it', 'post_note', '', 'Answer the required question first; do not post to an unverified record.');
           workflowMessage.append(document.createTextNode(' Answer the required question below to continue posting this same escalation.'));
         }
-        workflowForm.hidden = !activeWorkflow || (!needsReply && (state.stage === 'complete' || postedAfterSlack
+        workflowForm.hidden = !activeWorkflow || settledNoteOnly || (!needsReply && (state.stage === 'complete' || postedAfterSlack
           || state.stage === 'blocked'));
         if (workflowForm.hidden && !state.question && workflowQuestion.textContent === 'Continue this escalation')
           workflowQuestion.textContent = '';
@@ -4185,7 +4236,8 @@
             && !['posted','already_posted'].includes(data.post_status)
             && (data.notes_chat || data.task_workflow_id || data.workflow_id && data.workflow
               && ['needs_input','prepared','uncertain','blocked'].includes(data.workflow.stage)
-              && !data.workflow.blocker_code && !data.workflow.posted_note)
+              && (!data.workflow.blocker_code || data.workflow.blocker_code === 'opshub_auth_expired')
+              && !data.workflow.posted_note)
             && ['finished','partial','needs_input'].includes(data.status)) {
           data = {...data, needs_input:true, input_question:pending.question,
             ...(data.workflow_id && data.workflow ? {workflow:{...data.workflow,stage:'needs_input',question:pending.question}} : {}),
@@ -5921,6 +5973,10 @@
           output.className = 'output visible';
           const pending = HistoryView.pendingOutcome(data);
           renderOutput(data.result || data.message || 'No output returned.', data.route, data.has_note !== false, pending);
+          if (data.route === 'xa-quick-slack' && displayedConversationType(data) === 'notes') {
+            for (const summary of output.querySelectorAll('.operator-context > summary'))
+              if (summary.textContent === 'Escalation details') summary.textContent = 'Call note details';
+          }
           // Plain (unfenced) responses need the same visible posting outcome.
           if (pending && !output.querySelector('[data-workflow-blocker]')) {
             const notice = appendCurrentAnswer(pendingDisplayDetail(pending), pending.headline, 'workflowBlocker');
@@ -5965,6 +6021,9 @@
               prepared:'Escalation prepared; no send or post confirmed'};
             status.textContent = `${outcomes[HistoryView.escalationState(data).stage] || 'Escalation needs attention'} · ${elapsed}s.`;
             if (data.workflow.draft_id && ['drafted','integration_blocked','approval_blocked'].includes(data.workflow.stage)) status.textContent = `Left in Slack drafts · ${elapsed}s.`;
+            if (displayedConversationType(data) === 'notes' && !HistoryView.pendingOutcome(data)
+                && data.response_kind !== 'maintenance' && !data.note_correction)
+              status.textContent = `${HistoryView.escalationReceipts(data.workflow, data).posted ? 'OpsHub note posted' : 'Call note prepared; posting not confirmed'} · ${elapsed}s.`;
           }
           if (data.post_status) {
             status.className = 'status outcome';
@@ -6380,10 +6439,11 @@
         document.addEventListener('pointercancel',releaseHistoryPointer);
         window.addEventListener('blur',releaseHistoryPointer);
       }
-      const ticketStatusTracker = HistoryView.createStatusTracker({
+      ticketStatusTracker = HistoryView.createStatusTracker({
         storage: (() => { try { return window.sessionStorage; } catch { return null; } })(),
         request:payload => saveRequest('zendesk-status', payload),
         changed:() => {
+          syncTicketEscalate();
           renderRequestActivity();
           const run = [...requestRuns().values()].find(isCurrentRun);
           if (run) renderRequestRecovery(run);

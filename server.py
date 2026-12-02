@@ -457,15 +457,20 @@ def history_snapshot_revision():
     return hashlib.sha256(json.dumps(versions).encode()).hexdigest()
 
 
-def run_owned_project(query, project, source, *, owner_route=None, instruction_gate_held=False, **kwargs):
+def run_owned_project(query, project, source, *, owner_route=None, instruction_gate_held=False,
+                      instruction_intent_query=None, **kwargs):
     """Native workflow behavior is project-owned; this verifies source writes."""
     route = owner_route or next((row['id'] for row in load_registry() if row['id'] in source_catalog.ROUTES
                   and resolve_source(row['source']) == Path(source)), None)
     if not route:
         return run_project(query, project, source, **kwargs)
+    # Server-created child requests may append read-only catalogs/evidence after
+    # their JSON envelope. Those facts must not become instruction-save intent.
+    # This parameter is never accepted from the API or forwarded to the model.
+    intent_query = query if instruction_intent_query is None else instruction_intent_query
     # Readers may run in parallel; only a request that can save reusable
     # instructions takes the writer lease, and readers still block writers.
-    gate = (_zendesk_instruction_gate.access(ticket_instruction_write(query))
+    gate = (_zendesk_instruction_gate.access(ticket_instruction_write(intent_query))
             if route == 'zendesk' and not instruction_gate_held else nullcontext())
     source_lease = (nullcontext() if route == 'zendesk' else
                     _native_source_locks[route].access(False) if route in {'xa-notes','xa-admin-account-merge'} else _native_source_locks[route])
@@ -497,9 +502,10 @@ def run_owned_project(query, project, source, *, owner_route=None, instruction_g
         changed = {name for name in before_all.keys() | after_all.keys()
                    if before_all.get(name, {}).get('text') != after_all.get(name, {}).get('text')}
         if changed:
+            observed = set()
             try:
-                edit_requested = (workflow_feedback.is_source_correction(query, has_workflow_context=True)
-                                  or query.startswith('Correct & remember:'))
+                edit_requested = (workflow_feedback.is_source_correction(intent_query, has_workflow_context=True)
+                                  or intent_query.startswith('Correct & remember:'))
                 observed = result.pop('source_edit_paths', [])
                 observed = {str((Path(project) / name).resolve()) for name in observed
                             if isinstance(name, str) and name}
@@ -517,7 +523,8 @@ def run_owned_project(query, project, source, *, owner_route=None, instruction_g
                 receipt = {'status':'blocked', 'paths':sorted(changed), 'source_verified':False,
                     'message':f'Local source changes were observed, but a guarded reusable save was not confirmed: {exc} No conflicting copy was overwritten.'}
                 candidate = {**result, 'correction_save':receipt}
-                projected = source_observation_projection(candidate, query, route)
+                projected = (candidate if changed & observed else
+                    source_observation_projection(candidate, intent_query, route))
                 if projected is not candidate:
                     projected.pop('source_edit_paths', None)
                     return projected
@@ -545,6 +552,9 @@ def request_lock(lock):
 def execute_ticket_chat(query, number, request_id, on_progress=None, *, correction_requested=False, edited_example="", draft_change=None, source_receipt=None, review_id=None, automatic_incoming_id=None, exact_binding=None, related_context=None, expected_context_version=None, action_context_version=None):
     if not isinstance(correction_requested, bool) or not isinstance(edited_example, str) or len(edited_example) > 24000:
         raise ValueError("Invalid ticket correction request.")
+    recovery_ticket = workflow_feedback.ticket_draft_recovery(query)
+    if recovery_ticket and recovery_ticket != number:
+        raise ValueError('This draft correction belongs to another ticket. Nothing was started.')
     exact = ticket_chats.exact_draft_edit(query)
     if exact:
         if (correction_requested or edited_example or draft_change is not None
@@ -730,6 +740,7 @@ def _execute_ticket_chat_locked(query, number, request_id, on_progress=None, *, 
         snapshot_ms = round((time.perf_counter() - verification_started) * 1000)
         result = dict(run_owned_project(request_text, project,
             resolve_source(item['source']), owner_route='zendesk', instruction_gate_held=True, project_native=True, retain_session=True,
+            **({'instruction_intent_query':query} if draft_change is not None else {}),
             runtime_scope=f'zendesk:{number}' + (':action:' + ticket_action['origin_request_id'] if ticket_action else ':context' if context_only else ':reply-check' if reply_check else ':draft-edit' if draft_edit else ''),
             ready_mcp='zendesk',
             **({'reasoning_effort':ticket_chats.DRAFT_REASONING_EFFORT}
@@ -771,7 +782,9 @@ def _execute_ticket_chat_locked(query, number, request_id, on_progress=None, *, 
         if draft_change is not None:
             if (result.get('correction_save') or {}).get('status') not in {None,'not_applicable'}:
                 result.update(draft_source_change=result['correction_save'],status='error',reply_check_draft=False,
-                    message='Source review finished, but drafting reported an additional instruction change. Review that change before continuing.')
+                    message=('Drafting could not start: ' + result['correction_save'].get('message', 'Source ownership could not be verified.')
+                        if result.get('turn_submitted') is False else
+                        'Source review finished, but drafting reported an additional instruction change. Review that change before continuing.'))
             result.update(correction_save=source_receipt, source_save_draft=True, response_kind='maintenance')
         result['session_id'] = result.pop('thread_id', None)
         if review_snapshot is not None:

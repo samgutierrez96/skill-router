@@ -141,6 +141,22 @@ class EscalationTests(unittest.TestCase):
         for text in ('```\nBlocked: quoted document\n```', '> Blocked: quoted document'):
             self.assertEqual(escalations.reported_blocker(text), '')
 
+    def test_observed_auth_failure_retains_explicit_operator_choices(self):
+        question = ('How would you like to continue?\n\n'
+                    '- Refresh OpsHub authentication, then recheck read-only.\n'
+                    '- Keep the escalation pending.')
+        text = 'The OpsHub session expired. No records were changed.\n\n' + question
+        flows = escalations.Workflows()
+        response = flows.execute('Synthetic access issue', lambda *args: {
+            'status':'finished', 'result':text, 'session_id':'synthetic-session',
+            'blockers':['opshub_auth_expired']}, project_native=True, request_id='auth-choice')
+        self.assertEqual(response['workflow']['stage'], 'needs_input')
+        self.assertEqual(response['workflow']['blocker_code'], 'opshub_auth_expired')
+        self.assertEqual(response['workflow']['question'], question.replace('\n\n', '\n'))
+        self.assertEqual(response['result'], text)
+        self.assertNotIn('posted_note', response['workflow'])
+        self.assertNotIn('slack_url', response['workflow'])
+
     def test_reported_blocker_preserves_a_real_operator_question(self):
         text = 'Blocked: caller identity is missing.\n\nWhich profile belongs to the caller?\n\n- Alex Example\n- Separate customer'
         response = escalations.Workflows().execute('Synthetic caller', lambda *args: {

@@ -840,7 +840,11 @@ class Workflows:
                     state.update(stage="approval_blocked", blocker_code="approval_rejected",
                         message="Automatic approval review rejected the Slack send. It was not bypassed. Review the stated reason below; use the supported draft path while sending is blocked.", question="")
                 elif 'opshub_auth_expired' in blockers:
-                    state.update(stage='blocked', blocker_code='opshub_auth_expired', question='',
+                    # Failed access is still a blocker, not grounds to erase an
+                    # explicit operator choice (for example, keep it pending).
+                    # Retaining a question grants no auth or action receipt.
+                    state.update(stage='needs_input' if question else 'blocked',
+                                 blocker_code='opshub_auth_expired', question=question,
                                  message='The OpsHub connection has expired. Reconnect OpsHub before continuing; existing action receipts remain unchanged.')
                 for key in (() if mode == 'verify' else ('slack_url','note_id','customer_url','draft_id')):
                     if not state.get(key) and item.get('state',{}).get(key): state[key] = item['state'][key]

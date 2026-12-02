@@ -121,6 +121,9 @@ try {
     run.data.workflow = {stage:'slack_sent',slack_url:'https://example.slack.com/archives/CTEST/p123'};
     renderRequestActivity();
   });
+  // The shared pointer-safe renderer may defer updates until the preceding
+  // filter gesture settles. Await its DOM result rather than racing that guard.
+  await page.waitForFunction(()=>document.querySelector('[data-conversation-key="notes:blocked"] .workflow-confirmation[data-action="slack"]'));
   assert.equal(await page.locator('[data-conversation-key="notes:blocked"] .workflow-confirmation[data-action="slack"]').count(),1);
   await page.locator('#sidebar-resizer').focus(); await page.keyboard.press('Home');
   assert.equal(await slackRow.locator('.workflow-confirmations').evaluate(node => node.scrollWidth <= node.clientWidth),true,'Checks fit the minimum sidebar width');

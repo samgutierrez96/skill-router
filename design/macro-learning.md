@@ -140,11 +140,14 @@ preview cannot silently enable an unreviewed workflow.
 Whole-template matching uses retained call context across clause boundaries
 and punctuation, ahead of smaller learned/built-in suggestions. Ambiguous
 templates do not choose a smaller fallback. Already-present complete wording is
-not offered again. Literal template prefixes and exact approved short triggers
-can be completed in place while keeping earlier context; other meaning-level
-matches add text rather than discard extra facts. Undo, pending-input,
+not offered again. Literal wording, approved-phrase and approved short-trigger
+prefixes complete in place for reasons, concerns, solutions and whole-call
+templates. A fragment replaces only its active matched clause; a whole-call
+template uses its retained call span. Earlier identifying lines and clauses are
+kept, and approved wording is copied verbatim. Other meaning-level matches add
+text rather than discard extra facts. Undo, pending-input,
 caller/view, approval-version and workflow guards remain. UI text distinguishes
-template insertion from additive fragment insertion. Typing `post`, `post i`,
+in-place completion from additive insertion. Typing `post`, `post i`,
 `post it` and supported send/note equivalents suppresses topic suggestions,
 including accidental propane/post-sale hits. Authorization remains outside
 saved templates and never runs through selection.

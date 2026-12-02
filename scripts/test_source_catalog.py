@@ -672,6 +672,104 @@ class SourceSaveTests(unittest.TestCase):
         self.assertEqual(result['source_observation']['status'], 'reconciled')
         self.assertFalse((server.STATE_ROOT / 'source-integrity.json').exists())
 
+    def test_correction_redraft_and_coverage_survive_independent_reconciled_maintenance(self):
+        ticket, other = '5123456', '5123457'
+        original = '```\nHi Alex. You may keep it—it is yours.\n```\n\n```\nSynthetic internal note.\n```'
+        revised = original.replace('keep it—it', 'keep it. It')
+        chats = server._ticket_chats
+        for number in (ticket, other):
+            chats.execute(number, 'Synthetic initial draft', lambda *_: {
+                'status':'finished', 'result':original, 'session_id':'old-actions-' + number},
+                request_id='initial-' + number, instruction_mode='old', source_revision='old')
+        owner = self.register_support_source()
+        rule = 'No em dashes in composed customer replies. Preserve verbatim identifiers.'
+        owner.write_text(rule + '\n')
+        canonical_owner = self.repository / 'adapters/codex/zendesk-record-retrieval/AGENTS.md'
+        canonical_owner.write_text(owner.read_text())
+        inventory = json.loads(self.inventory.read_text())
+        next(row for row in inventory['files'] if row['source'] == str(owner.relative_to(self.home)))['sha256'] = hashlib.sha256(owner.read_bytes()).hexdigest()
+        self.inventory.write_text(json.dumps(inventory))
+        source = self.sources['zendesk']
+        canonical = self.repository / 'skills/zendesk-record-retrieval/SKILL.md'
+        source_before, owner_before = source.read_text(), owner.read_text()
+        def independent_maintenance(prompt, *args, **kwargs):
+            self.assertIn('Read-only Zendesk disposition catalog', prompt)
+            self.assertNotIn('instruction_intent_query', kwargs, 'Intent binding is transport metadata, not model input')
+            self.assertIsNone(kwargs['resume_thread'], 'Do not resume the old action session')
+            source.write_text(source_before + '\nIndependently reviewed synthetic lookup guidance.\n')
+            canonical.write_text(source.read_text())
+            inventory = json.loads(self.inventory.read_text())
+            next(row for row in inventory['files'] if row['source'] == str(source.relative_to(self.home)))['sha256'] = hashlib.sha256(source.read_bytes()).hexdigest()
+            self.inventory.write_text(json.dumps(inventory))
+            return {'status':'finished', 'result':revised, 'thread_id':'isolated-correction'}
+        plan = {'classification':'execution_issue', 'knowledge_scope':'workflow', 'edits':[],
+            'summary':'The no-em-dash rule already exists; current drafts corrected.',
+            'evidence':[{'path':str(owner), 'text':rule}]}
+        query = 'MAKE SURE TO NEVER INCLUDE A DASH LIKE THIS. THIS IS AI SLOP. save where it needs to be saved.'
+        with patch.object(server, 'ROOT', self.root), \
+                patch.object(server, 'load_registry', return_value=self.registry), \
+                patch.object(server, 'workflow_workspace', return_value=source.parent), \
+                patch.object(server.zendesk_disposition, 'prepare', return_value={
+                    'ticket_id':ticket, 'options':[{'label':'Save this catalog wording for future use.'}]}), \
+                patch.object(server, 'owning_source_catalog', side_effect=self.catalog), \
+                patch.object(server, 'project_revision', return_value='frozen-revision'), \
+                patch.object(server, 'run_project', side_effect=independent_maintenance) as native, \
+                patch.object(server, 'execute_with_codex', return_value={'status':'finished', 'result':json.dumps(plan)}) as planner:
+            result = server.execute_source_correction(query, 'zendesk', {
+                'ticket_id':ticket, 'request_id':'correction-with-independent-update'}, draft_first=True)
+        self.assertEqual(result['status'], 'finished', result)
+        self.assertTrue(result['reply_check_draft'], result)
+        self.assertEqual(result['correction_save']['status'], 'already_covered', result)
+        self.assertTrue(result['correction_save']['evidence_verified'])
+        self.assertEqual(result['source_observation']['status'], 'reconciled')
+        self.assertNotIn('draft_source_change', result)
+        self.assertEqual(native.call_count, 1)
+        self.assertEqual(planner.call_count, 1)
+        self.assertEqual(server.ticket_chats.latest_draft(chats.open(ticket)['turns'])['text'], revised)
+        self.assertEqual(server.ticket_chats.latest_draft(chats.open(other)['turns'])['text'], original)
+        self.assertEqual(chats.items[ticket]['session_id'], 'old-actions-' + ticket)
+        self.assertEqual(owner.read_text(), owner_before, 'Already-covered guidance is not duplicated')
+        self.assertEqual(source.read_text(), canonical.read_text())
+        self.assertTrue(self.catalog().snapshot('zendesk'))
+        self.assertFalse((server.STATE_ROOT / 'source-integrity.json').exists())
+
+    def test_correction_child_draft_still_blocks_unattributed_conflicting_sources(self):
+        source = self.sources['zendesk']
+        canonical = self.repository / 'skills/zendesk-record-retrieval/SKILL.md'
+        before = canonical.read_text()
+        child = server.ticket_chats.correction_draft_query('5123456', 'Remove the dash. Save this correction.')
+        envelope = server.ticket_chats.draft_context_query(child, [], edit=True)
+        def unattributed(*args, **kwargs):
+            source.write_text(before + '\nUnreconciled concurrent instructions.\n')
+            return {'status':'finished', 'result':'```\nRevised reply.\n```\n\n```\nOriginal note.\n```'}
+        with patch.object(server, 'owning_source_catalog', side_effect=self.catalog), \
+                patch.object(server, 'run_project', side_effect=unattributed):
+            result = server.run_owned_project(envelope, source.parent, source, owner_route='zendesk')
+        self.assertEqual(result['correction_save']['status'], 'blocked')
+        self.assertFalse(result['correction_save']['source_verified'])
+        self.assertNotIn('source_observation', result)
+        self.assertEqual(canonical.read_text(), before, 'Do not distribute or discard the concurrent edit')
+        self.assertIn('Unreconciled concurrent instructions.', source.read_text())
+        self.assertIn('zendesk', json.loads((server.STATE_ROOT / 'source-integrity.json').read_text()))
+
+    def test_draft_only_model_source_writes_are_not_independent_maintenance(self):
+        source = self.sources['zendesk']
+        canonical = self.repository / 'skills/zendesk-record-retrieval/SKILL.md'
+        child = server.ticket_chats.correction_draft_query('5123456', 'Remove that dash. Save the lesson separately.')
+        def unauthorized_writer(*args, **kwargs):
+            source.write_text(source.read_text() + '\nUnauthorized synthetic instruction edit.\n')
+            canonical.write_text(source.read_text())
+            inventory = json.loads(self.inventory.read_text())
+            next(row for row in inventory['files'] if row['source'] == str(source.relative_to(self.home)))['sha256'] = hashlib.sha256(source.read_bytes()).hexdigest()
+            self.inventory.write_text(json.dumps(inventory))
+            return {'status':'finished', 'result':'Synthetic draft.', 'source_edit_paths':[str(source)]}
+        with patch.object(server, 'owning_source_catalog', side_effect=self.catalog), \
+                patch.object(server, 'run_project', side_effect=unauthorized_writer):
+            result = server.run_owned_project(child, source.parent, source, owner_route='zendesk')
+        self.assertEqual(result['correction_save']['status'], 'blocked')
+        self.assertFalse(result['correction_save']['source_verified'])
+        self.assertNotIn('source_observation', result, 'Observed model writes cannot be labelled independent, even when mirrors match')
+
     def test_old_attribution_warning_projects_only_with_current_registered_provenance(self):
         source = self.sources['zendesk']
         receipt = {'status':'blocked', 'paths':[str(source)], 'source_verified':False,

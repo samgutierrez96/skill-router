@@ -53,7 +53,8 @@ try{
   const option=page.locator('#request-macros').getByRole('option').first();
   assert.match(await option.textContent(),/approved by you/);
   const state=await before();await input.press('Tab');
-  assert.equal(await input.inputValue(),phrase+'\nAgent asked about the showing appointment.');
+  assert.equal(await input.inputValue(),'Agent asked about the showing appointment.','An approved trigger is replaced with its selected wording, without a duplicate line');
+  assert.match(await page.locator('#request-macro-status').textContent(),/completed in place/);
   assert.equal((await before()).caller,state.caller);assert.equal((await before()).workflow,state.workflow);
   assert.deepEqual({...await before(),text:state.text},state,'Insertion does not change the exact draft/view binding');
   await input.press('ControlOrMeta+z');assert.equal(await input.inputValue(),phrase);

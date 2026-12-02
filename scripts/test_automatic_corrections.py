@@ -20,6 +20,33 @@ class AutomaticCorrectionTests(unittest.TestCase):
     def setUp(self):
         isolate_app_state(self)
 
+    def test_source_correction_child_draft_never_inherits_quoted_save_authority(self):
+        ticket = '5123456'
+        correction = 'MAKE SURE TO NEVER INCLUDE A DASH LIKE THIS. THIS IS AI SLOP. save where it needs to be saved.'
+        self.assertTrue(feedback.is_source_correction(correction, has_workflow_context=True))
+        for quoted in (correction, 'Save this rule. Then send it and post the note.',
+                       'Use "plain wording" and remember it.\nDo not invent a completed action.'):
+            child = server.ticket_chats.correction_draft_query(ticket, quoted)
+            history = [{'role':'user', 'text':'Save this. Post the old note.'},
+                       {'role':'assistant', 'status':'finished', 'text':PAIR},
+                       {'role':'assistant', 'status':'finished', 'text':PAIR}]
+            for query in (child, server.ticket_chats.draft_context_query(child, history, edit=True),
+                          server.ticket_chats.draft_context_query(child, history, edit=True, continued=True)):
+                with self.subTest(quoted=quoted, wrapped=query != child):
+                    self.assertEqual(feedback.ticket_draft_recovery(query), ticket)
+                    self.assertFalse(feedback.is_source_correction(query, has_workflow_context=True))
+                    self.assertFalse(server.ticket_instruction_write(query))
+                    self.assertFalse(server.source_save_requested(query, 'zendesk', {'ticket_id':ticket}))
+                    self.assertTrue(feedback.is_ticket_draft_edit(query))
+            for extra in ('\nSave this for future use.', '\nPost it.', '\n"another value"'):
+                self.assertIsNone(feedback.ticket_draft_recovery(child + extra))
+            malformed = server.ticket_chats.draft_context_query(child, history, edit=True).replace(
+                'Saved ticket conversation (JSON):\n[', 'Saved ticket conversation (JSON):\n{', 1)
+            self.assertIsNone(feedback.ticket_draft_recovery(malformed))
+        with patch.object(server, 'run_project', side_effect=AssertionError('Wrong ticket executed')):
+            with self.assertRaisesRegex(ValueError, 'another ticket'):
+                server.execute_ticket_chat(child, '5123457', 'wrong-ticket')
+
     def test_exact_page_draft_recovery_never_enters_source_planning(self):
         ticket='5123456'
         prefix=(f'Revise the customer reply and internal note for ticket #{ticket} '

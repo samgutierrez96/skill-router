@@ -73,6 +73,22 @@ class ZendeskEfficiencyTests(unittest.TestCase):
                 self.assertNotEqual(before, server.workflow_source_revision('zendesk'))
                 self.assertNotEqual(native_before, codex_runner.project_revision(self.project, self.source))
 
+    def test_stage_owner_changes_refresh_retained_context_without_a_live_turn(self):
+        # This is source-delivery/revision coverage, not a generated-model or
+        # property-stage acceptance test. No ticket or workflow is continued.
+        before = server.workflow_source_revision('zendesk')
+        native_before = codex_runner.project_revision(self.project, self.source)
+        original = Path.read_text
+        owned = server.owning_source_catalog().snapshot('zendesk')
+        for target in (self.project / 'AGENTS.md', self.package / 'FAST-INDEX.md', self.source):
+            self.assertEqual(owned[str(target)]['text'], original(target))
+            def changed(path, *args, **kwargs):
+                text = original(path, *args, **kwargs)
+                return text + '\nSynthetic stage correction revision.\n' if path == target else text
+            with self.subTest(path=target), patch.object(Path, 'read_text', changed):
+                self.assertNotEqual(before, server.workflow_source_revision('zendesk'))
+                self.assertNotEqual(native_before, codex_runner.project_revision(self.project, self.source))
+
 
 if __name__ == '__main__':
     unittest.main()

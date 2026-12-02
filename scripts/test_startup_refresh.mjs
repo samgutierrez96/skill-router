@@ -60,18 +60,22 @@ try{
   await browserContext.addInitScript(ticket=>localStorage.setItem('skill-router-ticket',ticket),ticket);
   const page=await browserContext.newPage();page.on('pageerror',error=>errors.push(error.message));
   const start=performance.now();await page.goto(origin);
-  await page.locator('[data-ticket-reply-checking]').waitFor();
-  assert.equal(await page.locator('[data-ticket-reply-unverified]').count(),0,'Not loaded is not an absent receipt');
-  assert.equal(await page.locator('#output').getAttribute('data-ticket-complete'),null,'Loading is not verified completion');
+  await page.locator('.ticket-submit-completed').waitFor();
+  assert.equal(await page.locator('#output').getAttribute('data-ticket-complete'),'true',
+    'Fresh Solved status completes the ticket without depending on an old draft receipt');
+  assert.deepEqual(await page.evaluate(()=>TicketSubmit.instance.draftDeliveryState().confirmed),[],
+    'Loading saved evidence does not confirm draft delivery');
   assert.deepEqual(calls.find(row=>row.path==='/api/zendesk-status').payload.ticket_ids,[ticket],
     'Read the selected ticket before the saved backlog');
   const selectedStatusMs=Math.round(performance.now()-start);
   assert(backgroundRelease,'Selected status must be visible while background history checks are held');
   while(!optionsRelease)await new Promise(resolve=>setImmediate(resolve));optionsRelease();
   while(!deliveryRelease)await new Promise(resolve=>setImmediate(resolve));
-  assert.equal(await page.locator('[data-ticket-reply-checking]').count(),1,'Deferred delivery evidence remains neutral');
-  assert.equal(await page.locator('[data-ticket-reply-unverified]').count(),0);
+  assert.equal(await page.locator('.ticket-submit-completed').count(),1,'Deferred delivery evidence does not undo ticket completion');
+  assert.deepEqual(await page.evaluate(()=>TicketSubmit.instance.draftDeliveryState().confirmed),[],
+    'Deferred/unknown incoming context cannot confirm the current reply');
   deliveryRelease();await page.locator('.ticket-submit-completed').waitFor();
+  await page.waitForFunction(()=>TicketSubmit.instance.draftDeliveryState().confirmed.includes('customer-reply'));
   await page.locator('#query').fill('Preserve this unsent synthetic text.');
   const snapshot=await page.evaluate(()=>({rows:document.querySelectorAll('.conversation-row').length,keys:[...requestRuns().keys()]}));
   assert.equal(snapshot.keys.length,803);
@@ -86,7 +90,7 @@ try{
     ||path==='/api/zendesk-submit'&&!['options','delivery_options','receipts'].includes(payload.action)),false,
     'Startup, polling and status recovery never generate, send, post or verify a write');
   assert.deepEqual(errors,[]);
-  console.log(`PASS: 803 synthetic saved requests; selected status before held backlog (${selectedStatusMs}ms in this fixture); neutral pending receipts; verified completion; unchanged polls use zero history builds; unsent text preserved.`);
+  console.log(`PASS: 803 synthetic saved requests; selected status before held backlog (${selectedStatusMs}ms in this fixture); independent ticket completion and pending/matching delivery evidence; unchanged polls use zero history builds; unsent text preserved.`);
 }finally{
   for(const resolve of waiting)resolve();
   await browser.close();server.closeAllConnections();await new Promise(resolve=>server.close(resolve));
