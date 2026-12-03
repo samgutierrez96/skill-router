@@ -13,4 +13,65 @@
 .ticket-email-next h2 { margin:0 0 4px; font-size:14px; font-weight:500; color:var(--ink,#21201F); }
 .ticket-email-next p { margin:0; font-size:12px; line-height:1.55; color:var(--text-muted,#736D68); }
 .ticket-email-next button { min-height:44px; flex:0 0 auto; }
-.composer-area > #workflow-panel[data-email-next="true"] > h2::before { content:'Escalation status'; }
+/* Status, links and the next customer draft belong to the escalation reader.
+   The footer remains a compact writing field, including on completed tickets. */
+.conversation-body > #workflow-panel[data-placement="overview"] {
+  display:grid; grid-template-columns:minmax(0,1fr) auto; gap:8px 16px;
+  margin:0 0 12px; padding:14px 16px; border:1px solid var(--border-strong,#DEDAD7);
+  border-radius:8px; background:var(--surface,#FFFFFF); color:var(--ink,#21201F);
+}
+#workflow-panel[data-placement="overview"] > h2 { grid-area:1 / 1; font-size:15px; line-height:1.5; }
+#workflow-panel[data-placement="overview"] > h2::before { content:'ESCALATION'; display:block; margin-bottom:3px; font-size:10px; line-height:1.5; letter-spacing:.08em; color:var(--text-muted,#736D68); }
+#workflow-panel[data-placement="overview"] .workflow-panel-body { display:contents; }
+#workflow-panel[data-placement="overview"] #workflow-buttons { grid-area:1 / 2; display:flex; flex-wrap:wrap; align-self:center; gap:8px; }
+#workflow-panel[data-placement="overview"] #workflow-question { grid-area:2 / 1 / auto / -1; font-size:12px; line-height:1.5; color:var(--text-muted,#736D68); }
+#workflow-panel[data-placement="overview"] #workflow-question:empty { display:none; }
+#workflow-panel[data-placement="overview"] #workflow-context { grid-area:3 / 1 / auto / -1; font-size:12px; }
+#workflow-panel[data-placement="overview"][data-layout="status"] #workflow-context { grid-row:2; }
+#workflow-panel[data-placement="overview"] #workflow-message { display:flex; flex-wrap:wrap; gap:4px 14px; font-size:12px; line-height:1.5; overflow-wrap:anywhere; }
+#workflow-panel[data-placement="overview"] #workflow-message > p { margin:0; font-size:12px; }
+#workflow-panel[data-placement="overview"] .workflow-links { display:flex; flex-wrap:wrap; gap:6px 16px; margin:8px 0 0; }
+#workflow-panel[data-placement="overview"] .workflow-links a { font-size:12px; color:var(--link-color,#0040E6); }
+#workflow-panel[data-placement="overview"] #workflow-form { display:none; }
+.conversation-body > #workflow-panel[data-placement="overview"][data-layout="actions"] { position:sticky; top:0; z-index:4; box-shadow:0 3px 10px #0000000D; }
+.conversation-body > .ticket-email-next { margin:0 0 16px; padding:12px 16px; gap:8px 16px; }
+.conversation-body > .ticket-email-next button { min-height:40px; padding:8px 14px; border-radius:6px; font-size:13px; font-weight:500; }
+@media(max-width:540px) {
+  .conversation-body > #workflow-panel[data-placement="overview"] { padding:12px; gap:8px 10px; }
+  #workflow-panel[data-placement="overview"] #workflow-buttons { max-width:130px; }
+  .conversation-body > .ticket-email-next { padding:12px; }
+}
+
+/* Manual ticket handoff: keep the guarded actions handy without a large pinned
+   status card crowding the form. Concrete blockers and links remain visible. */
+.conversation-body > #workflow-panel[data-placement="overview"][data-ticket-fields="true"] {
+  padding:10px 16px; gap:4px 16px;
+}
+#workflow-panel[data-placement="overview"][data-ticket-fields="true"] > h2::before { display:none; }
+#workflow-panel[data-placement="overview"][data-ticket-fields="true"] #workflow-context:has(#workflow-message[hidden]):has(#workflow-links:empty) { display:none; }
+#output .workflow-ticket-fields { align-items:start; gap:14px; }
+#output .workflow-ticket-fields:not(:has(> .copy-card:nth-child(3))) { grid-template-columns:minmax(0,1fr); }
+#output .workflow-ticket-fields .copy-card { gap:5px 16px; padding:16px 18px; box-shadow:none; }
+#output .workflow-ticket-fields pre { font-size:15px; line-height:1.65; }
+
+/* Dedicated copy-only space, separate from the reader and composer. One scroll
+   surface; header, copy-all and Close never disappear below a long field. */
+#workflow-ticket-dialog { width:min(960px,calc(100% - 40px)); max-height:calc(100dvh - 40px); }
+#workflow-ticket-dialog .ticket-submit-modal-header { padding:22px 28px 18px; }
+#workflow-ticket-dialog .ticket-submit-modal-header p { margin-top:6px; font-size:13px; }
+#workflow-ticket-dialog .ticket-submit-modal-scroll { padding:24px 28px; scrollbar-gutter:stable; }
+#workflow-ticket-dialog .workflow-ticket-destination { margin:0 0 20px; padding:12px 16px; border:1px solid var(--border-strong,#DEDAD7); border-radius:8px; background:var(--surface-warm,#FAF8F7); }
+#workflow-ticket-dialog .workflow-ticket-fields { gap:16px; }
+#workflow-ticket-dialog .copy-card { gap:8px 24px; padding:20px 22px; border-radius:8px; box-shadow:none; }
+#workflow-ticket-dialog .copy-card-header h2 { font-size:13px; }
+#workflow-ticket-dialog .copy-card pre { font-size:16px; line-height:1.75; }
+#workflow-ticket-dialog .ticket-submit-modal-footer { padding:16px 28px; }
+#workflow-ticket-dialog .ticket-submit-review-ready { color:var(--text-muted,#736D68); }
+@media(max-width:600px) {
+  #workflow-ticket-dialog { width:calc(100% - 20px); max-height:calc(100dvh - 20px); }
+  #workflow-ticket-dialog .ticket-submit-modal-header,#workflow-ticket-dialog .ticket-submit-modal-scroll { padding:16px; }
+  #workflow-ticket-dialog .copy-card { padding:16px; gap:8px 12px; }
+  #workflow-ticket-dialog .copy-card pre { font-size:15px; }
+  #workflow-ticket-dialog .ticket-submit-modal-footer { padding:12px 16px; }
+  #output .workflow-ticket-fields .copy-card { padding:14px 16px; }
+}

@@ -4,7 +4,80 @@ Transport recovery only: the owning workflow still verifies real-world outcomes
 and decides which previously authorized steps remain. No action is run here.
 """
 import copy
+import math
+import re
 import chat_continuity
+
+
+def source_retry_command(query):
+    return bool(re.fullmatch(r'\s*(?:please\s+)?(?:try\s+(?:(?:it|this|the original request)\s+)?again|'
+        r'retry(?:\s+(?:it|this|the original request))?|continue|proceed|resume)(?:\s+please)?[.!\s]*',
+        str(query or ''), re.I))
+
+
+def preflight_retry_anchor(history, binding):
+    """Validate saved startup evidence, not model prose or the current caller."""
+    if (not isinstance(binding, dict) or set(binding) != {'request_id', 'updated_at'}
+            or not isinstance(binding['request_id'], str)
+            or type(binding['updated_at']) not in (int, float) or not math.isfinite(binding['updated_at'])):
+        raise ValueError('Reopen the saved source-blocked request before trying again.')
+    row = history.items.get(binding['request_id'])
+    if (not row or row.get('updatedAt') != binding['updated_at'] or row.get('state') != 'error'
+            or row.get('route') != 'xa-quick-slack' or not isinstance(row.get('query'), str) or not row['query'].strip()):
+        raise ValueError('This saved attempt changed. Reopen its current conversation before trying again.')
+    data = row.get('data') or {}
+    typed = (data.get('response_kind') == 'source_preflight' and data.get('request_started') is False
+             and data.get('turn_submitted') is False and data.get('recovery_action') == 'source_check')
+    legacy = (set(data) <= {'status', 'message'} and re.match(
+        r'^(?:Conflicting active and canonical copies\. Reconcile before saving:|'
+        r'Canonical inventory hash is stale\. Reconcile before saving:)', str(data.get('message', ''))))
+    if (data.get('status') != 'error' or not (typed or legacy)
+            or any(row.get(key) for key in ('workflowId', 'ticketId', 'notesCallId', 'notesChatId',
+                                           'workflowSwitch', 'ticketEscalation'))
+            or any(data.get(key) for key in ('workflow_id', 'task_workflow_id', 'notes_chat', 'workflow',
+                'ticket_id', 'workflow_switch', 'ticket_escalation', 'post_receipt', 'note_receipts',
+                'escalation_evidence', 'tool_receipts', 'thread_id', 'session_id', 'turn_submitted',
+                'post_status', 'post_link', 'note_updates', 'note_bodies', 'conversation_evidence',
+                'runtime', 'execution_mode', 'usage'))):
+        raise ValueError('This attempt is not verified as unstarted. Use its original retained workflow; no action was replayed.')
+    origin = chat_continuity.original_workflow(history, row)
+    if history.preferences.get(origin, {}).get('closed'):
+        raise ValueError('Reopen this chat before trying its saved request again.')
+    same_query = lambda item: ' '.join(str(item.get('query', '')).split()) == ' '.join(row['query'].split())
+    for other in history.items.values():
+        if other['id'] == row['id']:
+            continue
+        same = (chat_continuity.original_workflow(history, other) == origin
+                or other.get('route') == row['route'] and same_query(other))
+        if (other.get('sourcePreflightRetry') == binding or same and (
+                other.get('state') == 'running' or other.get('createdAt', 0) > row.get('createdAt', 0)
+                or other.get('updatedAt', 0) > row.get('updatedAt', 0))):
+            raise ValueError('This request already has a newer or running attempt. Open its latest saved conversation; no duplicate was started.')
+    return row
+
+
+def prepare_preflight_retry(history, workflows, payload):
+    """Only explicit retries may recover an unstarted, journal-checked request."""
+    if (set(payload) - {'query', 'request_id', 'workflow_route', 'source_preflight_retry', 'chat_binding'}
+            or payload.get('workflow_route') != 'xa-quick-slack' or not source_retry_command(payload.get('query'))):
+        raise ValueError('Retry must use the original saved request, without another caller, action mode or correction.')
+    with history.lock, workflows.lock:
+        row = preflight_retry_anchor(history, payload.get('source_preflight_retry'))
+        if ((row.get('data') or {}).get('response_kind') != 'source_preflight'
+                and (not workflows.path or not workflows.path.is_file())):
+            raise ValueError('The original execution journal is unavailable. This legacy attempt cannot be verified as unstarted.')
+        if row['id'] in workflows.requests:
+            raise ValueError('This request reached execution. Verify its original workflow instead of replaying it.')
+        binding = {'request_id':row['id'], 'original_workflow_id':chat_continuity.original_workflow(history, row)}
+        if payload.get('chat_binding') is not None and payload['chat_binding'] != binding:
+            raise ValueError('Retry belongs to a different selected conversation. Nothing was started.')
+        if row.get('escalationMode', 'draft') not in {'draft','post_note','send_and_post'}:
+            raise ValueError('The original action limit is unavailable. No retry was started.')
+        result = {key:payload[key] for key in ('request_id',) if key in payload}
+        result.update(query=row['query'], workflow_route='xa-quick-slack', chat_binding=binding,
+            new_chat=False, source_preflight_retry=copy.deepcopy(payload['source_preflight_retry']),
+            escalation_mode=row.get('escalationMode', 'draft'))
+        return result
 
 
 def prepare(history, payload):

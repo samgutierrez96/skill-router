@@ -422,7 +422,30 @@ def native_question(text):
             if choices:
                 question += '\n' + choices.group().strip()
         questions.append(question)
+    # A remaining required input can be stated declaratively. Expose text entry
+    # without inventing an answer/choice or confusing an uncertain write with
+    # missing facts. Explicit questions always take precedence.
+    if not questions:
+        requirement = unresolved_requirement(outside)
+        if requirement:
+            questions.append(requirement)
     return '\n\n'.join(questions)
+
+
+def unresolved_requirement(text):
+    """Display-only missing-input fallback, never an action/outcome receipt."""
+    outside = re.sub(r'```.*?(?:```|\Z)|(?m:^[ \t]*>[^\n]*)', '', text, flags=re.S)
+    pattern = (r'(?:^|\n|[.!?][ \t]+)((?:Only[ \t]+)?(?:the|a|an|your)[ \t]+'
+               r'[^\n.!?]{2,160}?[ \t]+(?:remains?|is still|are still)[ \t]+unresolved[.!]?)')
+    for match in re.finditer(pattern, outside, re.I):
+        sentence = match[1].strip()
+        field = re.search(r'\b(?:inputs?|details?|facts?|reference|link|permalink|identifier|identity|'
+                          r'name|email|address|phone|date|time|window|zone|thread|choice|selection|'
+                          r'recipient|assignee|contact|caller)\b', sentence, re.I)
+        if field and not re.search(r'\b(?:outcome|result|receipt|completion|delivery|sending|posting|'
+                         r'mutation|write|booking|send|sent|post|posted|delivered|status|confirmation)\b', sentence, re.I):
+            return sentence
+    return ''
 
 
 def input_question(result):
@@ -682,7 +705,9 @@ class Workflows:
                     query = recovery_query(post_query if post_check else query if action != 'verify' else
                         'Verify whether the previous Slack message and OpsHub note still exist now, without making changes.', item, saved_context)
                     item['prior_session_id'] = item.get('session_id') or item.get('prior_session_id')
-                    item['session_id'] = None
+                    # Dispatch a fresh check below, but retain the last usable
+                    # handle until its replacement is returned. A failed check
+                    # must not strand the original request without a session.
                 if restoring:
                     item.update(state={'stage':'uncertain', 'message':'Checking current records before restoring missing actions.'},
                                 slack_urls=[], sent_slack_urls=[], slack_message_keys=[], recovery_pending=True)

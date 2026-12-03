@@ -31,7 +31,7 @@ assert.equal(stageTagStyle(recordContext(base,[withTag(tag)])),null,'Prior revis
 assert.equal(stageTagStyle(recordContext(base.replace('Synthetic reply.','Stage tag: '+JSON.stringify(tag)))),null,'Reply text cannot supply tag metadata');
 assert.equal(stageTagStyle(recordContext(base+'\nStage tag: '+JSON.stringify({...tag,unused:'x'.repeat(600)}))),null,'Oversized metadata is ignored');
 assert.equal(context.facts['current stage'],'Sold','Presentation validation never changes stage facts');
-for(const [label,tone] of [['Estimated','estimated'],['Sent Estimated','estimated'],['Sent · Finalizing','finalizing'],['Finalizing','finalizing'],['Accepted','accepted'],['Final','final'],['Sent Final','final']]){
+for(const [label,tone] of [['Estimated','estimated'],['Sent Estimated','estimated'],['Sent, Estimated','estimated'],['Sent · Finalizing','finalizing'],['Finalizing','finalizing'],['Accepted','accepted'],['Final','final'],['Sent Final','final']]){
   const current=recordContext(acquisitionBase.replace('Current stage: Sold','Current stage: '+label));
   assert.equal(stageTagTone(current),tone);
   assert.equal(stageTagTone({...current,facts:{...current.facts,'transaction side':'Resale'}}),'','Acquisition presentation mappings do not classify resale');
@@ -83,4 +83,40 @@ for(const label of ['Not accepted','Sent Accepted','Previously displayed Estimat
   assert.equal(stageTagTone(recordContext(base.replace('Transaction side: Resale','Transaction side: Acquisition').replace('Current stage: Sold','Current stage: '+label))),'','No fuzzy stage classification: '+label);
 }
 assert.equal(stageTagTone(recordContext(withTag({...tag,label:'Estimated'}).replace('Transaction side: Resale','Transaction side: Acquisition').replace('Current stage: Sold','Current stage: Estimated'))),'','Explicit metadata owns its binding; invalid metadata never silently becomes a default');
-console.log('Stage tag styling: all 61 typed status combinations and 14 acquisition header states, source fingerprint, safe bindings/colors, freshness, legacy labels, conflicts and cross-process isolation passed.');
+// Old generated drafts attributed broad property-header labels to DIRECT_OFFER.
+// Require their original source evidence; never silently translate PE states.
+for(const [stage,color]of [['Offered','sky'],['Contingencies Released','blue']]){
+  // Keep a real synthetic property link; exercise both property-only and flip links.
+  for(const url of ['https://opshub.apps.opendoor.com/property/synthetic-property',genericProperty, genericProperty+'/acquisition']){
+    const current={records:[{kind:'property',url}],facts:{'transaction side':'Acquisition','current stage':stage,'stage checked':checked,
+      'stage tag scope':'properties','stage pe type':'DIRECT_OFFER','stage evidence':'Matched current qualified property header shows '+stage+'.'}};
+    const before=JSON.stringify(current);
+    assert.equal(stageTagDescriptor(current)?.color,color);
+    assert.equal(stageTagDescriptor(current)?.scope,'flip');
+    assert.equal(JSON.stringify(current),before,'Legacy presentation compatibility never rewrites saved source/stage/time');
+    for(const changes of [
+      {'stage evidence':''}, {'stage evidence':'Customer says '+stage+'.'},
+      {'stage evidence':'Previous property header shows '+stage+'.'},
+      {'stage evidence':'Property header is not verified; customer says '+stage+'.'},
+      {'stage evidence':'Matched property header shows another stage.'},
+      {'stage checked':''}, {'transaction side':'Resale'}, {'transaction side':'Seller'},
+      {'stage tag scope':'acquisition-header'}, {'stage tag scope':'other'},
+      {'stage pe type':'INVENTORY'}, {'stage palette conflict':'true'}, {'stage tag':'{invalid}'},
+    ])assert.equal(stageTagDescriptor({...current,facts:{...current.facts,...changes}}),null,JSON.stringify(changes));
+    assert.equal(stageTagDescriptor({...current,records:[...current.records,{kind:'property',url:genericProperty.replace('synthetic-property','other-property')}]}),null);
+    assert.equal(stageTagDescriptor({...current,records:[{kind:'property',url:genericProperty+'/resale'}]}),null);
+    const typed={...current,facts:{...current.facts,'stage tag scope':'flip'}};
+    delete typed.facts['stage pe type'];delete typed.facts['stage evidence'];
+    assert.equal(stageTagDescriptor(typed)?.color,color,'Explicit flip namespace keeps its distinct source palette');
+    const untyped={...current,facts:{...current.facts}};
+    delete untyped.facts['stage tag scope'];delete untyped.facts['stage pe type'];
+    assert.equal(stageTagDescriptor(untyped)?.color,color,'Retained source evidence supports old untyped flip headers');
+  }
+}
+const preliminary=stageTagDescriptor(recordContext(acquisitionBase.replace('Current stage: Sold','Current stage: Sent, Estimated')+'\nStage tag scope: acquisition-header'));
+assert.equal(preliminary.transport.label,'Sent');assert.equal(preliminary.transport.color,'sky');
+assert.equal(preliminary.label,'Estimated');assert.equal(preliminary.color,'violet');
+assert.equal(stageTagDescriptor(recordContext(acquisitionBase.replace(/\/acquisition\)/g,')').replace('Current stage: Sold','Current stage: Sent, Estimated')))?.color,'violet','Exact comma-separated legacy pairs work with generic property links too');
+assert.equal(stageTagDescriptor(propertyContext('RESALE_BUYER_OFFER','Contingencies Released'))?.color,'emerald','Resale keeps its own palette');
+assert.equal(stageTagDescriptor(recordContext(acquisitionBase.replace('Current stage: Sold','Current stage: Accepted')+'\nStage tag scope: acquisition-header'))?.transport,undefined,'Accepted is its own state, not an invented Sent/Final pair');
+console.log('Stage tag styling: 61 typed status combinations, 14 acquisition header states, exact preliminary pair and source-bound legacy flip headers passed with source isolation and unchanged saved facts.');

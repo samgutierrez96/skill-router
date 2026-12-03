@@ -53,8 +53,10 @@ try {
     for(const [width,height] of [[1440,900],[900,720],[390,700],[640,500]]) {
       await page.setViewportSize({width,height});
       await page.evaluate(()=>showRequest('synthetic-saved'));
-      assert.equal(await page.locator('#workflow-panel').evaluate(el=>el.parentElement.classList.contains('composer-area')),true);
-      assert.equal(await page.locator('#workflow-context').getAttribute('open'),null,'Extra status starts collapsed, not the posting controls');
+      assert.equal(await page.locator('#workflow-panel').evaluate(el=>el.parentElement.classList.contains('conversation-body')),true,
+        'Saved escalation actions live in the reader, leaving the writing panel compact');
+      assert.equal(await page.locator('#workflow-panel').getAttribute('data-placement'),'overview');
+      assert.equal(await page.locator('#workflow-context').evaluate(el=>el.open),true,'Slack draft status and links are visible without a disclosure');
       assert.equal(await page.locator('#workflow-form').isVisible(),false,'One message box for ordinary follow-ups');
       assert.equal(await page.locator('.conversation-body').evaluate(el=>el.scrollHeight>el.clientHeight),true,'Fixture really requires scrolling');
       for(const position of [0,.5,1]) {
@@ -203,5 +205,5 @@ try {
   finish();await page.waitForFunction(()=>!runInFlight);
   assert.equal(await page.locator('#workflow-buttons button').count(),0,'Verified completion removes the post action');
   assert.deepEqual(errors,[]);
-  console.log('PASS: docked posting/replies across long notes, saved chats, Notes/tasks/Escalations, light/dark, narrow/short windows, stale/duplicate guards and receipt completion; fixture-only requests.');
+  console.log('PASS: sticky escalation overview and docked pending replies across long notes, saved chats, Notes/tasks/Escalations, light/dark, narrow/short windows, stale/duplicate guards and receipt completion; fixture-only requests.');
 } finally {finish?.();await browser.close();server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}

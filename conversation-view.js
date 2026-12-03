@@ -120,6 +120,13 @@
     ["FINAL","Final","emerald"],
     ["FINAL_OFFER_UNRELEASED","Final Offer Unreleased","gray"],
   ].map(([code, label, color]) => Object.freeze({code, label, color})));
+  // These broad flip-header labels are NOT Direct Offer engagement states or
+  // acquisition offer progress. Verified against OpsHub flipStatusDisplay.ts
+  // at 7990932d7ba72c459a46b8cbc424823f87477c15 (December 2, 2026).
+  const FLIP_HEADER_STATES = Object.freeze([
+    ['OFFERED', 'Offered', 'sky'],
+    ['CONTINGENCIES_RELEASED', 'Contingencies Released', 'blue'],
+  ].map(([code, label, color]) => Object.freeze({code, label, color})));
   const paletteKey = value => typeof value === 'string' ? value.trim().toUpperCase().replace(/[\s_-]+/g, '_') : '';
   function propertyRecordURL(value) {
     return typeof value === 'string' && /^https:\/\/opshub\.apps\.opendoor\.com\/property\/[a-zA-Z0-9-]+(?:\/flip\/[a-zA-Z0-9-]+(?:\/(?:acquisition|resale|reno|hold|seller-listings))?)?$/.test(value);
@@ -233,15 +240,33 @@
     let scope = paletteKey(facts['stage tag scope']);
     let peType = paletteKey(facts['stage pe type']);
     if (peType === 'ASSESSSMENT') peType = 'ASSESSMENT'; // OpsHub filter enum spelling.
+    const acquisition = /^(?:Seller\s*\/\s*)?Acquisition$/i.test(facts['transaction side'] || '')
+      && !/\/resale$/.test(property.url);
+    const flipState = FLIP_HEADER_STATES.find(state => paletteKey(state.code) === paletteKey(stage));
+    // Earlier drafts mislabeled these two *property header* values as Direct
+    // Offer domain states. Recover only the source-evidenced exact combinations,
+    // without rewriting saved facts, guessing offer progress or recoloring an
+    // actual Resale Buyer Offer's identically named emerald status.
+    const evidence = facts['stage evidence'] || '';
+    const recordedFlipHeader = acquisition && flipState
+      && /\bproperty(?:\s+page)?\s+header\b/i.test(evidence)
+      && !/\b(?:not|no|unverified|unknown|unavailable|previous|historical|stale|conflict)\b/i.test(evidence)
+      && (flipState.code === 'OFFERED' ? /\bOffered\b/i : /\bContingencies(?:[ _]+)Released\b/i).test(evidence);
+    if (recordedFlipHeader && (!scope && !peType || scope === 'PROPERTIES' && peType === 'DIRECT_OFFER')) scope = 'FLIP';
     if (!scope) {
       if (peType) scope = 'PROPERTIES';
       else if (/\/acquisition$/.test(property.url)) scope = 'ACQUISITION_HEADER';
       else if (/^(?:Seller\s*\/\s*)?Acquisition$/i.test(facts['transaction side'] || '')
-          && !/\/resale$/.test(property.url) && /^(?:Sent[\s·/—-]+)?(?:Estimated|Finalizing|Final|Accepted)$/i.test(stage.trim())) scope = 'ACQUISITION_HEADER';
+          && !/\/resale$/.test(property.url) && /^(?:Sent[\s·,/—-]+)?(?:Estimated|Finalizing|Final|Accepted)$/i.test(stage.trim())) scope = 'ACQUISITION_HEADER';
     }
     const find = (states, label) => states.find(state => paletteKey(state.code) === paletteKey(label)
       || paletteKey(state.label) === paletteKey(label)
       || state.legacy && paletteKey(state.label + ' (legacy)') === paletteKey(label));
+    if (scope === 'FLIP') {
+      if (!acquisition || peType && !(peType === 'DIRECT_OFFER' && recordedFlipHeader)) return null;
+      const state = find(FLIP_HEADER_STATES, stage);
+      return state ? {...state, key:state.code.toLowerCase().replace(/_/g,'-'), scope:'flip', profile:'FLIP'} : null;
+    }
     if (scope === 'PROPERTIES') {
       const profile = Object.hasOwn(PROPERTY_STAGE_PROFILES, peType) && PROPERTY_STAGE_PROFILES[peType];
       const state = profile && find(profile.states, stage);
@@ -249,7 +274,7 @@
     }
     if (scope !== 'ACQUISITION_HEADER' || peType && peType !== 'DIRECT_OFFER'
         || /\/resale$/.test(property.url) || /\bResale\b/i.test(facts['transaction side'] || '')) return null;
-    const combined = stage.trim().match(/^(Sent|Expired|Final Offer Unreleased)(?:\s*[·/—-]\s*|\s+)(Estimated|Finalizing|Final)$/i);
+    const combined = stage.trim().match(/^(Sent|Expired|Final Offer Unreleased)(?:\s*[·,/—-]\s*|\s+)(Estimated|Finalizing|Final)$/i);
     const state = find(ACQUISITION_HEADER_STATES, combined ? combined[2] : stage);
     if (!state) return null;
     const transport = combined && find(ACQUISITION_HEADER_STATES, combined[1]);
@@ -296,7 +321,9 @@
         badge.dataset.stageColor = preset.color;
         badge.dataset.stageProfile = preset.profile;
         if (!preset.transport && stage.trim() === preset.code) badge.textContent = preset.label;
-        badge.title = preset.scope === 'properties' ? 'OpsHub Properties · ' + preset.process : 'Matches the OpsHub acquisition header palette.';
+        badge.title = preset.scope === 'properties' ? 'OpsHub Properties · ' + preset.process
+          : preset.scope === 'flip' ? 'OpsHub property flip status. Offer progress is not supplied by this label.'
+          : 'Matches the OpsHub acquisition header palette.';
       }
     }
     status.append(badge);

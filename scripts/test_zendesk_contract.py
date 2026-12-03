@@ -84,6 +84,31 @@ class ZendeskContractTests(unittest.TestCase):
         with patch.object(Path, 'read_text', changed_recipe):
             self.assertNotEqual(before, server.workflow_source_revision('zendesk'))
 
+    def test_exact_transaction_header_owner_is_loaded_and_revision_tracked(self):
+        item = next(row for row in server.load_registry() if row['id'] == 'zendesk')
+        skill = server.read_skill(item)
+        source = Path(skill['source'])
+        rules = source.parent.parent.parent / 'AGENTS.md'
+        owned = server.owning_source_catalog().snapshot('zendesk')
+        shared = server.owning_source_catalog().runtime_snapshot('opshub-context')
+        self.assertIn(str(source), owned)
+        self.assertTrue(any(path.endswith('/opshub-context/SKILL.md') for path in shared))
+        prompt = server.build_handoff(skill, 'Synthetic exact transaction-stage check.', [])
+        self.assertIn(owned[str(rules)]['text'], prompt,
+                      'Actual handoff receives the verified output namespace/Accepted owner')
+        self.assertIn('Current stage: Sent · Estimated', prompt)
+        self.assertIn('Stage tag scope: flip', prompt)
+        # Header display and stage retrieval corrections both invalidate an old
+        # context; this check cannot dispatch a model or edit saved conversations.
+        before = server.workflow_source_revision('zendesk')
+        original = Path.read_text
+        for changed in (source, rules):
+            def revised(path, *args, **kwargs):
+                text = original(path, *args, **kwargs)
+                return text + '\nSynthetic header-owner revision.\n' if path == changed else text
+            with self.subTest(owner=changed.name), patch.object(Path, 'read_text', revised):
+                self.assertNotEqual(before, server.workflow_source_revision('zendesk'))
+
     def test_disposition_selection_owner_is_verified_loaded_and_revision_tracked(self):
         item=next(x for x in server.load_registry() if x['id']=='zendesk')
         skill=server.read_skill(item)

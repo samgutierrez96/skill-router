@@ -1,3 +1,249 @@
+# Compact input and visible next steps — local, December 2, 2026
+
+Empty inputs return to one-row Auto sizing when results arrive or saved results
+open. Invisible macro space is no longer reserved during manual resizing.
+Clipped profile/merge reviews reveal their next steps, and structured submit
+controls stay reachable while questions scroll. Unsent text, independent
+decisions and original workflow/action guards remain intact. Existing Opendoor
+styling is preserved. See `design/composer-reading-room-2026-12-02.md` for checks
+and known unrelated failures. Saved locally on preserved `codex/work`; GitHub
+awaits the 7 p.m. sync. Load with a normal safe refresh after work is idle and
+unsent input is preserved; maintenance did not refresh or operate the live app.
+
+# Roomier Slack ticket fields — local, December 2, 2026
+
+Manual ticket handoffs have a smaller pinned overview, more readable full-width
+request paragraphs and a wider copy-only Ticket fields view. One/two-field forms
+stack naturally; larger forms keep paired short values. Exact copying, editing,
+source order, blockers, receipts and guarded posting behavior are preserved.
+Opendoor brand guidance informed spacing, typography and restrained controls.
+See `design/slack-ticket-fields-2026-12-02.md` and PUBLICATION_STATUS.md for scope
+and validation. Saved locally on preserved `codex/work`; GitHub publication
+awaits the 7 p.m. sync. Frontend-only: refresh when safe after preserving unsent
+work. No live page, workflow or service was operated/refreshed/restarted.
+
+# Shared appointment evidence and actionable continuation — local, December 2, 2026
+
+The inventory-selected shared OpsHub context now routes missing appointment
+facts to bounded MCP reads before asking the operator. Existing assessment /
+Showami handoff and showing/access procedures moved from Notes-only references
+to that shared owner, with compatibility pointers retained in Notes. Escalations'
+compact and detailed sources now use that read-first gate and retain the slot
+while asking only for a separate remaining blocker. An explicitly requested
+existing thread that cannot be located offers permalink entry or Keep pending,
+never a silently substituted new post. No universal calendar-access claim is made.
+
+Router's shared reply controls recover a declarative unresolved-input handoff as
+text entry without inventing choices or treating it as an uncertain action.
+Explicit offered answers still take precedence and render as buttons. Delivery,
+posting, booking and other uncertain outcomes keep their receipt/recovery gates.
+Shared on-demand reference changes invalidate Notes/Escalations source revisions;
+their bodies load only on demand or the existing explicit source-refresh path.
+
+The skill-maintenance guidance kept business rules in their owning packages,
+with active/canonical copies and affected inventory hashes reconciled. Synthetic
+backend and isolated headless-browser checks cover all three continuation lanes,
+unknown values, exact original workflow binding, no implicit actions/receipts and
+duplicate submission guards. Validation details are in PUBLICATION_STATUS.md;
+these checks are not fresh-model or live appointment-retrieval acceptance.
+
+Saved locally on the existing Router/agent-skills branches after fetched-main
+reconciliation; publication remains with the 7 p.m. sync. No customer case,
+completed Slack/note, browser tab or service was changed/replayed. Backend
+activation still requires an explicitly approved idle restart and safe page
+refresh; this maintenance does neither.
+
+# Retained escalation source recovery — local, December 2, 2026
+
+An existing escalation blocked by source preflight now has a visible Recheck
+saved escalation control. Explicit retry/continue/proceed commands use that
+same read-only retained-session action, not an original-request replay or a new
+caller. This path refreshes changed owning instructions through the existing
+backend, retains the original action limits, and never inherits the current
+dropdown, unrelated Notes context or another active workflow. Stale views,
+newer/running work, missing service support and duplicate clicks stop safely;
+unsent composer text is preserved. Opening saved work performs no action.
+
+The owning Escalations source and its canonical agent-skills mirror also remove
+the mandatory generic continue/keep-pending question after a clean reread. A
+matching supplied contact with no duplicate/conflict evidence creates no merge
+or identity/contact choice. Genuine factual questions, manual workflow-form
+submission and uncertain mutations remain their distinct actual blockers. The
+inventoried maintainer source and both inventory hashes were updated together;
+this behavior is not duplicated in a Router business-rule overlay.
+
+Focused source-preflight, retained recovery, real headless Enter/button and
+submission tests pass, as do 17 routing/nine fast-path cases and whitespace
+checks. The wider isolated pre-change run completed 1,447 tests with one skip
+and the two previously recorded saved-wording/runtime-topics source-fingerprint
+failures; this is not a claim of a fully green suite. Tests use the locally
+configured owning packages and synthetic connectors, never live customers.
+
+Saved locally on existing branches after fetched-history/ownership review.
+The live service already supports read-only rechecks and serves the byte-matched
+updated frontend; no restart is needed for this control. Load it with an
+operator-safe page refresh after preserving unsent input. Existing sessions need
+their explicit current-source recheck; no saved conversation was rewritten or
+continued by maintenance. Existing Opendoor controls are reused. No send/post,
+browser action, service restart, commit or push; GitHub awaits the 7 p.m. sync.
+
+# Readable escalation handoffs — local, December 2, 2026
+
+After the recorded manual-send/post workflow, Sam requested the previously
+deferred layout cleanup. Saved escalations now have an overview above the note,
+visible Slack/OpsHub links and sticky pending posting controls. Completed status
+and customer-draft review no longer crowd the footer. The original automatic
+Zendesk reply draft, independent identity/email buttons, receipts and action
+guards remain intact. SMS provider controls appear only for SMS submissions;
+real route/setup blockers remain available without misleading status-only review.
+
+Saved locally on `codex/work`; no live action, working-page refresh or service
+restart. A safe page refresh loads these frontend-only changes. GitHub publication
+awaits the existing 7 p.m. sync. Focused checks pass; broader validation retains
+the source-freshness and older browser-test failures detailed in
+`design/escalation-workspace-2026-12-02.md`.
+
+# Ticket context survives escalation recovery — local, December 2, 2026
+
+Ticket-to-escalation handoffs now freeze the server-verified ticket attachment
+with the original claim before dispatch. Fresh verification/recovery receives
+that attachment along with the original request and later corrections. Retained
+replies also receive it, repairing older contextless sessions without starting a
+new escalation or requiring the operator to retype the ticket/customer details.
+
+For legacy claims without a frozen attachment, recovery reads only the originally
+bound ticket at its exact saved version. Changed, missing, running or conflicting
+contexts stop before dispatch; the active unrelated ticket is never substituted.
+An explicit bound continuation freezes its recovered attachment on its new row,
+not by rewriting the original conversation. A failed fresh verification retains
+the prior session until a replacement is returned. Existing action authorization,
+read-only verification, receipt and duplicate guards remain in place.
+
+The backend advertises `ticket_escalation_recovery_context_v1`. Activation requires
+an explicitly approved idle restart; no customer workflow is continued by the
+maintenance itself. The requested workspace/scrolling/resize/progress layout
+cleanup is deferred until Sam confirms the escalation has been sent.
+Saved locally on existing `codex/work`; publication remains with the 7 p.m. sync.
+
+Activation follow-up: Sam approved the idle restart on December 2. Fresh checks
+confirmed no running workflows or in-flight submissions before the exact
+port-4178 service was gracefully replaced. Executable, arguments, environment,
+working directory and log targets match the prior launch. The healthy service
+advertises the recovery capability and serves the byte-matched current frontend.
+All 44 checked saved-state files are byte-unchanged, with no added state files.
+No workflow continuation, customer action or browser refresh was performed.
+Layout cleanup still waits for Sam's confirmation that the escalation was sent.
+
+# Exact transaction-stage badges — local, December 2, 2026
+
+Acquisition/Resale retrieval now uses the matched transaction header rather than
+stopping at broad `Offered`. The owning Zendesk and shared OpsHub sources retain
+the actual state/progress pair: `Sent · Estimated` is preliminary and displays
+separate sky/violet tags. Comma-separated exact header pairs render too.
+Sam's clarification of acquisition `Accepted` is saved as final-offer
+availability/reception, not seller contract acceptance/signature; no extra
+progress badge or message-delivery/contract receipt is invented.
+
+Router's display-only compatibility fixes the two source-evidenced broad flip
+labels previously attributed to DIRECT_OFFER: Offered sky and Contingencies
+Released blue. It requires retained matched property-header evidence, Acquisition
+side, safe unique property link and original check time. Raw saved facts stay
+unchanged; no Estimated/Final status is inferred. Resale's similarly named
+emerald badge and all existing typed palettes remain isolated. Exact provenance
+and bounded coverage are in `design/opshub-header-palette.md`.
+
+Active source/mirror/inventory reconciliation and isolated validation are
+recorded in PUBLICATION_STATUS.md. Existing Opendoor layout and palette tokens
+are reused. This is a local frontend and owning-source update: load the frontend
+with an operator-safe idle refresh; new authorized requests receive revised
+guidance through existing source-revision handling. No saved customer draft/chat,
+external record, running request or working tab is changed or replayed.
+GitHub publication remains with the scheduled 7 p.m. synchronization.
+
+# Checked retry of source-blocked escalations — December 2, 2026
+
+The earlier source-error guard left unstarted requests with no usable Enter or
+retry path. `try again`, equivalent explicit retry commands, and the existing-
+style Try original request again button now use a dedicated server-checked
+recovery binding. They do not require New chat or retyping the caller's request.
+Opening a saved error still performs no workflow action.
+
+The server derives the exact original request and saved action mode, not the
+current composer/dropdown or another active caller. Legacy errors require their
+specific pre-dispatch failure shape plus an available durable execution journal
+with no original execution entry. Typed failures require explicit no-start and
+no-submission evidence as well as the journal check. Existing sessions, receipts,
+handoffs, closed chats, stale versions and newer/running equivalent attempts
+stop this path. Ordinary retained-workflow recovery remains separate.
+
+The version-bound retry claim is checked again while inserting its saved row,
+so parallel tabs cannot dispatch twice. It stays in the original conversation,
+retains the original record unchanged, and repeats normal source validation
+before model dispatch. A remaining source conflict stays visibly recoverable.
+Rejected retry checks retain their concrete blocker without fabricating a Verify
+outcome control or saving another customer-conversation turn. Service capability
+checks prevent an older server from misreading retry metadata as a new request.
+
+Validation: 13 focused Python preflight/retry tests, 92 focused recovery/history/
+escalation checks, actual headless Enter and button tests, selected-chat/resume
+fixtures, submission handlers, 17 routing/nine fast-path cases and whitespace
+checks pass. The wider isolated run before the final rejected-retry case ran
+1,429 tests with one skip and only the two already documented saved-wording /
+runtime-topics reference-fingerprint failures. Tests use local owning packages.
+
+Saved locally on existing `codex/work` after fetched-history review. Existing
+Opendoor-styled controls are reused. No source-rule overlay, live browser/chat
+operation, action replay, service restart, active-tab refresh, commit or push.
+The corrected backend needs an explicitly approved idle restart, then an
+operator-safe page refresh. Publication remains with the 7 p.m. sync.
+
+Activation follow-up: Sam approved this corrected backend's restart on December 2.
+The first idle check found active ticket work, which was left uninterrupted.
+After it finished, fresh checks verified zero in-flight work and the exact
+port-4178 service was replaced with its launch context preserved. The healthy
+replacement advertises `bound_source_preflight_retry` and serves the byte-matched
+current frontend. All 44 checked saved-state files are unchanged, with no added
+state files. No customer request was submitted/replayed or browser tab refreshed.
+Client activation waits for the operator's normal refresh after preserving input.
+
+# Escalation source preflight and caller isolation — December 2, 2026
+
+Escalation startup source/hash/access failures now return explicit no-start and
+no-submission evidence before any workflow or model dispatch. Final source
+revalidation uses the same handling. Earlier action receipts are unchanged; a
+failed source check on an existing workflow retains only that workflow's handle.
+The interface shows a concise existing-style notice with collapsed technical
+details, not an uncertain-action warning or an unusable Verify outcome button.
+Legacy source errors receive display-only handling, never inferred action evidence.
+
+Escalations no longer inherit the unrelated Notes session or new-call action.
+An explicit New chat still crosses that boundary, and completing its submission
+consumes that boundary so the first reply stays with the new escalation. A source
+error with no workflow cannot submit a generic reply or automatic retry. Existing
+workflows may explicitly continue under their original handle and receipt guards
+after source reconciliation; they are never redirected into a new caller.
+
+New source-preflight Python and isolated headless-interface tests pass, along
+with 56 focused Python checks, submission handlers, selected-chat/New chat/resume
+fixtures, 17 routing/nine fast-path cases and whitespace checks. The full safe
+suite ran 1,420 tests with one skip and the same two previously documented Notes
+saved-wording / Escalations runtime-topics fingerprint failures. Local source
+owner/mirror/hash checks pass for all registered operational workflows and shared
+browser/context dependencies; no skill or inventory was overwritten for this fix.
+
+Saved locally on existing `codex/work` after fetched-history review, preserving
+unrelated work. No production chat repair, live browser operation, model action,
+send/post, service restart or active-tab refresh. Backend activation requires an
+explicitly authorized idle restart; the frontend loads on a safe operator refresh.
+Publication checks/commits/push/main integration remain with the 7 p.m. sync.
+
+Activation follow-up: Sam explicitly approved the idle restart on December 2.
+The exact port-4178 listener was replaced with its executable, arguments,
+environment and working directory preserved. The new runtime is healthy and
+serves the byte-matched current frontend. All 44 checked saved-state files are
+byte-unchanged. No customer action was replayed or working browser tab refreshed;
+the frontend update loads on the operator's next safe refresh.
+
 # Escalation converted to a call note — December 1, 2026
 
 Conversation type previously stayed attached to the initial transport route.

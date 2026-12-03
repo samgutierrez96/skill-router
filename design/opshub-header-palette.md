@@ -1,5 +1,44 @@
 # Context-aware OpsHub status palettes
 
+## Specific transaction headers and broad flip labels — December 2, 2026
+
+The Acquisition/Resale transaction header is more specific than the property's
+broad flip status. New retrieval must retain the exact applicable transaction
+header and, when shown, both offer-state/progress labels. `Sent · Estimated`
+renders separate sky/violet badges; a comma between these exact labels is also
+accepted. `Accepted` remains its own amber label, not a fabricated Sent/Final
+pair. Sam clarified that this acquisition label identifies final-offer
+availability/reception, not proof of seller signature. Delivery and contract
+execution still require independent evidence. These semantics live in the
+owning Zendesk/shared OpsHub guidance, not in the presentation matcher.
+
+Read-only primary source review at `opendoor-labs/code` commit
+`7990932d7ba72c459a46b8cbc424823f87477c15` verified:
+
+- `js/packages/opshub/src/features/Flip/utils/flipStatusDisplay.ts`: Offered is
+  sky; Contingencies Released is blue. These are flip-header labels, not the
+  Properties Direct Offer domain-state vocabulary.
+- `js/packages/opshub/src/features/AcquisitionTransaction/components/AcqHeader/AcqHeader.tsx`:
+  Sent/Expired/Final Offer Unreleased may show a separate finalization badge;
+  Accepted does not require one. The existing header color families remain.
+
+The renderer supports the two verified broad flip labels under `Stage tag scope:
+flip`. For earlier drafts mislabeled `properties` / `DIRECT_OFFER`, display-only
+compatibility requires the exact label/code, Acquisition side, one safe matched
+property link, original check time and retained property-header evidence naming
+that label. Missing/negative/stale evidence, conflicting scope, another PE type,
+Resale and invalid explicit observed tags remain neutral. Raw saved facts and
+check times are never rewritten. Resale Buyer Offer / Contingencies Released
+remains emerald. Unsupported flip labels remain neutral; this is not a claim of
+complete flip-enum coverage. No display fallback infers preliminary/final status.
+
+No customer lookup, live request, chat turn, redraft, post, tab refresh or service
+restart is required to render this correction. The source-code review used no
+customer cases. Runtime facts for the already supplied examples were inspected
+read-only and were not copied into source or fixtures.
+
+## Prior verified palette inventory
+
 Checked December 1, 2026 through an explicitly authorized, read-only desktop
 browser inspection. The visible Estimated and Sent badges expose their classes
 and computed colors. The already-loaded application modules establish the other

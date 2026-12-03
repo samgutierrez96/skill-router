@@ -173,6 +173,7 @@ def workflow_source_revision(route):
     digest = hashlib.sha256((PROJECT_NATIVE_MODE + app_server.config_revision(project)).encode())
     files = corrections.instruction_files({route:Path(project)})
     files.update(browser_runtime_sources())
+    files.update(lookup_runtime_sources(include_references=True))
     if route == 'xa-quick-slack':
         files.update(owning_source_catalog().completion_snapshot(route))
     files[str(source)] = {'text':source.read_text(encoding='utf-8')}
@@ -192,10 +193,11 @@ def browser_runtime_sources():
     return owning_source_catalog().runtime_snapshot('browser-navigation')
 
 
-def lookup_runtime_sources():
-    """Exact shared identity owner, used by every native operational workflow."""
+def lookup_runtime_sources(*, include_references=False):
+    """Shared owner; version on-demand references without preloading every turn."""
     return {path:row for path,row in owning_source_catalog().runtime_snapshot('opshub-context').items()
-            if row['record'].get('destination') == 'skills/opshub-context/SKILL.md'}
+            if row['record'].get('destination') == 'skills/opshub-context/SKILL.md'
+            or include_references and Path(path).suffix == '.md'}
 
 
 def source_integrity(route, *, changed=None, before=None, owned=None, reason=None):
@@ -1634,6 +1636,7 @@ def notes_revision():
             if path.is_file() and not path.is_symlink() and path.resolve().is_relative_to(merge_source.parent.resolve()):
                 files[str(path)] = {'text':path.read_text(encoding='utf-8')}
     files.update(browser_runtime_sources())
+    files.update(lookup_runtime_sources(include_references=True))
     source = next(item for item in load_registry() if item['id'] == 'xa-notes')
     for external in (resolve_source(source['source']), resolve_source(merge['source'])):
         files[str(external)] = {'text': external.read_text(encoding='utf-8')}
@@ -1981,6 +1984,7 @@ def execute_notes_chat(query, payload, on_progress=None):
             # Exact instruction text is refreshed; executable helpers are loaded
             # on demand by the owning browser skill, never executed here.
             refresh_sources = (*corrections.instruction_files({'xa-notes': project}), resolve_source(merge['source']),
+                *lookup_runtime_sources(include_references=True),
                 *(path for path in browser if Path(path).suffix == '.md' and browser[path].get('canonical_path')))
         result = dict(run_owned_project(text, project, resolve_source(item['source']), owner_route='xa-notes',
             reasoning_effort=notes_chat.WORKFLOW_REASONING_EFFORT,
@@ -2133,9 +2137,48 @@ def saved_escalation_context(workflow_id, *, exclude_request_id=None):
         'turns':[{'request_id':row['id'], 'query':row.get('query', ''), 'state':row.get('state'),
                   'status':(row.get('data') or {}).get('status'),
                   'result':(row.get('data') or {}).get('result', '')} for row in records]}
+    references = [reference for row in records for reference in
+                  (row.get('ticketEscalation'), (row.get('data') or {}).get('ticket_escalation')) if reference]
+    if references:
+        reference = references[0]
+        if (not isinstance(reference, dict) or set(reference) != {'ticket_id', 'context_version'}
+                or not isinstance(reference['ticket_id'], str)
+                or not re.fullmatch(r'\d{5,15}', reference['ticket_id'])
+                or not isinstance(reference['context_version'], str) or not reference['context_version']
+                or any(other != reference for other in references)):
+            raise ValueError('Conflicting original ticket bindings remain. No escalation was resumed.')
+        attachments = [row['ticketEscalationContext'] for row in records if row.get('ticketEscalationContext')]
+        attachment = attachments[0] if attachments else workflow_switch.retained_ticket_context(_ticket_chats, reference)
+        if (any(other != attachment for other in attachments)
+                or not isinstance(attachment, dict) or set(attachment) != {'saved_ticket'}
+                or not isinstance(attachment['saved_ticket'], dict)
+                or attachment['saved_ticket'].get('ticket_id') != reference.get('ticket_id')
+                or attachment['saved_ticket'].get('url') != f"https://opendoor.zendesk.com/agent/tickets/{reference.get('ticket_id')}"
+                or any(isinstance(attachment['saved_ticket'].get(key), dict)
+                       and attachment['saved_ticket'][key].get('ticket_id', reference['ticket_id']) != reference['ticket_id']
+                       for key in ('ticket_review', 'conversation_snapshot'))):
+            raise ValueError('The original ticket attachment conflicts with its saved binding. Nothing was resumed.')
+        context['saved_ticket'] = copy.deepcopy(attachment['saved_ticket'])
+        context['ticket_escalation'] = copy.deepcopy(reference)
     if len(json.dumps(context)) > 100000:
         raise ValueError('This saved escalation is too large to recover safely. Review its original conversation; nothing was repeated.')
     return context
+
+
+def retain_ticket_escalation_attachment(request_id, workflow_id, context):
+    """Freeze recovered legacy evidence on this new, authorized continuation only."""
+    if not context or not context.get('saved_ticket'):
+        return
+    with _chat_history.lock:
+        current = _chat_history.items.get(request_id)
+        if current is None:
+            return
+        if (current.get('state') != 'running' or current.get('route') != 'xa-quick-slack'
+                or current.get('workflowId') != workflow_id):
+            raise ValueError('The selected escalation changed before ticket context could be retained. Nothing was resumed.')
+        current['ticketEscalation'] = copy.deepcopy(context['ticket_escalation'])
+        current['ticketEscalationContext'] = {'saved_ticket':copy.deepcopy(context['saved_ticket'])}
+        _chat_history._save()
 
 
 def verify_recorded_escalation_post(request_id, expected_updated_at):
@@ -3520,6 +3563,17 @@ def same_call_note_update_requested(query, call_id):
                if _chat_history.conversation_key(row) == 'notes:' + call_id)
 
 
+def escalation_source_blocker(error, workflow_id=None):
+    """Only call before escalation dispatch; never infer prior action outcomes."""
+    return {'status':'error', 'route':'xa-quick-slack', 'response_kind':'source_preflight',
+        'request_started':False, 'turn_submitted':False, 'recovery_action':'source_check',
+        'message':'The local escalation sources could not be verified. This attempt did not run; '
+            'nothing was sent or posted by this attempt. Reconcile the sources in Codex before '
+            + ('continuing this same saved workflow. Any earlier workflow outcomes are unchanged.'
+               if workflow_id else 'starting the original request again.'),
+        'source_error':str(error), **({'workflow_id':workflow_id} if workflow_id else {})}
+
+
 def execute_with_codex(prompt: str, skill_id: str, *, mode: str | None = None, query: str = "", note: str = "", payload: dict | None = None, on_progress=None, escalation_mode="draft",
                        workflow_id=None, workflow_action=None, request_id=None, task_workflow_id=None, handoff_context=None, completion_version=None, resume_request=False) -> dict:
     global _worker
@@ -3601,11 +3655,21 @@ never invent tool results. Keep all approval and connector restrictions in force
                            project_native=True, ready_mcp='zendesk', on_progress=on_progress)
     if mode is None and skill_id == "xa-quick-slack" and (request_id or workflow_id or escalation_mode == "send_and_post"):
         item = next(entry for entry in load_registry() if entry["id"] == skill_id)
-        revision = workflow_source_revision(skill_id)
-        completion = escalation_completion.Completion(owning_source_catalog().completion_snapshot(skill_id),
-            workflow_workspace(skill_id), revision)
+        try:
+            revision = workflow_source_revision(skill_id)
+            completion = escalation_completion.Completion(owning_source_catalog().completion_snapshot(skill_id),
+                workflow_workspace(skill_id), revision)
+        except (ValueError, OSError, KeyError) as exc:
+            # This check precedes workflow/model dispatch. Do not turn a local
+            # source update into an uncertain Slack/CONTACT outcome or invent
+            # a session that could later be resumed against another caller.
+            return escalation_source_blocker(exc, workflow_id)
+        saved_context = saved_escalation_context(workflow_id, exclude_request_id=request_id)
+        retain_ticket_escalation_attachment(request_id, workflow_id, saved_context)
         def run_escalation(query, action_mode, thread_id, context):
             request_text = workflow_switch.handoff_prompt(query, handoff_context) if handoff_context and not thread_id else query
+            if thread_id and saved_context and saved_context.get('saved_ticket'):
+                request_text = workflow_switch.ticket_continuation_prompt(request_text, saved_context['saved_ticket'])
             # Refresh exact owners in the retained session only when the user
             # explicitly rechecks changed guidance; never restart the live case.
             refresh = bool(action_mode == 'recheck' and thread_id and workflow_id
@@ -3618,7 +3682,8 @@ never invent tool results. Keep all approval and connector restrictions in force
                                  **({'attach_source':True} if refresh or (not thread_id
                                      and os.environ.get('SKILL_ROUTER_CODEX_TRANSPORT', 'app-server') == 'app-server') else {}),
                                  **({'native_refresh_sources':
-                                     (workflow_workspace(skill_id) / 'AGENTS.md',)} if refresh else {}))
+                                     (workflow_workspace(skill_id) / 'AGENTS.md',
+                                      *lookup_runtime_sources(include_references=True))} if refresh else {}))
             if refresh and result.get('source_attachment_sha256') and revision == workflow_source_revision(skill_id):
                 result['loaded_instruction_revision'] = revision
             prepared = completion.prepare(result)
@@ -3629,13 +3694,16 @@ never invent tool results. Keep all approval and connector restrictions in force
             result["session_id"] = result.pop("thread_id", None)
             return result
         with _native_source_locks[skill_id]:
-            if revision != workflow_source_revision(skill_id):
-                return {'status':'needs_input','message':'Escalation sources changed before execution. No action started.'}
+            try:
+                if revision != workflow_source_revision(skill_id):
+                    return escalation_source_blocker('Escalation sources changed before execution.', workflow_id)
+            except (ValueError, OSError, KeyError) as exc:
+                return escalation_source_blocker(exc, workflow_id)
             return _escalation_workflows.execute(query or prompt, run_escalation,
                 requested=escalation_mode, workflow_id=workflow_id,
                 action=workflow_action, request_id=request_id, provider_id="codex-" + PROJECT_NATIVE_MODE, project_native=True,
                 source_revision=revision, completion=completion, completion_version=completion_version,
-                saved_context=saved_escalation_context(workflow_id, exclude_request_id=request_id),
+                saved_context=saved_context,
                 **({'resume':True} if resume_request else {}))
     if mode is None and skill_id in {"xa-notes", "xa-quick-slack", "zendesk"}:
         item = next(entry for entry in load_registry() if entry["id"] == skill_id)
@@ -3762,6 +3830,7 @@ class Handler(SimpleHTTPRequestHandler):
                             "private_macro_learning": True,
                             "zendesk_merge_followup": True,
                             "bound_workflow_resume": True,
+                            "bound_source_preflight_retry": True,
                             "selected_chat_continuity": True,
                             "local_chat_completion": True,
                             "evidence_workflow_checkpoints": True,
@@ -3788,6 +3857,7 @@ class Handler(SimpleHTTPRequestHandler):
                             "parallel_saved_notes_sessions": True,
                             "parallel_merge_workflows": True,
                             "ticket_escalation_request_boundary_v2": True,
+                            "ticket_escalation_recovery_context_v1": True,
                             "ticket_thread_updates_v1": True,
                             "ticket_escalation_reply_drafts_v1": True,
                             "ticket_incident_actions_v1": True,
@@ -4513,6 +4583,7 @@ class Handler(SimpleHTTPRequestHandler):
             control = None
             history_started = False
             source_requested = False
+            preflight_retrying = False
             ticket_id = None
             try:
                 request_started = time.perf_counter()
@@ -4536,7 +4607,11 @@ class Handler(SimpleHTTPRequestHandler):
                 if not query:
                     self.send_json({"status": "error", "message": "Enter a request first."}, 400)
                     return
-                if chat_continuity.completion_only(query):
+                preflight_retrying = payload.get('source_preflight_retry') is not None
+                if preflight_retrying:
+                    payload = workflow_resume.prepare_preflight_retry(_chat_history, _escalation_workflows, payload)
+                    query = payload['query']
+                elif chat_continuity.completion_only(query):
                     receipt = chat_continuity.complete(_chat_history,payload.get('chat_binding'),query)
                     self.send_json(receipt)
                     return
@@ -4544,7 +4619,8 @@ class Handler(SimpleHTTPRequestHandler):
                 if resuming:
                     payload = workflow_resume.prepare(_chat_history, payload)
                     query = payload['query']
-                payload = chat_continuity.bind_reply(_chat_history, payload)
+                if not preflight_retrying:
+                    payload = chat_continuity.bind_reply(_chat_history, payload)
                 chat_continuity.assert_open_context(_chat_history,payload)
                 payload = bind_notes_correction(query, payload)
                 request_id = str(payload.get('request_id') or uuid.uuid4().hex)
@@ -4894,6 +4970,9 @@ class Handler(SimpleHTTPRequestHandler):
                     self.send_json(response)
             except ValueError as exc:
                 failure = {"status":"error", "message":str(exc)}
+                if preflight_retrying and not history_started:
+                    failure.update(route='xa-quick-slack',response_kind='source_retry_blocked',
+                                   request_started=False,turn_submitted=False)
                 if ticket_id:
                     failure.update(ticket_id=ticket_id, route='zendesk')
                 if history_started and (payload.get('notes_chat_context') or {}).get('action') == 'follow_up':

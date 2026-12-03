@@ -212,6 +212,26 @@ class RecoveryTests(unittest.TestCase):
                     action='reply', request_id='answer', source_revision='new')
                 self.assertEqual(calls[1][1:3], ('send_and_post', 'original-session'))
 
+    def test_clean_recheck_does_not_invent_a_contact_or_continue_question(self):
+        flows = escalations.Workflows()
+        first = flows.execute('Seller called; escalate to Example Advisor.', lambda *args: {
+            'status':'finished', 'session_id':'original', 'result':'Escalation prepared.'},
+            requested='send_and_post', request_id='original', source_revision='old')
+        result = ('The retained caller matches the supplied contact details. No contact changes are needed. '
+                  'Nothing was changed. The Showami workflow still requires manual submission; '
+                  'submission and note posting are not confirmed.')
+        calls = []
+        checked = flows.execute('check again', lambda *args: calls.append(args) or {
+            'status':'finished', 'session_id':'original', 'loaded_instruction_revision':'new', 'result':result},
+            workflow_id=first['workflow_id'], action='recheck', request_id='checked', source_revision='new')
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][1:3], ('recheck', 'original'))
+        self.assertFalse(checked.get('needs_input'))
+        self.assertFalse(checked['workflow'].get('question'))
+        self.assertEqual(checked['result'], result)
+        self.assertEqual(flows.items[first['workflow_id']]['mode'], 'send_and_post')
+        self.assertNotIn('posted_note', checked['workflow'])
+
     def test_server_recheck_refreshes_exact_sources_only_when_changed(self):
         flows = server._escalation_workflows
         first = flows.execute('Escalate to Alex Example', lambda *args: {
@@ -231,7 +251,8 @@ class RecoveryTests(unittest.TestCase):
             self.assertEqual(model.call_args.kwargs.get('attach_source', False), index == 0)
             if index == 0:
                 self.assertEqual(model.call_args.kwargs['native_refresh_sources'],
-                    (server.workflow_workspace('xa-quick-slack') / 'AGENTS.md',))
+                                 (server.workflow_workspace('xa-quick-slack') / 'AGENTS.md',
+                                  *server.lookup_runtime_sources(include_references=True)))
 
     def test_final_factual_answer_after_recheck_keeps_send_and_post_scope(self):
         # Transport regression only: the owning skill decides when evidence is

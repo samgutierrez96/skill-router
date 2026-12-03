@@ -415,8 +415,9 @@ try{
   // SMS delivery setup never blocks independent disposition/status updates.
   await page.evaluate(()=>{requestRuns.ticketHistory=[];TicketReview.instance.clear();});
   smsApplicable=true;emailAllowed=false;await render('Synthetic SMS reply.');await load();
-  assert.equal(await page.locator('[data-ticket-sms-blocker]').isVisible(),true);
-  assert.match(await page.locator('[data-ticket-sms-blocker]').textContent(),/Text trigger is missing/);
+  assert.equal(await page.locator('[data-ticket-sms-blocker]').count(),0,'Status-only review must not carry a contradictory SMS-send warning');
+  assert.match(await page.locator('.ticket-submit-delivery-details').textContent(),/Text trigger is missing/,'The actual route blocker stays available in delivery details');
+  assert.equal(await page.getByLabel('SMS provider',{exact:true}).isVisible(),false,'Do not show an unavailable provider in a status-only submission');
   assert.equal(await page.locator('.ticket-submit-panel').isVisible(),true);
   assert.equal(await page.getByLabel('What to submit',{exact:true}).inputValue(),'fields_only');
   smsAllowed=true;editableFields=true;prefilled=true;await render('Synthetic SMS reply.');await load();
@@ -426,6 +427,7 @@ try{
   assert.equal(await page.getByLabel('SMS provider',{exact:true}).isEnabled(),true);
   await page.getByLabel('What to submit',{exact:true}).selectOption('internal_note');
   assert.equal(await page.getByLabel('SMS provider',{exact:true}).isDisabled(),true,'An internal note cannot select an SMS provider');
+  assert.equal(await page.getByLabel('SMS provider',{exact:true}).isVisible(),false,'Internal notes have no irrelevant SMS selector');
   await page.getByLabel('What to submit',{exact:true}).selectOption('sms_reply');
   assert.equal(await page.locator('[data-ticket-disposition]').textContent(),'Disposition','Disposition is channel-neutral');
   const beforeAssigneePrepare=countAction('prepare');
@@ -637,6 +639,8 @@ try{
   deliveryFails=false;await page.getByRole('button',{name:'Retry delivery checks',exact:true}).click();
   await page.waitForFunction(()=>!document.querySelector('[data-delivery-status]'));
   assert.equal(await page.getByLabel('What to submit',{exact:true}).inputValue(),'sms_reply','Unchanged automatic mode can choose the verified SMS route');
+  assert.equal(await page.getByLabel('SMS provider',{exact:true}).isVisible(),true,'A verified SMS reply shows its actual sending provider');
+  assert.doesNotMatch(await page.locator('#ticket-disposition').innerText(),/SMS provider unavailable|SMS sending unavailable/,'Loaded route replaces provisional availability text');
   assert.equal(countAction('submit'),beforeSplitSubmit,'Loading or retrying delivery makes no submission');
   // An older uncertain reply must remain visible above the new draft.
   splitDelivery=false;extraSaved={...last,state:'unconfirmed',approval_id:'e'.repeat(32),ticket_id:'5123456',mode:'sms_reply',body:'Synthetic earlier reply.',context:{...context(),incoming_id:19}};

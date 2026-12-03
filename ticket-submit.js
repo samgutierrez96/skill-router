@@ -278,9 +278,9 @@
       if(statusBanner?.isConnected&&output.firstElementChild!==statusBanner)output.prepend(statusBanner);
       let smsBlocker=output.querySelector('[data-ticket-sms-blocker]');
       const sms=options?.context.sms;
-      if(sms?.applicable&&!sms.allowed&&!sms.deferred){
+      if(sms?.applicable&&!sms.allowed&&!sms.deferred&&mode==='sms_reply'&&!sentReply()){
         if(!smsBlocker){smsBlocker=make('p');smsBlocker.dataset.ticketSmsBlocker='';smsBlocker.className='ticket-submit-hint';smsBlocker.setAttribute('role','status');output.prepend(smsBlocker);}
-        const text='SMS sending unavailable: '+sms.reason+' Disposition and status updates are still available.';if(smsBlocker.textContent!==text)smsBlocker.textContent=text;
+        const text='SMS sending is not currently verified in Router: '+sms.reason+' Disposition and status updates are still available.';if(smsBlocker.textContent!==text)smsBlocker.textContent=text;
       }else smsBlocker?.remove();
       const sent=options&&sentReply(),duplicate=options&&mode!=='fields_only'&&sentAction(mode);
       const notice=panel.querySelector('[data-submit-sent]');
@@ -288,7 +288,10 @@
       notice.textContent=sent?(sent.mode==='sms_reply'?'✓ SMS reply recorded in Zendesk. Delivery is not verified. Finish with disposition/status only; do not resend.':'✓ Reply already sent — recorded in Zendesk. This does not mean the ticket is solved. Finish with disposition/status only; the reply will not be sent again.') :'';
       const modeSelect=panel.querySelector('[aria-label="What to submit"]');
       const providerSelect=panel.querySelector('[data-sms-provider]');
-      if(providerSelect){const disabled=mode!=='sms_reply'||!options.context.sms?.allowed;if(providerSelect.disabled!==disabled)providerSelect.disabled=disabled;}
+      if(providerSelect){
+        providerSelect.parentElement.hidden=mode!=='sms_reply';
+        const disabled=mode!=='sms_reply'||!options.context.sms?.allowed;if(providerSelect.disabled!==disabled)providerSelect.disabled=disabled;
+      }
       const providerDetails=panel.querySelector('[data-sms-provider-details]');
       if(providerDetails)providerDetails.hidden=mode!=='sms_reply';
       if(modeSelect)for(const choice of modeSelect.options){
@@ -745,8 +748,8 @@
       }
       const sms=options.context.sms,provider=area.querySelector('[data-sms-provider]');
       if(provider){
-        provider.parentElement.hidden=!(sms?.applicable||sms?.allowed);
-        const choice=provider.options[0],value=sms?.allowed?smsProviderKey():'',title=sms?.allowed?smsProviderLabel(smsProviderKey()):'SMS provider unavailable';
+        provider.parentElement.hidden=mode!=='sms_reply';
+        const choice=provider.options[0],value=sms?.allowed?smsProviderKey():'',title=sms?.allowed?smsProviderLabel(smsProviderKey()):sms?.deferred?'Checking SMS provider…':'SMS route not verified';
         if(choice.value!==value)choice.value=value;if(choice.textContent!==title)choice.textContent=title;
         if(provider.value!==smsProvider)provider.value=smsProvider;
       }
@@ -757,7 +760,7 @@
       }
       const unavailable=area.querySelector('.ticket-submit-delivery-details');
       if(unavailable){
-        unavailable.hidden=replyAllowed();
+        unavailable.hidden=replyAllowed()||Boolean(options.delivery_deferred)||Boolean(sentReply());
         const text=sms?.applicable?sms.reason:options.context.email.reason;
         if(unavailable.lastElementChild.textContent!==text)unavailable.lastElementChild.textContent=text||'';
       }
@@ -786,7 +789,7 @@
       {
         const label=make('label','SMS provider'),provider=make('select');
         provider.setAttribute('aria-label','SMS provider');provider.dataset.smsProvider='';provider.dataset.fieldId='sms-provider';
-        const choice=make('option',options.context.sms?.allowed?smsProviderLabel(smsProviderKey()):'SMS provider unavailable');
+        const choice=make('option',options.context.sms?.allowed?smsProviderLabel(smsProviderKey()):options.context.sms?.deferred?'Checking SMS provider…':'SMS route not verified');
         choice.value=options.context.sms?.allowed?smsProviderKey():'';provider.append(choice);provider.value=smsProvider;
         provider.addEventListener('change',()=>{smsProvider=provider.value;invalidate();});label.append(provider);layout.append(label);
         const details=make('p');

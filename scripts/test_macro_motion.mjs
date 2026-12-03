@@ -79,7 +79,8 @@ try{
   assert.equal(await menu.isVisible(),false);
   assert.equal(await query.evaluate(node=>node===document.activeElement),true);
   assert.equal((await anchor.boundingBox()).height,24,'Insertion leaves only its compact feedback row');
-  assert(Math.abs((await query.boundingBox()).y-baseline.y)<=1,'Click insertion does not bounce the field');
+  assert(Math.abs((await query.boundingBox()).y+(await query.boundingBox()).height-baseline.y-baseline.height)<=1,
+    'A compact field grows upward only for the inserted second line; its bottom stays anchored');
   await query.press('ControlOrMeta+z');await settle();
   assert.equal(await query.inputValue(),'appraiser called to view lis');
   assert.deepEqual(await binding(),original,'Presentation never changes the retained caller or request');

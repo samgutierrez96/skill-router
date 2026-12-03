@@ -324,7 +324,20 @@
       const choices = paragraphs[index + 1]?.match(/^(?:[ \t]*(?:[-*•]|\d+[.)])[ \t]+[^?\r\n]+(?:\r?\n|$))+/)?.[0];
       questions.push(paragraphs[index].trim() + (choices ? '\n' + choices.trim() : ''));
     }
-    return questions.join('\n\n');
+    return questions.join('\n\n') || unresolvedRequirement(outside);
+  }
+  function unresolvedRequirement(value) {
+    // Missing input is not an uncertain send/post. Keep the source's exact
+    // sentence and offer entry only; never invent choices or action authority.
+    const outside = String(value || '').replace(/```[\s\S]*?(?:```|$)/g, '')
+      .replace(/^[ \t]*>[^\n]*/gm, '');
+    const pattern = /(?:^|\n|[.!?][ \t]+)((?:Only[ \t]+)?(?:the|a|an|your)[ \t]+[^\n.!?]{2,160}?[ \t]+(?:remains?|is still|are still)[ \t]+unresolved[.!]?)/gi;
+    for (const match of outside.matchAll(pattern)) {
+      const sentence = match[1].trim();
+      const field = /\b(?:inputs?|details?|facts?|reference|link|permalink|identifier|identity|name|email|address|phone|date|time|window|zone|thread|choice|selection|recipient|assignee|contact|caller)\b/i.test(sentence);
+      if (field && !/\b(?:outcome|result|receipt|completion|delivery|sending|posting|mutation|write|booking|send|sent|post|posted|delivered|status|confirmation)\b/i.test(sentence)) return sentence;
+    }
+    return '';
   }
   function reportedBlocker(data = {}) {
     if (data.note_status?.version === 1 && data.note_status.state === 'confirmed'
@@ -1342,7 +1355,7 @@
   api.hqiReports = hqiReports;
   api.noteCorrectionPresentation = noteCorrectionPresentation;
   api.contactWorkflowLabel = contactWorkflowLabel;
-  Object.assign(api, {withoutManualFormReminders, workflowTicketHandoff});
+  Object.assign(api, {withoutManualFormReminders, workflowTicketHandoff, unresolvedRequirement});
   Object.assign(api, {workflowNames, mentionedWorkflows, workflowActivities});
   if (typeof module !== 'undefined') module.exports = api;
   root.HistoryView = api;

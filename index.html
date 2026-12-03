@@ -1819,7 +1819,7 @@
         button.hidden = route === 'zendesk' && resolved;
         // A finished ticket is not an escalation. Keep real retained escalation
         // controls available in their own workflow, independent of ticket status.
-        document.querySelector('#escalation-controls').hidden = !(route === 'xa-quick-slack' && displayedConversationType() !== 'notes'
+        document.querySelector('#escalation-controls').hidden = !(route === 'xa-quick-slack' && !activeWorkflow && displayedConversationType() !== 'notes'
           || (route === 'zendesk' && Boolean(activeTicket) && !resolved));
         button.disabled = !chat;
         button.textContent = 'Escalate…';
@@ -2941,7 +2941,7 @@
               naturalInput = Math.max(naturalInput, Math.min(240, input.scrollHeight));
             }
             const enabled = anchor.dataset.enabled === 'true';
-            const tray = enabled && (preferred != null || !menu.hidden);
+            const tray = enabled && !menu.hidden;
             // Measure the current rows, including pending questions and ticket
             // actions. They are never clipped to make a stored size fit.
             const formChrome = height(form) - height(input);
@@ -3024,6 +3024,9 @@
         handle.addEventListener('keydown', event => {
           if (event.key === 'Escape' && drag) { event.preventDefault(); finish(true); return; }
           if (drag) return;
+          // Focusing the divider closes suggestions. Recompute their released
+          // space before Home/End reads the bounds, not a frame afterward.
+          resize();
           const now = height(footer), step = event.shiftKey ? 40 : 10;
           const next = {ArrowUp:now + step, ArrowDown:now - step,
             Home:Number(handle.getAttribute('aria-valuemin')), End:Number(handle.getAttribute('aria-valuemax'))}[event.key];
@@ -3032,6 +3035,9 @@
           preferred = Math.max(Number(handle.getAttribute('aria-valuemin')), Math.min(Number(handle.getAttribute('aria-valuemax')), next));
           remember(); resize();
         });
+        // Keep the field/suggestion focus until the click is delivered; closing
+        // the tray on pointerdown would move this small toolbar target away.
+        reset.addEventListener('pointerdown', event => { event.preventDefault(); event.stopPropagation(); });
         reset.addEventListener('click', automatic);
         window.addEventListener('blur', () => finish(true));
         window.addEventListener('resize', () => { finish(true); schedule(); });
@@ -3040,7 +3046,14 @@
         new MutationObserver(schedule).observe(footer, {subtree:true,childList:true,characterData:true,
           attributes:true,attributeFilter:['hidden','open']});
         resize(true);
-        return {resize};
+        // A completed/newly opened result is for reading. Old writing-panel
+        // sizes must not crowd its next step; never clear or resize an unsent
+        // draft as a side effect of receiving a background result.
+        function readResult() {
+          if (input.value.trim() || drag) return;
+          preferred = null; naturalInput = 0; remember(); resize(true);
+        }
+        return {resize,readResult};
       })();
 
       function discardComposerDraft() {
@@ -3193,9 +3206,14 @@
         const dialog = make('dialog', null, 'ticket-submit-modal'); dialog.id = 'workflow-ticket-dialog';
         dialog.setAttribute('aria-labelledby','workflow-ticket-dialog-title');
         const header = make('header', null, 'ticket-submit-modal-header');
+        const intro = make('div');
         const heading = make('h2','Ticket fields'); heading.id = 'workflow-ticket-dialog-title';
+        const description = make('p','Copy each field into the matching Slack form field. Nothing is submitted here.');
+        description.id = 'workflow-ticket-dialog-description';
+        dialog.setAttribute('aria-describedby',description.id);
+        intro.append(heading,description);
         const close = make('button','Close','secondary'); close.type = 'button';
-        close.addEventListener('click', () => dialog.close()); header.append(heading,close);
+        close.addEventListener('click', () => dialog.close()); header.append(intro,close);
         const body = make('div', null, 'ticket-submit-modal-scroll');
         const destination = ticket.querySelector('.workflow-ticket-destination');
         if (destination) body.append(make('p',destination.textContent,'workflow-ticket-destination'));
@@ -3208,7 +3226,7 @@
           const editor = source.querySelector('textarea');
           const text = editor && !editor.hidden ? editor.value : source.querySelector('pre').textContent;
           allFields.push(label + ':\n' + text);
-          const copy = make('button','Copy','copy'); copy.type = 'button'; copy.setAttribute('aria-label',`Copy ${label.toLowerCase()}`);
+          const copy = make('button','Copy','copy secondary'); copy.type = 'button'; copy.setAttribute('aria-label',`Copy ${label.toLowerCase()}`);
           copy.addEventListener('click', () => copyText(text,copy));
           row.append(make('h2',label),copy); card.append(row,make('pre',text)); grid.append(card);
         }
@@ -3574,7 +3592,9 @@
           const card = document.createElement('section');
           card.className = 'copy-card';
           card.dataset.sourceOrder = sourceOrder;
-          if (kind === 'workflow-field' && (content.length > 140 || content.includes('\n'))) card.style.gridColumn = '1 / -1';
+          // Paragraphs need a reading row, not half a card beside another value.
+          // This is presentation only: labels, field order and copy text stay exact.
+          if (kind === 'workflow-field' && (content.length > 100 || content.includes('\n'))) card.style.gridColumn = '1 / -1';
           card.dataset.originalText = content;
           card.dataset.savedText = content;
           card.dataset.deliverable = kind || (route === 'zendesk' ? ['customer-reply', 'internal-note'][index] || 'additional' : 'workflow');
@@ -3881,18 +3901,43 @@
       workflowPanelBody.addEventListener('scroll', updateWorkflowScrollHint, {passive:true});
       new ResizeObserver(updateWorkflowScrollHint).observe(workflowPanelBody);
       function renderWorkflow(data) {
+        data = restoreEscalationQuestion(data);
         renderWorkflowContent(data);
         const structuredFields = workflowForm.dataset.structuredFields === 'true';
+        // Saved escalation status is part of the case, not the writing panel.
+        // Move the original guarded controls; never clone an action or turn a
+        // presentation change into another workflow request.
+        const overview = data.route === 'xa-quick-slack' && !workflowPanel.hidden
+          && !data.notes_chat && !data.task_workflow_id && !structuredFields
+          && !workflowForm.replyGuard
+          && !HistoryView.inputQuestion(data.input_question || data.workflow?.question || '');
+        const overviewReceipts = overview && HistoryView.escalationReceipts(data.workflow,data);
+        const ticketFields = Boolean(overview && /^---[ \t]+WORKFLOW TICKET[ \t]+---[ \t]*$/m.test(data.result || ''));
+        workflowPanel.dataset.ticketFields = String(ticketFields);
+        // This exact stock sentence repeats the manual-submit help immediately
+        // above it. Never suppress a concrete blocker, link, or action receipt.
+        const repeatedTicketHelp = ticketFields && data.workflow?.stage === 'prepared'
+          && !data.workflow.blocker_code && !data.blockers?.length && !data.recovery_required && !data.source_refresh_required
+          && !overviewReceipts.sent && !overviewReceipts.posted
+          && /^Workflow ticket prepared\. After submitting it, click Post OpsHub note\.$/.test((data.workflow.message || '').trim());
+        // The receipt-derived heading already states these two outcomes. Omit
+        // only an empty/generic confirmation, never a case-specific blocker.
+        workflowMessage.hidden = Boolean(repeatedTicketHelp || overview && overviewReceipts.sent && overviewReceipts.posted
+          && !HistoryView.pendingOutcome(data)
+          && /^(?:Slack delivery and the OpsHub note are confirmed[.!]?)?$/i.test((data.workflow?.message || data.message || '').trim()));
         // A short review belongs beside its outcome, not across an empty reader
         // from it. Deliverables keep the dock so long notes never bury actions.
         const inlineReview = Boolean(!structuredFields && workflowForm.replyGuard && !workflowPanel.hidden
           && !/```|^---[ \t]+SLACK[ \t]+---/m.test(data.result || ''));
-        workflowPanel.dataset.placement = inlineReview ? 'inline' : structuredFields ? 'form' : 'dock';
-        const panelHome = document.querySelector(structuredFields || inlineReview ? '.conversation-body' : '.composer-area');
-        if (workflowPanel.parentElement !== panelHome) {
-          if (structuredFields || inlineReview) panelHome.insertBefore(workflowPanel, output.nextSibling);
+        workflowPanel.dataset.placement = overview ? 'overview' : inlineReview ? 'inline' : structuredFields ? 'form' : 'dock';
+        const panelHome = document.querySelector(overview || structuredFields || inlineReview ? '.conversation-body' : '.composer-area');
+        if (workflowPanel.parentElement !== panelHome || overview || workflowPanel.dataset.previousPlacement === 'overview') {
+          if (overview) panelHome.insertBefore(workflowPanel, output);
+          else if (structuredFields || inlineReview) panelHome.insertBefore(workflowPanel, output.nextSibling);
           else panelHome.prepend(workflowPanel);
         }
+        workflowPanel.dataset.previousPlacement = workflowPanel.dataset.placement;
+        if (overview) document.querySelector('#escalation-controls').hidden = true;
         const multipleDecisions = workflowButtons.querySelectorAll('.reply-decision').length > 1;
         const compactTask = Boolean(data.task_workflow_id && data.task_route !== 'xa-notes'
           && !multipleDecisions && !workflowForm.replyGuard);
@@ -3931,9 +3976,9 @@
           && ['', 'Reply here if the workflow asks for information. Your reply keeps the same verified context.',
             'Posting pending. Answer below to continue the original request.',
             'Your reply stays in the notes chat with this caller.'].includes((workflowMessage.textContent || '').trim()));
-        context.open = layout === 'reply';
+        context.open = overview || layout === 'reply';
         const summary = context.querySelector('summary');
-        if (summary) summary.hidden = layout === 'reply';
+        if (summary) summary.hidden = overview || layout === 'reply';
         workflowPanel.scrollTop = 0;
         workflowPanelBody.scrollTop = 0;
         const replyShortcut = document.querySelector('#workflow-reply-shortcut');
@@ -3941,6 +3986,19 @@
           || (!structuredFields && Boolean(workflowForm.replyGuard));
         replyShortcut.textContent = structuredFields ? 'Answer question ↑' : displayedConversationType(data) === 'notes' ? 'Add note details' : 'Add escalation details';
         updateWorkflowScrollHint();
+        if ((structuredFields || inlineReview) && !workflowPanel.hidden && !input.value.trim()) {
+          const view = outputVersion, guard = workflowForm.replyGuard;
+          requestAnimationFrame(() => {
+            // Reveal only this still-current review. Do not focus, answer,
+            // resume a worker, or scroll a different/newer conversation.
+            if (view !== outputVersion || workflowForm.replyGuard !== guard || !guard?.()
+                || workflowPanel.hidden || input.value.trim()) return;
+            const reader = document.querySelector('.conversation-body');
+            const card = workflowPanel.getBoundingClientRect(), bounds = reader.getBoundingClientRect();
+            if (card.bottom > bounds.bottom && card.top > bounds.top)
+              reader.scrollTop += card.top - bounds.top;
+          });
+        }
       }
 
       function displayedConversationType(data) {
@@ -3975,7 +4033,6 @@
         workflowForm.dataset.structuredFields = 'false';
         workflowForm.dataset.choiceButtons = 'false';
         workflowContinue.disabled = runInFlight;
-        data = restoreEscalationQuestion(data);
         const pending = HistoryView.pendingOutcome(data);
         if ((data.notes_chat || data.task_workflow_id) && pending && !pending.question) {
           // The visible outcome card already contains the blocker. Keep the
@@ -4164,9 +4221,9 @@
           ? 'Create a Slack draft below, then send it manually in Slack.'
           : noteOnly ? 'Continue this call note' : 'Continue this escalation');
         if (settledNoteOnly) workflowQuestion.textContent = '';
-        if (!receipts.posted && state.draft_id && ['drafted','integration_blocked','approval_blocked'].includes(state.stage)) workflowQuestion.textContent = 'After sending Slack manually, click Post it';
+        if (!receipts.posted && state.draft_id && ['drafted','integration_blocked','approval_blocked'].includes(state.stage)) workflowQuestion.textContent = 'Open Slack → Drafts & sent and send the draft. Then click Post it here to post the OpsHub note.';
         if (postedAwaitingSlack) workflowQuestion.textContent = 'The OpsHub note is already posted. Check saved Slack receipts; do not send or post again.';
-        if (workflowTicketPost) workflowQuestion.textContent = 'After submitting the ticket or sending the escalation in Slack, click Post it. If unsure whether the note was already posted, verify current state first.';
+        if (workflowTicketPost) workflowQuestion.textContent = 'After submitting the ticket in Slack, click Post it. Unsure whether the note was posted? Verify current state first.';
         if (data.source_refresh_required) workflowQuestion.textContent = 'Recheck the current records here. Nothing will be sent or posted; your remaining choices will appear afterward.';
         if (activeWorkflow && needsReply) renderReplyChoices(inputQuestion, activeWorkflow, null, data.result || '', data.display_reply_choices);
         if (ticketQuestion) {
@@ -5062,7 +5119,8 @@
         workflowForm.dataset.answerOpen = choices.length ? 'true' : 'false';
         workflowForm.dataset.choiceButtons = String(choices.length > 0);
         if (!choices.length) {
-          choices.push({label:openEmail ? 'Enter primary email' : 'Answer question', entry:true});
+          choices.push({label:openEmail ? 'Enter primary email'
+            : HistoryView.unresolvedRequirement(question) ? 'Add missing details' : 'Answer question', entry:true});
           if (openEmail) choices.push({label:'No email available', answer:'No primary email is available for this caller.'});
         }
         const choiceButtons = [];
@@ -5315,6 +5373,64 @@
           && run.data?.recovery_action === 'new_call';
       }
 
+      function sourcePreflightBlock(data, route = data?.route) {
+        // Old server exceptions are recognized for presentation only. Their
+        // prose is never no-action evidence or authority to replay a request.
+        return ['source_preflight','source_retry_blocked'].includes(data?.response_kind) || route === 'xa-quick-slack'
+          && !['maintenance','review'].includes(data?.response_kind) && data?.recovery_action !== 'source_save'
+          && data?.status === 'error'
+          && /^(?:Conflicting active and canonical copies\. Reconcile before saving:|Canonical inventory hash is stale\. Reconcile before saving:)/.test(data.message || '');
+      }
+
+      function sourceRetryCommand(query) {
+        return /^\s*(?:please\s+)?(?:try\s+(?:(?:it|this|the original request)\s+)?again|retry(?:\s+(?:it|this|the original request))?|continue|proceed|resume)(?:\s+please)?[.!\s]*$/i.test(String(query || ''));
+      }
+
+      async function retrySourcePreflight(run, command = null) {
+        if (runInFlight || run.recovering || !isCurrentRun(run) || !sourcePreflightBlock(run.data, run.route)) return;
+        if (!Number.isFinite(run.updatedAt)) {
+          status.textContent='Open the original saved source-blocked request before trying again. This attempt has no saved retry version.';
+          return;
+        }
+        const handles = [...new Set([run.data?.workflow_id,run.workflowId].filter(Boolean))];
+        if (handles.length > 1 || [...requestRuns().values()].some(other => other.id !== run.id
+            && conversationKey(other) === conversationKey(run) && (other.state === 'running'
+              || other.createdAt > run.createdAt || other.updatedAt > run.updatedAt))) {
+          status.textContent='Open the latest saved escalation before rechecking. This view changed; nothing was submitted.';
+          return;
+        }
+        const handle = handles[0];
+        const version = outputVersion, updated = run.updatedAt;
+        run.recovering = true;
+        try {
+          if ((handle ? requestRuns.sourceRecheckAvailable : requestRuns.sourceRetryAvailable) !== true)
+            await refreshRuntimeCapabilities();
+          if (version !== outputVersion || !isCurrentRun(run) || run.updatedAt !== updated || runInFlight) return;
+          if (handle) {
+            if (requestRuns.sourceRecheckAvailable !== true) {
+              status.textContent='The saved-escalation recheck needs the updated local service. Your text is kept; nothing was submitted.';
+              return;
+            }
+            // A retained case is not an unstarted-request retry. Reuse its
+            // exact handle and the existing read-only source-refresh action;
+            // never replay its original send/post or inherit the dropdown.
+            const query = 'Recheck saved request without sending or posting.';
+            await runRequest(query, null, {query, workflow_route:'xa-quick-slack',
+              workflow_id:handle, workflow_action:'recheck'}, command,
+              {preserveComposer:command == null});
+            return;
+          }
+          if (requestRuns.sourceRetryAvailable !== true) {
+            status.textContent='The checked-retry update needs the local service restart. Your text is kept; nothing was submitted.';
+            return;
+          }
+          const query = command || 'Try the original request again.';
+          await runRequest(query, null, {query, workflow_route:'xa-quick-slack',
+            source_preflight_retry:{request_id:run.id,updated_at:updated}}, command,
+            {preserveComposer:command == null});
+        } finally { run.recovering = false; }
+      }
+
       let workflowResumeAvailable = false;
       function canResumeWorkflow(run) {
         const data = run?.data || {};
@@ -5358,7 +5474,7 @@
         const resumable = canResumeWorkflow(run);
         panel.dataset.priorRequestNotice = String(run?.state === 'cancelled' && !sourceEdit && !run?.data?.recovery_required);
         // Escalations already expose a receipt-aware Verify action in their workflow panel.
-        panel.hidden = !run || !['error','cancelled'].includes(run.state) || (!sourceEdit && !resumable && Boolean(run.data?.workflow_id));
+        panel.hidden = !run || sourcePreflightBlock(run.data, run.route) || !['error','cancelled'].includes(run.state) || (!sourceEdit && !resumable && Boolean(run.data?.workflow_id));
         if (run?.ticketId && (HistoryView.ticketDraftSupersedes?.(chat,run)
             || HistoryView.ticketDraftFailure?.(run,chat))) panel.hidden = true;
         if (panel.hidden) return;
@@ -5399,6 +5515,9 @@
 
       async function retryRequest(run, composerCommand = null) {
         if (runInFlight || run.recovering || !['error','cancelled'].includes(run.state)) return;
+        if (sourcePreflightBlock(run.data, run.route)) {
+          return retrySourcePreflight(run, composerCommand);
+        }
         if (run.route === 'xa-notes' && requestRuns.noteStatusAvailable === true
             && HistoryView.canCheckNoteStatus(run, [...requestRuns().values()])) {
           // A posting read must not reconnect an old warm runtime or run a model.
@@ -5683,8 +5802,54 @@
       }
 
       function displayRunResult(data, elapsed) {
+        if (typeof window !== 'undefined') window.composerPanelSizing?.readResult();
         try {
           data = restoreEscalationQuestion(data);
+          if (sourcePreflightBlock(data, data.route || [...requestRuns().values()].find(isCurrentRun)?.route)) {
+            activeWorkflow = null;
+            workflowPanel.hidden = true; workflowForm.hidden = true;
+            output.className = 'output visible'; output.replaceChildren();
+            const notice = document.createElement('section'); notice.className = 'history-notice';
+            notice.setAttribute('role','alert'); notice.dataset.sourcePreflight = 'true';
+            const rejected = data.response_kind === 'source_retry_blocked';
+            const heading = document.createElement('strong'); heading.textContent = rejected ? 'Retry not started' : 'Local workflow source check blocked';
+            const message = document.createElement('p');
+            message.textContent = ['source_preflight','source_retry_blocked'].includes(data.response_kind) ? data.message
+              : 'This saved attempt was blocked by a local source check. Try the original request again after the sources are fixed. The retry checks the saved request and execution journal first; opening this view does not run anything.';
+            const details = document.createElement('details'), summary = document.createElement('summary');
+            summary.textContent = 'Source-check details';
+            const original = document.createElement('pre'); original.textContent = data.source_error || data.message;
+            details.append(summary,original); notice.append(heading,message,details); output.append(notice);
+            const run = data.request_id ? requestRuns().get(data.request_id) : [...requestRuns().values()].find(isCurrentRun);
+            if (run && Number.isFinite(run.updatedAt) && !rejected) {
+              const retained = Boolean(data.workflow_id || run.workflowId);
+              if (retained) {
+                heading.textContent = 'Saved escalation needs an instruction recheck';
+                message.textContent = /Canonical inventory hash is stale/.test(data.source_error || data.message || '')
+                  ? 'The local instruction verification record was out of date when this attempt was checked. Recheck this same saved escalation here to load the current instructions and check existing outcomes. This will not send Slack or post a note.'
+                  : 'A local instruction check stopped this attempt before it ran. Recheck this same saved escalation here after the source issue is resolved. This will load the current instructions and check existing outcomes without sending Slack or posting a note.';
+              }
+              const button = document.createElement('button'); button.type='button';
+              button.textContent=retained ? 'Recheck saved escalation' : 'Try original request again';
+              button.dataset.sourceRetry='true';
+              if (retained) button.dataset.sourceRecheck='true';
+              const view=outputVersion, updated=run.updatedAt;
+              button.onclick=() => view === outputVersion && run.updatedAt === updated && retrySourcePreflight(run);
+              notice.append(button);
+            } else if (rejected && run?.payload?.source_preflight_retry) {
+              const anchor=requestRuns().get(run.payload.source_preflight_retry.request_id);
+              if (anchor && HistoryView.originalWorkflowId(anchor) === HistoryView.originalWorkflowId(run)) {
+                const button=document.createElement('button'); button.type='button';button.textContent='Open saved request';
+                const view=outputVersion;
+                button.onclick=() => view === outputVersion && isCurrentRun(run) && showRequest(anchor.id);
+                notice.append(button);
+              }
+            }
+            status.textContent = data.request_started === false && data.turn_submitted === false
+              ? 'This attempt did not start. Nothing was sent or posted by this attempt.' : 'Saved source error · No automatic retry';
+            submittedRequest.open = false;
+            return;
+          }
           if (data.route === 'zendesk' && data.ticket_id) {
             const chat = ticketChatFor(data);
             const matches = [...requestRuns().values()].filter(item=>item.ticketId === data.ticket_id
@@ -6275,31 +6440,52 @@
           item.data?.automatic_escalation_reply?.workflow_id===selected.data?.workflow_id);
         const childSelected=selected && row?.subworkflows?.some(child=>child.runs.some(run=>run.id===selected.id));
         if(next) {
+          // A customer-update card must not pin completed status and drafts
+          // over the note. Keep the existing bound handoff in the case reader.
+          const home=document.querySelector(childSelected?'.conversation-body':'.composer-area');
+          if(childSelected)home.insertBefore(next,output);
+          else if(next.parentElement!==home)home.insertBefore(next,home.querySelector('.composer-heading'));
+          const receipts=HistoryView.escalationReceipts(selected?.data?.workflow,selected?.data);
           next.hidden=!childSelected || selected.state==='running' || runInFlight
-            || Boolean(selected.data?.needs_input || selected.data?.workflow?.question);
+            || Boolean(selected.data?.needs_input || selected.data?.workflow?.question)
+            || !automaticReply && !receipts.sent && !receipts.posted;
           workflowPanel.dataset.emailNext=String(!next.hidden);
+          const liveTicket=ticketStatusTracker.snapshot()[row?.ticketId];
+          const resolved=liveTicket && !liveTicket.stale && !liveTicket.unavailable && ['solved','closed'].includes(liveTicket.status);
           const nextSignature=JSON.stringify([selected?.id,selected?.updatedAt,selected?.data?.workflow,
-            automaticReply?.id,automaticReply?.state,ticketThreadUpdatesAvailable,Boolean(draftTicketWorkflowUpdate.pending),next.hidden]);
+            automaticReply?.id,automaticReply?.state,resolved,ticketThreadUpdatesAvailable,Boolean(draftTicketWorkflowUpdate.pending),next.hidden]);
           if(next.dataset.signature!==nextSignature) {
             next.dataset.signature=nextSignature;next.replaceChildren();
             if(!next.hidden) {
-              const receipts=HistoryView.escalationReceipts(selected.data?.workflow,selected.data);
               const copy=document.createElement('div');copy.className='ticket-email-next-copy';
               const heading=document.createElement('h2');heading.id='ticket-email-next-title';
               heading.textContent=automaticReply
-                ? automaticReply.state==='finished'?'Customer reply ready to review':'Customer reply needs attention'
+                ? automaticReply.state==='finished'?resolved?'Saved customer reply':'Customer reply ready to review':'Customer reply needs attention'
                 : receipts.sent?'Next: update the customer':'Draft a customer status update';
               const help=document.createElement('p');help.id='ticket-email-next-help';
               help.textContent=automaticReply ? (automaticReply.state==='finished'
-                ? `Drafted automatically for ticket #${row.ticketId}. Review before sending. Nothing was sent automatically.`
+                ? resolved?'Saved draft for reference. Ticket status does not confirm sending.'
+                  : `Drafted for ticket #${row.ticketId}. Review before sending; nothing was sent automatically.`
                 : automaticReply.data.message || 'Automatic drafting paused. Review the saved outcome; the escalation was not repeated.') : (receipts.sent
                 ? `Create an email reply and internal-note draft for ticket #${row.ticketId} using this escalation’s saved outcome. `
                 : `Sending is not confirmed. Create drafts for ticket #${row.ticketId} using only its current, verified status. `)
                 + 'Review before sending. Nothing is sent automatically.';
-              const update=document.createElement('button');update.type='button';update.textContent=automaticReply?'Review customer reply':'Draft email update';
+              const update=document.createElement('button');update.type='button';update.textContent=automaticReply?resolved?'View saved reply':'Review customer reply':'Draft email update';
               update.setAttribute('aria-describedby',help.id);
               update.disabled=!automaticReply && (!ticketThreadUpdatesAvailable || Boolean(draftTicketWorkflowUpdate.pending));
-              update.addEventListener('click',()=>automaticReply?showRequest(automaticReply.id):draftTicketWorkflowUpdate(selected,row.ticketId));
+              update.addEventListener('click',()=>{
+                if(!automaticReply)return draftTicketWorkflowUpdate(selected,row.ticketId);
+                showRequest(automaticReply.id);
+                // View saved reply means show the saved text, even when the
+                // solved-ticket view normally tucks old drafts away. This is
+                // local navigation only, never a send, post or regeneration.
+                if(resolved) {
+                  // The normal observer attaches on the next microtask. Make
+                  // its local completion disclosure available to this click.
+                  if(typeof TicketSubmit!=='undefined')TicketSubmit.instance?.attach();
+                  output.querySelector('[data-ticket-completion] button[aria-expanded="false"]')?.click();
+                }
+              });
               copy.append(heading,help);next.append(copy,update);
               if(!ticketThreadUpdatesAvailable) {
                 const unavailable=document.createElement('p');unavailable.textContent='Draft handoff needs the saved service update. Your work is kept.';
@@ -7015,6 +7201,8 @@
           automaticCorrectionSavesAvailable = data.automatic_draft_correction_saves === true;
           inlineExistingRuleDraftsAvailable = data.inline_existing_rule_draft_updates === true;
           workflowResumeAvailable = data.bound_workflow_resume === true;
+          requestRuns.sourceRetryAvailable = data.bound_source_preflight_retry === true;
+          requestRuns.sourceRecheckAvailable = data.escalation_read_only_recheck === true;
           requestRuns.noteStatusAvailable = data.xa_automatic_note_status === true;
           requestRuns.escalationNoteStatusAvailable = data.xa_escalation_note_status === true;
           requestRuns.handledNoteStatusAvailable = data.xa_handled_note_status === true;
@@ -7195,6 +7383,10 @@
 
       async function runRequest(query, action = null, retryPayload = null, originalQuery = null, {preserveComposer = false, sourceReceipt = null, continuationGuard = null, ticketEntry = null} = {}) {
         if (runInFlight || (continuationGuard && !continuationGuard())) return;
+        if (!retryPayload && !action && !newChatPending && sourceRetryCommand(query)) {
+          const selected=[...requestRuns().values()].find(isCurrentRun);
+          if (selected && sourcePreflightBlock(selected.data, selected.route)) return retrySourcePreflight(selected, query);
+        }
         if (!retryPayload && !action && completionOnlyCommand(query)) {
           const selected=[...requestRuns().values()].find(isCurrentRun);
           if (!selected || newChatPending || selected.ticketId) {
@@ -7209,7 +7401,8 @@
           // Tickets already have their own saved-context/read-before-write
           // recovery. Do not intercept their one-word continuation as an
           // unsupported non-ticket workflow resume.
-          if (stopped && !stopped.ticketId) {status.textContent = 'Open the original stopped workflow and use its current recovery controls. No new call was started.';return;}
+          if (stopped && !stopped.ticketId && !(sourcePreflightBlock(stopped.data, stopped.route)
+              && (stopped.data.workflow_id || stopped.workflowId))) {status.textContent = 'Open the original stopped workflow and use its current recovery controls. No new call was started.';return;}
         }
         if (notesPreparationPromise && !ticketPayload(query).ticket_id && !selectedXaRoute && ['auto', 'xa-notes'].includes(workflowMode.value) && explicitWorkflowRoute(query) !== 'xa-quick-slack') {
           const prepared = await notesPreparationPromise;
@@ -7255,6 +7448,11 @@
         }
         const selectedReply = !newChatPending && viewedRun
           && !(ticketContext.ticket_id && ticketContext.ticket_id !== viewedRun.ticketId);
+        if (selectedReply && !retryPayload && !action && sourcePreflightBlock(viewedRun.data, viewedRun.route)
+            && !(viewedRun.data?.workflow_id || viewedRun.workflowId)) {
+          status.textContent='Type “try again” or use Try original request again to retry this saved request with fresh checks. Other text is kept unchanged.';
+          return;
+        }
         if (selectedReply && !retryPayload && !action && !ticketContext.ticket_id
             && ['xa-notes','xa-quick-slack'].includes(viewedRun.route)
             && isNewEscalationCaller(query) && !isNotesFollowupQuery(query)) {
@@ -7336,7 +7534,7 @@
         if (pending) return showRequest(pending.id);
         // Bind the viewed caller before advancing outputVersion to the new run.
         if (continuationGuard && !continuationGuard()) return;
-        const notesContext = !switchingNotes && !escalationTicket && !retryPayload && !ticketContext.ticket_id && (!continuation || workflowId === 'notes') ? notesPayload() : {};
+        const notesContext = ['auto','xa-notes'].includes(route) && !switchingNotes && !escalationTicket && !retryPayload && !ticketContext.ticket_id && (!continuation || workflowId === 'notes') ? notesPayload() : {};
         const threadAnchor = resumeAnchor || (selectedReply && viewedRun);
         let selectedBinding = null;
         if (threadAnchor && !retryPayload?.new_chat && !escalationTicket) {
@@ -7363,6 +7561,7 @@
         input.disabled = false;
         // Capture continuation identity before rendering the working conversation.
         const payload = retryPayload || {query:query || submittedQuery, workflow_route:route, ...ticketContext, ...correctionContext, escalation_mode:escalationMode.value,
+          ...(newChatPending ? {new_chat:true} : {}),
           ...(ticketContext.ticket_id && ticketChatFor({ticket_id:ticketContext.ticket_id})?.context_version
             ? {ticket_action_context_version:ticketChatFor({ticket_id:ticketContext.ticket_id}).context_version} : {}),
           ...(ticketContext.ticket_id && ticketChatFor({ticket_id:ticketContext.ticket_id})?.draft_binding
@@ -7560,7 +7759,8 @@
               renderNotesChat();
             } else await refreshTickets();
           }
-          if (isCurrentRun(run) && data.notes_chat && data.request_started !== false) newChatPending = false;
+          if (isCurrentRun(run) && (!['auto','xa-notes'].includes(data.route || run.route)
+              || data.notes_chat && data.request_started !== false)) newChatPending = false;
           // A background caller must not replace the selected caller's session.
           if (isCurrentRun(run)) acceptNotesResponse(data, submittedQuery);
           if (!isCurrentRun(run)) return;

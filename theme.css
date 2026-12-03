@@ -302,6 +302,13 @@ html[data-theme="dark"] {
   border-left:3px solid var(--focus-accent,#0040E6);
   box-shadow:0 2px 8px #00000006;
 }
+/* The original guarded form stays reachable while structured merge/name/email
+   questions scroll in the reader. The separate new-request field stays small. */
+.conversation-body > #workflow-panel[data-placement="form"] > #workflow-form {
+  position:sticky; bottom:0; z-index:2; padding:10px 0 0;
+  background:var(--action-surface,var(--panel));
+  box-shadow:0 -8px 0 var(--action-surface,var(--panel));
+}
 #workflow-panel[data-placement="inline"] > h2 { font-size:14px; color:var(--channel-ink); }
 #workflow-panel[data-placement="inline"][data-quiet-context="true"] #workflow-context { display:none; }
 .conversation-body > #workflow-panel[data-placement="inline"] .workflow-buttons { display:grid; grid-template-columns:minmax(0,1fr); gap:8px; }
@@ -312,7 +319,7 @@ html[data-theme="dark"] {
 #workflow-panel[data-placement="inline"][data-choice-buttons="true"]:not(:has(#workflow-answer-details[open])) .workflow-submit-row { display:none; }
 #workflow-panel[data-placement="inline"] .workflow-answer-details > summary { padding:4px 0; font-size:12px; }
 #workflow-panel[data-placement="inline"] #workflow-help { display:none; }
-#output:has(+ #workflow-panel[data-placement="inline"]:not([hidden])) {
+#output:has(+ #workflow-panel:is([data-placement="inline"],[data-placement="form"]):not([hidden])) {
   display:flex;
   flex-wrap:wrap;
   align-items:center;
@@ -320,11 +327,11 @@ html[data-theme="dark"] {
   padding:0;
   background:transparent;
 }
-#output:has(+ #workflow-panel[data-placement="inline"]:not([hidden])) [data-workflow-blocker] { flex-basis:100%; margin:0; padding:12px 16px; }
-#output:has(+ #workflow-panel[data-placement="inline"]:not([hidden])) [data-workflow-blocker] pre { line-height:1.55; }
-#output:has(+ #workflow-panel[data-placement="inline"]:not([hidden])) .original-question-response { flex:1; margin:0; }
-#output:has(+ #workflow-panel[data-placement="inline"]:not([hidden])) .original-question-response[open] { flex-basis:100%; }
-#output:has(+ #workflow-panel[data-placement="inline"]:not([hidden])) > button.secondary { min-height:32px; padding:5px 10px; background:transparent; font-size:12px; }
+#output:has(+ #workflow-panel:is([data-placement="inline"],[data-placement="form"]):not([hidden])) [data-workflow-blocker] { flex-basis:100%; margin:0; padding:12px 16px; }
+#output:has(+ #workflow-panel:is([data-placement="inline"],[data-placement="form"]):not([hidden])) [data-workflow-blocker] pre { line-height:1.55; }
+#output:has(+ #workflow-panel:is([data-placement="inline"],[data-placement="form"]):not([hidden])) .original-question-response { flex:1; margin:0; }
+#output:has(+ #workflow-panel:is([data-placement="inline"],[data-placement="form"]):not([hidden])) .original-question-response[open] { flex-basis:100%; }
+#output:has(+ #workflow-panel:is([data-placement="inline"],[data-placement="form"]):not([hidden])) > button.secondary { min-height:32px; padding:5px 10px; background:transparent; font-size:12px; }
 @media (prefers-reduced-motion:no-preference) {
   #workflow-panel[data-placement="inline"] { animation:review-reveal 160ms ease-out; }
   #workflow-panel button.secondary { transition:background-color 140ms ease,border-color 140ms ease; }

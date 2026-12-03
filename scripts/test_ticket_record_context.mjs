@@ -157,6 +157,7 @@ try{
   },{palette,theme});
   for(const theme of ['light','dark'])for(const width of [1280,390])for(const [label,tone,palette] of [
     ['Sent Estimated','estimated','violet'],
+    ['Sent, Estimated','estimated','violet'],
     ['Finalizing','finalizing','amber'],
     ['Accepted','accepted','amber'],
     ['Sent Final','final','emerald'],
@@ -168,15 +169,39 @@ try{
     assert.equal(await badge.getAttribute('data-stage-tone'),tone);
     assert.equal(await badge.getAttribute('data-tag-matched'),null,'A source-defined palette is not a fresh property verification receipt');
     assert.deepEqual(await badge.evaluate(el=>{const css=getComputedStyle(el);return [css.color,css.backgroundColor];}),await expectedHeaderColors(headerTokens[palette],theme));
-    if(label.startsWith('Sent ')){
+    if(/^Sent[ ,]/.test(label)){
       assert.equal(await panel.locator('.ticket-record-transport').textContent(),'Sent');
-      assert.equal(await badge.textContent(),label.slice(5));
+      assert.equal(await badge.textContent(),label.replace(/^Sent[, ]+/,''));
       assert.deepEqual(await panel.locator('.ticket-record-transport').evaluate(el=>{const css=getComputedStyle(el);return [css.color,css.backgroundColor];}),await expectedHeaderColors(headerTokens.sky,theme));
     }
     if(process.env.OPSHUB_CONTEXT_SCREENSHOT)await panel.screenshot({path:process.env.OPSHUB_CONTEXT_SCREENSHOT.replace('.png','-'+tone+'-'+theme+'-'+width+'.png')});
     assert.match(await panel.getAttribute('data-record-context'),new RegExp('"current stage":"'+label+'"'),'Splitting header tags does not rewrite the retained stage');
     assert.equal(await page.locator('#draft-panel-customer-reply > pre').textContent(),reply);
     assert.equal(await page.locator('#draft-panel-internal-note > pre').textContent(),note);
+  }
+  // Broad property-header fallback stays visibly broad, without redrafting or
+  // guessing Estimated/Final. These earlier output shapes used the wrong scope.
+  for(const theme of ['light','dark'])for(const width of [1280,390])for(const [label,color]of [['Offered','sky'],['Contingencies Released','blue']]){
+    await page.setViewportSize({width,height:1000});
+    const saved=buyerContext.replace('Transaction side: Buyer, confirmed by operator.','Transaction side: Acquisition')
+      .replace('Current stage: Sold','Current stage: '+label)
+      .replace('Stage evidence: Retained matched property page; buyer confirmation supplied by operator.','Stage evidence: Matched qualified property header shows '+label+'.')
+      +'\nStage tag scope: properties\nStage PE type: DIRECT_OFFER';
+    await page.evaluate(({pair,saved,theme})=>{document.documentElement.dataset.theme=theme;renderOutput(pair+saved,'zendesk');draftReader.scrollTop=0;},{pair,saved,theme});
+    const badge=panel.locator('.ticket-record-stage-value');
+    assert.equal(await badge.textContent(),label);
+    assert.equal(await badge.getAttribute('data-stage-profile'),'FLIP');
+    assert.equal(await badge.getAttribute('data-stage-color'),color);
+    assert.equal(await panel.locator('.ticket-record-transport').count(),0,'A broad flip status never manufactures specific offer progress');
+    assert.match(await badge.getAttribute('title'),/Offer progress is not supplied/);
+    assert.deepEqual(await badge.evaluate(el=>{const css=getComputedStyle(el);return [css.color,css.backgroundColor];}),await expectedHeaderColors(headerTokens[color],theme));
+    const retained=JSON.parse(await panel.getAttribute('data-record-context'));
+    assert.equal(retained.facts['stage tag scope'],'properties','Compatibility is display-only, not a saved-history migration');
+    assert.equal(retained.facts['current stage'],label);
+    assert.equal(await page.locator('#draft-panel-customer-reply > pre').textContent(),reply);
+    assert.equal(await page.locator('#draft-panel-internal-note > pre').textContent(),note);
+    assert.equal(await page.locator('#query').inputValue(),'Unsent synthetic request stays untouched.');
+    if(process.env.OPSHUB_CONTEXT_SCREENSHOT)await panel.screenshot({path:process.env.OPSHUB_CONTEXT_SCREENSHOT.replace('.png','-flip-'+color+'-'+theme+'-'+width+'.png')});
   }
   const statusCases=Object.entries(propertyStageProfiles).flatMap(([type,profile])=>profile.states.flatMap(state=>[state.label,state.code].map(label=>({type,process:profile.label,state,label}))));
   for(const theme of ['light','dark'])for(const width of [1280,390]){

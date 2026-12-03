@@ -101,7 +101,7 @@ try{
   assert(Math.abs((await bounds()).footer.height-biggest.footer.height)<=2,'Cancelled drag restores the chosen height');
   await handle.focus();await handle.press('Home');await settle();
   const keyboardMin=await bounds();
-  assert(Math.abs(keyboardMin.footer.height-keyboardMin.min)<=2);
+  assert(Math.abs(keyboardMin.footer.height-keyboardMin.min)<=2,JSON.stringify(keyboardMin));
   await handle.press('Shift+ArrowUp');await settle();
   assert((await bounds()).footer.height>=keyboardMin.footer.height+35,'Keyboard resizing supports larger steps');
   await handle.press('ArrowDown');await settle();
