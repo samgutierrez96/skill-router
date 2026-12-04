@@ -1,3 +1,66 @@
+# Publication validation — December 4, 2026
+
+Sam explicitly requested early publication to main. The reviewed agent-skills
+snapshot merged through PR #33 at
+`0b10e5a8cc00e7018cdf1fe498ec21699e868764`; fetched remote main and its complete
+tree match the active skills snapshot. Router publication remains blocked.
+
+Reconciled the current Router files with main and existing PR #16 in a separate
+physical checkout, preserving the active `codex/work` branch and index. The
+current application snapshot is committed at `6189c23`. Retained the existing
+publication-only README redaction; local customer-specific history remains local.
+No production customer conversation, request, browser or service was operated.
+
+Publication preparation fixed two stale source references without changing
+workflow policy: regenerated the 53-entry call-wording bundle from the verified
+Notes owner (only the CNML context changed), and reviewed the unchanged topic-only
+escalation macros against current owner sections before refreshing their evidence
+fingerprint. Also repaired missing actual-code dependencies in the confirmation
+and New chat VM fixtures, loaded current assets through the shared synthetic
+server for the adaptive-composer fixture, and honored the configured canonical
+repository/real path in three provenance tests. The active canonical workspace
+contains the same focused preparation fixes.
+
+Definitive combined validation uses authoritative local skills and isolated
+synthetic state, not a clean hosted environment or fresh-model/live acceptance:
+
+- Full safe Python discovery: 1,512 tests, zero failures/errors, one optional SDK
+  skip. The configured connector interpreter separately passes all 42 merge,
+  operator and transport tests, including that SDK protocol case.
+- Required submission-handler checks, 17 routing cases and nine fast paths pass.
+- All 174 JavaScript suites were rerun: 164 pass; ten remain failing below.
+- Indexed publication guard, reviewed additions and whitespace checks pass.
+- An additional app-venv attempt lacked PyYAML; the definitive full run above
+  used the existing system Python dependencies. Nothing was installed.
+
+Remaining screen-validation blockers (not waived or rewritten to force a pass):
+
+1. `test_automatic_message_drafts.mjs:362`: completed submission marker persists
+   after a synthetic new inbound reopens the ticket.
+2. `test_customer_message_chain.mjs:95`: compact draft-action target height
+   falls below the fixture's comfortable-click target.
+3. `test_escalation_post_recovery.mjs:75`: passive recovery panel exceeds the
+   compact-height expectation (122.5px in the first scenario).
+4. `test_note_only_conversation_ui.mjs:62`: expected retained escalation
+   controls are hidden.
+5. `test_note_status.mjs:186`: the old lookup question remains instead of the
+   independent email question after read-only note verification.
+6. `test_notes_reuse.mjs:183`: expected “not posted” wording differs from the
+   current “Not saved to OpsHub” corrected-draft status.
+7. `test_ticket_handoff_layout.mjs:71`: expected incoming-message summary
+   remains hidden and times out.
+8. `test_ticket_preflight.mjs:96`: generic drafting-failure display replaces
+   the fixture's concrete connection-unavailable explanation.
+9. `test_ticket_review.mjs:230`: saved-draft lookup-failure display times out.
+10. `test_ticket_submit.mjs:140`: expected submission confirmation times out.
+
+Review each against accepted behavior, repair real defects or demonstrably stale
+fixture assumptions, and validate the combined result before merging PR #16.
+The required submission suite is now passing, but this does not waive failures
+in the broader UI suites. Router main remains
+`9f3502e496c69e7e4c32d6bc884a638f27966e0b`; a pushed review branch is not main
+integration. No service activation or live repair is authorized by this check.
+
 # Complete reviewed ticket merge — local, December 4, 2026
 
 Known merge pairs now prefill both ticket fields, keep the newer ticket using

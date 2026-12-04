@@ -2,8 +2,9 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
+import HistoryView from '../history-view.js';
 const html = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
-const context = vm.createContext({});
+const context = vm.createContext({HistoryView});
 vm.runInContext(html.slice(html.indexOf('      function listedReplyDecisions('),
   html.indexOf('      function renderConfirmationDecisions(')), context);
 const decisions = question => JSON.parse(JSON.stringify(context.confirmationDecisions(question)));

@@ -4,6 +4,7 @@ import hashlib
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
@@ -90,7 +91,8 @@ class ListingReaderTests(unittest.TestCase):
         self.assertIn('No listing facts verified', output.getvalue())
 
     def test_reader_and_recipe_are_registered_identical_owners(self):
-        repository = ROOT.parent.parent / 'agent-skills'
+        repository = Path(os.environ.get('SKILL_ROUTER_SKILL_REPOSITORY',
+                                         ROOT.parent.parent / 'agent-skills')).resolve()
         inventory = json.loads((repository / 'shared/source-inventory.json').read_text())
         for suffix in ('scripts/read_public_listing.py', 'recipes/buyer-listing.md'):
             dest = 'skills/zendesk-record-retrieval/' + suffix

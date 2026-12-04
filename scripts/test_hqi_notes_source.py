@@ -27,7 +27,7 @@ class HqiNotesSourceTests(unittest.TestCase):
 
     def test_on_demand_reference_is_part_of_the_existing_verified_owner(self):
         repository = Path(os.environ.get('SKILL_ROUTER_SKILL_REPOSITORY',
-                                         ROOT.parent.parent / 'agent-skills'))
+                                         ROOT.parent.parent / 'agent-skills')).resolve()
         sources = SourceCatalog(repository, Path.home(), self.registry).snapshot('xa-notes')
         reference = self.owner.parent / 'reference/hqi-report-and-note.md'
         self.assertIn(str(self.owner), sources)

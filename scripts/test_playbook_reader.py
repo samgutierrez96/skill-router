@@ -4,6 +4,7 @@ import hashlib
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
 import shlex
 import sys
@@ -110,7 +111,8 @@ class PlaybookReaderTests(unittest.TestCase):
         self.assertIn('error', json.loads(output.getvalue()))
 
     def test_runtime_and_canonical_code_and_hash_agree(self):
-        repository = ROOT.parent.parent / 'agent-skills'
+        repository = Path(os.environ.get('SKILL_ROUTER_SKILL_REPOSITORY',
+                                         ROOT.parent.parent / 'agent-skills')).resolve()
         inventory = json.loads((repository / 'shared/source-inventory.json').read_text())
         rows = [row for row in inventory['files'] if row['destination'] == 'skills/zendesk-record-retrieval/scripts/read_playbook.py']
         self.assertEqual(len(rows), 1)

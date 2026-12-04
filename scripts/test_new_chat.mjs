@@ -22,6 +22,8 @@ const context = vm.createContext({
  prepareNotes(reset, options) {preparations.push({reset, options});},
 });
 vm.runInContext('let newChatPending = false;', context);
+vm.runInContext(html.slice(html.indexOf('      function unstartedNotesCall('),
+  html.indexOf('      function notesStartupRetryTarget(')), context);
 const newHandler = html.slice(html.indexOf('      function startNewChat('),html.indexOf("      form.addEventListener('submit'"));
 const callHandlers = html.slice(html.indexOf("      notesNewCall.addEventListener"),html.indexOf('      async function refreshNotesStatus'));
 const payloadFunction = html.slice(html.indexOf('      function selectedNotesCall('),html.indexOf('      function acceptNotesResponse'));
