@@ -50,7 +50,7 @@ const server=createServer(async(req,res)=>{
       :path==='/api/notes-chat'?{notes_chat:{ready:true,id:'fixture'}}:{zendesk_project_native:true};
     if(path==='/api/opshub-links'){
       const address=payload.address||'';
-      const body=address.startsWith('123 Example St')
+      const body=address.startsWith('123 Example St') || !address && payload.ticket_id===ids[0]
         ? {status:'finished',property:{label:'123 Example St, Testville, CA 90000',url:property,side:'Seller / Acquisition'},
            customer:{label:'Alex Example',url:customer},property_status:'resolved',customer_status:'resolved',
            blockers:[],message:'Resolved from verified OpsHub records. Read-only; nothing was changed.'}
@@ -79,6 +79,7 @@ try{
   await open(ids[0]);
   const panel=page.getByRole('region',{name:'OpsHub record context'});
   assert.equal(await panel.isVisible(),true);
+  assert.equal(await panel.locator('[data-record-kind="customer"] > span:first-child').textContent(),'Seller');
   assert.equal(await panel.getByRole('link',{name:'Alex Example ↗',exact:true}).getAttribute('href'),customer);
   assert.equal(await panel.getByRole('link',{name:'123 Example St, Testville, CA 90000 ↗',exact:true}).getAttribute('href'),property);
   assert.equal(await panel.locator('a').first().getAttribute('target'),'_blank');
@@ -110,11 +111,45 @@ try{
     assert.equal(await panel.locator('.ticket-record-stage-value').textContent(),'Sold');
     assert.doesNotMatch(await panel.textContent(),/Retained matched|operator|Seller|Acquisition/);
     assert.match(await panel.textContent(),/Last checked: December 1, 2026/);
-    assert.equal(await panel.locator('[data-record-kind="customer"] > span:first-child').textContent(),'Person');
+    assert.equal(await panel.locator('[data-record-kind="customer"] > .ticket-record-label').count(),0,'Buyer is retained as a fact, not an allowed contact heading');
     assert.equal(await page.locator('#draft-panel-customer-reply > pre').textContent(),reply);
     assert.equal(await page.locator('#draft-panel-internal-note > pre').textContent(),note);
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
     if(process.env.OPSHUB_CONTEXT_SCREENSHOT)await panel.screenshot({path:process.env.OPSHUB_CONTEXT_SCREENSHOT.replace('.png','-buyer-'+theme+'-'+width+'.png')});
+  }
+  for (const theme of ['light','dark']) for (const width of [1280,390]) for (const [role,label] of [['Agent','Agent'],['Vendor','Vendor'],['Unknown','Contact']]) {
+    await page.setViewportSize({width,height:1000});
+    await page.evaluate(({pair,context,role,theme})=>{
+      document.documentElement.dataset.theme=theme;
+      renderOutput(pair+context+'\nContact role: '+role,'zendesk');
+    },{pair,context,role,theme});
+    assert.deepEqual(await panel.locator('[data-record-kind="customer"] > .ticket-record-label').allTextContents(),label==='Contact'?[]:[label]);
+    assert.equal(await panel.getByRole('link',{name:'Alex Example ↗',exact:true}).getAttribute('href'),customer);
+    assert.equal(await page.locator('#draft-panel-customer-reply > pre').textContent(),reply);
+    assert.equal(await page.locator('#draft-panel-internal-note > pre').textContent(),note);
+    assert.equal(await page.locator('#query').inputValue(),'Unsent synthetic request stays untouched.');
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+  }
+  for (const [subject,label] of [['Seller','Seller'],['Agent','Agent'],['Vendor','Vendor'],['Agent Alex Example','Agent'],['Seller Alex Example','Seller'],['Vendor Alex Example','Vendor'],['Customer','Contact']]) {
+    const savedNote=subject+' requested help with the property.';
+    const savedPair=pair.replace(note,savedNote);
+    const savedContext=context.replace('Transaction side: Seller / Acquisition','Transaction side: Acquisition');
+    await page.evaluate(({savedPair,savedContext})=>renderOutput(savedPair+savedContext,'zendesk'),{savedPair,savedContext});
+    assert.deepEqual(await panel.locator('[data-record-kind="customer"] > .ticket-record-label').allTextContents(),label==='Contact'?[]:[label],'Saved notes show only supported explicit caller roles');
+    assert.equal(await page.locator('#draft-panel-internal-note > pre').textContent(),savedNote);
+    assert.equal(await page.locator('#draft-panel-customer-reply > pre').textContent(),reply);
+    assert.equal(await page.locator('#query').inputValue(),'Unsent synthetic request stays untouched.');
+  }
+  for (const [role,expected] of [['agent','Agent'],['vendor','Vendor'],['seller','Seller']]) {
+    const savedNote='The requester shared the requested form. Their authorization has not been verified.';
+    const savedPair=pair.replace(note,savedNote);
+    const savedContext=context.replace('Transaction side: Seller / Acquisition','Transaction side: Acquisition')
+      .replace(/Stage evidence: .*/,"Stage evidence: Alex's "+role+' authorization remains unverified.');
+    await page.evaluate(({savedPair,savedContext})=>renderOutput(savedPair+savedContext,'zendesk'),{savedPair,savedContext});
+    assert.equal(await panel.locator('[data-record-kind="customer"] > span:first-child').textContent(),expected);
+    assert.equal(await page.locator('#draft-panel-internal-note > pre').textContent(),savedNote,'Role display preserves authorization uncertainty');
+    assert.equal(await page.locator('#draft-panel-customer-reply > pre').textContent(),reply);
+    assert.equal(await page.locator('#query').inputValue(),'Unsent synthetic request stays untouched.');
   }
   // Arbitrary accessible synthetic colors, not an OpsHub Sold-to-green mapping.
   const observedTag={label:'Sold',property_url:property,checked_at:'December 1, 2026, 11:00 AM EST',background:'#EBF5EE',foreground:'#166534',border:'#007F5E'};
@@ -263,7 +298,7 @@ try{
     assert.equal(await panel.getByRole('link',{name:'Alex Example ↗',exact:true}).getAttribute('href'),customer);
     assert.equal(await panel.getByRole('link',{name:'123 Example St, Testville, CA 90000 ↗',exact:true}).getAttribute('href'),property);
     assert.equal(await panel.getByText('OpsHub link not verified',{exact:true}).count(),0);
-    assert.equal(await panel.locator('[data-record-kind="customer"] > span:first-child').textContent(),'Person','Link upgrades preserve field labels');
+    assert.equal(await panel.locator('[data-record-kind="customer"] > span:first-child').textContent(),'Seller','Link upgrades preserve the explicitly retained role');
     assert.equal(await page.locator('#draft-panel-customer-reply > pre').textContent(),reply);
     assert.equal(await page.locator('#draft-panel-internal-note > pre').textContent(),note);
     assert.equal(await page.locator('#query').inputValue(),'Unsent synthetic request stays untouched.');
@@ -280,7 +315,23 @@ try{
   assert.equal(await panel.locator('a').count(),0,'An unmatched address never fabricates a link');
   assert.match(await panel.textContent(),/Alex Example/);
   assert.match(await panel.textContent(),/9 Nowhere Rd, Testville, CA 90000/);
-  assert.equal(await panel.getByText('OpsHub link not verified',{exact:true}).count(),2);
+  assert.equal(await panel.getByText('OpsHub link could not be verified',{exact:true}).count(),2);
+  assert.match(await panel.textContent(),/No exact OpsHub property matched this address/,'Actual lookup gaps are visible separately from missing draft fields');
+  const stoppedPair='```\n[No reply recommended. Close ticket.]\n```\n\n```\nAlex Example requested no further contact.\n```';
+  await page.evaluate(text=>renderOutput(text,'zendesk'),stoppedPair);
+  await page.waitForFunction(()=>document.querySelector('.ticket-record-context')?.querySelectorAll('a').length===2);
+  assert.equal(await panel.getByRole('link',{name:'Alex Example ↗',exact:true}).getAttribute('href'),customer,
+    'A customer-only no-reply draft resolves its requester without a property label');
+  assert.equal(await panel.locator('[data-record-kind="property"] a').getAttribute('href'),property,
+    'The exact-ticket subject fallback may supply a previously omitted property');
+  assert.equal(await page.locator('#draft-panel-customer-reply > pre').textContent(),'[No reply recommended. Close ticket.]');
+  for(const theme of ['light','dark']){
+    await page.evaluate(({text,theme})=>{document.documentElement.dataset.theme=theme;renderOutput(text,'zendesk');},
+      {text:stoppedPair+context.replace('Current stage: Final offer ready','Current stage: Sent · Estimated')+'\nStage tag scope: acquisition-header',theme});
+    assert.equal(await panel.locator('.ticket-record-stage-value').getAttribute('data-stage-color'),'violet');
+    assert.equal(await panel.locator('.ticket-record-transport').getAttribute('data-stage-color'),'sky');
+    assert.equal(await page.locator('#query').inputValue(),'Unsent synthetic request stays untouched.');
+  }
   await page.evaluate(({pair,customer})=>renderOutput(pair+'\nOpsHub customer: [<img src=x onerror=alert(1)>]('+customer+')','zendesk'),{pair,customer});
   assert.equal(await panel.locator('img,script').count(),0,'Labels are inert even when they look like HTML');
   assert.match(await panel.textContent(),/<img src=x onerror=alert\(1\)>/);

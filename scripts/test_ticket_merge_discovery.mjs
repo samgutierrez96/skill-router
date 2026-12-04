@@ -53,7 +53,7 @@ try{
   assert.equal(await dialog.locator('[data-merge-ack]').isVisible(),false,'Known-ID selection does not show an unusable checkbox');
   for(const name of ['source','target']){
     assert.equal(await dialog.locator('[data-merge-'+name+']').evaluate(node=>node.tagName),'SELECT');
-    assert.equal(await dialog.locator('[data-merge-'+name+']').inputValue(),'');
+    assert.equal(await dialog.locator('[data-merge-'+name+']').inputValue(),name==='source'?related:current);
   }
   assert.equal(fixture.calls.length,calls,'Opening the review starts no workflow or connector action');
   await dialog.locator('[data-merge-source]').selectOption(current);
@@ -131,8 +131,8 @@ try{
   await notice.locator('[data-merge-open]').click();
   await dialog.waitFor();
   assert.equal(await dialog.locator('[data-merge-ack]').isVisible(),false);
-  assert.equal(await dialog.locator('[data-merge-source]').inputValue(),'');
-  assert.equal(await dialog.locator('[data-merge-target]').inputValue(),'');
+  assert.equal(await dialog.locator('[data-merge-source]').inputValue(),related);
+  assert.equal(await dialog.locator('[data-merge-target]').inputValue(),current);
   assert.equal(fixture.calls.length,beforeOpen,'Answered-duplicate discovery/opening performs no action');
   await dialog.getByRole('button',{name:'Cancel',exact:true}).click();
   const previews=fixture.calls.filter(call=>call.path==='/api/zendesk-merge'&&call.payload.action==='preview').length;

@@ -65,7 +65,7 @@ def check_actor(actor, binding):
 
 
 def read(name, arguments):
-    """The same three picker reads; no model or operational writes."""
+    """Scoped picker/identity reads; no model or operational writes."""
     from zendesk_notes import NoteAPI, user_records
     from zendesk_review import ReviewUnavailable, ticket_id
     api = NoteAPI()
@@ -79,7 +79,25 @@ def read(name, arguments):
             raise ReviewUnavailable('Choose a valid inbox page.')
         return api._request('GET',f"/api/v2/views/{binding['view_id']}/tickets.json?per_page=20&page={page}")
     if name == 'get_ticket' and set(arguments) == {'ticket_id'}:
-        return api._request('GET',f"/api/v2/tickets/{ticket_id(arguments['ticket_id'])}.json")
+        number = ticket_id(arguments['ticket_id'])
+        data = api._request('GET',f'/api/v2/tickets/{number}.json')
+        ticket = data.get('ticket') if isinstance(data, dict) else None
+        if not isinstance(ticket, dict) or ticket_id(ticket.get('id')) != number:
+            raise ReviewUnavailable('Zendesk returned a different ticket. No history was connected.')
+        requester_id = ticket.get('requester_id')
+        if type(requester_id) is not int or requester_id <= 0:
+            raise ReviewUnavailable('The ticket requester could not be verified. No history was connected.')
+        # The ticket API carries only requester_id. Hydrate the same contact
+        # shape as the MCP ticket read, using this authenticated snapshot and
+        # the exact ticket-bound user, never draft links or property contacts.
+        profile = api._request('GET',f'/api/v2/users/{requester_id}.json')
+        requester = profile.get('user') if isinstance(profile, dict) else None
+        if (not isinstance(requester, dict) or type(requester.get('id')) is not int
+                or requester['id'] != requester_id):
+            raise ReviewUnavailable('Zendesk returned an unverified requester profile. No history was connected.')
+        contact = {'id':requester_id, **{key:requester.get(key) if isinstance(requester.get(key), str) else ''
+            for key in ('name','email','phone')}}
+        return {**data, 'ticket':{**ticket, 'requester':contact}}
     if name == 'get_ticket_comments' and set(arguments) <= {'ticket_id','full'} and 'ticket_id' in arguments:
         data = api._request('GET',f"/api/v2/tickets/{ticket_id(arguments['ticket_id'])}/comments.json?sort_order=asc&per_page=100&page=1")
         return {**data, 'ticket_id':ticket_id(arguments['ticket_id'])}

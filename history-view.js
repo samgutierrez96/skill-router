@@ -63,6 +63,8 @@
     if (run.ticketId) return `ticket:${run.ticketId}`;
     const data = run.data || {};
     if (run.route === 'xa-notes') {
+      if (data.request_started === false && data.recovery_action === 'new_call')
+        return run.origin_workflow_id || `notes:${run.id}`;
       const call = data.notes_chat?.call_id || run.notesCallId || followupCallId(run.payload);
       return call ? `notes:${call}` : run.origin_workflow_id || `notes:${run.id}`;
     }
@@ -239,16 +241,57 @@
       message:'Ticket prepared, not submitted. After filing it in Slack, click Post it to post the OpsHub note with its verified link.'}};
   }
   function withoutActionHandoffReminders(value) {
-    const handoff = /(?<![\w])(?:please[ \t]+)?send[ \t]+(?:(?:the|this|that|your)[ \t]+)?(?:Slack[ \t]+)?(?:draft|message|escalation|it)\b(?:[ \t]+manually)?(?:[ \t]+in[ \t]+Slack)?[ \t]*,?[ \t]+(?:then|and(?:[ \t]+then)?)[ \t]+(?:click|press|say|type)[ \t]+(?:the[ \t]+)?[`"“]?Post[ \t]+(?:it|(?:the[ \t]+)?(?:Ops[ \t]*Hub[ \t]+)?note)\b[`"”]?(?:[ \t]+button)?[.!]?/gi;
+    // A concrete channel/adjective is part of the send-existing-draft handoff,
+    // not a request for a free-text answer. Keep this grammar in backend parity.
+    const handoff = /(?<![\w])(?:please[ \t]+)?send[ \t]+(?:(?:the|this|that|your)[ \t]+)?(?:(?:existing|saved|pending)[ \t]+)?(?:Slack[ \t]+)?(?:draft|message|escalation|it)\b(?:[ \t]+manually)?(?:[ \t]+(?:in|to)[ \t]+(?:Slack|[`"“]?#[A-Za-z0-9_-]+[`"”]?))?[ \t]*,?[ \t]+(?:then|and(?:[ \t]+then)?)[ \t]+(?:click|press|say|type)[ \t]+(?:the[ \t]+)?[`"“]?Post[ \t]+(?:it|(?:the[ \t]+)?(?:Ops[ \t]*Hub[ \t]+)?note)\b[`"”]?(?:[ \t]+button)?[.!]?/gi;
     return String(value || '').split('\n').map((line, index, lines) => {
       const following = lines.slice(index + 1).find(row => row.trim())?.trim() || '';
-      return line.includes('?') || !/^(?:[-*•]|\d+[.)])[ \t]+/.test(following) ? line.replace(handoff, '') : line;
+      return line.includes('?') || !/^(?:[-*•]|\d+[.)])[ \t]+/.test(following) ? line.replace(handoff,
+        (match, offset) => line.slice(offset + match.length).trimStart().startsWith('?') ? match : '') : line;
     }).join('\n');
+  }
+  function hasManualPostHandoff(value) {
+    // Only an offered command, never draft/delivery evidence. Copy boxes and
+    // quoted customer speech cannot supply an actionable UI handoff.
+    const outside = String(value || '').replace(/```[\s\S]*?(?:```|$)/g, '')
+      .replace(/^[ \t]*>[^\n]*/gm, '');
+    return outside.split(/\n|(?<=[.!?])[ \t]+/).some(sentence =>
+      /^(?:please[ \t]+)?send[ \t]/i.test(sentence.trim())
+      && withoutActionHandoffReminders(sentence) !== sentence);
   }
   function retainedQuestion(value, context = value) {
     const cleaned = withoutManualFormReminders(value, context).trim();
     const answerable = withoutActionHandoffReminders(cleaned);
     return answerable !== cleaned ? inputQuestion(answerable) : cleaned;
+  }
+  function interruptedEscalationPost(run, runs = []) {
+    // Recover an offered note-only control, not a delivery/posting receipt.
+    // A known pre-turn cancellation is different from an uncertain write.
+    const data = run?.data || {}, state = data.workflow || {};
+    const workflow = data.workflow_id || run?.workflowId;
+    if (run?.route !== 'xa-quick-slack' || !workflow || run.state === 'running'
+        || data.source_refresh_required || data.recovery_required || data.post_recovery_required
+        || data.needs_input || state.question || data.input_question
+        || !['uncertain','integration_blocked','approval_blocked','drafted'].includes(state.stage)
+        || ['maintenance','review'].includes(data.response_kind)) return false;
+    const members = runs.filter(item => item.route === 'xa-quick-slack'
+      && (item.data?.workflow_id || item.workflowId) === workflow
+      && originalWorkflowId(item) === originalWorkflowId(run))
+      .sort((a,b) => Number(a.createdAt || 0)-Number(b.createdAt || 0));
+    if (members.at(-1)?.id !== run.id || members.some(item => item.state === 'running'
+        || item.data?.workflow?.posted_note || item.data?.note_receipts?.length)) return false;
+    const noteCommand = item => /^(?:post it|post opshub note)[.!\s]*$/i.test(String(item.query || '').trim());
+    const stopped = members.findLastIndex(item => noteCommand(item)
+      && item.data?.status === 'cancelled' && item.data.turn_submitted === false
+      && !item.data.tool_receipts?.calls?.length);
+    if (stopped < 1 || members.slice(stopped+1).some(item =>
+        !/^Verify current escalation[.!\s]*$/i.test(String(item.query || '').trim())
+        || !['finished','partial'].includes(item.data?.status)
+        || item.data?.needs_input || item.data?.workflow?.question
+        || item.data?.source_refresh_required || item.data?.recovery_required)) return false;
+    return members.slice(0,stopped).some(item => item.data?.workflow?.draft_id
+      && ['drafted','integration_blocked','approval_blocked'].includes(item.data.workflow.stage)
+      && /```[^\n]*\nProperty Address:[\s\S]*\nReason for Call:[\s\S]*\nCustomer Concerns:[\s\S]*\nSolution Offered:[\s\S]*\nFollow Up Link:[\s\S]*?```/.test(item.data.result || ''));
   }
   function actionHandoff(data = {}) {
     // Repair presentation only. An obsolete handoff is not an identity answer,
@@ -310,6 +353,17 @@
     }
     return groups;
   }
+  function explicitChoiceHeading(value) {
+    return /^(?:(?:remaining|available|your|next)\s+)?(?:choices|options):$/i.test(
+      String(value || '').replace(/\*\*|`/g, '').trim());
+  }
+  function explicitChoiceMenu(value) {
+    const lines = value.trim().split('\n').map(line => line.trim()).filter(Boolean);
+    if (!explicitChoiceHeading(lines[0])) return false;
+    const options = lines.slice(1).map(line => line.match(/^(?:[-*•]|\d+[.)])\s+([^?\r\n]{1,120})$/)?.[1]?.trim());
+    return options.length >= 1 && options.length <= 6 && options.every(Boolean)
+      && new Set(options.map(option => option.toLowerCase())).size === options.length;
+  }
   function inputQuestion(value) {
     const outside = withoutActionHandoffReminders(withoutManualFormReminders(value)
       .replace(/```[\s\S]*?(?:```|$)/g, '').replace(/^[ \t]*>[^\n]*/gm, ''));
@@ -320,7 +374,9 @@
     const questions = groups.map(group => group.source);
     for (let index = 0; index < paragraphs.length; index++) {
       if (groups.some(group => group.source.includes(paragraphs[index].trim()))) continue;
-      if (!direct.test(paragraphs[index]) && !request.test(paragraphs[index])) continue;
+      const menu = explicitChoiceMenu(paragraphs[index])
+        || explicitChoiceMenu(paragraphs[index] + '\n' + (paragraphs[index + 1] || ''));
+      if (!menu && !direct.test(paragraphs[index]) && !request.test(paragraphs[index])) continue;
       const choices = paragraphs[index + 1]?.match(/^(?:[ \t]*(?:[-*•]|\d+[.)])[ \t]+[^?\r\n]+(?:\r?\n|$))+/)?.[0];
       questions.push(paragraphs[index].trim() + (choices ? '\n' + choices.trim() : ''));
     }
@@ -694,6 +750,7 @@
   }
   function canCheckNoteStatus(run, runs = [], preferences = {}) {
     const data = run?.data || {};
+    if (data.request_started === false && data.recovery_action === 'new_call') return false;
     const handledTarget = handledNoteTarget(run, runs, preferences);
     if (handledTarget) return handledTarget.id === run.id && noteObservation(run)?.state !== 'confirmed';
     if (data.response_kind === 'local_completion') return false;
@@ -1343,7 +1400,7 @@
     }
     return {snapshot, refresh};
   }
-  const api = {labels, category, key, displayKey, handled, matches, excerpt, inputQuestion, reportedBlocker, escalationState, escalationReceipts, taskNotePost, workflowChecks, confirmedNoteRefresh, confirmedEscalationRefresh, pendingOutcome, sourceSavePresentation, latestTicketSourceReview, pendingTicketCorrection, ticketDraftBoxes, ticketDraftOutcome, ticketDraftFailure, ticketDraftSupersedes, ticketMergeRecommendation, ticketMergeReview, ticketMergeForRow, status, activity, activityTime, attentionReason, needsAttention, ticketResolved, ticketOpen, ticketTone, ticketOwnership, ticketTooltip, dateGroup, group, needsResponse, awaitingAgent, awaitingAnswer, waitingOnPerson, waitRank, waitTime, replyTime, replyDraftReady, createSidebarLayout, build, filter, createStatusTracker};
+  const api = {labels, category, key, displayKey, handled, matches, excerpt, inputQuestion, hasManualPostHandoff, reportedBlocker, escalationState, escalationReceipts, taskNotePost, workflowChecks, confirmedNoteRefresh, confirmedEscalationRefresh, pendingOutcome, sourceSavePresentation, latestTicketSourceReview, pendingTicketCorrection, ticketDraftBoxes, ticketDraftOutcome, ticketDraftFailure, ticketDraftSupersedes, ticketMergeRecommendation, ticketMergeReview, ticketMergeForRow, status, activity, activityTime, attentionReason, needsAttention, ticketResolved, ticketOpen, ticketTone, ticketOwnership, ticketTooltip, dateGroup, group, needsResponse, awaitingAgent, awaitingAnswer, waitingOnPerson, waitRank, waitTime, replyTime, replyDraftReady, createSidebarLayout, build, filter, createStatusTracker};
   api.originalWorkflowId = originalWorkflowId;
   Object.assign(api, {conversationIntent, conversationCategory});
   api.ticketMergeBlocker = ticketMergeBlocker;
@@ -1355,7 +1412,8 @@
   api.hqiReports = hqiReports;
   api.noteCorrectionPresentation = noteCorrectionPresentation;
   api.contactWorkflowLabel = contactWorkflowLabel;
-  Object.assign(api, {withoutManualFormReminders, workflowTicketHandoff, unresolvedRequirement});
+  api.interruptedEscalationPost = interruptedEscalationPost;
+  Object.assign(api, {withoutManualFormReminders, workflowTicketHandoff, unresolvedRequirement, explicitChoiceHeading});
   Object.assign(api, {workflowNames, mentionedWorkflows, workflowActivities});
   if (typeof module !== 'undefined') module.exports = api;
   root.HistoryView = api;

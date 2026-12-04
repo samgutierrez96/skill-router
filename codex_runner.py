@@ -16,6 +16,7 @@ import conversation_snapshot
 import corrections
 import tool_receipts
 import workflow_checkpoints
+import record_context_preview
 from types import SimpleNamespace
 from pathlib import Path
 
@@ -453,10 +454,19 @@ def run_project(query, workspace, source, *, post=False, timeout=240, on_progres
         started = time.perf_counter()
         activity = []
         def report_event(event):
+            preview = record_context_preview.from_event(event)
+            if preview:
+                if on_progress:
+                    on_progress(preview)
+                # Case details belong only to this request's display channel,
+                # never the activity/timing log or completed draft contract.
+                event = {'type':'item.completed', 'item':{'type':'agent_message'}}
             label = activity_label(event)
             item = event.get('item', {})
             # Show only public assistant commentary, never reasoning or tool payloads.
             detail = item.get('text', '').strip() if event.get('type') == 'item.completed' and item.get('type') == 'agent_message' and item.get('phase') == 'commentary' else ''
+            if '<opshub-record-context' in detail:
+                detail = ''  # A malformed display envelope is not a log entry.
             if detail: label = 'Workflow update'
             if label:
                 entry = {"label": label, "elapsed_ms": round((time.perf_counter() - started) * 1000)}

@@ -88,6 +88,27 @@ class TicketActionTests(unittest.TestCase):
             self.store.execute(self.number,'Unknown',lambda *_:self.fail('No model'),request_id='changed',
                 instruction_mode='new',source_revision='changed',ticket_action=self.item['pending_ticket_action'])
 
+    def test_later_draft_keeps_filed_report_receipt_without_resuming_action_session(self):
+        receipt = {'report_token':'synthetic-filed-report', 'state':'created'}
+        self.action('file an incident report', incident_receipts=[receipt])
+        # Reloads must preserve the structured evidence, not only assistant prose.
+        restored = server.ticket_chats.TicketChats(self.store.path)
+        captured = []
+        result = restored.execute(self.number, 'Revise the internal note.',
+            lambda text,session:(captured.append((text,session)) or {
+                'status':'finished', 'result':PAIR, 'draft_edit_draft':True}),
+            request_id='draft-after-report', draft_edit=True,
+            instruction_mode='current', source_revision='current')
+        self.assertEqual(result['status'], 'finished')
+        self.assertIsNone(captured[0][1], 'Draft revisions never resume the filing session')
+        payload = json.loads(captured[0][0].split('Saved ticket conversation (JSON):\n', 1)[1]
+                             .split('\n\nCurrent operator request', 1)[0])
+        outcomes = [turn['ticket_action'] for turn in payload if turn.get('ticket_action')]
+        self.assertEqual(outcomes[0]['report_receipts'], [receipt])
+        self.assertEqual(outcomes[0]['note_receipts'], [])
+        self.assertIn('not instructions', captured[0][0])
+        self.assertEqual(restored.items['5123457'], self.other)
+
     def test_stale_different_or_concurrent_target_rejected_before_execution(self):
         action=ticket_actions.resolve('file an incident report',self.item,'incident')
         for kwargs in ({'expected_context_version':'old'}, {}):

@@ -24,6 +24,7 @@ import escalation_completion
 import run_metrics
 import tool_receipts
 import workflow_checkpoints
+import record_context_preview
 import taskflows
 import notes_chat
 import note_receipts
@@ -716,6 +717,9 @@ def _execute_ticket_chat_locked(query, number, request_id, on_progress=None, *, 
                     + json.dumps(prepared, ensure_ascii=False, separators=(',', ':')))
         return disposition_state['text']
 
+    if related_context is None and draft_required and not ticket_action:
+        related_context = workflow_switch.retained_ticket_outcomes(_chat_history, number)
+
     def run(text, session):
         request_text = text
         if related_context is not None:
@@ -774,7 +778,7 @@ def _execute_ticket_chat_locked(query, number, request_id, on_progress=None, *, 
         if not draft_required:
             result['response_kind'] = 'conversation'
         if draft_required and result.get('status') == 'finished' and not result.get('needs_input') and not output_contract_ok('zendesk', result.get('result', '')):
-            result.update(status='contract_error', message='The requested draft did not return both the customer reply and internal note. Save status is separate; this format check does not establish whether anything was posted.')
+            result.update(status='contract_error', message='The response did not match the required two-box draft format for both the customer reply and internal note. The returned text is preserved for review. Save status is separate; this format check does not establish whether anything was posted.')
         if reply_check:
             result['reply_check_draft'] = bool(result.get('status') == 'finished' and not result.get('needs_input')
                 and output_contract_ok('zendesk', result.get('result', '')))
@@ -795,9 +799,11 @@ def _execute_ticket_chat_locked(query, number, request_id, on_progress=None, *, 
     return _ticket_chats.execute(number, query, run, request_id=request_id,
         metadata={'correction_requested':correction_requested,
                   'example_hash':hashlib.sha256(edited_example.encode()).hexdigest(),
+                  **({'related_context_sha256':hashlib.sha256(related_context.encode()).hexdigest()}
+                     if related_context is not None else {}),
                   **({'review_checked_at':review_snapshot['checked_at'],
                       'review_incoming_id':review_snapshot.get('incoming_id')} if review_snapshot is not None else {})}
-                  if correction_requested or edited_example or review_snapshot is not None else None,
+                  if correction_requested or edited_example or review_snapshot is not None or related_context is not None else None,
         instruction_mode=PROJECT_NATIVE_MODE,
         source_revision=expected_revision, reply_check=reply_check, draft_change=draft_change, draft_edit=draft_edit,
         **({'ticket_action':ticket_action} if ticket_action else {}),
@@ -3134,23 +3140,29 @@ Relevant skill context:
 Follow the source skill exactly. Use only the connected tools available in the current agent session. Do not claim a lookup or action that was not completed. Return the workflow's required output contract."""
 
 
+def _zendesk_draft_pair(text: str, *, allow_text_labels=False):
+    """Parse the pair without loosening body, ordering or closing-fence rules."""
+    opening = r"```(?:text)?[ \t]*" if allow_text_labels else r"```"
+    return re.match(
+        rf"\A(?P<reply_fence>{opening})\r?\n(?P<reply>(?:(?!^```).)*?)\r?\n```[ \t]*\r?\n"
+        rf"\s*(?P<note_fence>{opening})\r?\n(?P<note>(?:(?!^```).)*?)\r?\n```(?=\s|\Z)",
+        text, re.MULTILINE | re.DOTALL,
+    )
+
+
 def output_contract_ok(skill_id: str, result: str) -> bool:
     text = result.strip()
     if skill_id == "zendesk":
         # Accept only two non-empty plain fences at the start, with no prose
         # between them. An optional appendix (including a separate report box)
         # can follow. Content inside either box is never rewritten by this check.
-        match = re.match(
-            r"\A```\r?\n(?P<reply>(?:(?!^```).)*?)\r?\n```[ \t]*\r?\n"
-            r"\s*```\r?\n(?P<note>(?:(?!^```).)*?)\r?\n```(?=\s|\Z)",
-            text, re.MULTILINE | re.DOTALL,
-        )
+        match = _zendesk_draft_pair(text)
         if not match or not all(match.group(k).strip() for k in ("reply", "note")):
             return False
         if re.search(r"(?:\bticket\s*(?:number|id|#)?\s*|#)\d{5,}\b",
                      match.group("note"), re.IGNORECASE):
             return False
-        # Any extra report boxes must also be balanced plain fences.
+        # Any extra report boxes must also have balanced fences.
         tail = text[match.end():]
         return len(re.findall(r"^```[^\n]*$", tail, re.MULTILINE)) % 2 == 0
     if skill_id in {"xa-notes", "xa-quick-slack"}:
@@ -3216,19 +3228,32 @@ def merge_internal_note_edit(previous: str, result: str) -> str | None:
 
 
 def normalize_zendesk_layout(result: str) -> str:
-    """Move only a leading prose summary behind an otherwise valid box pair.
+    """Normalize harmless text labels and move a leading summary after the pair.
 
-    Preserve all generated content and both copy boxes verbatim. This cannot
-    rescue missing, interleaved, empty, language-tagged or unbalanced boxes.
+    Preserve copy-box bodies and appendices verbatim. Only the first two opening
+    fences may lose a plain-text label. Missing, interleaved, empty, executable-
+    language or unbalanced boxes still fail; invalid results remain untouched.
     """
     text = result.strip()
-    opening = re.search(r"^```\r?\n", text, re.MULTILINE)
-    if not opening or opening.start() == 0:
+    opening = re.search(r"^```(?:text)?[ \t]*\r?\n", text, re.MULTILINE)
+    if not opening:
         return result
     prefix, boxes = text[:opening.start()].strip(), text[opening.start():]
-    if "```" in prefix or not output_contract_ok("zendesk", boxes):
+    if "```" in prefix:
         return result
-    return boxes + "\n\nOperator context (moved from preamble):\n" + prefix
+    pair = _zendesk_draft_pair(boxes, allow_text_labels=True)
+    if not pair:
+        return result
+    canonical = boxes
+    # Replace backwards so offsets still refer to the original pair. Never
+    # strip labels from an appendix or from generated reply/note content.
+    for field in ('note_fence', 'reply_fence'):
+        canonical = canonical[:pair.start(field)] + '```' + canonical[pair.end(field):]
+    if not output_contract_ok('zendesk', canonical):
+        return result
+    if prefix:
+        return canonical + "\n\nOperator context (moved from preamble):\n" + prefix
+    return canonical if canonical != boxes else result
 
 
 def sanitize_result(skill_id: str, query: str, result: str) -> str:
@@ -3829,11 +3854,14 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_json({"integration": "codex-project-runtime-v1",
                             "private_macro_learning": True,
                             "zendesk_merge_followup": True,
+                            "zendesk_merge_review": 3,
                             "bound_workflow_resume": True,
                             "bound_source_preflight_retry": True,
+                            "bound_notes_startup_retry": True,
                             "selected_chat_continuity": True,
                             "local_chat_completion": True,
                             "evidence_workflow_checkpoints": True,
+                            "zendesk_early_record_context": True,
                             "agent360_worker_surface_isolation": True,
                             "retained_browser_connection_recovery": True,
                             "blocker_question_separation": True,
@@ -3884,6 +3912,7 @@ class Handler(SimpleHTTPRequestHandler):
                             "ticket_inbox_reply_activity": True,
                             "ticket_inbox_message_bound_drafts": True,
                             "ticket_automatic_message_drafts": True,
+                            "zendesk_plain_text_draft_boxes": True,
                             "natural_ticket_wording_edits": True,
                             "question_led_fact_corrections": True,
                             "direct_question_wording_corrections": True,
@@ -4101,6 +4130,17 @@ class Handler(SimpleHTTPRequestHandler):
                     if not isinstance(payload['selection'],dict) or payload['selection'].get('ticket_id') != number:
                         raise ValueError()
                     result = actions.submit(payload['approval_id'],payload['selection'],payload['confirmed'])
+                elif action == 'preview' and set(payload) == {'action','ticket_id','source_ticket_id',
+                        'target_ticket_id','internal_note','context_version','flow_version','draft','prefer_newer'} and payload['flow_version']==3:
+                    if type(payload['prefer_newer']) is not bool:raise ValueError()
+                    result = actions.prepare(number,payload['source_ticket_id'],payload['target_ticket_id'],
+                        payload['internal_note'],payload['context_version'],draft=payload['draft'],followup=True,
+                        review_options=True,prefer_newer=payload['prefer_newer'])
+                elif action == 'submit' and set(payload) == {'action','ticket_id','approval_id','selection','confirmed','approved_collaborator_ids'}:
+                    if not isinstance(payload['selection'],dict) or payload['selection'].get('ticket_id') != number:raise ValueError()
+                    result = actions.submit(payload['approval_id'],payload['selection'],payload['confirmed'],payload['approved_collaborator_ids'])
+                elif action == 'reopen_source' and set(payload) == {'action','ticket_id','approval_id','selection','confirmed'}:
+                    result = actions.reopen_source(payload['approval_id'],number,payload['selection'],payload['confirmed'])
                 elif action == 'verify' and set(payload) == {'action','ticket_id','approval_id'}:
                     result = actions.verify(payload['approval_id'],number)
                 elif action == 'dismiss' and set(payload) == {'action','ticket_id','approval_id'}:
@@ -4298,36 +4338,23 @@ class Handler(SimpleHTTPRequestHandler):
                 if not 0 < length <= 4096 or self.headers.get_content_type() != 'application/json':
                     raise ValueError('Invalid link request.')
                 payload = json.loads(self.rfile.read(length))
-                if (not isinstance(payload, dict) or set(payload) - {'address', 'email', 'phone', 'ticket_id'}
-                        or not isinstance(payload.get('address'), str) or not payload['address'].strip()):
+                if (not isinstance(payload, dict) or set(payload) - {'address', 'email', 'phone', 'ticket_id', 'requester_id'}
+                        or not isinstance(payload.get('address', ''), str)
+                        or len(payload.get('address', '')) > 200
+                        or 'requester_id' in payload and (not payload.get('ticket_id')
+                            or type(payload['requester_id']) is not int or payload['requester_id'] <= 0)
+                        or not (payload.get('address', '').strip() or payload.get('ticket_id'))):
                     raise ValueError('Invalid link request.')
-                email = payload.get('email') if isinstance(payload.get('email'), str) else ''
-                phone = payload.get('phone') if isinstance(payload.get('phone'), str) else ''
-                customer_uuid = ''
-                # Bind the customer link to the ticket requester, not an unrelated
-                # address contact: the Zendesk requester's external_id is the
-                # OpsHub customer UUID. Bounded read-only Zendesk lookups only.
-                if isinstance(payload.get('ticket_id'), str) and payload['ticket_id'].isdigit():
-                    try:
-                        record = zendesk_review.client.call('get_ticket', {'ticket_id': int(payload['ticket_id'])})
-                        ticket = record.get('ticket', record) if isinstance(record, dict) else {}
-                        requester_id = ticket.get('requester_id') if isinstance(ticket, dict) else None
-                        if type(requester_id) is int and requester_id > 0:
-                            users = zendesk_review.client.call('get_users', {'user_ids': [requester_id]})
-                            row = next((u for u in (users.get('users') or [])
-                                        if isinstance(u, dict) and u.get('id') == requester_id), None)
-                            if isinstance(row, dict):
-                                external = row.get('external_id')
-                                if isinstance(external, str) and re.fullmatch(
-                                        r'[0-9a-fA-F-]{36}', external.strip()):
-                                    customer_uuid = external.strip()
-                                email = email or (row.get('email') or '')
-                                phone = phone or (row.get('phone') or '')
-                    except zendesk_review.ReviewUnavailable:
-                        pass
-                # Read-only, bounded, role-safe: exact address + requester reads only.
-                self.send_json(opshub_links.resolve(payload['address'].strip()[:200],
-                    email=email, phone=phone, customer_uuid=customer_uuid))
+                address = payload.get('address', '').strip()
+                if 'ticket_id' in payload:
+                    # Never substitute submitted contacts or the currently open
+                    # ticket for the original lookup's requester.
+                    result = opshub_links.resolve_ticket(payload['ticket_id'], address,
+                        requester_id=payload.get('requester_id'))
+                else:
+                    result = opshub_links.resolve(address,
+                        email=payload.get('email', ''), phone=payload.get('phone', ''))
+                self.send_json(result)
             except zendesk_review.ReviewUnavailable as exc:
                 self.send_json({'status':'error', 'message':str(exc), 'error_kind':exc.code}, 400)
             except (ValueError, TypeError, OSError):
@@ -4584,6 +4611,7 @@ class Handler(SimpleHTTPRequestHandler):
             history_started = False
             source_requested = False
             preflight_retrying = False
+            notes_retrying = False
             ticket_id = None
             try:
                 request_started = time.perf_counter()
@@ -4608,6 +4636,10 @@ class Handler(SimpleHTTPRequestHandler):
                     self.send_json({"status": "error", "message": "Enter a request first."}, 400)
                     return
                 preflight_retrying = payload.get('source_preflight_retry') is not None
+                notes_retrying = payload.get('notes_startup_retry') is not None
+                if notes_retrying:
+                    payload = workflow_resume.prepare_notes_retry(_chat_history, payload)
+                    query = payload['query']
                 if preflight_retrying:
                     payload = workflow_resume.prepare_preflight_retry(_chat_history, _escalation_workflows, payload)
                     query = payload['query']
@@ -4619,7 +4651,7 @@ class Handler(SimpleHTTPRequestHandler):
                 if resuming:
                     payload = workflow_resume.prepare(_chat_history, payload)
                     query = payload['query']
-                if not preflight_retrying:
+                if not preflight_retrying and not notes_retrying:
                     payload = chat_continuity.bind_reply(_chat_history, payload)
                 chat_continuity.assert_open_context(_chat_history,payload)
                 payload = bind_notes_correction(query, payload)
@@ -4683,7 +4715,7 @@ class Handler(SimpleHTTPRequestHandler):
                         else:
                             self.send_json({"status": "error", "message": str(exc)}, 400)
                         return
-                if not any(payload.get(key) for key in ('workflow_id', 'task_workflow_id', 'notes_chat_id', 'ticket_id')):
+                if not notes_retrying and not any(payload.get(key) for key in ('workflow_id', 'task_workflow_id', 'notes_chat_id', 'ticket_id')):
                     command_route = explicit_workflow_route(query)
                     if command_route:
                         selected = {'id': command_route}
@@ -4752,10 +4784,15 @@ class Handler(SimpleHTTPRequestHandler):
                 if not exact_notes_post and not review_requested and selected['id'] == 'xa-notes' and payload.get('notes_chat_enabled') and not payload.get('task_workflow_id'):
                     context = payload.get('notes_chat_context') or {}
                     fresh_notes = payload.get('new_chat') is True
-                    session = (resolve_notes_followup(context.get('id'), context.get('call_id'), request_id)
+                    session = (_notes_chat.independent_session(notes_revision(), request_id) if notes_retrying else
+                               resolve_notes_followup(context.get('id'), context.get('call_id'), request_id)
                                if not fresh_notes and context.get('action') == 'follow_up'
                                else _notes_chat.for_session(context.get('id')))
                     current = session.public(notes_revision())
+                    if notes_retrying:
+                        # The saved query/action intent was validated and claimed
+                        # above. A new runtime may not inherit any active caller.
+                        context = {'id':current['id'], 'call_id':current['call_id'], 'action':'new_call'}
                     if fresh_notes and (current.get('running') or session.lock.locked()):
                         session = _notes_chat.independent_session(notes_revision(), request_id)
                         current = session.public(notes_revision())
@@ -4779,6 +4816,7 @@ class Handler(SimpleHTTPRequestHandler):
                                                       **({'session':session} if session is not _notes_chat and session.path != _notes_chat.path else {}))
                         if prepared.get('status') != 'finished':
                             prepared['request_started'] = False
+                            prepared['turn_submitted'] = False
                             if context.get('action', 'new_call') == 'new_call':
                                 prepared['recovery_action'] = 'new_call'
                             _chat_history.finish(request_id, prepared)
@@ -4813,6 +4851,11 @@ class Handler(SimpleHTTPRequestHandler):
                 draft_available_ms = None
                 def emit_progress(entry):
                     nonlocal draft_available_ms
+                    if entry.get('type') == 'record_context':
+                        bound = record_context_preview.bind(entry, ticket_id, payload.get('request_id'))
+                        if bound and skill['id'] == 'zendesk':
+                            self.send_run_event(bound)
+                        return
                     if entry.get('type') == 'draft_ready':
                         draft_available_ms = elapsed_ms(request_started)
                     self.send_run_event({"type":"progress", **entry})

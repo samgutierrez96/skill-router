@@ -12,7 +12,7 @@ export async function createMergeReviewFixture(){
   const now=Date.now()/1000;
   const chat=(id,text,subject)=>({ticket_id:id,has_session:true,context_version:'a'.repeat(20),
     instruction_mode:'project-native-v1',updated:now,running:false,
-    inbox_summary:{subject,status:'open',created_at:new Date().toISOString()},
+    inbox_summary:{subject,status:'open',created_at:id===current?'2026-12-02T12:00:00Z':'2026-12-01T12:00:00Z'},
     turns:[{role:'user',text:'Review this synthetic support request.',at:now-10},
       {role:'assistant',status:'finished',text,at:now,request_id:'fixture-'+id}]});
   const chats=[chat(current,missedDraft,'Synthetic offer follow-up · related photos request'),
@@ -27,7 +27,7 @@ export async function createMergeReviewFixture(){
       const payload=raw?JSON.parse(raw):{};calls.push({path,payload});
       let data={status:'finished'};
       const reply=(value,status=200)=>{res.writeHead(status,{'Content-Type':'application/json'});res.end(JSON.stringify(value));};
-      if(path==='/api/runtime')Object.assign(data,{zendesk_project_native:true,zendesk_merge_followup:true});
+      if(path==='/api/runtime')Object.assign(data,{zendesk_project_native:true,zendesk_merge_followup:true,zendesk_merge_review:3});
       else if(path==='/api/notes-chat'&&(!payload.action||payload.action==='status'))data.notes_chat={id:'synthetic',ready:true};
       else if(path==='/api/chat-history'&&!payload.action)Object.assign(data,{runs:[],preferences:{},ticket_history:chats});
       else if(path==='/api/ticket-chats'&&(!payload.action||payload.action==='list'))Object.assign(data,{tickets:chats,ticket_chat:chats.find(chat=>chat.ticket_id===payload.ticket_id)});
@@ -44,7 +44,7 @@ export async function createMergeReviewFixture(){
         latest_customer_message:{id:101,author_id:42,body:'Synthetic customer message: could you explain the offer decision?',created_at:new Date().toISOString()}};
       else if(path==='/api/zendesk-submit'&&payload.action==='options')Object.assign(data,{ticket_id:payload.ticket_id,values:{},system_values:{status:'open'},saved_actions:[],context:{ticket_status:'open',email:{allowed:false,reason:'Isolated demo: live submissions are disabled.'},schema:{fields:[],conditions:[],statuses:[]}}});
       else if(path==='/api/zendesk-merge'&&payload.action==='preview'){
-        const {action,...selection}=payload;
+        const {action,flow_version,draft,prefer_newer,...selection}=payload;
         Object.assign(data,{state:'ready',approval_id:'b'.repeat(32),selection,expires_at:Date.now()/1000+600,
           message:'Synthetic comparison only. No real tickets are connected; merge submission is disabled.',
           preview:{errors:[],source:{id:selection.source_ticket_id,status:'open',requester_id:42,subject:'Synthetic source conversation'},

@@ -5,11 +5,11 @@ import {readFile,appendFile} from 'node:fs/promises';
 import {createRequire} from 'node:module';
 const {chromium}=createRequire(import.meta.url)('playwright');
 const calls=[],errors=[],initial='Synthetic original reply.';
-let deferred=false,releaseDelivery=null,receipts=[],reply=initial;
+let deferred=false,releaseDelivery=null,receipts=[],reply=initial,useEmail=false;
 const context=()=>({stamp:'synthetic',incoming_id:20,ticket_status:'open',subject:'Synthetic request',
   actor:{id:42,name:'Test Agent'},requester:{id:43,name:'Example Requester'},
-  email:{allowed:false,to:[],cc:[],followers:[],reason:'Not an email conversation.'},
-  sms:{applicable:true,allowed:true,route:'opendoor_webhook',to:'+12025550109',sender:'+12025550108'},
+  email:{allowed:useEmail,to:useEmail?[{id:43,email:'requester@example.invalid'}]:[],cc:[],followers:[],reason:'Not an email conversation.'},
+  sms:{applicable:!useEmail,allowed:!useEmail,route:'opendoor_webhook',to:'+12025550109',sender:'+12025550108'},
   schema:{form_id:10,form_name:'Synthetic form',fields:[{id:101,title:'Disposition contact',
     type:'tagger',editable:true,options:[{value:'agent',name:'Agent'},{value:'seller',name:'Seller'}]}],conditions:[],
     statuses:[{id:600,agent_label:'Open',status_category:'open',active:true},
@@ -40,6 +40,8 @@ const server=createServer(async(req,res)=>{
         body:body.selection.body,selection:body.selection,context:context(),
         plan:{status:body.selection.status,review_fields:[]},expires_at:Date.now()/1000+300};
     }else if(body.action==='receipts')data.actions=receipts;
+    else if(body.action==='stage_attachment')data={...data,attachment:{id:'a'.repeat(32),name:'synthetic.txt',size:9}};
+    else if(body.action==='remove_attachment')data={...data};
     else throw Error('Unexpected action in read-only selection fixture: '+body.action);
     res.setHeader('Content-Type','application/json');res.end(JSON.stringify(data));return;
   }
@@ -120,6 +122,61 @@ try{
   assert.equal(await mode().inputValue(),'fields_only','Explicit status-only intent survives edits');
   await mode().selectOption('internal_note');await edit('Synthetic another revision.');
   assert.equal(await mode().inputValue(),'internal_note','Explicit internal-note intent survives edits');
+  // The workflow's held/private placeholder controls both delivery channels.
+  // A different internal-note label or confirmed escalation is not a send intent.
+  const privateDrafts=['[Reply held pending specialist guidance. Keep current status.]',
+    'Reply withheld pending team review.','Internal note only. Keep current status.',
+    '[Unfamiliar operator-only placeholder. Await internal review.]'];
+  for(const email of [false,true]){
+    useEmail=email;
+    for(const text of privateDrafts){
+      reply=text;await open();
+      assert.equal(await mode().inputValue(),'internal_note');
+      assert.equal(await status().inputValue(),'unchanged');
+      for(const kind of ['email_reply','sms_reply'])assert.equal(await mode().locator(`option[value="${kind}"]`).evaluate(node=>node.disabled),true);
+      await page.locator('[data-submit-prepare]').click();
+      await page.getByRole('heading',{name:'Review internal note',exact:true}).waitFor();
+      const prepared=calls.filter(row=>row.action==='prepare').at(-1).selection;
+      assert.equal(prepared.mode,'internal_note');assert.equal(prepared.body,'Synthetic private note.');
+      assert.equal(prepared.status,'unchanged');assert.equal(prepared.custom_status_id,null);
+      assert.doesNotMatch(await page.locator('#ticket-submit-review').innerText(),/Exact reply|Review reply & solve/);
+      await page.getByRole('button',{name:'Close submission review',exact:true}).click();
+    }
+    reply='Hi Alex, I have escalated your request for review.';await open();
+    const expected=email?'email_reply':'sms_reply';
+    assert.equal(await mode().inputValue(),expected,'A genuine customer acknowledgment remains a public reply');
+    await mode().selectOption(expected); // An explicit old public choice is not reusable authority.
+    await page.locator('[data-submit-prepare]').click();
+    await page.getByRole('heading',{name:email?'Review customer reply':'Review SMS reply',exact:true}).waitFor();
+    const prepares=calls.filter(row=>row.action==='prepare').length;
+    await edit(privateDrafts[0]);
+    assert.equal(await page.locator('#ticket-submit-review').evaluate(node=>node.open),false);
+    assert.equal(await mode().inputValue(),'internal_note','A held revision invalidates even an explicit old public choice');
+    assert.equal(await status().inputValue(),'unchanged','An automatically proposed Solved never survives the held revision');
+    assert.equal(calls.filter(row=>row.action==='prepare').length,prepares,'Changing intent does not prepare/post anything automatically');
+    await edit('Hi Alex, here is the new confirmed update.');
+    assert.equal(await mode().inputValue(),expected,'Editing the held placeholder into a genuine reply restores a sendable draft');
+    await page.locator('[data-ticket-disposition]').click();
+    await mode().selectOption('fields_only');await status().selectOption('600');await edit(privateDrafts[0]);
+    assert.equal(await mode().inputValue(),'fields_only','An explicit non-message action survives held intent');
+    assert.equal(await status().inputValue(),'600','An explicit operator status remains untouched');
+  }
+  // Staged customer files are never discarded or silently moved into a note.
+  useEmail=true;reply=initial;await open();await mode().selectOption('email_reply');
+  await page.getByLabel('Attach files to customer reply',{exact:true}).setInputFiles({name:'synthetic.txt',mimeType:'text/plain',buffer:Buffer.from('synthetic')});
+  await page.getByRole('button',{name:'Remove synthetic.txt',exact:true}).waitFor();
+  await page.waitForFunction(()=>!document.querySelector('[aria-label="Remove synthetic.txt"]').disabled);
+  await edit(privateDrafts[0]);
+  assert.equal(await page.locator('[data-submit-prepare]').isDisabled(),true);
+  assert.match(await page.locator('[data-submit-review-hint]').innerText(),/Remove customer attachments/);
+  const beforeUnsafe=calls.filter(row=>row.action==='prepare').length;
+  await page.locator('[data-submit-prepare]').dispatchEvent('click');
+  assert.equal(calls.filter(row=>row.action==='prepare').length,beforeUnsafe,'The handler rejects an invalid public choice, not only its disabled button');
+  assert.equal(await page.getByRole('button',{name:'Remove synthetic.txt',exact:true}).count(),1,'Held edits preserve staged files for deliberate removal');
+  await page.getByRole('button',{name:'Remove synthetic.txt',exact:true}).click();
+  await page.waitForFunction(()=>document.querySelector('[aria-label="What to submit"]').value==='internal_note');
+  assert.equal(await status().inputValue(),'unchanged');
+  useEmail=false;
   // A late delivery check cannot tear down a menu the operator is choosing in.
   deferred=true;reply=initial;await open();
   await page.waitForFunction(()=>document.querySelector('[data-delivery-status]'));
@@ -135,9 +192,15 @@ try{
   releaseDelivery();releaseDelivery=null;
   await page.waitForFunction(()=>!document.querySelector('[data-delivery-status]'));
   assert.equal(await mode().inputValue(),'fields_only');assert.equal(await status().inputValue(),'600');
+  reply=privateDrafts[0];await open();
+  releaseDelivery();releaseDelivery=null;
+  await page.waitForFunction(()=>!document.querySelector('[data-delivery-status]'));
+  assert.equal(await mode().inputValue(),'internal_note','Verified delivery cannot promote a held placeholder into a public reply');
+  assert.equal(await status().inputValue(),'unchanged');
+  reply=initial;
   deferred=false;receipts=[{ticket_id:'5123456',approval_id:'pending',state:'unconfirmed',mode:'sms_reply',
     body:initial,context:context(),plan:{status:'unchanged'},blocker:'Synthetic unresolved send.'}];
-  await open();await edit('Synthetic edit during unresolved send.');
+  await open();await edit(privateDrafts[0]);
   assert.equal(await page.locator('[data-submit-prepare]').isEnabled(),false);
   assert.equal(await page.locator('[data-ticket-verify]').isVisible(),true);
   assert.match(await page.locator('[data-ticket-submission-outcome]').innerText(),/unresolved send/);
@@ -145,7 +208,7 @@ try{
     'Selections and edits do not send, verify, suggest, or replay anything');
   assert.deepEqual(errors,[]);
   passed=true;
-  console.log('PASS: stable one-choice SMS selection, idle polling, edited-draft defaults, late delivery, explicit intent, duplicate and uncertain-send guards; synthetic only.');
+  console.log('PASS: held/private/operator placeholders on email and SMS, exact private-note review, unchanged status, invalidated public approval, preserved files/explicit choices, late delivery, stable selection, duplicate and uncertain-send guards; synthetic only.');
 }finally{
   releaseDelivery?.();await browser.close();server.closeAllConnections();await new Promise(resolve=>server.close(resolve));
   const metrics={scenario:'ticket-reply-selection',runtime:'isolated-headless',clock:'monotonic',

@@ -131,11 +131,11 @@
   function propertyRecordURL(value) {
     return typeof value === 'string' && /^https:\/\/opshub\.apps\.opendoor\.com\/property\/[a-zA-Z0-9-]+(?:\/flip\/[a-zA-Z0-9-]+(?:\/(?:acquisition|resale|reno|hold|seller-listings))?)?$/.test(value);
   }
-  function recordContext(text, previousTexts = []) {
-    // Only this rendered assistant draft: never borrow a different request's
-    // identity, parse customer-reply content, fetch a record or infer a stage.
+  function recordContext(text, previousTexts = [], fieldsOnly = false) {
+    // Only this assistant draft or explicitly bound display-fields envelope:
+    // never borrow another request's identity, parse reply content or infer stage.
     const fences = [...String(text || '').matchAll(/^```[^\r\n]*\r?\n([\s\S]*?)\r?\n```[ \t]*(?=\r?\n|$)/gm)];
-    const context = fences.length >= 2
+    const context = fieldsOnly ? String(text || '') : fences.length >= 2
       ? fences[1][1] + '\n' + String(text).slice(fences[1].index + fences[1][0].length) : '';
     const records = [], facts = {}, labeled = new Set();
     for (const raw of context.split(/\r?\n/)) {
@@ -159,9 +159,11 @@
         if (duplicate && !duplicate.url && safeURL) duplicate.url = safeURL;
         else if (!duplicate && !(safeURL && records.some(row => row.url === safeURL))) records.push({kind, label, url:safeURL});
       }
-      const fact = line.match(/^(Transaction side|Current stage|Stage checked|Stage evidence|Stage tag|Stage tag scope|Stage PE type):\s*(.{1,600})$/i);
+      const fact = line.match(/^(Contact role|Caller role|Caller type|Customer role|Transaction side|Current stage|Stage checked|Stage evidence|Stage tag|Stage tag scope|Stage PE type):\s*(.{1,600})$/i);
       if (fact) {
         const key = fact[1].toLowerCase();
+        if (/^(?:contact role|caller role|caller type|customer role)$/.test(key)
+            && facts[key] && paletteKey(facts[key]) !== paletteKey(fact[2])) facts['contact role conflict'] = 'true';
         if (['stage tag scope','stage pe type'].includes(key) && facts[key] && paletteKey(facts[key]) !== paletteKey(fact[2])) facts['stage palette conflict'] = 'true';
         facts[key] = fact[2];
       }
@@ -169,7 +171,41 @@
     // Older saved drafts predate labeled context. Extract only exact text from
     // their internal note, never the reply, inbound messages or another chat.
     // This is a retained display label, not verified identity or a guessed URL.
-    const note = fences[1]?.[1] || '';
+    const note = fieldsOnly ? '' : fences[1]?.[1] || '';
+    // Pre-role-field drafts can still explicitly identify their requester in
+    // the internal note: an opening caller subject or a directly named role
+    // qualification, never a bare mention of another participant's role.
+    if (!['contact role','caller role','caller type','customer role'].some(key => facts[key] !== undefined)) {
+      const role = "(?:(?:seller|buyer)['’]?s?\\s+agent|listing agent|real estate agent|realtor|seller|buyer|agent|vendor)";
+      const action = '(?:called|contacted|asked|asks|reported|reports|requested|requests|shared|sent|provided|submitted|wrote|inquired)\\b';
+      const opening = note.trim().replace(/\*\*/g, '');
+      let match = opening.match(new RegExp('^(?:The\\s+)?('+role+')\\s+'+action, 'i'));
+      const customers = records.filter(row => row.kind === 'customer');
+      if (!match && customers.length === 1) {
+        const name = customers[0].label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        // The role can introduce the retained requester's name, not just the
+        // verb: "Agent Alex Example reports ...". Require that exact name so
+        // an opening reference to a different participant cannot label caller.
+        match = opening.match(new RegExp('^(?:The\\s+)?('+role+')\\s+'+name+'\\s+'+action, 'i'))
+          || opening.match(new RegExp('^'+name+'\\s*(?:\\(\\s*('+role+')\\s*\\)|,\\s*(?:the\\s+)?('+role+'),)\\s+'+action, 'i'));
+        if (!match) {
+          // Role evidence need not lead the note. A named caller's agent
+          // authorization/verification is about that caller's role, not proof
+          // of permission. Never treat "Alex's agent" alone as Alex's role.
+          // Only this draft's note/evidence participates, not old revisions,
+          // reply wording, a property process or another linked participant.
+          const first = customers[0].label.trim().split(/\s+/)[0];
+          const names = first.length >= 2 && first !== customers[0].label
+            ? '(?:'+name+'|'+first.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')+')' : name;
+          const evidence = opening+'\n'+(facts['stage evidence'] || '');
+          const associated = [...evidence.matchAll(new RegExp('(?:^|[^\\p{L}\\p{N}_])'+names+"['’]s\\s+("+role+')\\s+(?:authorization|verification|status)\\b', 'giu'))];
+          const roles = [...new Set(associated.map(row => /agent$|^realtor$/i.test(row[1]) ? 'Agent' : row[1].toLowerCase()))];
+          if (roles.length === 1) match = [null,roles[0]];
+          else if (roles.length > 1) facts['contact role conflict'] = 'true';
+        }
+      }
+      if (match) facts['caller role'] = match[1] || match[2];
+    }
     if (!labeled.has('customer')) {
       const person = note.trim().match(/^([\p{L}][\p{L}.'’-]*(?:[ \t]+[\p{L}][\p{L}.'’-]*){0,4})[ \t]+(?:reported|reports|called|asked|asks|requested|requests|shared|sent|provided|states|says)\b/u);
       if (person && !/^(?:(?:the|a|an)\s+)?(?:customer|seller|buyer|agent|requester|caller|support|opendoor)$/i.test(person[1])) {
@@ -284,11 +320,25 @@
   function stageTagTone(context) {
     return stageTagDescriptor(context)?.key || '';
   }
+  function recordContactLabel({records = [], facts = {}} = {}) {
+    // Use only the role explicitly retained with this draft. Acquisition/Resale,
+    // property engagements, stage labels, reply prose and prior revisions are not roles.
+    if (records.filter(row => row.kind === 'customer').length !== 1 || facts['contact role conflict']) return 'Contact';
+    const explicit = ['contact role','caller role','caller type','customer role'].filter(key => facts[key] !== undefined);
+    const values = explicit.length ? explicit.map(key => facts[key]) : [facts['transaction side']];
+    const roles = values.map(value => {
+      if (typeof value !== 'string') return '';
+      const role = value.trim().replace(/[,;]?\s*(?:(?:confirmed|supplied) by operator|per (?:supplied|saved) context)\.?$/i, '')
+        .trim().match(/^(Seller|Buyer|Agent|Vendor|Realtor|(?:(?:Seller|Buyer)['’]?s?|Listing|Real estate)\s+agent)(?:(?:\s*\/\s*|\s+)(?:Acquisition|Resale))?\.?$/i)?.[1];
+      return !role ? '' : /agent$|^realtor$/i.test(role) ? 'Agent' : role[0].toUpperCase() + role.slice(1).toLowerCase();
+    });
+    return roles.length && roles.every(role => role && role === roles[0]) ? roles[0] : 'Contact';
+  }
   function paintRecordContext(section, {records, facts}) {
     section.replaceChildren();
     section.classList.toggle('ticket-record-context-empty', !records.length && !Object.keys(facts).length);
     if (!records.length && !Object.keys(facts).length) {
-      section.append(node('p', 'OpsHub person/property links and stage not provided in this saved draft.', 'ticket-record-caption'));
+      section.append(node('p', 'OpsHub contact/property links and stage not provided in this saved draft.', 'ticket-record-caption'));
       return;
     }
     const header = node('div', null, 'ticket-record-heading');
@@ -333,17 +383,26 @@
     for (const kind of ['customer', 'property']) {
       const group = node('div', null, 'ticket-record-link');
       group.dataset.recordKind = kind;
-      group.append(node('span', kind === 'customer' ? 'Person' : 'Property'));
+      const label = kind === 'customer' ? recordContactLabel({records, facts}) : 'Property';
+      // The requested contact headings are exactly Seller / Agent / Vendor.
+      // Missing/unsupported roles retain the name/link without a generic label
+      // or a fabricated classification. Raw saved facts remain unchanged.
+      if (kind === 'property' || ['Seller','Agent','Vendor'].includes(label)) {
+        group.append(node('span', label, 'ticket-record-label'));
+      }
       const rows = records.filter(row => row.kind === kind);
       if (rows.length) for (const row of rows) {
         if (row.url) group.append(sourceLink(row.url, row.label + ' ↗'));
         else group.append(node('span', row.label, 'ticket-record-value'),
-          node('span', 'OpsHub link not verified', 'ticket-record-missing'));
+          node('span', facts['record lookup checked'] ? 'OpsHub link could not be verified' : 'Link not checked in this draft', 'ticket-record-missing'));
       }
       else group.append(node('span', 'Link not provided in this draft', 'ticket-record-missing'));
       links.append(group);
     }
     section.append(links);
+    for (const blocker of Array.isArray(facts['record lookup blockers']) ? facts['record lookup blockers'] : []) {
+      section.append(node('p', blocker, 'ticket-record-caption ticket-record-warning'));
+    }
     // Evidence remains in the saved response/data, not repeated as banner prose.
     // A retained check time is never relabeled as a live/current verification.
     if (facts['stage checked']) {
@@ -359,6 +418,18 @@
   function renderRecordContext(container, text, previousTexts = []) {
     if ((String(text || '').match(/^```[^\r\n]*\r?\n[\s\S]*?\r?\n```[ \t]*(?=\r?\n|$)/gm) || []).length < 2) return;
     const context = recordContext(text, previousTexts);
+    return mountRecordContext(container, context);
+  }
+  function renderRecordContextPreview(container, text) {
+    const context = recordContext(text, [], true);
+    if (!context.records.length) return;
+    container.querySelector('.ticket-record-context')?.remove();
+    const section = mountRecordContext(container, context);
+    section.dataset.recordContextPreview = 'true';
+    section.append(node('p', 'Drafting continues. This is record context, not a completed draft.', 'ticket-record-caption ticket-record-checked'));
+    return section;
+  }
+  function mountRecordContext(container, context) {
     const section = node('section', null, 'ticket-record-context');
     section.setAttribute('aria-label', 'OpsHub record context');
     section.dataset.recordContext = JSON.stringify(context);
@@ -367,6 +438,7 @@
     // authority to send/post. Links open only when the operator chooses them.
     if (section.classList.contains('ticket-record-context-empty')) container.append(section);
     else container.prepend(section);
+    return section;
   }
   function linkedText(element, value) {
     const text = String(value || '');
@@ -481,42 +553,91 @@
     details.append(node('p', 'Historical excerpts, not a complete live conversation. Order alone does not establish what a reply answered.', 'save-help'));
     container.append(details);
   }
-  // Fill missing OpsHub links for a known case by resolving the exact address
-  // and the ticket requester's own contacts through a bounded, read-only
-  // endpoint. Upgrade in place; if resolution is inconclusive, leave the known
-  // text and its "not verified" note exactly as they were. Never sends or posts.
-  // Succeeded resolutions are cached per address+case for this session so a
-  // re-render neither re-hits the connector nor flickers back to "not verified".
+  // Resolve each missing link independently. A customer-only/no-reply draft
+  // must not skip its ticket-bound requester lookup for lack of an address.
+  // No generation, posting, saved-history edits or stage inference.
   const recordLinkCache = new Map();
-  function upgradeRecordLinks(container, {ticket_id, fetchImpl, onDone} = {}) {
+  const recordLinkPending = new Map();
+  function upgradeRecordLinks(container, {ticket_id, requester_id, context_version = '', fetchImpl, onDone} = {}) {
     const section = container.querySelector('[data-record-context]');
     if (!section) return Promise.resolve(false);
     let parsed;
     try { parsed = JSON.parse(section.dataset.recordContext || ''); } catch { return Promise.resolve(false); }
     const records = (parsed && parsed.records) || [];
     const property = records.find(row => row.kind === 'property');
-    if (!property || property.url) return Promise.resolve(false);
+    const customer = records.find(row => row.kind === 'customer');
+    if (!records.length || records.filter(row=>row.kind==='property').length > 1
+        || records.filter(row=>row.kind==='customer').length > 1
+        || property?.url && customer?.url || !ticket_id && !property?.label) return Promise.resolve(false);
     const doFetch = fetchImpl || root.fetch;
     if (typeof doFetch !== 'function') return Promise.resolve(false);
     if (section.dataset.recordContextFilled) return Promise.resolve(false);
-    const cacheKey = String(ticket_id || '') + '\0' + property.label;
-    const resolution = recordLinkCache.has(cacheKey)
-      ? Promise.resolve(recordLinkCache.get(cacheKey))
-      : Promise.resolve(doFetch('/api/opshub-links', {method:'POST', headers:{'Content-Type':'application/json'},
-          body: JSON.stringify({address: property.label, ...(ticket_id ? {ticket_id:String(ticket_id)} : {})})}))
-          .then(response => response.ok ? response.json() : null)
+    const original = section.dataset.recordContext;
+    const cacheKey = JSON.stringify([String(ticket_id || ''), requester_id, context_version, records]);
+    const cached = recordLinkCache.get(cacheKey);
+    const fresh = cached && Date.now() - cached.at < 60000;
+    const pending = recordLinkPending.get(cacheKey);
+    const resolution = fresh
+      ? Promise.resolve(cached.data) : pending
+      || Promise.resolve().then(()=>doFetch('/api/opshub-links', {method:'POST', headers:{'Content-Type':'application/json'},
+          body: JSON.stringify({address: property?.label || '', ...(ticket_id ? {ticket_id:String(ticket_id)} : {}),
+            ...(Number.isInteger(requester_id) && requester_id > 0 ? {requester_id} : {})})}))
+          .then(async response => {
+            const data = await response.json();
+            return response.ok ? data : {status:'lookup_failed', message:data?.message};
+          })
           .catch(() => null)
-          .then(data => { if (data && data.status === 'finished') recordLinkCache.set(cacheKey, data); return data; });
+          .then(data => {
+            recordLinkPending.delete(cacheKey);
+            if (data?.status === 'finished' && (!data.ticket_id || String(data.ticket_id) === String(ticket_id))) {
+              if (data.customer || data.property) {
+                if (recordLinkCache.size >= 100) recordLinkCache.delete(recordLinkCache.keys().next().value);
+                recordLinkCache.set(cacheKey, {at:Date.now(), data});
+              }
+              return data;
+            }
+            if (data?.status === 'lookup_failed') return data;
+            return null;
+          });
+    if (!fresh && !pending) recordLinkPending.set(cacheKey, resolution);
     section.dataset.recordContextFilled = '1';
     return resolution
       .then(data => {
-        if (!data || data.status !== 'finished') { delete section.dataset.recordContextFilled; return false; }
+        // A slow response belongs only to the original rendered case/version.
+        if (container.querySelector('[data-record-context]') !== section
+            || section.dataset.recordContext !== original) return false;
+        if (!data || data.status !== 'finished') {
+          delete section.dataset.recordContextFilled;
+          const next = {...parsed, facts:{...parsed.facts,
+            'record lookup checked':true,
+            'record lookup blockers':[typeof data?.message === 'string' ? data.message.slice(0,500)
+              : 'OpsHub record lookup did not complete. Nothing was changed.']}};
+          section.dataset.recordContext = JSON.stringify(next);
+          paintRecordContext(section, next);
+          return false;
+        }
         const next = {records: records.map(row => ({...row})), facts: {...(parsed.facts || {})}};
+        const propertyBase = url => url?.match(/^https:\/\/opshub\.apps\.opendoor\.com\/property\/[a-zA-Z0-9-]+/)?.[0];
+        const labelKey = value => String(value || '').trim().replace(/\s+/g,' ').toLocaleLowerCase();
+        if (customer?.url && data.customer?.url && customer.url !== data.customer.url
+            || property?.url && data.property?.url && propertyBase(property.url) !== propertyBase(data.property.url)
+            || customer && !customer.url && data.customer?.url
+              && labelKey(customer.label) !== labelKey(data.customer.label) && !requester_id) {
+          next.facts['record lookup blockers'] = ['The current OpsHub match conflicts with this saved draft’s identity. Review the original requester/property; nothing was changed.'];
+          section.dataset.recordContext = JSON.stringify(next);
+          paintRecordContext(section, next);
+          return false;
+        }
         const apply = (kind, value) => {
-          if (!value || !value.url) return;
-          const row = next.records.find(item => item.kind === kind);
-          if (!row) return;
-          // Keep the known label unless the resolver returned a fuller string.
+          if (!value || typeof value.url !== 'string'
+              || !(kind === 'property' ? propertyRecordURL(value.url)
+                : /^https:\/\/opshub\.apps\.opendoor\.com\/customers\/[a-zA-Z0-9-]+$/.test(value.url))) return;
+          let row = next.records.find(item => item.kind === kind);
+          if (row?.url) return;
+          if (!row) {
+            if (typeof value.label !== 'string' || !value.label.trim()) return;
+            row = {kind, label:value.label, url:''}; next.records.push(row);
+          }
           row.url = value.url;
           // Keep the known label unless the resolver returned a real, different
           // name; never overwrite a known name with a generic placeholder.
@@ -526,7 +647,9 @@
           // links only; the owning workflow verifies transaction/stage facts.
         };
         apply('property', data.property); apply('customer', data.customer);
-        if (!next.records.some(row => row.url)) { delete section.dataset.recordContextFilled; return false; }
+        next.facts['record lookup checked'] = true;
+        next.facts['record lookup blockers'] = Array.isArray(data.blockers)
+          ? data.blockers.filter(value=>typeof value==='string').slice(0,3) : [];
         section.dataset.recordContext = JSON.stringify(next);
         paintRecordContext(section, next);
         if (typeof onDone === 'function') onDone(next);
@@ -534,8 +657,8 @@
       })
       .catch(() => { delete section.dataset.recordContextFilled; return false; });
   }
-  const api = {stamp, sourceURL, links, historyTurns, runTurns, renderHistory, renderSnapshot, recordContext, stageTagStyle, stageTagTone, stageTagDescriptor,
-    propertyStageProfiles:PROPERTY_STAGE_PROFILES, acquisitionHeaderStates:ACQUISITION_HEADER_STATES, renderRecordContext, upgradeRecordLinks};
+  const api = {stamp, sourceURL, links, historyTurns, runTurns, renderHistory, renderSnapshot, recordContext, recordContactLabel, stageTagStyle, stageTagTone, stageTagDescriptor,
+    propertyStageProfiles:PROPERTY_STAGE_PROFILES, acquisitionHeaderStates:ACQUISITION_HEADER_STATES, renderRecordContext, renderRecordContextPreview, upgradeRecordLinks};
   if (typeof module !== 'undefined') module.exports = api;
   root.ConversationView = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

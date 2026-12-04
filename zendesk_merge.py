@@ -72,6 +72,7 @@ class MergeActions:
         return {'status':'finished', 'approval_id':row['id'], 'state':row['state'],
                 'selection':row['selection'], 'preview':row.get('preview'),
                 'result':row.get('result'), 'expires_at':row['created']+600,
+                **({'source_reopen_result':row['source_reopen_result']} if row.get('source_reopen_result') else {}),
                 **({'follow_up':{key:value for key,value in row['follow_up'].items()
                     if key not in {'retained_draft'}}} if row.get('follow_up') else {}),
                 'message':{'ready':'Review both tickets and the private note before confirming.',
@@ -81,6 +82,8 @@ class MergeActions:
                     'stale':'This review changed or expired. Preview again before confirming.',
                     'not_applied':'Zendesk rejected this attempt. Review again before a new attempt.',
                     'blocked':'The tickets could not be approved for this merge.',
+                    'reopening':'Reopening the reviewed source only. No merge has been submitted.',
+                    'reopen_unconfirmed':'Source reopening is unconfirmed. Check result; do not repeat it.',
                     'unconfirmed':'The result is not fully verified. Check result; do not submit again.'
                 }.get(row['state'],'Review the saved result before taking another action.')}
 
@@ -90,7 +93,8 @@ class MergeActions:
                 'target_ticket_id':int(selected['target_ticket_id']),
                 'internal_note':selected['internal_note']}
 
-    def prepare(self, current, source, target, note, version, *, draft=None, followup=False):
+    def prepare(self, current, source, target, note, version, *, draft=None, followup=False,
+                review_options=False, prefer_newer=False):
         selected = choice(current, source, target, note, version)
         self.validate_context(selected['ticket_id'], version)
         retained = None
@@ -103,7 +107,7 @@ class MergeActions:
         # create a fresh approval to bypass an in-flight or uncertain operation.
         with self._connect() as db:
             existing = db.execute("SELECT data FROM merges WHERE source=? AND state IN "
-                "('submitting','pending','unconfirmed','completed') ORDER BY rowid DESC LIMIT 1",
+                "('submitting','pending','unconfirmed','completed','reopening','reopen_unconfirmed') ORDER BY rowid DESC LIMIT 1",
                 (selected['source_ticket_id'],)).fetchone()
         if existing:
             row = json.loads(existing['data'])
@@ -118,9 +122,19 @@ class MergeActions:
                         self._save(db,row)
             return self._public(row)
         connector = self.connector_factory()
-        response = connector.call('merge_tickets', {**self._tool_args(selected),'include_conversation':True})
+        response = connector.call('merge_tickets', {**self._tool_args(selected),'include_conversation':True,
+            **({'review_collaborators':True,'prefer_newer':prefer_newer} if review_options else {})})
         preview = response['result']
-        if preview.get('status') == 'preview' and (
+        if review_options and prefer_newer and preview.get('status')=='previous_attempt':
+            src,dst=str(preview.get('source_ticket_id')),str(preview.get('target_ticket_id'))
+            if {src,dst}=={selected['source_ticket_id'],selected['target_ticket_id']}:
+                selected=choice(current,src,dst,note,version)
+        if review_options and prefer_newer and isinstance(preview.get('source'),dict) and isinstance(preview.get('target'),dict):
+            src, dst = str(preview['source'].get('id')), str(preview['target'].get('id'))
+            if {src,dst} != {selected['source_ticket_id'],selected['target_ticket_id']}:
+                raise ReviewUnavailable('The connector returned a different pair. Nothing was submitted.')
+            selected = choice(current,src,dst,note,version)
+        if (preview.get('status') == 'preview' or review_options and preview.get('source_reopen_available')) and (
                 not isinstance(preview.get('source'),dict) or not isinstance(preview.get('target'),dict)
                 or str(preview['source'].get('id')) != selected['source_ticket_id']
                 or str(preview['target'].get('id')) != selected['target_ticket_id']
@@ -130,6 +144,7 @@ class MergeActions:
         row = {'id':uuid.uuid4().hex, 'state':'ready' if preview.get('status') == 'preview' and not preview.get('errors') else 'blocked',
                'selection':selected, 'preview':preview, 'created':time.time(),
                'connection_id':response['connection_id']}
+        if review_options:row['review_options']=True
         if followup:
             row['follow_up']={'state':'waiting_merge','retained_draft':retained,
                              'destination_ticket_id':selected['target_ticket_id']}
@@ -140,8 +155,12 @@ class MergeActions:
         with self._connect() as db:
             if followup:
                 db.execute('BEGIN IMMEDIATE')
-                concurrent=db.execute("SELECT data FROM merges WHERE source=? AND state IN ('submitting','pending','unconfirmed','completed') LIMIT 1",(selected['source_ticket_id'],)).fetchone()
-                if concurrent:return self._public(json.loads(concurrent['data']))
+                concurrent=db.execute("SELECT data FROM merges WHERE source=? AND state IN ('submitting','pending','unconfirmed','completed','reopening','reopen_unconfirmed') LIMIT 1",(selected['source_ticket_id'],)).fetchone()
+                if concurrent:
+                    prior=json.loads(concurrent['data'])
+                    if prior['selection']['ticket_id']!=selected['ticket_id']:
+                        raise ReviewUnavailable('This source has a saved attempt in its original ticket. Open that ticket to verify it.')
+                    return self._public(prior)
                 for prior in db.execute("SELECT data FROM merges WHERE source=? AND state='ready'",(selected['source_ticket_id'],)).fetchall():
                     old=json.loads(prior['data'])
                     if old.get('follow_up'):
@@ -149,7 +168,7 @@ class MergeActions:
             self._save(db, row)
         return self.verify(row['id'], selected['ticket_id']) if row['state'] == 'unconfirmed' else self._public(row)
 
-    def submit(self, ident, selected, confirmed):
+    def submit(self, ident, selected, confirmed, approved_collaborator_ids=None):
         if not isinstance(selected,dict) or set(selected) != {
                 'ticket_id','source_ticket_id','target_ticket_id','internal_note','context_version'}:
             raise ReviewUnavailable('Review only the exact ticket direction and private note.')
@@ -165,6 +184,11 @@ class MergeActions:
                 raise ReviewUnavailable('The direction, note or saved conversation changed. Preview again.')
             if row['state'] != 'ready':
                 return self._public(row)
+            expected = (row.get('preview',{}).get('privacy_review') or {}).get('additional_collaborator_ids',[])
+            if (approved_collaborator_ids is not None and (not isinstance(approved_collaborator_ids,list)
+                    or any(type(i) is not int or i <= 0 for i in approved_collaborator_ids))
+                    or sorted(approved_collaborator_ids or []) != sorted(expected)):
+                raise ReviewUnavailable('Approve only the additional collaborators shown in this exact review.')
             self.validate_context(selected['ticket_id'], selected['context_version'])
             if time.time() > row['created']+600:
                 row['state'] = 'stale'; self._save(db, row)
@@ -172,7 +196,7 @@ class MergeActions:
             # Block two distinct ready approvals for the same source, including
             # parallel tabs/processes. The connector adds its own durable guard.
             other = db.execute("SELECT id FROM merges WHERE source=? AND id!=? AND state IN "
-                "('submitting','pending','unconfirmed','completed') LIMIT 1",
+                "('submitting','pending','unconfirmed','completed','reopening','reopen_unconfirmed') LIMIT 1",
                 (selected['source_ticket_id'],ident)).fetchone()
             if other:
                 raise ReviewUnavailable('Another saved merge attempt owns this source. Verify it; do not submit another.')
@@ -182,6 +206,7 @@ class MergeActions:
                 **self._tool_args(selected), 'confirmed':True,
                 'expected_source_updated_at':row['preview']['expected_source_updated_at'],
                 'expected_target_updated_at':row['preview']['expected_target_updated_at'],
+                **({'review_collaborators':True,'approved_collaborator_ids':expected} if row.get('review_options') else {}),
             }, row['connection_id'])
             self._apply(row, response['result'])
         except MergeConnectionChanged:
@@ -192,11 +217,55 @@ class MergeActions:
             row['state'] = 'unconfirmed'
         return self._persist_result(row)
 
+    def reopen_source(self, ident, current, selected, confirmed):
+        """Separate approval, not merge consent. Persist before the single status write."""
+        current=ticket_id(current)
+        if confirmed is not True:raise ReviewUnavailable('Explicitly approve reopening the reviewed older ticket.')
+        with self._connect() as db:
+            db.execute('BEGIN IMMEDIATE');row=self._load(db,ident,current)
+            if row['state'] in {'reopening','reopen_unconfirmed'}:return self._public(row)
+            if (selected != row['selection'] or row['state']!='blocked' or not row.get('review_options')
+                    or row.get('preview',{}).get('source_reopen_available') is not True
+                    or time.time()>row['created']+600):
+                raise ReviewUnavailable('Review this exact solved source and active destination again before reopening.')
+            self.validate_context(current,row['selection']['context_version'])
+            other=db.execute("SELECT id FROM merges WHERE source=? AND id!=? AND state IN "
+                "('submitting','pending','unconfirmed','completed','reopening','reopen_unconfirmed') LIMIT 1",
+                (row['selection']['source_ticket_id'],ident)).fetchone()
+            if other:raise ReviewUnavailable('Another saved attempt owns this source. Verify its result first.')
+            row['state']='reopening';self._save(db,row)
+        try:
+            result=self.connector_factory().call('reopen_merge_source',{
+                'source_ticket_id':int(row['selection']['source_ticket_id']),
+                'target_ticket_id':int(row['selection']['target_ticket_id']),'confirmed':True,
+                'expected_source_updated_at':row['preview']['expected_source_updated_at'],
+                'expected_target_updated_at':row['preview']['expected_target_updated_at']},row['connection_id'])['result']
+            self._apply_reopen(row,result)
+        except MergeConnectionChanged:
+            row['state']='stale'
+        except ReviewUnavailable:
+            row['state']='reopen_unconfirmed'
+        return self._persist_result(row)
+
+    @staticmethod
+    def _apply_reopen(row,result):
+        row['source_reopen_result']=result
+        if (result.get('status')=='source_open'
+                and str(result.get('source',{}).get('id'))==row['selection']['source_ticket_id']
+                and str(result.get('target',{}).get('id'))==row['selection']['target_ticket_id']
+                and result['source'].get('status') in {'new','open','pending','hold'}):
+            row['state']='stale'  # Fresh preview and separate merge approval are mandatory.
+        elif result.get('status')=='blocked':row['state']='stale'
+        else:row['state']='reopen_unconfirmed'
+
     def _persist_result(self, row):
         with self._connect() as db:
             db.execute('BEGIN IMMEDIATE')
             prior = self._load(db,row['id'],row['selection']['ticket_id'])
             if prior['state'] == 'completed':
+                return self._public(prior)
+            if (prior.get('source_reopen_result',{}).get('status')=='source_open'
+                    and row.get('source_reopen_result',{}).get('status')!='source_open'):
                 return self._public(prior)
             if row['state']=='completed' and row.get('follow_up',{}).get('state')=='waiting_merge':
                 row['follow_up']['state']='decision'
@@ -228,6 +297,14 @@ class MergeActions:
             row = self._load(db, ident, current)
         if row['state'] in {'ready','stale','blocked','not_applied'}:
             return self._public(row)
+        if row['state'] in {'reopening','reopen_unconfirmed'}:
+            try:
+                result=self.connector_factory().call('reopen_merge_source',{
+                    'source_ticket_id':int(row['selection']['source_ticket_id']),
+                    'target_ticket_id':int(row['selection']['target_ticket_id'])},row['connection_id'])['result']
+                self._apply_reopen(row,result)
+            except ReviewUnavailable:row['state']='reopen_unconfirmed'
+            return self._persist_result(row)
         try:
             connector = self.connector_factory()
             operation = (row.get('result') or {}).get('operation_id')
@@ -290,7 +367,7 @@ class MergeActions:
         number=ticket_id(number)
         with self._connect() as db:
             records=db.execute("SELECT data FROM merges WHERE (source=? OR target=?) "
-                "AND state IN ('submitting','pending','unconfirmed','completed') ORDER BY rowid DESC LIMIT 1",
+                "AND state IN ('submitting','pending','unconfirmed','completed','reopening','reopen_unconfirmed') ORDER BY rowid DESC LIMIT 1",
                 (number,number)).fetchall()
         if not records:return None
         row=json.loads(records[0]['data'])

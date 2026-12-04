@@ -56,6 +56,25 @@ def split_address(value):
     return match.group('street', 'city', 'state', 'postal') if match else None
 
 
+def street_address(value):
+    """A complete numbered street, not an arbitrary search or email fragment."""
+    return isinstance(value, str) and len(value) <= 200 and not re.search(r'\b(?:and|or)\b', value, re.I) and bool(re.fullmatch(
+        r"\d{1,7}\s+[\w.'’-]+(?:\s+[\w.'’-]+){0,7}\s+"
+        r'(?:Street|St|Drive|Dr|Avenue|Ave|Road|Rd|Lane|Ln|Court|Ct|Circle|Cir|'
+        r'Boulevard|Blvd|Way|Place|Pl|Parkway|Pkwy|Terrace|Ter|Trail|Trl|Loop|Cove|Cv|Pass|Square|Sq|Highway|Hwy)'
+        r'\.?(?:\s+(?:Apt|Unit|#)\s*[\w-]+)?', value.strip(), re.I))
+
+
+def ticket_address(ticket):
+    """Only an address-headed subject on this exact ticket; never a signature."""
+    subject = ticket.get('subject', '')
+    if not isinstance(subject, str):
+        return ''
+    subject = re.sub(r'^(?:(?:re|fw|fwd)\s*:\s*)+', '', subject.strip(), flags=re.I)
+    candidate = subject.split(':', 1)[0].strip()
+    return candidate if split_address(candidate) or street_address(candidate) else ''
+
+
 def _address_key(parts):
     street, city, state, postal = (re.sub(r'\s+', ' ', part or '').strip() for part in (parts or ('', '', '', '')))
     tokens = [re.sub(r'[^a-z0-9]', '', token.casefold()) for token in street.split() if token]
@@ -84,14 +103,16 @@ class LinkReadClient(ReadClient):
         if isinstance(arguments, dict):
             if name == 'list_properties':
                 allowed = set(arguments) == {'address', 'limit'} and arguments['limit'] == 5 \
-                    and bool(split_address(arguments.get('address')))
+                    and bool(split_address(arguments.get('address')) or street_address(arguments.get('address')))
             elif name == 'list_customers':
                 allowed = arguments.get('limit') == 5 and set(arguments) in ({'email', 'limit'}, {'phone', 'limit'}) \
                     and bool(_email(arguments.get('email')) or _phone(arguments.get('phone')))
-            elif name == 'get_customer_profile':
-                # Verify a UUID already bound by the ticket requester; never a name search.
-                allowed = set(arguments) == {'customer_uuid', 'full'} and arguments['full'] is False \
-                    and _uuid(arguments.get('customer_uuid'))
+            elif name == 'call_operation':
+                variables = arguments.get('variables')
+                allowed = (set(arguments) == {'operation_name', 'variables'}
+                    and arguments['operation_name'] == 'GetRespondToSmsCustomer'
+                    and isinstance(variables, dict) and set(variables) == {'uuid'}
+                    and _uuid(variables['uuid']))
         if not allowed:
             raise ReviewUnavailable('OpsHub link resolution permits scoped address and contact reads only.')
         with self.lock:
@@ -108,13 +129,13 @@ class LinkReadClient(ReadClient):
 
 def _property_link(reader, address):
     parts = split_address(address)
-    if not parts:
-        return {'status': 'missing_address', 'message': 'A complete US street address is required to resolve the property link.'}
-    rows = _at(reader('list_properties', {'address': address, 'limit': 5}),
-               'indextrious', 'searchIndices', 'results')
-    if not isinstance(rows, list) or len(rows) > 5:
+    if not parts and not street_address(address):
+        return {'status': 'missing_address', 'message': 'A numbered street address is required to resolve the property link.'}
+    result = reader('list_properties', {'address': address, 'limit': 5})
+    rows = _at(result, 'indextrious', 'searchIndices', 'results')
+    if not _complete(result) or not isinstance(rows, list) or len(rows) >= 5:
         return {'status': 'unverified', 'message': 'OpsHub returned incomplete or too many property matches.'}
-    want = _address_key(parts)
+    want = _address_key(parts) if parts else _address_key((address, '', '', ''))
     matches = {}
     for row in rows:
         prop = _at(row, 'result', 'property')
@@ -122,13 +143,18 @@ def _property_link(reader, address):
         addr = prop.get('address') if isinstance(prop, dict) else None
         if not _uuid(token) or not isinstance(addr, dict):
             continue
-        if _address_key((addr.get('street', ''), addr.get('city', ''), addr.get('state', ''), addr.get('postalCode', ''))) != want:
+        found = (addr.get('street', ''), addr.get('city', ''), addr.get('state', ''), addr.get('postalCode', ''))
+        if not all(isinstance(part, str) and part.strip() for part in found):
             continue
-        head = ', '.join(part for part in (addr.get('street', '').strip(), addr.get('city', '').strip()) if part)
-        label = (head + ' ' + ' '.join(part for part in (addr.get('state', '').strip(), addr.get('postalCode', '').strip()) if part)).strip()
+        if _address_key(found if parts else (found[0], '', '', '')) != want:
+            continue
+        # A unit absent from the lookup is not authority to pick a sibling home.
+        if addr.get('unitNumber') and str(addr['unitNumber']).casefold() not in address.casefold().split():
+            continue
+        label = ', '.join((found[0].strip(), found[1].strip(), found[2].strip() + ' ' + found[3].strip()))
         matches[token] = {'token': token, 'label': label,
                           'url': 'https://opshub.apps.opendoor.com/property/' + token,
-                          'side': side_from_engagements(prop.get('propertyEngagements'))}
+                          'side': side_from_engagements(prop.get('propertyEngagements') or [])}
     if not matches:
         return {'status': 'not_matched', 'message': 'No exact OpsHub property matched this address.'}
     if len(matches) != 1:
@@ -137,33 +163,31 @@ def _property_link(reader, address):
 
 
 def _profile_name(profile):
-    blob = _at(profile, 'customerService', 'get', 'customer')
-    for value in (blob, _at(profile, 'webCustomer', 'get'), profile):
-        if isinstance(value, dict):
-            for key in ('fullName', 'full_name', 'name'):
-                if isinstance(value.get(key), str) and value[key].strip():
-                    return value[key].strip()[:150]
-    # The customer name can arrive only inside the event feed; read its JSON
-    # form (never Python's single-quoted repr) and take the newest non-empty one.
-    import json as _json
-    try:
-        text = _json.dumps(profile, ensure_ascii=False)
-    except (TypeError, ValueError):
-        return ''
-    matches = re.findall(r'"(?:fullName|full_name)"\s*:\s*"([^"]{1,150})"', text)
-    return next((name.strip() for name in matches if name.strip()), '')
+    for key in ('fullName', 'full_name', 'name'):
+        if isinstance(profile.get(key), str) and profile[key].strip():
+            return profile[key].strip()[:150]
+    return ''
+
+
+def _current_customer(reader, uuid, email, phone):
+    result = reader('call_operation', {'operation_name': 'GetRespondToSmsCustomer', 'variables': {'uuid': uuid}})
+    customer = _at(result, 'customerService', 'get', 'customer')
+    if not _complete(result) or not isinstance(customer, dict) or customer.get('uuid') != uuid:
+        return {'status': 'unverified', 'message': 'The requester’s current OpsHub customer record could not be verified.'}
+    actual_email = _email(_at(customer, 'primaryEmail', 'address', 'value'))
+    phones = [_at(customer, 'primaryPhoneNumber', 'number', 'value')]
+    phones += [_at(row, 'number', 'value') for row in (customer.get('otherPhoneNumbers') or []) if isinstance(row, dict)]
+    if (email or phone) and not (email and actual_email == email or phone and any(_phone(value) == phone for value in phones)):
+        return {'status': 'not_matched', 'message': 'The OpsHub customer’s current contact does not match this ticket requester.'}
+    return {'status': 'resolved', 'customer': {'uuid': uuid,
+        'label': _profile_name(customer) or 'Customer record',
+        'url': 'https://opshub.apps.opendoor.com/customers/' + uuid}}
 
 
 def _customer_link(reader, email, phone, customer_uuid=''):
     if _uuid(customer_uuid):
-        # The Zendesk requester's external_id is the OpsHub customer UUID. Confirm
-        # it is a real record before emitting a link; never trust the shape alone.
-        profile = reader('get_customer_profile', {'customer_uuid': customer_uuid, 'full': False})
-        if not _complete(profile):
-            return {'status': 'unverified', 'message': 'The requester’s OpsHub customer record could not be verified.'}
-        return {'status': 'resolved', 'customer': {'uuid': customer_uuid,
-                'label': _profile_name(profile) or 'Customer record',
-                'url': 'https://opshub.apps.opendoor.com/customers/' + customer_uuid}}
+        # An event-feed response (including an empty one) is not a current person.
+        return _current_customer(reader, customer_uuid, email, phone)
     if email:
         search = reader('list_customers', {'email': email, 'limit': 5})
     elif phone:
@@ -171,7 +195,7 @@ def _customer_link(reader, email, phone, customer_uuid=''):
     else:
         return {'status': 'missing_contact', 'message': 'A requester email or full phone number is required to resolve the customer link.'}
     rows = _at(search, 'web', 'searchCustomers')
-    if not isinstance(rows, list) or len(rows) > 5:
+    if not _complete(search) or not isinstance(rows, list) or len(rows) >= 5:
         return {'status': 'unverified', 'message': 'OpsHub returned incomplete or too many customer matches.'}
     matches = {}
     for row in rows:
@@ -191,23 +215,56 @@ def _customer_link(reader, email, phone, customer_uuid=''):
         return {'status': 'not_matched', 'message': 'No exact OpsHub customer matched this requester.'}
     if len(matches) != 1:
         return {'status': 'ambiguous', 'message': 'Multiple OpsHub customers match this requester.'}
-    return {'status': 'resolved', 'customer': next(iter(matches.values()))}
+    return _current_customer(reader, next(iter(matches)), email, phone)
 
 
-def resolve(address, *, email='', phone='', customer_uuid='', opshub_reader=None):
+def resolve(address='', *, email='', phone='', customer_uuid='', opshub_reader=None):
     """Verified OpsHub links for a known address and requester, or an explicit blocker."""
     client = LinkReadClient()
     read = opshub_reader or client.call
     try:
-        prop = _property_link(read, address)
-        cust = _customer_link(read, _email(email), _phone(phone), customer_uuid)
+        # Independent records: a missing address or failed property read cannot
+        # erase a verifiable requester, or vice versa.
+        def attempt(callback):
+            try:
+                return callback()
+            except ReviewUnavailable:
+                return {'status': 'unverified', 'message': 'OpsHub record lookup is unavailable. Check the OpsHub connection; nothing was changed.'}
+        prop = attempt(lambda: _property_link(read, address))
+        cust = attempt(lambda: _customer_link(read, _email(email), _phone(phone), customer_uuid))
         blockers = [part['message'] for part in (prop, cust) if part.get('status') != 'resolved']
         return {'status': 'finished',
                 **({'property': prop['property']} if prop.get('status') == 'resolved' else {}),
                 **({'customer': cust['customer']} if cust.get('status') == 'resolved' else {}),
                 'property_status': prop['status'], 'customer_status': cust['status'],
                 'blockers': blockers,
-                'message': 'Resolved from verified OpsHub records. Read-only; nothing was changed.'}
+                'message': 'Read-only OpsHub lookup completed. Only matched records are linked; nothing was changed.'}
     finally:
         if opshub_reader is None:
             client.close()
+
+
+def resolve_ticket(number, address='', *, requester_id=None, zendesk_reader=None, opshub_reader=None):
+    """Bind a display lookup to the ticket's own requester and subject."""
+    import zendesk_review
+    number = zendesk_review.ticket_id(number)
+    read = zendesk_reader or zendesk_review.client.call
+    record = read('get_ticket', {'ticket_id': int(number)})
+    ticket = record.get('ticket', record) if isinstance(record, dict) else None
+    if not _complete(record) or not isinstance(ticket, dict) or str(ticket.get('id')) != number:
+        raise ReviewUnavailable('The OpsHub lookup did not match the selected ticket. Nothing was changed.')
+    expected_requester = requester_id
+    requester_id = ticket.get('requester_id')
+    if (type(requester_id) is not int or requester_id <= 0
+            or expected_requester is not None and (type(expected_requester) is not int or requester_id != expected_requester)):
+        raise ReviewUnavailable('The ticket requester could not be verified. Nothing was changed.')
+    users = read('get_users', {'user_ids': [requester_id]})
+    rows = users.get('users') if isinstance(users, dict) else None
+    matches = [row for row in rows if isinstance(row, dict) and row.get('id') == requester_id] if isinstance(rows, list) else []
+    if not _complete(users) or len(matches) != 1:
+        raise ReviewUnavailable('The ticket requester could not be verified. Nothing was changed.')
+    requester = matches[0]
+    result = resolve(address or ticket_address(ticket), email=_email(requester.get('email')),
+        phone=_phone(requester.get('phone')), customer_uuid=str(requester.get('external_id') or '').strip(),
+        opshub_reader=opshub_reader)
+    return {**result, 'ticket_id': number, 'requester_id': requester_id, 'read_only': True}

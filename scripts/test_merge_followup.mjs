@@ -21,8 +21,8 @@ const fixture=createServer(async(req,res)=>{
     if(path==='/api/zendesk-merge'){
       if(body.action==='preview'){
         if(!row){
-          const {action,flow_version,draft,...selection}=body;
-          assert.equal(flow_version,2);assert.equal(draft.customer_reply,'Original unsent reply.');
+          const {action,flow_version,draft,prefer_newer,...selection}=body;
+          assert.equal(flow_version,3);assert.equal(draft.customer_reply,'Original unsent reply.');
           row={status:'finished',state:'ready',approval_id:'a'.repeat(32),selection,expires_at:Date.now()/1000+600,
             follow_up:{state:'waiting_merge',destination_ticket_id:'5123457'},
             preview:{errors:[],source:{id:5123456,status:'open',requester_id:43,subject:'Source'},
@@ -75,6 +75,7 @@ const fixture=createServer(async(req,res)=>{
         const response=await fetch('/api/zendesk-submit',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});return response.json();},
         current:()=>({ticket,renderedTicket:ticket,version,route:'zendesk',busy:false,mergeHold:TicketMerge.gateFor(ticket)})});
       TicketMerge.mount(document.querySelector('#merge-card'),{ticketId:'5123456',source:'5123456',target:'5123457',
+        candidateTickets:[{ticket_id:'5123456',created_at:'2026-12-01T12:00:00Z'},{ticket_id:'5123457',created_at:'2026-12-02T12:00:00Z'}],
         getContext:()=>({ticket_id:ticket,context_version:'${'a'.repeat(20)}'}),getCurrentTicket:()=>ticket,
         getDraft:()=>({customer_reply:'Original unsent reply.',internal_note:'Original unsent note.'}),
         onState:()=>TicketSubmit.instance.refreshActions(),onDraftReady:async(data,kind)=>{

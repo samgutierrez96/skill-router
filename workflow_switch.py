@@ -301,3 +301,42 @@ def ticket_followup_context(history, tickets, reference, query, payload):
         if len(evidence) > 80000:
             raise ValueError('The related outcome is too large to transfer safely. Open the ticket and specify the draft change.')
         return evidence
+
+
+def retained_ticket_outcomes(history, number):
+    """Read same-ticket child evidence for later drafts, never resume a child.
+
+    A ticket's draft transcript is separate from its escalation transcript.
+    Resolve only persisted parent claims, not the active tab or URLs mentioned
+    in prose. Keep prepared/uncertain outcomes distinct from receipt-backed ones.
+    """
+    with history.lock:
+        groups = {}
+        for row in history.items.values():
+            if row.get('route') == 'xa-quick-slack':
+                groups.setdefault(history.conversation_key(row), []).append(row)
+        workflows = []
+        for key, rows in sorted(groups.items()):
+            parents = [row.get('ticketEscalation') or (row.get('data') or {}).get('ticket_escalation')
+                       for row in rows]
+            parents = [parent for parent in parents if isinstance(parent, dict)]
+            if not any(parent.get('ticket_id') == number for parent in parents):
+                continue
+            if any(parent != parents[0] for parent in parents):
+                raise ValueError('The saved escalation has conflicting original ticket bindings. '
+                                 'Verify its case before revising the drafts; nothing was resumed.')
+            turns = []
+            for row in sorted(rows, key=lambda row:(row['createdAt'], row['id'])):
+                data = row.get('data') or {}
+                turns.append({'request_id':row['id'], 'request':row['query'], 'state':row['state'],
+                    'outcome':{field:data[field] for field in (
+                        'status', 'response_kind', 'result', 'message', 'workflow_id', 'workflow',
+                        'note_receipts', 'post_receipt', 'incident_receipts', 'hqi_receipts') if field in data}})
+            workflows.append({'workflow_key':key, 'turns':turns})
+        if not workflows:
+            return None
+        evidence = json.dumps({'ticket_id':number, 'related_workflows':workflows}, ensure_ascii=False)
+        if len(evidence) > 80000:
+            raise ValueError('The saved escalation evidence is too large to transfer safely. '
+                             'Open the related outcome before revising this ticket’s drafts.')
+        return evidence

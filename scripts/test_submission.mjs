@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import {webcrypto} from 'node:crypto';
 import HistoryView from '../history-view.js';
+import './test_ticket_merge_state.mjs';
 
 const html = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const submitHandler = html.slice(html.indexOf('      function renderWorkflow'), html.lastIndexOf('    </script>'));
@@ -39,6 +40,8 @@ const requestTime = element();
 const context = vm.createContext({
   HistoryView,
   localStorage:{getItem() {return null;},setItem() {},removeItem() {}},
+  // Layout callbacks are covered by the real-browser fixtures, not this DOM stub.
+  requestAnimationFrame() {return 0;},
   form: { addEventListener: (_, handler) => { submitRequest = handler; } },
   input: { value: 'Ticket #5124277', focus() {} },
   submittedRequest: {}, submittedText: {}, workState: {}, workStage: {}, workDetail: {}, workTime: {},
@@ -852,18 +855,20 @@ assert.equal(retryPayloads.at(-1).notes_chat_context.action, 'follow_up');
 assert.equal(retryPayloads.at(-1).notes_chat_context.call_id, 'call-one');
 finishRetry(); await verifyNotes;
 // An explicit preflight rejection can retry the original new call, never a verification prompt.
-context.failedRetry = {id:'unstarted-call', query:'Seller called to reschedule. Post it.', route:'xa-notes', state:'error',
-  data:{request_started:false,recovery_action:'new_call'}};
-context.saveRequest = async () => ({notes_chat:{id:'current-notes',call_id:'settled-call'}});
+context.failedRetry = {id:'unstarted-call', query:'Seller called to reschedule. Post it.', route:'xa-notes', state:'error',updatedAt:123,
+  data:{request_started:false,turn_submitted:false,recovery_action:'new_call'}};
+context.saveRequest = async () => ({runs:[context.failedRetry],notes_chat:{id:'current-notes',call_id:'settled-call'}});
+vm.runInContext('requestRuns().set(failedRetry.id,failedRetry); failedRetry.viewVersion=outputVersion; requestRuns.notesRetryAvailable=true;',context);
 vm.runInContext('renderRequestRecovery(failedRetry)', context);
 assert.equal(recoveryElements.get('#retry-request').textContent, 'Try note again');
 const beforeUnstarted = retryPayloads.length;
 const retryUnstarted = vm.runInContext('retryRequest(failedRetry)', context);
 await vm.runInContext('retryRequest(failedRetry)', context);
 assert.equal(retryPayloads.length, beforeUnstarted + 1);
-assert.equal(retryPayloads.at(-1).query, context.failedRetry.query);
-assert.equal(retryPayloads.at(-1).notes_chat_context.action, 'new_call');
-assert.equal(retryPayloads.at(-1).notes_chat_context.id, 'current-notes');
+assert.equal(retryPayloads.at(-1).query, 'retry');
+assert.equal(retryPayloads.at(-1).notes_startup_retry.request_id, 'unstarted-call');
+assert.equal(retryPayloads.at(-1).notes_startup_retry.updated_at, 123);
+assert.equal(retryPayloads.at(-1).notes_chat_context, undefined);
 assert.equal(retryPayloads.at(-1).notes_recovery, undefined);
 finishRetry(); await retryUnstarted;
 assert.equal(vm.runInContext("unstartedNotesCall({route:'xa-notes',data:{request_started:false,recovery_action:'follow_up'}})", context), false);

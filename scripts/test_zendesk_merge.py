@@ -233,5 +233,24 @@ class MergeHTTPTests(unittest.TestCase):
         server.merge_chat_context(CURRENT,chat['context_version'])
         with self.assertRaises(merges.ReviewUnavailable):server.merge_chat_context(CURRENT,VERSION)
 
+    def test_v3_review_reopen_and_privacy_approval_routes_keep_exact_schema(self):
+        selection={'ticket_id':CURRENT,'source_ticket_id':SOURCE,'target_ticket_id':TARGET,
+                   'internal_note':NOTE,'context_version':VERSION}
+        draft={'customer_reply':'Synthetic unsent reply','internal_note':'Synthetic unsent note'}
+        with patch.object(merges.MergeActions,'prepare',return_value={'status':'finished','state':'blocked'}) as prepare, \
+             patch.object(merges.MergeActions,'reopen_source',return_value={'status':'finished','state':'stale'}) as reopen, \
+             patch.object(merges.MergeActions,'submit',return_value={'status':'finished','state':'pending'}) as submit:
+            payload={'action':'preview',**selection,'flow_version':3,'draft':draft,'prefer_newer':True}
+            self.assertEqual(self.request(payload)[0],200)
+            prepare.assert_called_once_with(CURRENT,SOURCE,TARGET,NOTE,VERSION,draft=draft,
+                followup=True,review_options=True,prefer_newer=True)
+            self.assertEqual(self.request({**payload,'prefer_newer':'yes'})[0],400)
+            approved={'action':'reopen_source','ticket_id':CURRENT,'approval_id':'a'*32,'selection':selection,'confirmed':True}
+            self.assertEqual(self.request(approved)[0],200)
+            reopen.assert_called_once_with('a'*32,CURRENT,selection,True)
+            self.assertEqual(self.request({**approved,'action':'submit','approved_collaborator_ids':[7]})[0],200)
+            submit.assert_called_once_with('a'*32,selection,True,[7])
+            self.assertEqual(self.request({**approved,'target_ticket_id':'5123458'})[0],400)
+
 
 if __name__=='__main__':unittest.main()

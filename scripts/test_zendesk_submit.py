@@ -209,6 +209,53 @@ class SubmissionTests(unittest.TestCase):
         chosen=selection('email_reply');chosen['body']='Hi Alex, no need to reply to this confirmation.'
         self.assertEqual(submit.choices(chosen)['body'],chosen['body'])
 
+    def test_shared_private_intents_fail_closed_before_email_or_sms_lookup(self):
+        cases=json.loads((Path(__file__).parent/'fixtures/reply-intents.json').read_text())
+        for case in cases:
+            if not case['text'].strip():continue  # Empty bodies have their own validation.
+            for mode in ('email_reply','sms_reply'):
+                chosen=selection(mode);chosen['body']=case['text']
+                with self.subTest(mode=mode,text=case['text']):
+                    if case['kind']=='customer_reply':
+                        self.assertEqual(submit.choices(chosen)['body'],case['text'])
+                    else:
+                        with patch.object(self.api,'context',side_effect=AssertionError('No delivery lookup allowed')):
+                            with self.assertRaisesRegex(submit.ReviewUnavailable,'operator-only placeholder'):
+                                self.actions.prepare('5123456',chosen)
+        self.assertEqual(self.api.writes,[])
+        self.assertEqual(self.actions.receipts('5123456')['actions'],[])
+
+    def test_held_placeholder_cannot_reuse_a_previously_prepared_public_approval(self):
+        for mode in ('email_reply','sms_reply'):
+            chosen=selection(mode)
+            chosen['body']='[Operator decision recorded. Await internal review.]'
+            original_context=self.api.context
+            def sms_context(*args,**kwargs):
+                result=original_context(*args,**kwargs)
+                result['sms']={'allowed':True,'route':'zendesk_text'}
+                return result
+            # Simulate the old parser accepting this exact body, preserving a
+            # real ready approval. The current final-send guard must reject it.
+            with patch.object(submit,'reply_intent',return_value={'kind':'customer_reply','reason':'reply'}), \
+                 patch.object(self.api,'context',side_effect=sms_context):
+                ready=self.actions.prepare('5123456',chosen)
+            with self.subTest(mode=mode),self.assertRaises(submit.ReviewUnavailable):
+                self.actions.submit(ready['approval_id'],'5123456',chosen)
+            with self.actions._connect() as db:
+                self.assertEqual(self.actions._load(db,ready['approval_id'],'5123456')['state'],'ready')
+        self.assertEqual(self.api.writes,[])
+
+    def test_private_note_review_keeps_status_and_exact_note_without_external_write(self):
+        chosen=selection('internal_note','unchanged')
+        chosen['body']='Synthetic internal handoff recorded. Awaiting specialist guidance.'
+        ready=self.actions.prepare('5123456',chosen)
+        self.assertEqual(ready['mode'],'internal_note')
+        self.assertEqual(ready['body'],chosen['body'])
+        self.assertEqual(ready['plan']['status'],'unchanged')
+        self.assertFalse(ready['public'])
+        self.assertEqual(self.api.ticket['status'],'open')
+        self.assertEqual(self.api.writes,[])
+
     def test_edit_status_disposition_or_body_after_review_is_rejected(self):
         row=self.actions.prepare('5123456',selection())
         for key,value in [('body','Edited'),('status','pending'),('fields',{'101':'seller','103':'resolved_seller'})]:

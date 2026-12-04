@@ -16,6 +16,44 @@ class ZendeskContractTests(unittest.TestCase):
             with self.subTest(tail=tail):
                 self.assertTrue(server.output_contract_ok("zendesk", self.valid + tail))
 
+    def test_text_box_labels_normalize_without_changing_draft_contents(self):
+        appendix = '\n\nAppendix: preserve this separate report.\n```text\nReport contents.\n```'
+        for reply_label, note_label in (('text', 'text'), ('text', ''), ('', 'text'), ('text \t', 'text')):
+            for newline in ('\n', '\r\n'):
+                with self.subTest(reply=reply_label, note=note_label, newline=repr(newline)):
+                    original = self.valid.replace('```\nHi', '```'+reply_label+'\nHi').replace(
+                        '```\nCustomer', '```'+note_label+'\nCustomer') + appendix
+                    original = original.replace('\n', newline)
+                    expected = (self.valid + appendix).replace('\n', newline)
+                    fixed = server.sanitize_result('zendesk', 'Synthetic draft only.', original)
+                    self.assertEqual(fixed, expected)
+                    self.assertTrue(server.output_contract_ok('zendesk', fixed))
+                    self.assertEqual(server.sanitize_result('zendesk', 'Synthetic draft only.', fixed), fixed)
+
+    def test_text_boxes_and_leading_summary_normalize_together(self):
+        original = 'Evidence summary.\n\n' + self.valid.replace('```\nHi', '```text\nHi').replace(
+            '```\nCustomer', '```text\nCustomer')
+        expected = self.valid + '\n\nOperator context (moved from preamble):\nEvidence summary.'
+        self.assertEqual(server.sanitize_result('zendesk', 'Synthetic draft only.', original), expected)
+
+    def test_text_label_normalization_does_not_rescue_invalid_drafts(self):
+        tagged = self.valid.replace('```\nHi', '```text\nHi').replace('```\nCustomer', '```text\nCustomer')
+        invalid = [
+            tagged.replace('```text\nHi', '```python\nHi'),
+            tagged.replace('```text\nCustomer', '```json\nCustomer'),
+            '```text\nOnly one section.\n```',
+            '```text\nReply.\n```\n\n```text\n \n```',
+            tagged.replace('```\n\n```text', '```\nCommentary between boxes\n```text'),
+            tagged[:-3],
+            tagged + '\n\n```text\nUnclosed report.',
+            tagged.replace('Customer requested assistance.', 'Ticket #5123456 requested assistance.'),
+        ]
+        for original in invalid:
+            with self.subTest(original=original):
+                fixed = server.sanitize_result('zendesk', 'Synthetic draft only.', original)
+                self.assertEqual(fixed, original.strip())
+                self.assertFalse(server.output_contract_ok('zendesk', fixed))
+
     def test_rejects_wrong_box_order_or_shape(self):
         invalid = [
             "Appendix first\n" + self.valid,
@@ -97,6 +135,8 @@ class ZendeskContractTests(unittest.TestCase):
         self.assertIn(owned[str(rules)]['text'], prompt,
                       'Actual handoff receives the verified output namespace/Accepted owner')
         self.assertIn('Current stage: Sent · Estimated', prompt)
+        self.assertIn('Contact role: ...', prompt,
+                      'The actual workflow must emit the role field, not only the renderer accept it')
         self.assertIn('Stage tag scope: flip', prompt)
         # Header display and stage retrieval corrections both invalidate an old
         # context; this check cannot dispatch a model or edit saved conversations.

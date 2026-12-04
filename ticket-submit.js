@@ -1,7 +1,32 @@
 /* Ticket-bound form options, read-only proposals and exact-payload approval. */
 (function(root){
   'use strict';
-  const noReply=text=>/^\s*\[?(?:no (?:(?:customer )?(?:reply|response)|outbound(?: message| reply)?|need to (?:reply|respond))|do not (?:reply|send)|not applicable|n\/a)\b/i.test(text);
+  function operatorPlaceholder(text){
+    if(!text.startsWith('['))return false;
+    let depth=0;
+    for(const char of text){
+      if(char==='[')depth++;
+      else if(char===']'){if(!depth)return false;depth--;}
+      else if(!depth&&char.trim())return false;
+    }
+    return depth===0;
+  }
+  // Transport intent comes from the reply deliverable, never from an escalation,
+  // an edited-field label or incidental wording in the private note. Keep this
+  // parser in parity with reply_intent.py using the shared synthetic cases.
+  function replyIntent(value){
+    const text=String(value??'').trim().replace(/^(?:customer\s+)?(?:reply|response)\s*:\s*/i,'');
+    if(!text)return {kind:'internal_note',reason:'empty'};
+    const directive=text.replace(/^\[\s*/,'');
+    if(/^(?:(?:(?:customer|public)\s+)?(?:reply|response)|outbound(?:\s+(?:message|reply))?)\s+(?:(?:is|was|remains)\s+)?(?:held|withheld|on\s+hold|paused|blocked|not\s+(?:sent|approved))\b/i.test(directive)
+        || /^(?:hold|withhold|pause)\s+(?:off\s+on\s+)?(?:sending\s+)?(?:(?:the|any)\s+)?(?:(?:customer|public|outbound)\s+)?(?:reply|response|message)\b/i.test(directive))return {kind:'internal_note',reason:'held'};
+    if(/^(?:no\s+(?:(?:customer\s+)?(?:reply|response)|outbound(?:\s+(?:message|reply))?|need\s+to\s+(?:reply|respond))|do\s+not\s+(?:reply|respond|send)|not\s+applicable|n\/a|(?:private\s+)?internal\s+(?:note|reply)\s+only|internal[ -]only)\b/i.test(directive))return {kind:'internal_note',reason:'no_reply'};
+    // A whole bracketed copy-box placeholder is operator guidance, regardless
+    // of its wording. It must never become a public message by default or send.
+    if(operatorPlaceholder(text))return {kind:'internal_note',reason:'operator_placeholder'};
+    return {kind:'customer_reply',reason:'reply'};
+  }
+  const noReply=text=>replyIntent(text).kind==='internal_note';
   const isReply=kind=>kind==='email_reply'||kind==='sms_reply';
   function create({document,request,current,onConfirmed=()=>{},nextOpen=()=>{},onDraftStatus=()=>{},onOptions=()=>{}}){
     const output=document.querySelector('#output');
@@ -58,7 +83,7 @@
       const target=output.querySelectorAll('.copy-card')[index],editor=target?.querySelector('textarea');
       return (editor&&!editor.hidden?editor.value:target?.querySelector('pre')?.textContent||'').replace(/\r\n/g,'\n');
     };
-    const usableReply=()=>Boolean(draftText(0).trim())&&!noReply(draftText(0));
+    const usableReply=()=>replyIntent(draftText(0)).kind==='customer_reply';
     const replyNeedsVerification=()=>usableReply()&&!sentReply();
     // Outbound delivery and ticket disposition are independent. An unavailable
     // SMS send must not hide reviewed disposition/status or internal-note actions.
@@ -69,8 +94,9 @@
     };
     const modeHint=()=>mode==='sms_reply'?'SMS selected. Review the verified phone number and exact message before approving. Handset delivery is not guaranteed.':mode==='fields_only'?'Only disposition, assignment and status selections will be updated. Neither draft will be posted.':mode==='email_reply'
       ? noReply(draftText(0))||!draftText(0).trim()?'This draft has no sendable customer reply. Choose internal note or disposition/status only.':'Customer reply selected. You’ll review the recipients before sending.'
+      : replyIntent(draftText(0)).reason==='held'?'Customer reply is held. Internal note is selected; status stays unchanged unless you choose otherwise.'
+      : replyIntent(draftText(0)).reason==='empty'?'No customer reply draft is available. Internal note is selected.'
       : noReply(draftText(0))?'No customer reply is needed for this draft. Internal note is selected.'
-      : !draftText(0).trim()?'No customer reply draft is available. Internal note is selected.'
       : !replyAllowed()?'Customer delivery could not be verified. Internal note is selected; no customer reply can be sent from here.'
       :'Only the internal note will be posted. The customer reply will not be sent.';
     const status=()=>options?.context.schema.statuses.find(s=>String(s.id)===statusChoice);
@@ -318,7 +344,7 @@
       const modeHintNode=panel.querySelector('.ticket-submit-mode-hint');
       if(modeHintNode)modeHintNode.textContent=(options?.delivery_deferred&&!modeExplicit
         ?'Checking reply type. You can choose Internal note or Disposition/status only now. '
-        :!modeExplicit&&isReply(mode)?'Automatically selected from the verified conversation. You can change this before review. ':'Your selection stays in place. ')+modeHint();
+        :!modeExplicit&&isReply(mode)?'Selected from the reply draft and verified delivery. You can change this before review. ':'Your selection stays in place. ')+modeHint();
       if(!completed)summary.textContent=pending&&resolvedStatus?`Ticket marked ${resolvedStatus==='closed'?'Closed':'Solved'} · Saved submission needs verification`:view.staleDraft?'New customer reply · Draft needed':options
         ?`${mode==='sms_reply'?'SMS reply':mode==='email_reply'?'Customer reply':mode==='fields_only'?'Disposition/status only':'Internal note'} · ${statusChoice==='unchanged'?'status stays '+options.context.ticket_status:'proposed status: '+(status()?.agent_label||statusChoice)}`
         :optionsLoading?'Loading ticket details. Nothing sent or posted.':'Ticket details unavailable · Retry details in Disposition. Nothing submitted.';
@@ -353,13 +379,14 @@
           const control=panel.querySelector(`input[aria-label="${type==='assignee'?'Assignee':'Team'}"]`);
           if(control)control.setAttribute('aria-required',String(missing.some(field=>field.type===type)));
         }
-        button.disabled=!options||completed||blocked||busy||optionsLoading||attachmentBusy||missing.length>0||replyStatusRequired()||Boolean(duplicate)||Boolean(pendingAction());
+        const invalidReply=isReply(mode)&&!usableReply();
+        button.disabled=!options||completed||blocked||busy||optionsLoading||attachmentBusy||missing.length>0||replyStatusRequired()||invalidReply||Boolean(duplicate)||Boolean(pendingAction());
         button.hidden=Boolean(pendingAction());
         button.textContent=preparing?'Preparing review…':isReply(mode)&&(status()?.status_category==='solved'||statusChoice==='solved')?'Review reply & solve':'Review submission';
         const hint=panel.querySelector('[data-submit-review-hint]');
         if(hint){
-          hint.textContent=held?held.message:pendingAction()?'Verify the saved attempt before making another submission.':view.staleDraft?'New customer reply · Draft reply before submitting.':duplicate?'Already recorded. Choose disposition/status only; do not resend.':optionsLoading?'Loading ticket details. Nothing sent or posted.':!options?'Ticket details are unavailable. Retry ticket details before review.':replyStatusRequired()?'Choose the appropriate Solved status in Disposition before reviewing this reply.':missing.length?`Complete before review: ${missing.map(field=>field.title).join(', ')}.`+(missing.some(field=>field.type==='assignee')?' Choose an assignee to solve this ticket.':''):'Review first. Nothing changes yet.';
-          hint.dataset.attention=String(Boolean(blocked||duplicate||pendingAction()||replyStatusRequired()||!options&&!optionsLoading||missing.length&&!optionsLoading));
+          hint.textContent=held?held.message:pendingAction()?'Verify the saved attempt before making another submission.':view.staleDraft?'New customer reply · Draft reply before submitting.':duplicate?'Already recorded. Choose disposition/status only; do not resend.':optionsLoading?'Loading ticket details. Nothing sent or posted.':!options?'Ticket details are unavailable. Retry ticket details before review.':invalidReply?'This draft has no sendable customer reply. '+(attachments.length||attachmentBusy?'Remove customer attachments before choosing an internal note or status-only action.':'Choose internal note or disposition/status only.'):replyStatusRequired()?'Choose the appropriate Solved status in Disposition before reviewing this reply.':missing.length?`Complete before review: ${missing.map(field=>field.title).join(', ')}.`+(missing.some(field=>field.type==='assignee')?' Choose an assignee to solve this ticket.':''):'Review first. Nothing changes yet.';
+          hint.dataset.attention=String(Boolean(blocked||duplicate||pendingAction()||invalidReply||replyStatusRequired()||!options&&!optionsLoading||missing.length&&!optionsLoading));
           button.title=hint.textContent;
         }
       }
@@ -376,8 +403,10 @@
     function invalidate(){
       ++version;if(!pendingAction())approval=null;closeReview();
       if(panel&&!busy&&!completed&&!pendingAction()){
-        // An edited reply may no longer match the sent/no-reply draft which
-        // selected the automatic fallback. Never override an operator choice.
+        // Preserve valid operator choices, but an old public choice cannot
+        // authorize a newly held/private placeholder. Staged files stay intact
+        // and block review until removed; never silently attach them to a note.
+        if(isReply(mode)&&!usableReply()&&!attachments.length&&!attachmentBusy)modeExplicit=false;
         if(options&&!optionsLoading&&!modeExplicit&&!attachments.length&&!attachmentBusy&&selected(boundView)){
           let next=replyAllowed()&&usableReply()&&!sentReply()?replyMode():usableReply()?'fields_only':'internal_note';
           if(sentAction(next))next='fields_only';
@@ -714,13 +743,13 @@
           try{await request({action:'remove_attachment',ticket_id:view.ticket,attachment_id:item.id});
             if(selected(view)&&generation===attachmentGeneration)attachments=attachments.filter(v=>v.id!==item.id);
           }catch(error){if(selected(view)&&generation===attachmentGeneration)panel.querySelector('[data-submit-status]').textContent=error.message;}
-          finally{if(generation===attachmentGeneration){attachmentBusy=false;renderAttachments();}}
+          finally{if(generation===attachmentGeneration){attachmentBusy=false;invalidate();renderAttachments();}}
         });row.append(remove);list.append(row);
       }
       details.append(list);if(attachmentBusy)details.append(make('p','Updating local attachments…'));host.append(details);
     }
     async function addFiles(files){
-      if(busy||attachmentBusy||completed||mode!=='email_reply'||!files.length)return;
+      if(busy||attachmentBusy||completed||mode!=='email_reply'||!usableReply()||!files.length)return;
       if(attachments.length+files.length>5||files.some(f=>!f.size||f.size>10*1048576)||attachments.reduce((n,f)=>n+f.size,0)+files.reduce((n,f)=>n+f.size,0)>20*1048576){
         panel.querySelector('[data-submit-status]').textContent='Choose up to 5 nonempty files, at most 10 MiB each and 20 MiB total.';return;
       }
@@ -1054,6 +1083,7 @@
     async function prepare(){
       if(mergeHold()){refreshActions();return;}
       if(current().staleDraft){refreshActions();return;}
+      if(isReply(mode)&&!usableReply()){invalidate();return;}
       if(!selected(boundView)||busy||attachmentBusy||completed||optionsLoading||!options||externalReply()&&isReply(mode)||pendingAction()||mode!=='fields_only'&&sentAction(mode))return;
       if(replyStatusRequired()){refreshActions();openSettings();return;}
       if(current().busy){panel.querySelector('[data-submit-status]').textContent='Wait for this ticket’s draft to finish before reviewing a submission.';return;}
@@ -1160,5 +1190,5 @@
     });
     observer.observe(output,{childList:true,subtree:true});attach();return {attach,invalidate,refreshStatus,refreshActions,openSettings,draftDeliveryState,reviewHandoff};
   }
-  root.TicketSubmit={create,isNoReply:noReply};
+  root.TicketSubmit={create,replyIntent,isNoReply:noReply};
 })(typeof window==='undefined'?globalThis:window);

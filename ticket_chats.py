@@ -87,6 +87,7 @@ def reusable_draft(item, draft, evidence):
         and evidence['checked_at'] >= checked
         and all(previous.get(key) == evidence[key] for key in
                 ('fingerprint', 'instruction_mode', 'source_revision', 'incoming_id'))
+        and previous.get('related_context_sha256', '') == evidence.get('related_context_sha256', '')
         and draft.get('incoming_id') == evidence['incoming_id']
         and len(re.findall(r'```[^\n]*\n[\s\S]*?```', draft['text'])) == 2)
 
@@ -165,7 +166,7 @@ def history_digest(turns):
 
 def draft_context_query(query, turns, *, edit=False, continued=False):
     """Transport the selected ticket's history, not a second workflow policy."""
-    context = [{key: turn[key] for key in ('role', 'text', 'status') if key in turn}
+    context = [{key: turn[key] for key in ('role', 'text', 'status', 'ticket_action') if key in turn}
                for turn in turns]
     # Exact repeated draft copies add no evidence. Keep every operator turn,
     # distinct draft and explanation, and leave the durable transcript intact.
@@ -175,9 +176,10 @@ def draft_context_query(query, turns, *, edit=False, continued=False):
         duplicate_candidate = (turn.get('role') == 'assistant' and turn.get('status') == 'finished'
                                and len(re.findall(r'```[^\n]*\n[\s\S]*?```', text)) >= 2)
         if duplicate_candidate:
-            if text in seen:
+            identity = (text, json.dumps(turn.get('ticket_action'), sort_keys=True, ensure_ascii=False))
+            if identity in seen:
                 continue
-            seen.add(text)
+            seen.add(identity)
         retained.append(turn)
     omitted = len(context) - len(retained)
     context = list(reversed(retained))
@@ -447,6 +449,8 @@ class TicketChats:
                         'automatic_draft_skipped':True, 'turn_submitted':False, 'model_calls':0,
                         'message':'This message already has a draft or an automatic attempt. Saved work is unchanged; review it before retrying manually.'}
             reuse_evidence = draft_evidence(number, review_snapshot, instruction_mode, source_revision)
+            if reuse_evidence and (metadata or {}).get('related_context_sha256'):
+                reuse_evidence['related_context_sha256'] = metadata['related_context_sha256']
             if (reply_check and draft_change is None and incoming_id == (reuse_evidence or {}).get('incoming_id')
                     and reusable_draft(item, prior_draft, reuse_evidence)):
                 # This is a new local reuse receipt, never a replay of the old

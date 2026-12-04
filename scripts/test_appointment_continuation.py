@@ -79,6 +79,11 @@ class AppointmentContinuationTests(unittest.TestCase):
         self.assertIn('references/viewing-schedule.md', entry)
         for name in ('assessment-schedule.md', 'viewing-schedule.md'):
             self.assertIn(str(shared_root / 'references' / name), shared)
+        viewing = shared[str(shared_root / 'references/viewing-schedule.md')]['text']
+        self.assertIn('Home Visits fallback before operator intake', viewing)
+        self.assertIn('browser-navigation', viewing)
+        self.assertIn('not the operator\'s current tab', viewing)
+        self.assertNotIn('do not repeat unchanged reads when the XA answers, browse,', viewing)
         assessment = shared[str(shared_root / 'references/assessment-schedule.md')]['text']
         self.assertIn('GetAssessmentHandoffTasks', assessment)
         self.assertIn('GetAssessmentSlots', assessment)
@@ -113,18 +118,23 @@ class AppointmentContinuationTests(unittest.TestCase):
 
     def test_reference_edits_invalidate_notes_and_escalations_without_preloading(self):
         with tempfile.TemporaryDirectory() as folder:
-            reference = Path(folder) / 'assessment-schedule.md'
-            reference.write_text('Synthetic schedule read version one.\n')
+            references = [Path(folder) / name for name in
+                          ('assessment-schedule.md', 'viewing-schedule.md')]
+            for reference in references:
+                reference.write_text('Synthetic schedule read version one.\n')
             def sources(*, include_references=False):
-                return {str(reference):{'text':reference.read_text()}} if include_references else {}
+                return {str(reference):{'text':reference.read_text()}
+                        for reference in references} if include_references else {}
             with patch.object(server, 'lookup_runtime_sources', side_effect=sources), \
                     patch.object(server, 'run_project', side_effect=AssertionError('No model allowed')):
-                before = (server.notes_revision(), server.workflow_source_revision('xa-quick-slack'))
                 self.assertEqual(server.lookup_runtime_sources(), {}, 'References stay on demand')
-                reference.write_text('Synthetic schedule read version two.\n')
-                after = (server.notes_revision(), server.workflow_source_revision('xa-quick-slack'))
-                for old, new in zip(before, after):
-                    self.assertNotEqual(old, new)
+                for reference in references:
+                    with self.subTest(reference=reference.name):
+                        before = (server.notes_revision(), server.workflow_source_revision('xa-quick-slack'))
+                        reference.write_text('Synthetic schedule read version two.\n')
+                        after = (server.notes_revision(), server.workflow_source_revision('xa-quick-slack'))
+                        for old, new in zip(before, after):
+                            self.assertNotEqual(old, new)
 
 
 if __name__ == '__main__':

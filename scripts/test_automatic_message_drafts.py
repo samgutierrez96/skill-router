@@ -156,6 +156,14 @@ class AutomaticMessageHTTPTests(unittest.TestCase):
         self.addCleanup(self.httpd.server_close)
         self.addCleanup(self.httpd.shutdown)
 
+    def test_runtime_reports_plain_text_draft_box_compatibility(self):
+        conn = HTTPConnection('127.0.0.1', self.httpd.server_port, timeout=4)
+        self.addCleanup(conn.close)
+        conn.request('GET', '/api/runtime')
+        response = conn.getresponse()
+        self.assertEqual(response.status, 200)
+        self.assertTrue(json.loads(response.read())['zendesk_plain_text_draft_boxes'])
+
     def request(self, payload, *, streaming=False):
         conn = HTTPConnection('127.0.0.1',self.httpd.server_port,timeout=4)
         headers = {'Content-Type':'application/json'}
@@ -216,6 +224,40 @@ class AutomaticMessageHTTPTests(unittest.TestCase):
             self.assertEqual(code,200)
             self.assertTrue(result['automatic_draft_skipped'])
             self.assertEqual(model.call_count,1)
+
+    def test_text_labeled_automatic_draft_is_saved_once_in_both_transports(self):
+        for streaming, reply in ((False, 'Synthetic customer reply.'),
+                                 (True, '[No reply recommended. Keep current status.]')):
+            with self.subTest(streaming=streaming):
+                incoming = 201 + int(streaming)
+                review = AutomaticMessageDraftTests.review(self, incoming=incoming)
+                handle = server.zendesk_review.snapshots.put(review)
+                canonical = '```\n'+reply+'\n```\n\n```\nSynthetic internal note.\n```'
+                tagged = canonical.replace('```\n'+reply, '```text\n'+reply).replace(
+                    '```\nSynthetic internal note.', '```text\nSynthetic internal note.')
+                payload = self.payload(zendesk_review_id=handle, automatic_incoming_id=incoming,
+                    request_id='text-labeled-'+str(incoming))
+                with patch.object(server, '_ticket_chats', TicketChats(server.STATE_ROOT / ('text-labels-'+str(streaming)+'.json'))), \
+                     patch.object(server, 'run_owned_project', return_value={
+                        'status':'finished', 'result':tagged}) as model:
+                    code, result = self.request(payload, streaming=streaming)
+                    self.assertEqual(code, 200)
+                    self.assertEqual(result['status'], 'finished')
+                    self.assertTrue(result['reply_check_draft'])
+                    self.assertEqual(result['result'], canonical)
+                    draft = server.ticket_chats.latest_draft(result['ticket_chat']['turns'])
+                    self.assertEqual(draft['text'], canonical)
+                    self.assertEqual(draft['incoming_id'], incoming)
+                    self.assertEqual(result['ticket_chat']['draft_incoming_id'], incoming)
+                    self.assertEqual(draft['draft_update']['fields'], ['customer-reply', 'internal-note'])
+                    self.assertNotIn('post_receipt', result)
+                    restored = TicketChats(server._ticket_chats.path).open('5123456')
+                    self.assertEqual(restored['draft_binding'], result['ticket_chat']['draft_binding'])
+                    self.assertEqual(server.ticket_chats.latest_draft(restored['turns'])['text'], canonical)
+                    _, duplicate = self.request({**payload, 'request_id':'other-tab-'+str(incoming)},
+                        streaming=streaming)
+                    self.assertTrue(duplicate['automatic_draft_skipped'])
+                    self.assertEqual(model.call_count, 1)
 
 
 class AutomaticMessageQueueTests(unittest.TestCase):

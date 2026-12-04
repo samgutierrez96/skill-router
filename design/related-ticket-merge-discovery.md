@@ -1,5 +1,50 @@
 # Related-ticket merge-review discovery
 
+## Newer-ticket default and complete reviewed action — December 4, 2026
+
+Opening the merge dialog remains inert, but known two-ticket selections now
+prefill both fields. Defaults keep the current ticket when dates are unavailable;
+known creation dates choose the newer destination. The first read-only review
+checks authoritative creation dates, never ID magnitude or update time. Explicit
+operator direction overrides that default. Selecting either known ticket updates
+its counterpart instead of leaving a duplicate pair. Multiple candidates retain
+a real choice; an additional exact ticket number can also be entered.
+
+The confusing Preview merge action is now Continue to merge, followed by a
+visible, exact-direction Merge tickets confirmation. This is still a guarded
+read-only review before an irreversible action, not permission inferred from
+opening a card. Incomplete previews, changed chat versions/direction/notes,
+double-clicks and accepted/uncertain operations remain protected.
+
+A solved older source has a separate Reopen for merge button. It explicitly
+authorizes only a collision-protected source status change. It does not merge,
+reassign or send a reply; the destination stays unchanged. Source reopening is
+durably reserved before the write. Lost responses survive reload; recovery reads
+the original pair without replaying reopening. An observed active source permits
+a fresh review, not automatic merge consent. Closed sources are not reopened.
+
+Added collaborators are no longer an unexplained manual-only dead end when
+their exact identities are readable. The opt-in connector preview shows each
+name, email, role and ID. A separate privacy approval is required, and the server
+and connector both check the exact additional ID set and ticket timestamps.
+Unverified identities, organization/requester/brand differences and unsupported
+ticket types still block merging. Private reciprocal merge comments and verified
+closure/job receipts remain mandatory. No-response follow-up changes nothing.
+
+Router uses merge review protocol 3. An older running backend shows explicit
+idle-restart guidance and cannot initiate this updated flow. The configured
+editable Zendesk connector dependency is owned by the separate superdojo
+repository, not by a duplicated Router endpoint. Local changes were reconciled
+on the existing Router codex/work and superdojo codex/zendesk-view-selection
+branches; no publication, live action, browser refresh or service restart is
+implied. The two-repository nightly authorization for Router/agent-skills does
+not authorize integrating superdojo.
+
+Synthetic coverage: test_zendesk_merge_review.py, merge HTTP schema tests,
+test_ticket_merge_defaults.mjs, existing action/discovery/recovery/follow-up
+checks and the configured connector's tests/test_merge.py. All browser tests
+use isolated headless fixture processes, never working Chrome.
+
 ## Visible unavailable-merge explanations — November 24, 2026
 
 A saved `Merge unavailable:` explanation renders above the copy boxes as a

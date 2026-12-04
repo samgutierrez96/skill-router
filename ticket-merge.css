@@ -23,6 +23,8 @@
 .ticket-merge-actions {display:flex;flex-wrap:wrap;justify-content:flex-end;gap:10px;margin-top:20px}
 .ticket-merge-actions button,.ticket-merge-preview button {border:1px solid var(--border-soft,#DEDAD7);border-radius:6px;padding:10px 14px;background:var(--surface,#fff);color:var(--text-body,#403E3C);cursor:pointer;font:inherit}
 .ticket-merge-dialog button:disabled {opacity:.5;cursor:not-allowed}
+.ticket-merge-actions button[data-merge-preview-button][data-merge-reviewed="true"] {background:var(--surface,#fff);color:var(--text-body,#403E3C);border:1px solid var(--border-soft,#DEDAD7)}
+.ticket-merge-preview button[data-merge-reopen] {background:#0040E6;color:#fff;border:0}
 .ticket-merge-dialog [hidden] {display:none!important}
 .ticket-merge-message {min-height:20px}
 .ticket-merge-followup {margin-top:18px;padding-top:16px;border-top:1px solid var(--border-soft,#DEDAD7)}

@@ -379,8 +379,9 @@ def without_action_handoff_reminders(text):
     This applies to new output and old retained question slots alike.
     """
     handoff = (r'(?<![\w])(?:please[ \t]+)?send[ \t]+'
-               r'(?:(?:the|this|that|your)[ \t]+)?(?:Slack[ \t]+)?(?:draft|message|escalation|it)\b'
-               r'(?:[ \t]+manually)?(?:[ \t]+in[ \t]+Slack)?[ \t]*,?[ \t]+'
+               r'(?:(?:the|this|that|your)[ \t]+)?(?:(?:existing|saved|pending)[ \t]+)?'
+               r'(?:Slack[ \t]+)?(?:draft|message|escalation|it)\b'
+               r'(?:[ \t]+manually)?(?:[ \t]+(?:in|to)[ \t]+(?:Slack|[`"“]?#[A-Za-z0-9_-]+[`"”]?))?[ \t]*,?[ \t]+'
                r'(?:then|and(?:[ \t]+then)?)[ \t]+(?:click|press|say|type)[ \t]+(?:the[ \t]+)?'
                r'[`"“]?Post[ \t]+(?:it|(?:the[ \t]+)?(?:Ops[ \t]*Hub[ \t]+)?note)\b'
                r'[`"”]?(?:[ \t]+button)?[.!]?')
@@ -388,7 +389,8 @@ def without_action_handoff_reminders(text):
     for index, line in enumerate(lines):
         following = next((row.strip() for row in lines[index + 1:] if row.strip()), '')
         if '?' in line or not re.match(r'(?:[-*•]|\d+[.)])[ \t]+', following):
-            lines[index] = re.sub(handoff, '', line, flags=re.I)
+            lines[index] = re.sub(handoff, lambda match: match.group(0)
+                if line[match.end():].lstrip().startswith('?') else '', line, flags=re.I)
     return '\n'.join(lines)
 
 
@@ -414,7 +416,9 @@ def native_question(text):
     request = r'(?:^|[.!?:][ \t]+|\n)[ \t]*(?:please[ \t]+)?(?:provide|enter|select|choose|confirm|clarify|specify|send|share|paste|tell me|let me know)\b[^\n]+'
     questions = []
     for index, paragraph in enumerate(paragraphs):
-        if not re.search(direct, paragraph, re.I) and not re.search(request, paragraph, re.I):
+        following = paragraphs[index + 1] if index + 1 < len(paragraphs) else ''
+        menu = explicit_choice_menu(paragraph) or explicit_choice_menu(paragraph + '\n' + following)
+        if not menu and not re.search(direct, paragraph, re.I) and not re.search(request, paragraph, re.I):
             continue
         question = paragraph.strip()
         if index + 1 < len(paragraphs):
@@ -430,6 +434,43 @@ def native_question(text):
         if requirement:
             questions.append(requirement)
     return '\n\n'.join(questions)
+
+
+def explicit_choice_menu(text):
+    """An offered action/answer menu, not a list of observed record facts."""
+    lines = [line.strip() for line in text.strip().splitlines() if line.strip()]
+    if not lines or not re.fullmatch(
+            r'(?:(?:remaining|available|your|next)\s+)?(?:choices|options):',
+            lines[0].replace('**', '').replace('`', ''), re.I):
+        return None
+    options = [re.fullmatch(r'(?:[-*•]|\d+[.)])\s+([^?\r\n]{1,120})', line)
+               for line in lines[1:]]
+    if not 1 <= len(options) <= 6 or not all(options):
+        return None
+    labels = [match[1].strip() for match in options]
+    if len({label.casefold() for label in labels}) != len(labels):
+        return None
+    return lines[0], labels
+
+
+def selected_note_post_choice(query, question):
+    """Select only a saved, standalone note-post menu; never answer other asks.
+
+    The caller/session and all current-evidence, stale-view, source and receipt
+    guards still apply. A menu or a read-only recheck alone authorizes nothing.
+    """
+    menu = explicit_choice_menu(question)
+    if not menu:
+        return False
+    heading, labels = menu
+    posts = [label for label in labels if re.match(r'^post\s+(?:the\s+)?(?:OpsHub\s+)?note\b', label, re.I)
+             and not re.search(r'\b(?:if|unless|until|after|before|once|when)\b', label, re.I)]
+    if len(posts) != 1:
+        return False
+    selected = operator_text(query).strip()
+    return selected in {operator_text(posts[0]).strip(),
+        operator_text('Regarding “' + heading + '”: ' + posts[0]).strip()} or bool(re.fullmatch(
+            r'(?:please\s+)?post\s+(?:it|(?:the\s+)?opshub\s+note)[.!\s]*', selected, re.I))
 
 
 def unresolved_requirement(text):
@@ -633,8 +674,11 @@ class Workflows:
                 saved_output = item.get('public_result', '')
                 pending_question = retained_question(
                     item.get('state', {}).get('question', ''), saved_output) or native_question(saved_output)
-                if pending_question and (action in {'post_note', 'send_and_post'}
-                        or action in {None, 'reply'} and is_generic_go(query)):
+                selected_post = action in {None, 'reply', 'post_note'} and selected_note_post_choice(
+                    query or ('post it' if action == 'post_note' else ''), pending_question)
+                if pending_question and not selected_post and (action in {'post_note', 'send_and_post'}
+                        or action in {None, 'reply'} and (is_generic_go(query) or is_note_post_command(query)
+                            or re.match(r'^post\s+(?:the\s+)?(?:opshub\s+)?note\b', operator_text(query).strip()))):
                     # A generic continuation cannot answer independent decisions.
                     state = {**item.get('state', {}), 'stage':'needs_input', 'question':pending_question,
                              'message':'Answer the remaining question below to continue this same escalation.'}
@@ -653,7 +697,7 @@ class Workflows:
                     self._save()
                     return response
                 requested_note = not rechecking and (action == 'post_note' or action in {None, 'reply'}
-                    and choose_mode(query, item['mode']) == 'post_note')
+                    and (selected_post or choose_mode(query, item['mode']) == 'post_note'))
                 saved_completion = item.get('post_completion')
                 if requested_note and (saved_completion or completion_version is not None) and (
                         not saved_completion or completion_version != saved_completion.get('token')

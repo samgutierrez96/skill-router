@@ -1,5 +1,88 @@
 # Context-aware OpsHub status palettes
 
+## Contact labels — December 3, 2026
+
+The OpsHub summary's displayed contact headings are exactly Seller, Agent or
+Vendor when that role is explicitly retained in the current draft. Other roles
+remain in raw saved facts but are not substituted into these three headings.
+Contact role / Caller role / Caller type / Customer role fields take precedence
+over a role explicitly included in Transaction side, so an agent on a seller
+transaction is not labeled Seller. Acquisition, Resale, property stage and link
+enrichment alone never establish a role. Missing, uncertain, conflicting or
+multi-contact context keeps the name/link without a generic Contact/Person
+heading or an invented classification. The same display-only
+matcher serves final drafts and request-bound progress previews; no additional
+lookup, redraft, post or saved-conversation mutation is performed.
+
+Follow-up: renderer-only support left Contact visible when the actual workflow
+emitted only Acquisition/Resale, not a caller role. The existing inventory-selected
+Zendesk output owner now requires `Contact role` in its final appendix and early
+snapshots, reusing established requester evidence without extra lookups. Its
+active project, canonical agent-skills adapter and affected inventory hash agree.
+For older saved drafts, the renderer also accepts an explicit opening internal-note
+caller subject such as Seller/Agent/Vendor requested, or the exact retained name
+with that role in an appositive. It never takes roles from a reply or later third-
+party mention; an explicit role field still wins. Generic Customer and genuinely
+unknown roles remain unclassified, with no generic heading. No saved chat is
+regenerated or rewritten.
+Follow-up validation passed: pure role compatibility/negative cases, both
+isolated headless context/preview suites, link enrichment, stage palettes,
+128 focused isolated Python source/contract/preview tests and all three affected
+worktrees' scoped whitespace checks. This verifies local sources and synthetic
+rendering, not fresh-model output or the operator's currently open customer case.
+
+A second follow-up found a concrete parser omission: an opening role followed
+by the retained caller's name and a communication verb did not match. The parser
+now accepts, for example, `Agent Alex Example reports ...`, requiring that exact
+single retained requester name rather than another participant. Seller, Vendor,
+Buyer and agent aliases share this path. Passive references, mismatched names,
+unknown roles, explicit-field precedence and unrelated reply text stay guarded.
+The screenshot-bound saved draft was checked read-only in memory; no customer
+data was copied to fixtures, no stored conversation changed and no run occurred.
+That frozen draft now resolves to Agent with the corrected parser. Pure role and
+link regressions and both isolated headless context/preview suites pass. A direct
+read-only static-file GET confirms the running service serves byte-identical
+corrected JavaScript with no-store headers; the operator's tab was not reloaded.
+
+The later screenshot exposed another legacy format: the role was present in a
+directly named caller's authorization caveat in current Stage evidence, not the
+note's opening subject. Display compatibility now recognizes that caller's
+explicit role-qualified authorization/verification/status wording, using their
+exact full or first name only when one contact is retained. This does not infer
+role from a stage value or property engagement, does not confirm authorization,
+and does not use an unqualified possessive such as a caller's agent. Different
+names, conflicting roles, explicit Unknown and customer-reply text remain guarded.
+The screenshot-bound current draft resolves to Agent read-only with saved-state
+bytes unchanged. The running service's static display source matches locally;
+no working-tab refresh, service restart, model run or customer action occurred.
+
+Sam's final clarification restricts the contact heading to Seller / Agent /
+Vendor only. The renderer now clamps to those three, never displays its internal
+Contact fallback or Buyer classification, and preserves the name/link when no
+supported role is known. Heading-specific styling no longer applies to a known
+unlinked name when its role heading is absent. Isolated browser regressions cover
+all three headings and absence of generic/unsupported headings without changes
+to copies, authorization uncertainty, unsent text or saved state.
+
+Saved in the active canonical repository workspace on `codex/work`, preserving
+unrelated local changes. The cached remote branch's two additional commits do
+not contain these context-renderer/preview files; reconciliation and publication
+remain with the scheduled 7 p.m. sync. No commit, push, main integration, service
+restart or working-tab refresh was performed.
+
+Local validation: the new pure contact-label regression, isolated headless
+ticket-context and streaming-preview suites, four preview unit tests, link
+enrichment, stage-palette regression, submission suite, 17 routing and nine
+fast-path cases, JavaScript syntax and `git diff --check` passed. Browser suites
+used bundled Playwright through `NODE_PATH`, fresh headless browsers, synthetic
+loopback fixtures and blocked external navigation. The full isolated Python
+suite ran 1,500 tests (one skipped) with two failures outside this edit:
+`test_call_wording.CallWordingTests.test_local_display_bundle_matches_registry_selected_owner`
+and the `runtime-topics` case of
+`test_request_macro_sources.MacroSourceTests.test_escalation_wording_has_verified_owning_source_evidence`.
+Both report saved wording/source hash drift in untouched packages; no unrelated
+wording was rebuilt or source-evidence hashes changed to make them pass.
+
 ## Specific transaction headers and broad flip labels — December 2, 2026
 
 The Acquisition/Resale transaction header is more specific than the property's

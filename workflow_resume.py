@@ -15,6 +15,51 @@ def source_retry_command(query):
         str(query or ''), re.I))
 
 
+def notes_retry_anchor(history, binding):
+    """A retry is the saved, verifiably unstarted call, never the active lane."""
+    if (not isinstance(binding, dict) or set(binding) != {'request_id', 'updated_at'}
+            or not isinstance(binding['request_id'], str)
+            or type(binding['updated_at']) not in (int, float) or not math.isfinite(binding['updated_at'])):
+        raise ValueError('Reopen the original failed call before retrying.')
+    row = history.items.get(binding['request_id'])
+    data = (row or {}).get('data') or {}
+    tools = data.get('tool_receipts')
+    if (not row or row.get('updatedAt') != binding['updated_at']
+            or row.get('route') != 'xa-notes' or row.get('state') not in {'error', 'cancelled'}
+            or not isinstance(row.get('query'), str) or not row['query'].strip()
+            or data.get('request_started') is not False or data.get('turn_submitted') is not False
+            or data.get('recovery_action') != 'new_call'
+            or data.get('response_kind') in {'maintenance', 'review'}
+            or any(row.get(key) for key in ('ticketId', 'workflowId', 'notesCallId', 'notesChatId'))
+            or any(data.get(key) for key in ('workflow_id', 'task_workflow_id', 'post_receipt',
+                'note_receipts', 'note_updates', 'hqi_receipts', 'incident_receipts', 'merge_receipt'))
+            or data.get('post_status') in {'posted', 'already_posted'}
+            or tools is not None and (not isinstance(tools, dict) or tools.get('calls') or tools.get('truncated'))):
+        raise ValueError('This call is not verified as unstarted. Verify its original outcome; no action was replayed.')
+    origin = chat_continuity.original_workflow(history, row)
+    if history.preferences.get(origin, {}).get('closed'):
+        raise ValueError('Reopen this saved call before retrying.')
+    if any(other['id'] != row['id'] and chat_continuity.original_workflow(history, other) == origin
+           and (other.get('state') == 'running' or other.get('createdAt', 0) > row.get('createdAt', 0)
+                or other.get('updatedAt', 0) > row.get('updatedAt', 0)) for other in history.items.values()):
+        raise ValueError('This call already has newer or running work. Open its latest saved request.')
+    return row
+
+
+def prepare_notes_retry(history, payload):
+    if (set(payload) - {'query', 'request_id', 'workflow_route', 'notes_startup_retry', 'chat_binding'}
+            or payload.get('workflow_route') != 'xa-notes' or not source_retry_command(payload.get('query'))):
+        raise ValueError('Retry must use the original saved call without another caller or action context.')
+    with history.lock:
+        row = notes_retry_anchor(history, payload.get('notes_startup_retry'))
+        binding = {'request_id':row['id'], 'original_workflow_id':chat_continuity.original_workflow(history, row)}
+        if payload.get('chat_binding') is not None and payload['chat_binding'] != binding:
+            raise ValueError('Retry belongs to a different saved call. Nothing was started.')
+        return {**{key:payload[key] for key in ('request_id',) if key in payload},
+            'query':row['query'], 'workflow_route':'xa-notes', 'chat_binding':binding,
+            'notes_startup_retry':copy.deepcopy(payload['notes_startup_retry']), 'notes_chat_enabled':True}
+
+
 def preflight_retry_anchor(history, binding):
     """Validate saved startup evidence, not model prose or the current caller."""
     if (not isinstance(binding, dict) or set(binding) != {'request_id', 'updated_at'}
