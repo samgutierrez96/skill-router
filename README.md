@@ -52,7 +52,9 @@ Remaining screen-validation blockers (not waived or rewritten to force a pass):
 8. `test_ticket_preflight.mjs:96`: generic drafting-failure display replaces
    the fixture's concrete connection-unavailable explanation.
 9. `test_ticket_review.mjs:230`: saved-draft lookup-failure display times out.
-10. `test_ticket_submit.mjs:140`: expected submission confirmation times out.
+10. `test_ticket_submit.mjs:171`: status-only confirmation times out in the final
+    combined rerun. An earlier run stopped at the internal-note confirmation
+    on line 140; neither outcome is treated as passing.
 
 Review each against accepted behavior, repair real defects or demonstrably stale
 fixture assumptions, and validate the combined result before merging PR #16.
