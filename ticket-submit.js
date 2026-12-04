@@ -209,7 +209,13 @@
         if(!wasCompleted)panel.querySelector('[data-submit-status]').textContent='No further submission is needed. You can move on to an open ticket.';
       }else if(wasCompleted&&!pendingAction()){
         options=null;edits={};panel.querySelector('[data-submit-options]').replaceChildren();
-        panel.querySelector('[data-submit-status]').textContent='Load the current ticket details before making any further changes.';
+        // A reopened/unavailable status clears completion, not a verified
+        // earlier write. Retain only a receipt matching this exact draft (or
+        // a status-only update), without restoring approval or sendability.
+        const receipt=savedActions.find(row=>row.ticket_id===boundView.ticket&&row.state==='confirmed'
+          &&row.context&&row.plan&&(row.mode==='fields_only'||row.body===draftText(isReply(row.mode)?0:1)));
+        if(receipt)show(receipt,boundView);
+        else panel.querySelector('[data-submit-status]').textContent='Load the current ticket details before making any further changes.';
       }
     }
     function completionPresentation(value,category){

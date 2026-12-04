@@ -1,7 +1,7 @@
 /* Read-only picker. Ticket IDs come from connector records, never model prose. */
 (function (root) {
   'use strict';
-  function create({document, request, select, current, draft, hasEdits, confirmDiscard, ticketBusy = () => false, ticketQueued = () => false, ticketWorkLabel = () => 'Working…', ticketDrafted = () => false, replyDrafted = () => false, checkExisting = async () => false, openRunning = () => {}, onMessageState = () => {}, onFreshMessage = () => {}, ticketStatus = () => null, threadRail = null}) {
+  function create({document, request, select, current, draft, hasEdits, confirmDiscard, ticketBusy = () => false, ticketQueued = () => false, ticketWorkLabel = () => 'Working…', ticketDrafted = () => false, replyDrafted = () => false, checkExisting = async () => false, openRunning = () => {}, onMessageState = () => {}, onFreshMessage = () => {}, onTicketStatus = () => {}, ticketStatus = () => null, threadRail = null}) {
     const dialog = document.querySelector('#ticket-inbox');
     const list = document.querySelector('#ticket-inbox-list');
     const status = document.querySelector('#ticket-inbox-status');
@@ -90,7 +90,13 @@
       // once. Share only the in-flight read, never a settled approval snapshot.
       if (pendingTicketReads.has(number)) return pendingTicketReads.get(number);
       if (Date.now() < messageReadLimitedUntil) return Promise.reject(messageReadLimitError());
-      const pending = Promise.resolve().then(()=>request({action:'read',ticket_id:number})).catch(error=>{
+      const pending = Promise.resolve().then(()=>request({action:'read',ticket_id:number})).then(data=>{
+        // Only a new, exact-ticket connector read can invalidate the status
+        // cache. Re-rendering saved previews must never trigger another read.
+        if(data.status==='finished'&&data.ticket?.ticket_id===number
+            &&['new','open','pending','hold','solved','closed'].includes(data.ticket.status))onTicketStatus(data.ticket);
+        return data;
+      }).catch(error=>{
         if (error.errorKind === 'rate_limited') messageReadLimitedUntil = Math.max(messageReadLimitedUntil,
           Date.now() + Math.max(1000,(Number(error.retryAfter)||60)*1000));
         throw error;
@@ -797,6 +803,7 @@
       }
       if (workspaceStatus && !currentBlocker && draftFailures.has(current().ticket) && !ticketBusy(current().ticket)) {
         workspaceStatus.textContent = draftFailures.get(current().ticket);
+        if (visible()) status.textContent = `Ticket #${current().ticket}: ${draftFailures.get(current().ticket)}`;
         // The incoming-message footer already shows the compact outcome; the
         // full error belongs to the saved request, not three repeated banners.
         workspaceStatus.hidden = !incoming?.hidden && incoming?.dataset.ticketId === current().ticket
@@ -885,9 +892,11 @@
       const ready = data?.status === 'finished' && data.reply_check_draft === true;
       const failed = !ready && data?.status !== 'cancelled';
       if (failed) {
+        const reason = typeof data?.message === 'string' ? data.message.trim().slice(0, 1000) : '';
         draftFailures.set(number, data?.status === 'timeout'
           ? 'Drafting timed out. Review the saved request below before continuing.'
-          : 'Drafting could not finish. Review the saved request below before retrying.');
+          : 'Drafting could not finish. ' + (reason ? reason + ' ' : '')
+            + 'Review the saved request below before retrying.');
         while (draftFailures.size > 50) draftFailures.delete(draftFailures.keys().next().value);
       } else draftFailures.delete(number);
       if (visible()) status.textContent = failed ? `Ticket #${number}: ${draftFailures.get(number)}`

@@ -180,7 +180,8 @@ try {
   await page.evaluate(() => displayRunResult({status:'finished',route:'xa-notes',result:'Synthetic corrected draft',
     response_kind:'maintenance',note_correction:{state:'ready',posted:false,message:'Corrected draft ready — not posted.'},
     correction_save:{status:'blocked',paths:[],message:'Synthetic ownership conflict.'}},'0.1'));
-  assert.match(await page.locator('#note-correction-status').textContent(),/not posted/);
+  assert.match(await page.locator('#note-correction-status').textContent(),/Corrected draft only · Not saved to OpsHub/);
+  assert.match(await page.locator('#note-correction-status').textContent(),/No note was submitted/);
   assert.match(await page.locator('#correction-receipt').textContent(),/blocked/);
   assert.deepEqual(errors,[]);
   console.log('PASS: Stopped requests stay visible and copy exactly after reopening/reload, without resubmission; session reuse and recovery remain isolated.');

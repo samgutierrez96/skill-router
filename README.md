@@ -1,3 +1,52 @@
+# Screen regression repair validation — passed, December 4, 2026
+
+All ten earlier screen-validation blockers below are resolved. This snapshot is
+validated for Sam's requested PR #16/main integration. The active canonical
+application workspace contains the same repairs; its branch/index and unrelated
+work remain preserved.
+
+Real fixes cover stale Solved/Done status after a new inbound, retaining exact
+confirmed submission receipts during a later unavailable/reopened status check,
+independent pending questions after note verification, concrete drafting errors
+surviving inbox refresh and a 44px Draft reply click target. Current ticket status
+still proves neither sending nor posting. Original-caller/version guards, exact
+approval, uncertain-action holds, duplicate protections and unsent text remain.
+
+Older fixtures now assert the accepted readable escalation overview, retained
+workflow controls, single wide/narrow conversation surfaces, truthful corrected-
+draft wording and retired post-solve approval. They do not restore the old UI or
+skip action checks. See design/publication-regression-repairs-2026-12-04.md for
+the cause-by-cause repair and test-assumption review.
+
+Definitive combined checks:
+
+- 175/175 JavaScript suites pass, including all ten original failures and the new
+  exact-ticket status reconciliation/coalescing/isolation/no-loop regression.
+- Full safe Python discovery: 1,512 tests, zero failures/errors, one optional SDK
+  skip. All 42 merge/operator/transport checks pass separately with the configured
+  connector interpreter, including that SDK protocol case.
+- Required submission handlers, 17 routing cases and nine fast paths pass.
+- Indexed publication guard, reviewed changes, syntax and whitespace checks pass.
+- Desktop/light and narrow/dark synthetic handoffs were inspected. The Opendoor
+  brand skill kept the target-size fix within the existing visual design.
+
+An earlier full backend rerun encountered a stale frozen dependency snapshot
+while separate accepted Escalations/account-merge maintenance was updating its
+owners. It was not treated as a Router pass or suppressed. After those source,
+mirror and inventory updates became consistent, the definitive full run above
+used the current canonical agent-skills repository. All 288 dependency/hash checks
+pass and their combined fingerprint is unchanged before/after validation:
+`8f4619984ae0c8196eec14332c9a4715743a7a9eb5fa83c2b29cda55ff6f6ecd`.
+Those unrelated skill edits are not included in this Router publication.
+
+Validation uses configured local authoritative skills and isolated synthetic
+state/headless browsers, not a clean hosted install or fresh-model/live-customer
+acceptance. No production conversation, customer record, service restart, working
+browser refresh or send/post/merge action was performed by these repairs. Backend
+source is unchanged by this repair; load the frontend changes only with an
+operator-controlled refresh after preserving unsent work. Publication outcome
+and remote verification are recorded in PR #16.
+
 # Publication validation — December 4, 2026
 
 Sam explicitly requested early publication to main. The reviewed agent-skills

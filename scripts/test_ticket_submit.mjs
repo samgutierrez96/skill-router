@@ -477,7 +477,9 @@ try{
   assert.equal(requests.filter(r=>r.body.action==='submit').at(-1).body.selection.mode,'sms_reply');
   assert.equal(requests.filter(r=>r.body.action==='submit').at(-1).body.selection.sms_provider,'opendoor_webhook');
   assert.match(await page.locator('[data-submit-status]').textContent(),/handset delivery is not verified/);
-  assert.equal(await page.getByLabel('What to submit',{exact:true}).inputValue(),'fields_only');
+  assert.equal(await page.locator('[data-submit-prepare]').isEnabled(),false,
+    'A confirmed solved SMS retires send controls; an unavailable status recheck requires fresh details, never another send');
+  assert.equal(await page.locator('[data-submit-approve]').count(),0,'The completed approval cannot be reused');
   assert.equal(countAction('submit'),beforeSms+1);
   setupFailure=true;await render('Synthetic SMS setup failure.');await load();
   const beforeFailure=countAction('submit');

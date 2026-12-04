@@ -2346,6 +2346,12 @@
             && !workflowButtons.querySelector('[aria-pressed="true"]')) {
           displayRunResult(run.data, run.elapsed);
           renderSavedTurns(run);
+        } else if (run.route === 'xa-notes' && run.data.needs_input) {
+          // A note receipt can settle posting while a different question stays
+          // open. Refresh only its controls, retaining edited notes and text.
+          const typedReply = workflowReply.value;
+          renderWorkflow(run.data);
+          workflowReply.value = typedReply;
         } else if (run.route === 'xa-notes' && !run.data.needs_input) {
           // Keep unsaved text visible, but a resolved lookup cannot submit.
           activeWorkflow = null;
@@ -4055,7 +4061,11 @@
             notesAction = 'follow_up';
             const profileLabel = HistoryView.contactWorkflowLabel(data);
             workflowHeading.textContent = (profileLabel || 'Current XA call') + ' — reply needed';
-            workflowMessage.textContent = data.task_post_requested ? 'Posting pending. Answer below to continue the original request.' : 'Your reply stays in the notes chat with this caller.';
+            const verifiedNote = data.note_status?.version === 1 && data.note_status.state === 'confirmed'
+              && typeof data.post_receipt?.note_id === 'string' && data.post_receipt.note_id;
+            workflowMessage.textContent = verifiedNote
+              ? 'OpsHub note posted. Answer the remaining question. This read-only check did not repeat any action.'
+              : data.task_post_requested ? 'Posting pending. Answer below to continue the original request.' : 'Your reply stays in the notes chat with this caller.';
             workflowLinks.replaceChildren(); workflowButtons.replaceChildren();
             workflowQuestion.textContent = data.input_question || 'Reply below to continue this caller’s note.';
             renderReplyChoices(data.input_question || '', 'notes', data.notes_chat, data.result || '', data.display_reply_choices);
@@ -8095,6 +8105,14 @@
         document,
         ticketStatus:number => ticketStatusTracker.snapshot()[number],
         onMessageState:() => { syncTicketReplyPresentation(); updateEmptyState(); },
+        onTicketStatus:ticket => {
+          const previous=ticketStatusTracker.snapshot()[ticket.ticket_id];
+          // A fresh message read can discover reopening before the 30-second
+          // display cache expires. Reconcile that exact ticket read-only;
+          // never reuse an old completion badge or refresh an unrelated case.
+          if(previous?.status&&previous.status!==ticket.status)
+            void ticketStatusTracker.refresh([ticket.ticket_id],true,ticket.ticket_id);
+        },
         onFreshMessage:ticket => requestRuns.autoDrafts?.observe([{ticket_id:ticket.ticket_id,
           available:true,draft_incoming_id:ticket.incoming_id}]),
         request:payload => saveRequest('zendesk-review', payload),

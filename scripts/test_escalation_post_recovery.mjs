@@ -72,12 +72,18 @@ try{
       const after=await geometry();
       assert(after['.conversation-body'].height>=before['.conversation-body'].height-1,'Opening the thread cannot steal reading room');
       assert(after['#query'].height<=46,'Auto compacts a short field while reading the thread');
-      assert(after['#workflow-panel'].height<105,'Passive/action status must not occupy a tall question panel: '+JSON.stringify({theme,width,height,id,after,panel:await page.locator('#workflow-panel').innerText(),layout:await page.locator('#workflow-panel').getAttribute('data-layout')}));
+      assert.equal(await page.locator('#workflow-panel').getAttribute('data-placement'),'overview',
+        'Recovery belongs above the note in the reader, not in a pinned question panel');
+      assert.equal(await page.locator('.composer-area #workflow-panel').count(),0,
+        'The recovery overview never takes writing space from the composer');
+      assert.equal(await page.locator('#workflow-message').isVisible(),true,
+        'The concrete recovery blocker stays visible without expanding a disclosure');
       assert(after['.conversation-body'].height>=(height<=400?38:Math.min(150,height*.30)),'Thread retains usable reading height: '+JSON.stringify({theme,width,height,id,after}));
       assert(after['#query'].top>=0&&after['#query'].bottom<=height+1);
       assert(Math.abs(after['.composer-area'].bottom-height)<3,'Composer stays at the bottom: '+JSON.stringify({theme,width,height,id,after}));
       assert.equal(await page.locator('#query').inputValue(),'Unsent synthetic follow-up');
-      assert.equal(await page.locator('#workflow-context').getAttribute('open'),null,'Status starts collapsed, not duplicated in the dock');
+      assert.equal(await page.locator('#workflow-context').evaluate(el=>el.open),true,
+        'The accepted overview keeps its blocker and links visible instead of hiding them in the dock');
       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
       if(width===1600&&theme==='dark'&&id==='stale')await page.screenshot({path:await artifactPath('escalation-recovery-thread.png')});
     }

@@ -359,7 +359,8 @@ try {
   assert.equal(newRequest.ticket_id,followupTicket);assert.equal(newRequest.automatic_incoming_id,107);
   releases.get(followupTicket)();
   await page.waitForFunction(()=>document.querySelector('#output')?.textContent.includes('Synthetic reply 5123458:107.'));
-  assert.equal(await page.locator('.ticket-submit-completed').count(),0);
+  assert.equal(await page.locator('.ticket-submit-completed').count(),0,'A fresh reopened ticket must retire the previous completion badge');
+  assert.equal(await page.evaluate(id=>ticketStatusTracker.snapshot()[id].status,followupTicket),'open');
   assert.equal(lifecycleStatus,'open','The new customer answer keeps its reopened status');
   assert.equal(runs().length,beforeNext+1,'The new inbound drafts exactly once in the same ticket');
   assert.equal(lifecycleSubmits().length,1,'New-message drafting never resends or reapplies Solved');

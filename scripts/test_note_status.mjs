@@ -180,10 +180,15 @@ try{
   assert.equal(await page.evaluate(()=>notesChat.call_id),'saved-call');
   supported=true;
 
-  await reset('remaining');await open();await release();
+  await reset('remaining');await open();
+  await page.locator('#workflow-reply').fill('Unsent original detail stays with this caller.');
+  await release();
+  assert.equal(await page.locator('#workflow-reply').inputValue(),'Unsent original detail stays with this caller.');
   assert.match(await own.locator('.workflow-confirmation').textContent(),/Note posted/);
   assert.match(await own.textContent(),/Needs attention/);
   assert.match(await page.locator('#workflow-question').textContent(),/Which email/);
+  assert.match(await page.locator('#workflow-message').textContent(),/OpsHub note posted/);
+  assert.doesNotMatch(await page.locator('#workflow-message').textContent(),/Posting pending/);
 
   for(const mode of ['unconfirmed','unavailable','foreign']){
     await reset(mode);await open();await release();

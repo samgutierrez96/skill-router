@@ -59,7 +59,8 @@ try {
   // Earlier turns and a fresh escalation still use their original type.
   await page.evaluate(()=>showRequest('initial'));
   assert.equal(await page.locator('#workspace-title').textContent(),'Escalations');
-  assert.equal(await page.locator('#escalation-controls').isVisible(),true);
+  assert.equal(await page.locator('#escalation-controls').isVisible(),false,
+    'A retained escalation keeps its own guarded workflow instead of offering a new action-mode selector');
   // A genuine pending question survives conversion, with its existing controls.
   await page.evaluate(()=>{
     const run=requestRuns().get('followup');

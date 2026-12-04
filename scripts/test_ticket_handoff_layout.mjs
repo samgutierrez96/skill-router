@@ -1,7 +1,7 @@
 // Fresh headless browser + synthetic loopback server only; no working Chrome,
 // customer data, model calls or operational connectors.
 import assert from 'node:assert/strict';
-import {createServer} from 'node:http';
+import {createServer} from './browser_fixture.mjs';
 import {readFile} from 'node:fs/promises';
 import {createRequire} from 'node:module';
 const {chromium} = createRequire(import.meta.url)('playwright');
@@ -68,6 +68,10 @@ try {
   const header = page.locator('#ticket-header-status');
   await open(ids[1]);
   await page.waitForFunction(()=>document.querySelector('#ticket-header-status').textContent.includes('Solved'));
+  await page.locator('#ticket-thread-rail').waitFor();
+  assert.match(await page.locator('#ticket-thread-rail').innerText(),/Synthetic appointment question/,
+    'Wide screens show the solved conversation in the single shared thread rail');
+  await page.setViewportSize({width:1100,height:800});
   await page.locator('#ticket-incoming summary').waitFor();
   assert.equal(await header.isVisible(),true);
   assert.equal(await header.getAttribute('data-ticket-tone'),'resolved');

@@ -94,7 +94,8 @@ try{
   failRead=ids[2];
   await page.locator('[data-incoming-draft]').click();await settled(ids[2]);
   assert.match(await page.locator('#ticket-draft-status').innerText(),/connection unavailable/);
-  assert.equal(await page.locator('#ticket-draft-status').isVisible(),true);
+  assert.equal(await page.locator('[data-incoming-help]').isVisible(),true,
+    'The concrete blocker stays visible in the single incoming-message action footer');
   await page.evaluate(()=>TicketReview.instance.refreshActions());
   assert.match(await page.locator('[data-incoming-help]').innerText(),/connection unavailable/,'Polling cannot erase the failure');
   failRead=null;
