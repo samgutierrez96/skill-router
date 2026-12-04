@@ -22,14 +22,18 @@ runs.push({id:'related-escalation',route:'xa-quick-slack',ticketId:null,state:'f
     ticket_escalation:{ticket_id:ids[0],context_version:'synthetic-old-version'},
     result:'Synthetic escalation form prepared.\n\n```\nSynthetic OpsHub note.\n```',
     workflow:{stage:'complete',posted_note:{note_id:'synthetic-note'}}}});
-let draftCalls=0,exactCalls=0;
+let draftCalls=0,exactCalls=0,holdTicketReads=false;
+const heldTicketReads=[];
 const server=createServer(async(req,res)=>{
   const path=new URL(req.url,'http://localhost').pathname;
   if(path.startsWith('/api/')){
     let raw='';for await(const chunk of req)raw+=chunk;
     const body=raw?JSON.parse(raw):{};calls.push({path,body});let data={status:'finished'};
     if(path==='/api/chat-history')Object.assign(data,{runs,preferences:{},ticket_history:ids.map(snapshot)});
-    else if(path==='/api/ticket-chats')Object.assign(data,{tickets:ids.map(snapshot),...(body.ticket_id?{ticket_chat:snapshot(body.ticket_id)}:{})});
+    else if(path==='/api/ticket-chats') {
+      if(holdTicketReads&&body.ticket_id)await new Promise(resolve=>heldTicketReads.push(resolve));
+      Object.assign(data,{tickets:ids.map(snapshot),...(body.ticket_id?{ticket_chat:snapshot(body.ticket_id)}:{})});
+    }
     else if(path==='/api/notes-chat')data.notes_chat={id:'synthetic',ready:true};
     else if(path==='/api/runtime')Object.assign(data,{zendesk_project_native:true,selected_chat_continuity_v1:true,
       ticket_escalation_request_boundary_v2:true,direct_ticket_draft_saves:true,ticket_thread_updates_v1:true});
@@ -75,7 +79,11 @@ try{
   await page.goto(origin);await page.waitForFunction(()=>requestRuns().size===3);
   assert.equal(await page.locator('.conversation-row').count(),2,'Related escalation is inside its ticket, not a second queue entry');
   await page.locator('[data-conversation-key="ticket:5123456"] .conversation-open').click();
-  const nav=page.locator('#ticket-workflow-tabs');await nav.getByRole('button',{name:'Draft Zendesk update',exact:true}).waitFor();
+  const nav=page.locator('#ticket-workflow-tabs'),next=page.locator('#ticket-email-next');
+  await next.getByRole('button',{name:'Draft email update',exact:true}).waitFor();
+  assert.equal(await nav.getByRole('button',{name:/Draft/}).count(),0,'Navigation contains tabs, not the next-step action');
+  assert.match(await next.textContent(),/Sending is not confirmed.*Review before sending.*Nothing is sent automatically/s,
+    'A note receipt alone never claims the escalation was sent');
   assert.equal(await page.locator('#workspace-title').innerText(),'Ticket #5123456');
   assert.equal(await nav.getByRole('button',{name:'Escalation',exact:true}).getAttribute('aria-pressed'),'true');
   assert.equal(await page.evaluate(()=>[...requestRuns().values()].find(isCurrentRun).data.workflow_id),'retained-escalation');
@@ -88,9 +96,30 @@ try{
   assert.equal(await page.locator('#query').inputValue(),'Unsent escalation detail.');
   assert.equal(calls.some(c=>c.path==='/api/run'),false,'Opening and switching workflows never acts');
   await page.evaluate(()=>{ticketThreadUpdatesAvailable=false;renderRequestActivity();});
-  assert.equal(await nav.getByRole('button',{name:'Draft Zendesk update',exact:true}).isDisabled(),true,'Old services cannot silently ignore the new draft-only envelope');
+  assert.equal(await next.getByRole('button',{name:'Draft email update',exact:true}).isDisabled(),true,'Old services cannot silently ignore the new draft-only envelope');
   await page.evaluate(()=>{ticketThreadUpdatesAvailable=true;renderRequestActivity();});
-  await nav.getByRole('button',{name:'Draft Zendesk update',exact:true}).click();
+  await page.evaluate(()=>{
+    const selected=[...requestRuns().values()].find(isCurrentRun);
+    selected.data.workflow.slack_url='https://example.slack.com/archives/CSYNTHETIC/p1234567890123456';
+    renderRequestActivity();
+  });
+  assert.match(await next.textContent(),/Next: update the customer.*ticket #5123456/s);
+  for(const width of [1440,390])for(const theme of ['light','dark']) {
+    await page.setViewportSize({width,height:800});await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);
+    assert.equal(await next.evaluate(el=>el.scrollWidth>el.clientWidth),false,'Next step fits the available width');
+    assert(await next.getByRole('button',{name:'Draft email update',exact:true}).evaluate(el=>{
+      const box=el.getBoundingClientRect();return box.top>=0&&box.bottom<=innerHeight;
+    }),'Next step stays reachable without scrolling the output');
+    if(process.env.EMAIL_HANDOFF_SCREENSHOT)await page.screenshot({path:`${process.env.EMAIL_HANDOFF_SCREENSHOT}-${width}-${theme}.png`});
+  }
+  holdTicketReads=true;
+  const readsBefore=calls.filter(call=>call.path==='/api/ticket-chats'&&call.body.ticket_id).length;
+  await next.getByRole('button',{name:'Draft email update',exact:true}).click();
+  await page.waitForFunction(()=>draftTicketWorkflowUpdate.pending===true);
+  await page.evaluate(()=>draftTicketWorkflowUpdate([...requestRuns().values()].find(isCurrentRun),'5123456'));
+  assert.equal(calls.filter(call=>call.path==='/api/ticket-chats'&&call.body.ticket_id).length,readsBefore+1,
+    'Duplicate clicks are blocked during the read before the generation lock exists');
+  holdTicketReads=false;for(const resolve of heldTicketReads.splice(0))resolve();
   await page.waitForFunction(()=>!runInFlight&&document.querySelector('#output').textContent.includes('Synthetic drafted customer update'));
   assert.equal(draftCalls,1);assert.equal(exactCalls,0);
   assert.equal(await page.locator('#workspace-title').innerText(),'Ticket #5123456');

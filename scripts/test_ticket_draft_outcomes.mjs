@@ -1,6 +1,7 @@
 // Display-only saved-draft chronology. Synthetic data; no runtime or browser.
 import assert from 'node:assert/strict';
 import History from '../history-view.js';
+import '../ticket-submit.js';
 const number='5123456';
 const pair=(reply,note)=>'```\n'+reply+'\n```\n\n```\n'+note+'\n```';
 const initial={role:'assistant',status:'finished',request_id:'original',at:1,text:pair('[No reply recommended. Close ticket.]','Old synthetic note.')};
@@ -24,6 +25,8 @@ for(const [reply,note,label] of [
   ['Old reply.','New note.','Internal note updated'],
   ['New reply.','New note.','Customer reply and internal note updated'],
   ['[No reply recommended. Close ticket.]','New note.','Internal note updated'],
+  ['[Reply held pending specialist review. Keep current status.]','New note.','Internal note updated'],
+  ['[Unfamiliar operator-only placeholder.]','New note.','Internal note updated'],
 ]){
   const turns=[{...initial,text:pair('Old reply.','Old note.')},{...saved,text:pair(reply,note)}];
   assert.equal(History.ticketDraftOutcome({...chat,turns}).headline,label+' · Saved locally · Not posted');

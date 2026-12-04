@@ -112,6 +112,51 @@ class ReceiptTests(unittest.TestCase):
         self.assertEqual(second['notes_chat']['id'], state['id'])
         self.assertEqual(second['notes_chat']['call_count'], 2)
 
+    def test_native_post_receipt_does_not_clear_a_reported_supporting_link_gap(self):
+        self.warm();state=server._notes_chat.public()
+        receipt=note_receipts.from_item(item())
+        response={'status':'finished','result':NOTE+'\nPosted to OpsHub. The report link could not be verified.',
+            'thread_id':'synthetic-thread','note_receipts':[receipt]}
+        with patch.object(server,'notes_revision',return_value='synthetic-revision'), \
+                patch.object(server,'run_project',return_value=response):
+            result=server.execute_notes_chat('Seller called. Filed a report. Post it.',{
+                'notes_chat_id':state['id'],'notes_call_id':state['call_id'],
+                'notes_action':'new_call','request_id':'missing-report-link'})
+        self.assertEqual(result['post_receipt'],receipt,'Keep the actual posting receipt; never imply it failed')
+        self.assertEqual(result['post_status'],'posted')
+        self.assertEqual(result['status'],'partial')
+        self.assertEqual(result['supporting_link_status']['state'],'missing')
+        self.assertTrue(result['notes_chat']['needs_input'])
+        self.assertTrue(result['notes_chat']['attention'])
+        self.assertTrue(server._notes_chat.state['post_requested'],'Retain the original unfinished request')
+
+    def test_missing_link_holds_new_post_and_link_answer_continues_original_call(self):
+        # Transport fixture, not a claim about live model reasoning.
+        self.warm();state=server._notes_chat.public()
+        link='https://example.slack.com/archives/CSYNTHETIC/p1794000000123456'
+        linked=NOTE.replace('Follow Up Link: N/A','Follow Up Link: '+link)
+        receipt={**note_receipts.from_item(item()),'body_sha256':note_receipts.body_hash(
+            linked.removeprefix('```\n').removesuffix('\n```'))}
+        replies=[{'status':'finished','thread_id':'synthetic-thread','result':NOTE+
+            '\nSupporting link needed; note not posted. Please provide the existing report link.'},
+            {'status':'finished','thread_id':'synthetic-thread','result':linked,'note_receipts':[receipt]}]
+        with patch.object(server,'notes_revision',return_value='synthetic-revision'), \
+                patch.object(server,'run_project',side_effect=replies) as run:
+            first=server.execute_notes_chat('Seller called. Filed a report. Post it.',{
+                'notes_chat_id':state['id'],'notes_call_id':state['call_id'],
+                'notes_action':'new_call','request_id':'held-for-report'})
+            self.assertTrue(first['needs_input'])
+            self.assertNotIn('post_receipt',first)
+            self.assertTrue(server._notes_chat.state['post_requested'])
+            active=first['notes_chat']
+            done=server.execute_notes_chat(link,{'notes_chat_id':active['id'],
+                'notes_call_id':active['call_id'],'notes_action':'follow_up','request_id':'report-link-answer'})
+        self.assertEqual(done['post_receipt'],receipt)
+        self.assertEqual(done['notes_chat']['call_id'],active['call_id'])
+        self.assertIn(link,done['result'])
+        self.assertEqual(run.call_count,2)
+        self.assertFalse(server._notes_chat.state['post_requested'])
+
     def test_native_follow_up_update_binds_only_the_retained_call_receipt(self):
         self.warm(); posted,_=self.post()
         state=posted['notes_chat']

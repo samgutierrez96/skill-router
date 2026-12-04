@@ -127,6 +127,19 @@ releaseLast();await bulk;
 assert.equal(progressive.snapshot()['5200100'].checking,false);
 
 const brokenStorage = {getItem:()=>{throw Error('Disabled');},setItem:()=>{throw Error('Disabled');}};
+const priorityCalls=[];
+let finishBackground;
+const priority=History.createStatusTracker({changed:()=>{},request:async payload=>{
+  priorityCalls.push(payload.ticket_ids);
+  if(payload.ticket_ids.length>1)await new Promise(resolve=>{finishBackground=resolve;});
+  return {status:'finished',tickets:payload.ticket_ids.map(ticket_id=>({ticket_id,available:true,status:'solved',label:'Solved'}))};
+}});
+const priorityDone=priority.refresh(['5200000','5200001','5200002'],false,'5200002');
+while(!finishBackground)await new Promise(resolve=>setImmediate(resolve));
+assert.deepEqual(priorityCalls,[['5200002'],['5200000','5200001']]);
+assert.equal(priority.snapshot()['5200002'].status,'solved','The selected ticket settles before older background checks');
+assert.equal(priority.snapshot()['5200002'].checking,false);
+finishBackground();await priorityDone;
 const noStorage = History.createStatusTracker({storage:brokenStorage,changed:()=>{},request:async()=>({status:'finished',tickets:[]})});
 await noStorage.refresh(['5123456']);
 assert.equal(noStorage.snapshot()['5123456'].unavailable,true);

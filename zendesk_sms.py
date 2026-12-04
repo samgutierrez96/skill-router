@@ -17,7 +17,7 @@ from zendesk_transport import ROOT, HOST, private_text, open_response
 from zendesk_review import ReviewUnavailable
 import zendesk_sms_connection as sms_connection
 
-# Verified against the account's existing Support Initial Greeting SMS rule.
+# Provider verified against the account's existing Support Initial Greeting SMS rule.
 # No webhook, credentials, phone number or shared account rule is edited here.
 WEBHOOK_ID='01GFXPXR408CJ866SWRZEBACZS'
 WEBHOOK_ENDPOINT='https://pillar-api-public-http.apps.opendoor.com/zendesk/automated_sms'
@@ -25,12 +25,22 @@ SENDER_FIELD=1900007278684
 RECIPIENT_FIELD=5382302069915
 CHANNEL_FIELD=4414900554139
 SUPPORT_FORM=1260812287710
+ACCESS_REQUESTS_FORM=10306681638939
+WEBHOOK_FORMS=frozenset({SUPPORT_FORM,ACCESS_REQUESTS_FORM})
 PROVIDERS={'opendoor_webhook':'Opendoor SMS · Zendesk API',
            'zendesk_text':'Zendesk Text'}
 
 
 def is_sms_ticket(ticket):
     return ticket.get('via',{}).get('channel')=='sms' or isinstance(ticket.get('tags'),list) and 'sms' in ticket['tags']
+
+
+def webhook_form(ticket):
+    """Allow known forms only; bind a send rule to the exact reviewed form."""
+    form=ticket.get('ticket_form_id')
+    if type(form) is not int or form not in WEBHOOK_FORMS:
+        raise ReviewUnavailable('SMS sending is not enabled for this ticket form. Only verified Support or Access Requests SMS tickets are supported. Nothing was sent.')
+    return form
 
 
 def fingerprint(trigger):
@@ -139,12 +149,13 @@ def webhook_context(api,ticket,requester,comments,config):
     if (config.get('scope')!='verified_existing_sms'
         and number not in config.get('allowed_ticket_ids',[])):
         raise ReviewUnavailable('SMS API pilot is not enabled for this ticket. No message will be sent.')
+    webhook_form(ticket)
     if ((not config.get('api_connection') and getattr(api,'actor_metadata',{}).get('role')!='admin')
-        or ticket.get('ticket_form_id')!=SUPPORT_FORM or 'sms' not in ticket.get('tags',[])
+        or 'sms' not in ticket.get('tags',[])
         or ticket.get('via',{}).get('channel')!='api'
         or requester.get('id')!=ticket.get('requester_id') or requester.get('active') is not True
         or requester.get('suspended') is True or requester.get('role')!='end-user'):
-        raise ReviewUnavailable('The administrator, Support SMS ticket and requester could not all be verified.')
+        raise ReviewUnavailable('The administrator, existing SMS ticket and requester could not all be verified.')
     fields={v['id']:v.get('value') for v in ticket.get('custom_fields',[]) if isinstance(v,dict) and 'id' in v}
     sender,recipient=phone(fields.get(SENDER_FIELD)),phone(fields.get(RECIPIENT_FIELD))
     customer=requester.get('external_id')
@@ -193,6 +204,7 @@ def webhook_payload(row):
 
 def one_time_rule(row):
     route=row['context']['sms'];tag=action_tag(row)
+    form=webhook_form(row['context'].get('ticket',{}))
     if (row.get('state')!='submitting' or row['selection']['mode']!='sms_reply'
         or route.get('route')!='opendoor_webhook' or not route.get('allowed')
         or not phone(route.get('sender')) or not phone(route.get('to'))
@@ -208,7 +220,7 @@ def one_time_rule(row):
             {'field':'current_tags','operator':'includes','value':tag},
             {'field':'current_tags','operator':'includes','value':'sms'},
             {'field':'requester_id','operator':'is','value':str(route['requester_id'])},
-            {'field':'ticket_form_id','operator':'is','value':str(SUPPORT_FORM)},
+            {'field':'ticket_form_id','operator':'is','value':str(form)},
             {'field':f'custom_fields_{CHANNEL_FIELD}','operator':'is','value':'sms'},
             {'field':'via_id','operator':'is','value':'5'},
             {'field':'current_via_id','operator':'is','value':'5'},
@@ -291,8 +303,9 @@ def disable_rule(api,row):
 # recording the invocation when the send has already succeeded. One immediate
 # read then reports an unconfirmed handoff for a text that did go out, which is
 # what leaves an operator facing a "verify before anything else" blocker on a
-# finished send. Re-read a bounded number of times while nothing is recorded at
-# all; this never resends and stops as soon as the account shows an invocation.
+# finished send. Re-read a bounded number of times until this exact request has
+# a successful receipt; unrelated account traffic is not this action's receipt.
+# These are GETs only, never another send or a later ticket-status update.
 RECEIPT_POLLS = 3
 RECEIPT_POLL_DELAY = 1.5
 
@@ -304,9 +317,6 @@ def dispatch_receipt(api,row,polls=RECEIPT_POLLS,delay=RECEIPT_POLL_DELAY):
     start=datetime.fromtimestamp(at-1,timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
     # Zendesk rejects a lone from_ts with HTTP 400. Bound both ends to this
     # attempt so later account traffic cannot crowd its receipt off page one.
-    end=datetime.fromtimestamp(min(time.time()+1,at+300),timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
-    query=urlencode({'filter[from_ts]':start,'filter[to_ts]':end,'page[size]':'10','sort':'latest_completed_at'})
-    path=f'/api/v2/webhooks/{WEBHOOK_ID}/invocations?'+query
     # Fixed, constructed diagnostic paths; response links are never followed.
     known=row.get('sms_invocation_id')
     result={'delivery_state':'sms_webhook_unconfirmed'}
@@ -316,14 +326,22 @@ def dispatch_receipt(api,row,polls=RECEIPT_POLLS,delay=RECEIPT_POLL_DELAY):
         if isinstance(known,str) and re.fullmatch('[A-Z0-9]{26}',known):
             invocations=[{'id':known}]  # Previously payload-matched; still recheck it.
         else:
+            # Advance the upper bound during polling: the invocation may finish
+            # after the first look's cutoff. Keep the original attempt's cap.
+            end=datetime.fromtimestamp(min(time.time()+1,at+300),timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+            query=urlencode({'filter[from_ts]':start,'filter[to_ts]':end,'page[size]':'10','sort':'latest_completed_at'})
+            path=f'/api/v2/webhooks/{WEBHOOK_ID}/invocations?'+query
             request=urllib.request.Request(HOST+path,headers=api.headers,method='GET')
             invocations=open_response(api,request).get('invocations',[])[:10]
         if poll and not invocations:
             continue  # Nothing recorded for this attempt yet; keep polling.
         if invocations:
             result=_receipt_invocations(api,row,invocations,result)
-        if result['delivery_state']=='sms_webhook_accepted' or 'sms_invocation_id' in result or invocations:
+        if result['delivery_state']=='sms_webhook_accepted':
             break
+        # A payload-matched invocation can have a later successful provider
+        # attempt. Narrow subsequent reads to it without replaying its request.
+        known=result.get('sms_invocation_id',known)
     return result
 
 

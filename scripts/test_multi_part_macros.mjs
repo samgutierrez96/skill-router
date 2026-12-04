@@ -23,7 +23,8 @@ for(const route of ['auto','xa-notes','xa-quick-slack'])for(const [text,id,kind]
   assert.equal(offered[0]?.kind,kind);
   assert.equal(offered[0]?.matchType,'similar');
   const selected=insert(draft,draft.length,draft.length,offered[0],route);
-  assert(selected.value.startsWith(draft+'\n'),'Broader completion must retain every original fact, restriction and target');
+  if(id==='resale-use-concern')assert.equal(selected.value,draft,'Already-complete literal wording is not duplicated');
+  else assert(selected.value.startsWith(draft+'\n'),'Broader completion must retain every original fact, restriction and target');
   assert.equal(selected.cursor,selected.value.length);
   assert.doesNotMatch(offered[0].starter,/https?:|@|\b(?:posted|approved|sent the escalation|merged)\b/);
   if(id==='offer-submission-explained')assert(offered.every(m=>m.kind==='solution'),'Explanations are not recast as call reasons');

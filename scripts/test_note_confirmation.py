@@ -63,6 +63,16 @@ class ConfirmationTests(unittest.TestCase):
         self.assertEqual(result['reason'], 'note_read_unavailable')
         self.assertNotIn('PRIVATE', json.dumps(result)); read.assert_called_once()
 
+    def test_unchanged_original_has_specific_reason_only_for_exact_target_and_hash(self):
+        result = note_confirmation.confirm(REVISED, [ORIGINAL], lambda *_:read_payload(BODY))
+        self.assertEqual(result['reason'], 'original_note_unchanged')
+        self.assertNotIn(BODY, json.dumps(result))
+        for field, value in [('id','other-note'), ('contextIdentifier','other-customer'),
+                             ('body','Different intermediate note body.')]:
+            payload=read_payload(BODY);payload['notes']['searchNotes']['notes'][0][field]=value
+            result=note_confirmation.confirm(REVISED, [ORIGINAL], lambda *_:payload)
+            self.assertEqual(result['reason'], 'note_read_mismatch')
+
     def test_unknown_ambiguous_or_invalid_targets_and_bodies_never_read(self):
         for originals in [[], [ORIGINAL, {**ORIGINAL, 'note_id':'other-note'}],
                           [ORIGINAL, {**ORIGINAL, 'customer_url':ORIGINAL['customer_url']+'-other'}],
@@ -247,6 +257,57 @@ class CorrectionIntegrationTests(unittest.TestCase):
     setUp = correction_fixtures.CorrectionTests.setUp
     corrected = correction_fixtures.CorrectionTests.corrected
     post = correction_fixtures.CorrectionTests.post
+
+    def test_unchanged_original_reports_unsaved_edit_and_preserves_failure_without_replay(self):
+        self.corrected()
+        payload=read_payload(server.notes_corrections.body(correction_fixtures.OLD))
+        payload['notes']['searchNotes']['notes'][0]['id']='original-note'
+        with patch.object(note_confirmation.client,'call',return_value=payload) as read:
+            result,worker=self.post({'status':'partial','note_update_failure':{'code':'access_denied'},
+                'message':'PRIVATE connector diagnostic'})
+        self.assertEqual(worker.call_count,1);read.assert_called_once()
+        self.assertEqual(result['note_correction']['action'],'update')
+        self.assertEqual(result['note_correction']['failure_code'],'access_denied')
+        self.assertEqual(result['note_verification']['reason'],'original_note_unchanged')
+        self.assertIn('Your edit was not saved in OpsHub',result['message'])
+        self.assertIn('rejected access',result['note_correction']['message'])
+        self.assertIn('corrected draft only',result['note_correction']['message'])
+        self.assertNotIn('PRIVATE',json.dumps(result))
+        self.assertNotIn('post_receipt',result)
+        self.assertEqual(result['result'],correction_fixtures.NEW)
+        _,worker=self.post(request_id='no-automatic-retry');worker.assert_not_called()
+
+    def test_unavailable_read_does_not_claim_unchanged_or_saved(self):
+        self.corrected()
+        result,worker=self.post({'status':'partial','note_update_failure':{'code':'connection_error'}})
+        self.assertEqual(worker.call_count,1)
+        self.assertIn('could not be verified',result['message'])
+        self.assertNotIn('still matched',result['message'])
+        self.assertNotIn('post_receipt',result)
+        self.assertEqual(result['note_correction']['state'],'unconfirmed')
+
+    def test_preview_is_proven_not_submitted_and_never_read_or_repeated(self):
+        self.corrected()
+        with patch.object(note_confirmation.client,'call') as read:
+            result,worker=self.post({'status':'partial','post_attempted':False,
+                'preflight_error':'update_preview','note_update_failure':{'code':'preview_only'}})
+        self.assertEqual(worker.call_count,1);read.assert_not_called()
+        self.assertEqual(result['note_correction']['state'],'not_submitted')
+        self.assertIn('not submitted',result['note_correction']['message'])
+        _,worker=self.post(query='Check the result.',request_id='read-preview');worker.assert_not_called()
+
+    def test_connector_review_gate_reports_not_submitted_without_a_fallback_or_retry(self):
+        self.corrected()
+        with patch.object(note_confirmation.client,'call') as read:
+            result,worker=self.post({'status':'partial','post_attempted':False,
+                'preflight_error':'operation_review_required',
+                'note_update_failure':{'code':'operation_review_required'}})
+        self.assertEqual(worker.call_count,1);read.assert_not_called()
+        self.assertEqual(result['note_correction']['state'],'not_submitted')
+        self.assertEqual(result['note_correction']['failure_code'],'operation_review_required')
+        self.assertIn('authorized connector maintainer',result['message'])
+        self.assertFalse(result['post_attempted']);self.assertNotIn('post_receipt',result)
+        _,worker=self.post(query='Check the result.',request_id='review-required');worker.assert_not_called()
 
     def test_exact_edit_transport_missing_receipt_is_checked_without_second_write(self):
         self.corrected()

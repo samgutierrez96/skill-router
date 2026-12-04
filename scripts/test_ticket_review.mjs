@@ -127,12 +127,15 @@ try {
   await page.waitForFunction(()=>window.TicketReview?.instance);
   assert.equal(await page.locator('#ticket-view-message').count(),0,'Duplicate message shortcut is removed');
   const viewMessageFromDetails=async()=>{
+    const viewport=page.viewportSize();
+    if(viewport.width>=1200)await page.setViewportSize({...viewport,width:1100});
     await page.evaluate(()=>TicketReview.instance.refreshCurrent(true));
     const details=page.locator('#ticket-draft-context');
     if(await details.isVisible()&&!await details.evaluate(node=>node.open))await details.locator(':scope > summary').click();
     const message=page.locator('#ticket-incoming .ticket-incoming-context');
     if(await message.isVisible()&&!await message.evaluate(node=>node.open))await message.locator(':scope > summary').click();
     await page.getByRole('button',{name:'View full message',exact:true}).click();
+    if(viewport.width>=1200)await page.setViewportSize(viewport);
   };
   assert.equal(requests.filter(r=>r.path==='/api/zendesk-review').length,0,'No queue fetch until the operator opens it');
   await openInbox();

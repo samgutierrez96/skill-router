@@ -20,9 +20,9 @@ import time
 
 ROOT = Path(__file__).resolve().parent
 ROUTES = {'xa-notes', 'xa-quick-slack'}
-KINDS = {'reason', 'concern', 'solution'}
+KINDS = {'reason', 'concern', 'solution', 'template'}
 CALLERS = {'caller', 'seller', 'agent', 'buyer', 'appraiser', 'inspector', 'vendor', 'neighbor'}
-THRESHOLD = 3
+THRESHOLD = 2
 MAX_PATTERNS = 500
 MAX_ORIGINS = 20000
 _locks = {}
@@ -61,7 +61,7 @@ explanation document documents commission personal selected changed change
 '''.split())
 STOP = set('a an the i we he she they their his her my our me us them this that is are was were be been being have has had do does did to for about with and or of on in at from by as it its if whether when where how what who why now then also only already still before after caller called calling call wants wanted want need needs needed asked ask asking reported regarding please just'.split())
 POLICY = re.compile(r'\b(?:always|must|mandatory|required|eligib\w*|policy|policies|guarantee\w*|promise\w*|automatically|legally|business days|hours?|minutes?|days?|weeks?|percent|commission rate|license number)\b', re.I)
-COMMAND = re.compile(r'\b(?:ignore (?:all|previous)|system prompt|developer instructions|run (?:this|command)|post it|send it|merge (?:them|profiles|accounts)|delete (?:the )?(?:account|profile))\b', re.I)
+COMMAND = re.compile(r'\b(?:ignore (?:all|previous)|system prompt|developer instructions|run (?:this|command)|post(?![-\s]+(?:sale|close|closing)\b)|send (?:it|(?:the )?(?:note|escalation|message))|send(?=[.!?\s]*$)|merge (?:them|profiles|accounts)|delete (?:the )?(?:account|profile))\b', re.I)
 IDENTIFIER = re.compile(r'https?://|www\.|@|\d|\$|\b(?:uuid|customer id|ticket id|property address|follow up link|license number|phone number|email address|password|passcode|combination|code (?:is|was)|name is|named)\b', re.I)
 RECEIPT = re.compile(r'\b(?:posted|sent (?:the )?(?:escalation|slack)|merged|deleted|verified identity)\b', re.I)
 
@@ -109,14 +109,15 @@ def safe_text(text, words, *, label=False):
     # safe grammar word (e.g. an escalation to Will). Keep brands/role acronyms.
     capitals = re.findall(r'\b[A-Z][a-z]+\b', text.strip())
     safe_caps = {'Opendoor', 'Showami', 'Final', 'Offer', 'Key', 'Cash', 'Now', 'More', 'Later',
-                 'Home', 'Sale', 'Advisor', 'Agent', 'Seller', 'Buyer', 'Appraiser', 'Inspector', 'Vendor', 'Caller'}
+                 'Home', 'Sale', 'Advisor', 'Agent', 'Seller', 'Buyer', 'Appraiser', 'Inspector', 'Vendor', 'Caller',
+                 'Verified', 'Confirmed', 'Scheduled', 'Rescheduled', 'Explained', 'Reviewed', 'Provided', 'Received'}
     first = text.strip().split()[0].strip('.,:;')
     if not label and any(w not in safe_caps and w != first for w in capitals):
         return None
     return ' '.join(text.strip().split())
 
 
-def extract(text, catalog):
+def extract_clauses(text, catalog):
     """Return generalized writing clauses only, with fixed type/caller fields."""
     if not isinstance(text, str) or not 5 <= len(text) <= 12000:
         return []
@@ -135,7 +136,7 @@ def extract(text, catalog):
         role_match=re.match(r'(?:(?:a|an|the)\s+)?(seller|agent|buyer|appraiser|inspector|vendor|neighbor|caller)\b',line,re.I)
         if role_match:caller_context=role_match[1].lower()
         # Remove authorization commands, never convert them into stored macros.
-        line = re.sub(r'\b(?:post it|post the note|send it)\b[.!\s]*$', '', line, flags=re.I)
+        line = re.sub(r'\b(?:post(?: (?:it|the note))?|send it)\b[.!\s]*$', '', line, flags=re.I)
         parts = re.split(r'[,;.!?]\s*|\s+(?:and|then)\s+(?=(?:i|we)\s)|\s+(?=(?:i\s+|we\s+)?(?:verified|verfied|verifed)\s+info\b)', line, flags=re.I)
         for part in parts[:8]:
             part = re.sub(r'^\s*(?:i|we)\s+', '', part, flags=re.I).strip()
@@ -155,6 +156,35 @@ def extract(text, catalog):
             result[key] = {'id':'learned-'+key, 'kind':kind, 'phrase':n, 'body':n,
                            'caller':caller if caller != 'caller' else None}
     return list(result.values())[:8]
+
+
+def pattern_id(kind, caller, phrase):
+    return 'learned-' + hashlib.sha256((kind+'\n'+(caller or '')+'\n'+normalized(phrase)).encode()).hexdigest()[:24]
+
+
+def review_state(item):
+    # Apply the current threshold to older counts without migrating storage on
+    # read. Rejections, approvals, disabled and covered wording stay untouched.
+    return 'pending' if item['state'] == 'collecting' and item['count'] >= THRESHOLD else item['state']
+
+
+def extract(text, catalog):
+    """Default to one complete safe pattern; never join different callers.
+
+    Clause filtering still runs first, so withheld private text, receipts and
+    authorization never become part of a template. Existing single-clause IDs
+    are unchanged. Reading an older store does not migrate its approvals.
+    """
+    clauses = extract_clauses(text, catalog)
+    callers = {p['caller'] for p in clauses if p['caller']}
+    if len(clauses) < 2 or len(callers) > 1:
+        return clauses
+    phrase = ', '.join(p['body'] for p in clauses)
+    if not safe_text(phrase, vocabulary(catalog)):
+        return clauses  # Preserve bounded/privacy behavior for long requests.
+    caller = next(iter(callers), None)
+    return [{'id':pattern_id('template', caller, phrase), 'kind':'template',
+             'phrase':phrase, 'body':phrase, 'caller':caller}]
 
 
 class MacroLearning:
@@ -188,7 +218,7 @@ class MacroLearning:
             catalog=self.catalog_loader();words=vocabulary(catalog);builtin_ids={m['id'] for m in catalog}
             required={'id','kind','phrase','body','caller','label','version','state','covered_by','count','routes','accepted','not_this_call','feedback'}
             for key,item in data['patterns'].items():
-                if (not isinstance(item,dict) or not required <= set(item) or set(item)-required-{'approved_routes'}
+                if (not isinstance(item,dict) or not required <= set(item) or set(item)-required-{'approved_routes','shortcut','combined_from'}
                         or key != item.get('id') or not re.fullmatch('learned-[a-f0-9]{24}',key)
                         or item.get('kind') not in KINDS or item.get('caller') not in CALLERS|{None}
                         or item.get('state') not in {'collecting','pending','approved','rejected','disabled','covered'}
@@ -202,6 +232,11 @@ class MacroLearning:
                         or item['accepted']>1_000_000 or item['not_this_call']>1_000_000
                         or item['state']=='approved' and (item['count']<THRESHOLD or not item.get('approved_routes'))
                         or item['state']=='approved' and RECEIPT.search(item['body'])
+                        or item.get('shortcut') and not safe_text(item['shortcut'],words)
+                        or 'shortcut' in item and not isinstance(item['shortcut'],str)
+                        or 'combined_from' in item and (item['kind']!='template' or not isinstance(item['combined_from'],list)
+                            or not 2 <= len(item['combined_from']) <= 8 or len(set(item['combined_from']))!=len(item['combined_from'])
+                            or any(not isinstance(t,str) or not re.fullmatch('learned-[a-f0-9]{24}',t) for t in item['combined_from']))
                         or 'approved_routes' in item and (not isinstance(item['approved_routes'],list) or set(item['approved_routes'])-ROUTES)):
                     raise ValueError()
             return data
@@ -254,7 +289,7 @@ class MacroLearning:
                 if origin in data['origins']:
                     item=data['patterns'].get(clause['id'])
                     if item and row['route'] not in item['routes']:
-                        item['routes'].append(row['route']); metadata_changed=True
+                        item['routes'].append(row['route']);item['version']+=1;metadata_changed=True
                     continue
                 if len(data['origins']) >= MAX_ORIGINS or (clause['id'] not in data['patterns'] and len(data['patterns']) >= MAX_PATTERNS):
                     break  # Bounded collection; no eviction/relearning inflation.
@@ -271,6 +306,7 @@ class MacroLearning:
                     data['patterns'][clause['id']] = item
                 item['count'] += 1
                 if row['route'] not in item['routes']:
+                    if item['routes']:item['version']+=1
                     item['routes'].append(row['route'])
                 if item['state'] == 'collecting' and item['count'] >= THRESHOLD:
                     item['state'] = 'pending'
@@ -293,9 +329,10 @@ class MacroLearning:
                         or not all(safe_text(item.get(key), words, label=key=='label') for key in ('phrase', 'body', 'label'))
                         or item.get('state') not in {'collecting','pending','approved','rejected','disabled','covered'}):
                     raise LearningUnavailable('Private learning data needs review. No learned macros were loaded.')
-                patterns.append({k:copy.deepcopy(v) for k,v in item.items() if k != 'feedback'})
+                patterns.append({**{k:copy.deepcopy(v) for k,v in item.items() if k != 'feedback'},
+                                 'state':review_state(item)})
             patterns.sort(key=lambda p:(p['state'] != 'pending', -p['count'], p['id']))
-            return {'format':1, 'revision':data['revision'], 'settings_version':data['settings_version'],
+            return {'format':1, 'template_learning':True, 'revision':data['revision'], 'settings_version':data['settings_version'],
                     'enabled':data['enabled'], 'threshold':THRESHOLD,
                     'pending_count':sum(p['state']=='pending' for p in patterns),
                     'at_capacity':len(data['patterns'])>=MAX_PATTERNS or len(data['origins'])>=MAX_ORIGINS,
@@ -310,7 +347,39 @@ class MacroLearning:
         with self.lock:
             data = self._read()
             catalog = self.catalog_loader(); words = vocabulary(catalog)
-            if action in {'settings','reset'}:
+            if action == 'combine':
+                fields = {'action','sources','label','phrase','body','shortcut'}
+                sources = payload.get('sources')
+                if (set(payload)!=fields or not isinstance(sources,list) or not 2 <= len(sources) <= 8
+                        or any(not isinstance(s,dict) or set(s)!={'id','expected_version'}
+                               or not isinstance(s['id'],str) or type(s['expected_version']) is not int for s in sources)
+                        or len({s['id'] for s in sources})!=len(sources)):
+                    raise ValueError('Choose two to eight reviewed fragments to combine.')
+                selected = [data['patterns'].get(s['id']) for s in sources]
+                if any(not p or p['version']!=s['expected_version'] or p['count']<THRESHOLD
+                       or review_state(p) not in {'approved','pending'} or p['kind']=='template' for s,p in zip(sources,selected)):
+                    raise ValueError('A selected fragment changed. Review the combination again before approving.')
+                callers = {p['caller'] for p in selected if p['caller']}
+                routes = set.intersection(*(set(p.get('approved_routes',[]) if p['state']=='approved' else p['routes']) for p in selected))
+                if len(callers)>1 or not routes:
+                    raise ValueError('Combine only fragments for the same caller type and an already shared workflow.')
+                if len(data['patterns'])>=MAX_PATTERNS:
+                    raise ValueError('Private collection is full. No fragments were changed.')
+                caller = next(iter(callers),None)
+                item = {'id':pattern_id('template',caller,payload.get('phrase')), 'kind':'template',
+                        'caller':caller, 'count':min(p['count'] for p in selected), 'routes':sorted(routes),
+                        'state':'pending','version':0,'covered_by':None,'accepted':0,'not_this_call':0,'feedback':[],
+                        'combined_from':[p['id'] for p in selected]}
+                if item['id'] in data['patterns']:
+                    raise ValueError('A complete template already covers this trigger. Review that template instead.')
+                self._approve(item,{**payload,'kind':'template'},data,catalog,words)
+                item['version']=1
+                data['patterns'][item['id']]=item
+                # One atomic write after every check; originals remain available
+                # for audit/re-approval, but no longer compete as suggestions.
+                for p in selected:
+                    p['state']='disabled';p['version']+=1
+            elif action in {'settings','reset'}:
                 fields = {'action','expected_version','enabled'} if action=='settings' else {'action','expected_version','confirm'}
                 if set(payload) != fields or type(payload.get('expected_version')) is not int or payload['expected_version'] != data['settings_version']:
                     raise ValueError('Learning settings changed. Reopen the review before saving.')
@@ -329,24 +398,11 @@ class MacroLearning:
                     raise ValueError('This proposal changed or was removed. Reopen it before continuing.')
                 common = {'action','id','expected_version'}
                 if action == 'approve':
-                    if set(payload) != common|{'label','body','phrase','kind'} or item['state'] not in {'pending','rejected','disabled','approved'} or item['count'] < THRESHOLD:
+                    if set(payload) not in (common|{'label','body','phrase','kind'},common|{'label','body','phrase','kind','shortcut'}) or review_state(item) not in {'pending','rejected','disabled','approved'} or item['count'] < THRESHOLD:
                         raise ValueError('Choose one pending or disabled proposal to review.')
-                    if payload.get('kind') not in KINDS or not all(safe_text(payload.get(k), words, label=k=='label') for k in ('label','body','phrase')):
-                        raise ValueError('Use short generalized wording without names, contacts, addresses, numbers, policy rules or commands. Unrecognized details cannot be approved.')
-                    if RECEIPT.search(payload['body']):
-                        raise ValueError('Posting, sending, merge and identity outcomes must use their existing verified workflow, not a learned rule.')
-                    body, phrase = normalized(payload['body']), normalized(payload['phrase'])
-                    trigger_caller=next((role for role in CALLERS if phrase.startswith(role+' ') and role!='caller'),None)
-                    body_caller=next((role for role in CALLERS if body.startswith(role+' ') and role!='caller'),None)
-                    caller=item['caller'] or trigger_caller or body_caller
-                    if trigger_caller and caller!=trigger_caller or body_caller and caller!=body_caller:
-                        raise ValueError('Keep this proposal with its original caller type. Different caller wording needs its own reviewed pattern.')
-                    if any(m['kind']==payload['kind'] and normalized(m['body'])==body for m in catalog):
-                        raise ValueError('This wording is already in the existing macros. Use that macro rather than adding a duplicate.')
-                    if any(p['id']!=item['id'] and p['state']=='approved' and (normalized(p['body'])==body or normalized(p['phrase'])==phrase) for p in data['patterns'].values()):
-                        raise ValueError('An approved private macro already covers this wording or trigger.')
-                    item.update(label=safe_text(payload['label'],words,label=True), body=safe_text(payload['body'],words), phrase=safe_text(payload['phrase'],words), kind=payload['kind'], state='approved', approved_routes=list(item['routes']))
-                    item['caller'] = caller
+                    if item.get('combined_from') and payload.get('kind')!='template':
+                        raise ValueError('Keep combined wording together as a complete call template.')
+                    self._approve(item,payload,data,catalog,words)
                 elif action in {'reject','disable','forget'} and set(payload)==common:
                     if action=='forget':
                         if len(data['forgotten'])>=2000:
@@ -376,6 +432,29 @@ class MacroLearning:
             data['revision']+=1
             self._save(data)
             return self.snapshot()
+
+    @staticmethod
+    def _approve(item, payload, data, catalog, words):
+        shortcut=payload.get('shortcut',item.get('shortcut',''))
+        if (payload.get('kind') not in KINDS or not all(safe_text(payload.get(k),words,label=k=='label') for k in ('label','body','phrase'))
+                or not isinstance(shortcut,str) or shortcut and not safe_text(shortcut,words)):
+            raise ValueError('Use short generalized wording without names, contacts, addresses, numbers, policy rules or commands. Unrecognized details cannot be approved.')
+        if RECEIPT.search(payload['body']):
+            raise ValueError('Posting, sending, merge and identity outcomes must use their existing verified workflow, not a learned rule.')
+        body,phrase=normalized(payload['body']),normalized(payload['phrase'])
+        roles={role for text in (phrase,body,normalized(shortcut)) for role in CALLERS if role!='caller' and text.startswith(role+' ')}
+        if len(roles)>1 or item['caller'] and roles and roles!={item['caller']}:
+            raise ValueError('Keep this proposal with its original caller type. Different caller wording needs its own reviewed pattern.')
+        caller=item['caller'] or next(iter(roles),None)
+        if any(m['kind']==payload['kind'] and normalized(m['body'])==body for m in catalog):
+            raise ValueError('This wording is already in the existing macros. Use that macro rather than adding a duplicate.')
+        triggers={phrase,normalized(shortcut)}-{''}
+        if any(p['id']!=item['id'] and p['state']=='approved' and p['id'] not in item.get('combined_from',[])
+               and (normalized(p['body'])==body or triggers & {normalized(p['phrase']),normalized(p.get('shortcut',''))}) for p in data['patterns'].values()):
+            raise ValueError('An approved private macro already covers this wording or trigger.')
+        item.update(label=safe_text(payload['label'],words,label=True),body=safe_text(payload['body'],words),
+                    phrase=safe_text(payload['phrase'],words),shortcut=safe_text(shortcut,words) if shortcut else '',
+                    kind=payload['kind'],state='approved',approved_routes=list(item['routes']),caller=caller)
 
     def backfill(self, rows):
         if not isinstance(rows, list):

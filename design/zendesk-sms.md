@@ -1,5 +1,80 @@
 # Reviewed Zendesk SMS transport
 
+## Verified Access Requests SMS replies — November 23, 2026
+
+The Opendoor provider supports both known Support and Access Requests forms
+without changing the ticket's form or the existing correct reply. An eligible
+Access Requests SMS conversation uses the same verified provider, sender,
+recipient and customer UUID as Support. Draft generation/wording is unchanged.
+Unknown, missing and malformed form IDs remain blocked with a form-specific
+explanation instead of the misleading combined administrator/requester warning.
+
+The one-time trigger now uses the exact form from the reviewed ticket snapshot,
+not the hard-coded Support ID. Fresh final validation still rejects a changed
+form before rule creation or ticket update, even when both forms are supported.
+Rule verification/recovery must also match that exact form. Nonce isolation,
+requester/channel/STOP checks, operator/service identities, exact-body approval,
+cleanup, handoff receipts and uncertain/duplicate-send guards are unchanged.
+
+Synthetic coverage in `scripts/test_zendesk_sms_webhook.py` exercises both forms
+through real context, review, one fake send and receipt verification, including
+separate operator/service identities, unchanged reply text/form, stale approvals,
+unknown forms, exact-rule recovery and retained requester/channel/STOP guards.
+No customer data is included in the fixtures.
+
+The new route/rule regressions fail against the prior implementation. All 104
+focused SMS, connection, submission and operator tests pass, as do the isolated
+reply-selection and full-page submission fixtures, submission-handler checks,
+17 routing and nine fast-path cases, and whitespace checks. Browser fixtures
+use bundled Playwright with fresh headless browsers and synthetic HTTP only.
+Final full isolated run: 1,272 tests, one skip, no failures. An initial full run
+observed unrelated owning-reader mirror drift; its standalone recheck and the
+final full rerun passed without editing that reader or its owning sources here.
+
+Saved locally in the canonical Router workspace on `codex/work`, reconciled with
+fetched `origin/main` while preserving the accepted local receipt improvements.
+Activation requires explicit permission for an idle service restart and a safe
+operator refresh. No live customer conversation, draft, ticket, account rule,
+working browser or service was changed. Publication remains with the scheduled
+synchronization task; this is not a live-send or GitHub-synchronized claim.
+
+Activation follow-up: Sam explicitly approved the idle restart. The exact
+port-4178 service was terminated normally after verifying zero active requests,
+ticket chats, Notes lanes, retained workflows, action submissions and request
+connections. The healthy replacement uses the identical executable, arguments,
+environment, working directory and existing log destination, with the current
+SMS source unchanged across restart. All 8,734 checked non-log saved-state files
+retain identical hashes, with zero added or removed files. No working browser
+was refreshed and no customer action, message, account rule or saved draft was
+changed. Backend activation is complete; preserve unsaved edits before a normal
+operator refresh and fresh exact-payload review. Restart is not a send receipt.
+
+## Stable reply selection — November 23, 2026
+
+Background refreshes update native reply-option availability only when it
+changes. Choosing SMS, internal note or status-only updates dependent controls
+in place; it does not replace the focused action selector or its options. Late
+delivery checks retain those controls, disposition/assignment edits and scroll.
+
+Editing a sent/no-reply draft re-evaluates an automatic fallback against the
+current exact reply and incoming-message receipt. A new unsent draft can propose
+the verified SMS/email route again; matching sent text cannot propose a resend.
+Explicit action/status choices remain authoritative. An uncertain submission
+still blocks another send, and review plus exact-payload approval remain required.
+No selection or background refresh sends, replays or generates a message.
+
+The synthetic `scripts/test_ticket_reply_selection.mjs` regression checks idle
+menu mutations, retained control/option identity and focus, single-choice SMS,
+edited-draft defaults, delayed delivery, explicit intent and uncertain-send gates.
+Saved locally on `codex/work`; publication remains with the evening sync. No
+working tab was refreshed or service restarted for this client-only correction.
+
+Local validation passed: the new selection suite plus existing unified submit,
+sent-reply recovery, dock, assignment, inline-save and merge-follow-up browser
+suites; submission-handler and syntax checks; 1,185 isolated Python tests (one
+skipped); 17 routing and nine fast-path fixtures; and whitespace checks. These
+are synthetic/local results, not a live-send or GitHub-publication verification.
+
 ## Independent disposition, receipt recovery and latency — November 18, 2026
 
 The UI requests `options` with `defer_delivery: true`, rendering the verified
@@ -166,7 +241,7 @@ are checked before review using current/proposed values, including explicit
 null/unassignment. Missing assignment is visible and opens the picker. A reply
 can keep its current status; Solved is never a prerequisite for sending.
 
-The existing Opendoor provider is limited to API-created Support SMS tickets,
+The existing Opendoor provider is limited to API-created Support or Access Requests SMS tickets,
 the verified active end-user/requester and linked customer UUID, valid ticket
 sender/recipient fields, a recent public requester API message, no recent STOP
 request, the API administrator and the exact active webhook/subscription.

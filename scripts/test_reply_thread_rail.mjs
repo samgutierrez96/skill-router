@@ -57,13 +57,15 @@ try{
   },value);
   const ids=()=>scroll.locator('.ticket-chat-message').evaluateAll(nodes=>nodes.map(node=>node.dataset.messageId));
 
-  // The rail is the conversation surface; the main column keeps the message
-  // being answered plus the draft.
+  // The rail owns the desktop conversation; the main column keeps only a
+  // compact manual fallback when no draft is available or running.
   await show(ticket());
   assert.equal(await rail.isVisible(),true,'The reply rail is visible for an active ticket');
   assert.equal(await page.locator('#ticket-incoming .ticket-chat').count(),0,'The conversation is not duplicated in the main column');
   assert.equal(await chain.count(),1);
   assert.match(await page.locator('#ticket-incoming .ticket-incoming-message').textContent(),/Thursday does not work after all/);
+  assert.equal(await page.locator('.ticket-incoming-context').isVisible(),false,'The message is not repeated beside the rail');
+  assert.equal(await page.locator('[data-incoming-draft]').isVisible(),true,'Undrafted idle work retains the compact manual fallback');
   assert.match(await page.locator('#thread-rail-sub').textContent(),/Alex Example · 4 retrieved messages/);
   assert.equal(await page.locator('#thread-rail-link').getAttribute('href'),`https://opendoor.zendesk.com/agent/tickets/${ticketId}`);
   assert.equal(await scroll.getAttribute('aria-label'),'Ticket conversation');
@@ -107,15 +109,24 @@ try{
   await page.waitForFunction(before=>Math.round(document.querySelector('section.workspace').getBoundingClientRect().width)>before,wideWidth);
   assert.equal(await workspaceWidth()>wideWidth,true,'The draft takes the reclaimed width');
   assert.equal(await page.locator('#thread-rail-toggle').isVisible(),true,'A collapsed rail stays reachable');
+  assert.equal((await page.locator('#thread-rail-toggle').textContent()).trim(),'Thread','A closed rail offers a clear reopen label');
+  assert.equal(await page.locator('[data-incoming-draft]').isVisible(),false,'Collapsing the rail cannot create another drafting action');
   await page.locator('#thread-rail-toggle').click();
   assert.equal(await rail.isVisible(),true);
   assert.equal(await railState(),'open');
   assert.deepEqual(await ids(),['1','2','3','5']);
+  // The visible chord uses ⌘⌥T, not ⌘⌥B, because Chrome reserves ⌘⌥B for its
+  // Bookmark Manager. The tooltip and the accessible shortcut must agree.
+  assert.match(await page.locator('#thread-rail-toggle').getAttribute('aria-keyshortcuts'),/Meta\+Alt\+T/,
+    'The reopen control advertises a chord Chrome does not take');
+  assert.doesNotMatch(await page.locator('#thread-rail-toggle').getAttribute('aria-keyshortcuts'),/KeyB|Meta\+Alt\+B/,
+    'The old Chrome-conflicting bookmark chord is gone');
 
   // The panel toggles like a side panel in the editor, and the choice survives
-  // a reload. Matched on the physical key because ⌥ changes the character.
+  // a reload. ⌘⌥T (not ⌘⌥B, which opens Chrome's Bookmark Manager). Matched on
+  // the physical key because ⌥ changes the produced character.
   const pressThread=()=>page.evaluate(()=>document.dispatchEvent(new KeyboardEvent('keydown',
-    {key:'\u222b',code:'KeyB',metaKey:true,altKey:true,bubbles:true,cancelable:true})));
+    {key:'\u2020',code:'KeyT',metaKey:true,altKey:true,bubbles:true,cancelable:true})));
   await pressThread();
   await page.waitForFunction(()=>document.querySelector('main.app-shell').dataset.threadRail==='closed');
   assert.equal(await rail.isVisible(),false,'The shortcut hides the thread');

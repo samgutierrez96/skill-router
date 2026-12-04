@@ -1,7 +1,7 @@
 /* Display-only history model. Nothing here is sent to an agent or connector. */
 (function (root) {
   'use strict';
-  const labels = {all:'All conversations', attention:'Needs attention', notes:'Call notes', escalations:'Escalations', zendesk:'Zendesk', merges:'Account merges', verifications:'Agent verification', other:'Other workflows', unclassified:'Unclassified'};
+  const labels = {all:'All conversations', attention:'Needs attention', 'ticket-merges':'Ticket merge review', notes:'Call notes', escalations:'Escalations', zendesk:'Zendesk', merges:'Account merges', verifications:'Agent verification', other:'Other workflows', unclassified:'Unclassified'};
   const workflowNames = {notes:'OpsHub note', escalations:'Escalation', zendesk:'Zendesk ticket', merges:'Account merge', verifications:'Agent verification'};
   const workflowTerms = {notes:'call notes OpsHub note', escalations:'escalate escalated escalating escalation Slack',
     zendesk:'Zendesk ticket', merges:'account merge merges merged merging duplicate accounts profiles',
@@ -14,6 +14,46 @@
     if (route === 'agent-verification') return 'verifications';
     return 'unclassified';
   }
+  function conversationIntent(query) {
+    // Presentation only: use an explicit operator change, never assistant prose,
+    // quoted caller speech or the ordinary final "post it" escalation step.
+    const source = String(query || '').toLowerCase().replace(/’/g, "'")
+      .replace(/\bdont\b/g, "don't")
+      .replace(/```[\s\S]*?(?:```|$)/g, ' ').replace(/^\s*>[^\n]*/gm, ' ')
+      .replace(/^[ \t]*(?:property address|reason for call|customer concerns|solution offered|follow up link):[^\n]*/gm, ' ')
+      .replace(/"[^"\n]*"|“[^”\n]*”|(?<!\w)'[^'\n]+'(?!\w)|`[^`\n]+`/g, ' ');
+    let intent = null, cancellation = false;
+    for (let clause of source.split(/[.!?;\n]+/)) {
+      clause = clause.trim();
+      if (/\b(?:caller|customer|seller|buyer|agent)\s+(?:called|said|says|asked|wants)\b|\b(?:save|remember|instructions?|guidance|example|hypothetical)\b/.test(clause)
+          || /^(?:if|when|why|how|should|what|could|would|did|can i|can we)\b/.test(clause)) continue;
+      if (/\b(?:do not|don't|never)\s+(?:cancel|skip|drop|switch|change|convert|make)\b/.test(clause)) continue;
+      const note = /\b(?:(?:call|opshub|post.call)\s+)?note\b/.test(clause);
+      const cancelled = /\b(?:do not|don't|never|no need to)\s+escalate\b|\b(?:no need for|don't need|do not need)\s+(?:(?:an?|the)\s+)?(?:escalation|slack)\b|\b(?:cancel|skip|drop)\s+(?:(?:the|this|that)\s+)?(?:escalation|slack)\b|\bno\s+escalation\b|\bnot\s+(?:an?\s+)?escalation\b|\bescalation\s+(?:(?:is|was)\s+)?(?:not needed|not required|cancelled|canceled)\b|\b(?:do not|don't)\s+send\s+(?:(?:the|this|that)\s+)?(?:slack|escalation)\b/.test(clause);
+      const noteType = /\b(?:this|that|it)\s+(?:is|was|should be|should've been|should have been)\s+(?:(?:just|only)\s+)?(?:an?\s+)?(?:(?:call|opshub|post.call)\s+)?note\b|\b(?:switch|change|convert|make)\s+(?:(?:this|that|it|the call|the workflow)\s+)?(?:from\s+(?:an?\s+)?escalation\s+)?(?:to|into)\s+(?:(?:just|only)\s+)?(?:an?\s+)?(?:(?:call|opshub|post.call)\s+)?note\b/.test(clause);
+      cancellation ||= cancelled;
+      if (note && (cancellation || noteType) && !/\b(?:not|isn't|is not|don't|do not)\s+(?:just\s+|only\s+)?(?:an?\s+)?(?:(?:call|opshub)\s+)?note\b|\b(?:don't|do not|never)\s+(?:switch|change|convert|make|post)\b/.test(clause)) intent = 'notes';
+      else if (!cancelled && /(?:^|\b(?:actually|now|please|instead|also)\s+)(?:escalate\b|send\s+(?:(?:the|this|that)\s+)?(?:slack|escalation)\b)|\b(?:switch|change|convert)\s+(?:(?:this|that|it)\s+)?(?:back\s+)?to\s+(?:an?\s+)?escalation\b/.test(clause)) {intent = 'escalations'; cancellation = false;}
+    }
+    return intent;
+  }
+  function conversationCategory(run, runs = []) {
+    const fallback = category(run?.route, run?.ticketId);
+    if (fallback !== 'escalations') return fallback;
+    // Combined sidebar rows, unrelated callers and later turns cannot change
+    // the selected original workflow/version. Transport IDs stay untouched.
+    const owner = originalWorkflowId(run);
+    const members = runs.filter(item => originalWorkflowId(item) === owner && key(item) === key(run)
+      && category(item.route, item.ticketId) === 'escalations'
+      && Number(item.createdAt || 0) <= Number(run.createdAt || 0));
+    if (!members.some(item => item.id === run.id)) members.push(run);
+    let result = fallback;
+    for (const item of members.sort((a,b)=>Number(a.createdAt || 0)-Number(b.createdAt || 0))) {
+      if (['review','maintenance'].includes(item.data?.response_kind)) continue;
+      result = conversationIntent(item.query) || result;
+    }
+    return result;
+  }
   function followupCallId(payload) {
     return !payload?.new_chat && payload?.notes_chat_context?.action === 'follow_up' ? payload.notes_chat_context.call_id : null;
   }
@@ -23,6 +63,8 @@
     if (run.ticketId) return `ticket:${run.ticketId}`;
     const data = run.data || {};
     if (run.route === 'xa-notes') {
+      if (data.request_started === false && data.recovery_action === 'new_call')
+        return run.origin_workflow_id || `notes:${run.id}`;
       const call = data.notes_chat?.call_id || run.notesCallId || followupCallId(run.payload);
       return call ? `notes:${call}` : run.origin_workflow_id || `notes:${run.id}`;
     }
@@ -43,6 +85,34 @@
     return Boolean(saved && row.runs?.length && row.state !== 'running'
       && Object.keys(saved).length === row.runs.length
       && row.runs.every(run => run.state !== 'running' && saved[run.id] === run.updatedAt));
+  }
+  function handledNoteTarget(run, runs = [], preferences = {}) {
+    if (!run || run.ticketId || !['xa-notes','xa-quick-slack'].includes(run.route)) return null;
+    const members = runs.filter(item => displayKey(item, preferences) === displayKey(run, preferences));
+    const preference = preferences[displayKey(run, preferences)] || {};
+    if (new Set(members.map(originalWorkflowId)).size !== 1
+        || !handled({runs:members, handled:preference.handled})) return null;
+    return [...members].sort((a,b)=>Number(b.updatedAt || 0)-Number(a.updatedAt || 0)
+      || Number(b.createdAt || 0)-Number(a.createdAt || 0) || b.id.localeCompare(a.id))[0] || null;
+  }
+  function noteObservation(run) {
+    const checked = run?.data?.note_observation;
+    if (checked?.version !== 1 || checked.request_id !== run.id
+        || checked.request_version !== run.updatedAt || checked.origin_workflow_id !== originalWorkflowId(run)) return null;
+    if (checked.state === 'confirmed' && (!/^[A-Za-z0-9_-]{1,200}$/.test(checked.receipt?.note_id || '')
+        || !/^https:\/\/opshub\.apps\.opendoor\.com\/customers\/[A-Za-z0-9-]{1,200}$/.test(checked.receipt?.customer_url || '')
+        || !/^[a-f0-9]{64}$/.test(checked.receipt?.body_sha256 || ''))) return null;
+    return checked;
+  }
+  function noteObservationRefresh(existing, saved) {
+    const checked = noteObservation(saved), before = existing?.data || {}, after = saved?.data || {};
+    const without = data => {const {note_observation, ...rest} = data; return JSON.stringify(rest);};
+    return Boolean(checked && existing.id === saved.id && existing.route === saved.route
+      && existing.updatedAt === saved.updatedAt && existing.createdAt === saved.createdAt
+      && existing.state !== 'running' && existing.state === saved.state
+      && originalWorkflowId(existing) === originalWorkflowId(saved)
+      && checked.checked_at > (noteObservation(existing)?.checked_at || 0)
+      && without(before) === without(after));
   }
   const text = value => String(value || '').replace(/```(?:\w+)?\s*/g, '').replace(/\s+/g, ' ').trim();
   const normalize = value => text(value).normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
@@ -171,16 +241,57 @@
       message:'Ticket prepared, not submitted. After filing it in Slack, click Post it to post the OpsHub note with its verified link.'}};
   }
   function withoutActionHandoffReminders(value) {
-    const handoff = /(?<![\w])(?:please[ \t]+)?send[ \t]+(?:(?:the|this|that|your)[ \t]+)?(?:Slack[ \t]+)?(?:draft|message|escalation|it)\b(?:[ \t]+manually)?(?:[ \t]+in[ \t]+Slack)?[ \t]*,?[ \t]+(?:then|and(?:[ \t]+then)?)[ \t]+(?:click|press|say|type)[ \t]+(?:the[ \t]+)?[`"“]?Post[ \t]+(?:it|(?:the[ \t]+)?(?:Ops[ \t]*Hub[ \t]+)?note)\b[`"”]?(?:[ \t]+button)?[.!]?/gi;
+    // A concrete channel/adjective is part of the send-existing-draft handoff,
+    // not a request for a free-text answer. Keep this grammar in backend parity.
+    const handoff = /(?<![\w])(?:please[ \t]+)?send[ \t]+(?:(?:the|this|that|your)[ \t]+)?(?:(?:existing|saved|pending)[ \t]+)?(?:Slack[ \t]+)?(?:draft|message|escalation|it)\b(?:[ \t]+manually)?(?:[ \t]+(?:in|to)[ \t]+(?:Slack|[`"“]?#[A-Za-z0-9_-]+[`"”]?))?[ \t]*,?[ \t]+(?:then|and(?:[ \t]+then)?)[ \t]+(?:click|press|say|type)[ \t]+(?:the[ \t]+)?[`"“]?Post[ \t]+(?:it|(?:the[ \t]+)?(?:Ops[ \t]*Hub[ \t]+)?note)\b[`"”]?(?:[ \t]+button)?[.!]?/gi;
     return String(value || '').split('\n').map((line, index, lines) => {
       const following = lines.slice(index + 1).find(row => row.trim())?.trim() || '';
-      return line.includes('?') || !/^(?:[-*•]|\d+[.)])[ \t]+/.test(following) ? line.replace(handoff, '') : line;
+      return line.includes('?') || !/^(?:[-*•]|\d+[.)])[ \t]+/.test(following) ? line.replace(handoff,
+        (match, offset) => line.slice(offset + match.length).trimStart().startsWith('?') ? match : '') : line;
     }).join('\n');
+  }
+  function hasManualPostHandoff(value) {
+    // Only an offered command, never draft/delivery evidence. Copy boxes and
+    // quoted customer speech cannot supply an actionable UI handoff.
+    const outside = String(value || '').replace(/```[\s\S]*?(?:```|$)/g, '')
+      .replace(/^[ \t]*>[^\n]*/gm, '');
+    return outside.split(/\n|(?<=[.!?])[ \t]+/).some(sentence =>
+      /^(?:please[ \t]+)?send[ \t]/i.test(sentence.trim())
+      && withoutActionHandoffReminders(sentence) !== sentence);
   }
   function retainedQuestion(value, context = value) {
     const cleaned = withoutManualFormReminders(value, context).trim();
     const answerable = withoutActionHandoffReminders(cleaned);
     return answerable !== cleaned ? inputQuestion(answerable) : cleaned;
+  }
+  function interruptedEscalationPost(run, runs = []) {
+    // Recover an offered note-only control, not a delivery/posting receipt.
+    // A known pre-turn cancellation is different from an uncertain write.
+    const data = run?.data || {}, state = data.workflow || {};
+    const workflow = data.workflow_id || run?.workflowId;
+    if (run?.route !== 'xa-quick-slack' || !workflow || run.state === 'running'
+        || data.source_refresh_required || data.recovery_required || data.post_recovery_required
+        || data.needs_input || state.question || data.input_question
+        || !['uncertain','integration_blocked','approval_blocked','drafted'].includes(state.stage)
+        || ['maintenance','review'].includes(data.response_kind)) return false;
+    const members = runs.filter(item => item.route === 'xa-quick-slack'
+      && (item.data?.workflow_id || item.workflowId) === workflow
+      && originalWorkflowId(item) === originalWorkflowId(run))
+      .sort((a,b) => Number(a.createdAt || 0)-Number(b.createdAt || 0));
+    if (members.at(-1)?.id !== run.id || members.some(item => item.state === 'running'
+        || item.data?.workflow?.posted_note || item.data?.note_receipts?.length)) return false;
+    const noteCommand = item => /^(?:post it|post opshub note)[.!\s]*$/i.test(String(item.query || '').trim());
+    const stopped = members.findLastIndex(item => noteCommand(item)
+      && item.data?.status === 'cancelled' && item.data.turn_submitted === false
+      && !item.data.tool_receipts?.calls?.length);
+    if (stopped < 1 || members.slice(stopped+1).some(item =>
+        !/^Verify current escalation[.!\s]*$/i.test(String(item.query || '').trim())
+        || !['finished','partial'].includes(item.data?.status)
+        || item.data?.needs_input || item.data?.workflow?.question
+        || item.data?.source_refresh_required || item.data?.recovery_required)) return false;
+    return members.slice(0,stopped).some(item => item.data?.workflow?.draft_id
+      && ['drafted','integration_blocked','approval_blocked'].includes(item.data.workflow.stage)
+      && /```[^\n]*\nProperty Address:[\s\S]*\nReason for Call:[\s\S]*\nCustomer Concerns:[\s\S]*\nSolution Offered:[\s\S]*\nFollow Up Link:[\s\S]*?```/.test(item.data.result || ''));
   }
   function actionHandoff(data = {}) {
     // Repair presentation only. An obsolete handoff is not an identity answer,
@@ -198,19 +309,91 @@
       ...(data.workflow ? {workflow:{...state, stage, question,
         ...(!question && state.stage === 'needs_input' ? {message:'The OpsHub note is not confirmed posted. Use the existing posting or verification controls to continue this same escalation.'} : {})}} : {})};
   }
+  function requestedFields(value) {
+    // Mixed missing-fact lists are independent questions, not answer options.
+    // The workflow supplies the fields; this contains no HQI field/enum rules.
+    const text = String(value || '').replace(/```[\s\S]*?(?:```|$)/g, '')
+      .replace(/^[ \t]*>[^\n]*/gm, '').replace(/\*\*|`/g, '');
+    const lines = text.split('\n'), groups = [];
+    const bullet = /^([ \t]*)(?:[-*•]|\d+[.)])[ \t]+(.+)$/;
+    for (let at = 0; at < lines.length; at++) {
+      const intro = lines[at].trim();
+      if (!/\b(?:please\s+)?(?:provide|enter|confirm|clarify|specify)\b[^:?\n]*:\s*$/i.test(intro)
+          || /[“”"]|\b(?:said|asked|told)\b/i.test(intro)) continue;
+      let end = at + 1;
+      while (end < lines.length && !lines[end].trim()) end++;
+      const first = lines[end]?.match(bullet);
+      if (!first) continue;
+      const indent = first[1].replace(/\t/g, '    ').length;
+      const fields = [];
+      while (end < lines.length) {
+        const match = lines[end].match(bullet);
+        if (!match || match[1].replace(/\t/g, '    ').length !== indent) break;
+        const start = end++, children = [];
+        while (end < lines.length) {
+          const next = lines[end].match(bullet);
+          if (next && next[1].replace(/\t/g, '    ').length > indent) children.push(lines[end++]);
+          else if (!lines[end].trim()) {
+            let look = end + 1;
+            while (look < lines.length && !lines[look].trim()) look++;
+            const upcoming = lines[look]?.match(bullet);
+            if (!upcoming) break;
+            if (upcoming[1].replace(/\t/g, '    ').length > indent) children.push(lines[end++]);
+            else { end = look; break; }
+          } else break;
+        }
+        fields.push({question:match[2].trim(), children:children.join('\n'),
+          source:lines.slice(start, end).join('\n').trimEnd()});
+      }
+      if (!fields.length || fields.length > 6 || !fields.some(field => /[:?]/.test(field.question)) || fields.some(field =>
+          /^(?:yes|no|confirm|cancel|not sure)\b/i.test(field.question)
+          || field.question.length > 500)) continue;
+      groups.push({intro, fields, source:lines.slice(at,end).join('\n').trimEnd()});
+      at = end - 1;
+    }
+    return groups;
+  }
+  function explicitChoiceHeading(value) {
+    return /^(?:(?:remaining|available|your|next)\s+)?(?:choices|options):$/i.test(
+      String(value || '').replace(/\*\*|`/g, '').trim());
+  }
+  function explicitChoiceMenu(value) {
+    const lines = value.trim().split('\n').map(line => line.trim()).filter(Boolean);
+    if (!explicitChoiceHeading(lines[0])) return false;
+    const options = lines.slice(1).map(line => line.match(/^(?:[-*•]|\d+[.)])\s+([^?\r\n]{1,120})$/)?.[1]?.trim());
+    return options.length >= 1 && options.length <= 6 && options.every(Boolean)
+      && new Set(options.map(option => option.toLowerCase())).size === options.length;
+  }
   function inputQuestion(value) {
     const outside = withoutActionHandoffReminders(withoutManualFormReminders(value)
       .replace(/```[\s\S]*?(?:```|$)/g, '').replace(/^[ \t]*>[^\n]*/gm, ''));
     const paragraphs = outside.trim().split(/\n[ \t]*\n/);
     const direct = /(?:^|[.!?,:][ \t]+|\n)[ \t]*(?:(?:[-*•]|\d+[.)])[ \t]+)?(?:which|what|who|where|when|how|should|would|could|can|may|will|do|does|did|is|are|was|were|have|has|had)\b[^\n?]*\?/i;
     const request = /(?:^|[.!?:][ \t]+|\n)[ \t]*(?:please[ \t]+)?(?:provide|enter|select|choose|confirm|clarify|specify|send|share|paste|tell me|let me know)\b[^\n]+/i;
-    const questions = [];
+    const groups = requestedFields(outside);
+    const questions = groups.map(group => group.source);
     for (let index = 0; index < paragraphs.length; index++) {
-      if (!direct.test(paragraphs[index]) && !request.test(paragraphs[index])) continue;
+      if (groups.some(group => group.source.includes(paragraphs[index].trim()))) continue;
+      const menu = explicitChoiceMenu(paragraphs[index])
+        || explicitChoiceMenu(paragraphs[index] + '\n' + (paragraphs[index + 1] || ''));
+      if (!menu && !direct.test(paragraphs[index]) && !request.test(paragraphs[index])) continue;
       const choices = paragraphs[index + 1]?.match(/^(?:[ \t]*(?:[-*•]|\d+[.)])[ \t]+[^?\r\n]+(?:\r?\n|$))+/)?.[0];
       questions.push(paragraphs[index].trim() + (choices ? '\n' + choices.trim() : ''));
     }
-    return questions.join('\n\n');
+    return questions.join('\n\n') || unresolvedRequirement(outside);
+  }
+  function unresolvedRequirement(value) {
+    // Missing input is not an uncertain send/post. Keep the source's exact
+    // sentence and offer entry only; never invent choices or action authority.
+    const outside = String(value || '').replace(/```[\s\S]*?(?:```|$)/g, '')
+      .replace(/^[ \t]*>[^\n]*/gm, '');
+    const pattern = /(?:^|\n|[.!?][ \t]+)((?:Only[ \t]+)?(?:the|a|an|your)[ \t]+[^\n.!?]{2,160}?[ \t]+(?:remains?|is still|are still)[ \t]+unresolved[.!]?)/gi;
+    for (const match of outside.matchAll(pattern)) {
+      const sentence = match[1].trim();
+      const field = /\b(?:inputs?|details?|facts?|reference|link|permalink|identifier|identity|name|email|address|phone|date|time|window|zone|thread|choice|selection|recipient|assignee|contact|caller)\b/i.test(sentence);
+      if (field && !/\b(?:outcome|result|receipt|completion|delivery|sending|posting|mutation|write|booking|send|sent|post|posted|delivered|status|confirmation)\b/i.test(sentence)) return sentence;
+    }
+    return '';
   }
   function reportedBlocker(data = {}) {
     if (data.note_status?.version === 1 && data.note_status.state === 'confirmed'
@@ -270,22 +453,119 @@
         && note.body_sha256 === target.body_sha256))) return null;
     return {notes, receipt:receipts.get(key(notes[0]))};
   }
+  function notesCallMembers(run, runs = []) {
+    if (run?.route !== 'xa-notes') return [];
+    const binding = item => [item.data?.notes_chat?.id || item.notesChatId,
+      item.data?.notes_chat?.call_id || item.notesCallId];
+    const [chat,call] = binding(run);
+    if (!chat || !call) return [];
+    return runs.filter(item => item.route === run.route && binding(item)[0] === chat
+      && binding(item)[1] === call && Number(item.createdAt || 0) <= Number(run.createdAt || 0))
+      .sort((a,b)=>Number(a.createdAt || 0)-Number(b.createdAt || 0));
+  }
+  function priorNotePost(run, runs = []) {
+    const members = notesCallMembers(run, runs);
+    const source = members.findLast(item => {
+      const data = item.data || {}, receipt = data.post_receipt;
+      return item.id !== run.id && !data.source_refresh_required
+        && ['posted','already_posted'].includes(data.post_status)
+        && /^[A-Za-z0-9_-]{1,200}$/.test(receipt?.note_id || '')
+        && /^https:\/\/opshub\.apps\.opendoor\.com\/customers\/[A-Za-z0-9-]{1,200}$/.test(receipt?.customer_url || '')
+        && /^[a-f0-9]{64}$/.test(receipt?.body_sha256 || '');
+    });
+    if (!source) return null;
+    const after = members.slice(members.indexOf(source)+1);
+    const earlier = after.some(item => item.data?.note_correction && item.data.note_correction.state !== 'posted'
+      || item.data?.draft_edit_draft || /Property Address:/.test(item.data?.result || '')
+        && item.data.result !== source.data.result);
+    return {source, receipt:source.data.post_receipt, earlier};
+  }
+  function hqiReports(row) {
+    if (!['notes','escalations','verifications','merges'].includes(row.category)) return [];
+    const run = row.run || {}, data = run.data || {};
+    let members = [run];
+    if (run.route === 'xa-notes') members = notesCallMembers(run, row.runs || []).concat(run);
+    else {
+      const binding = item => item.data?.workflow_id || item.data?.task_workflow_id || item.workflowId;
+      const owner = binding(run);
+      if (owner) members = (row.runs || []).filter(item => item.route === run.route
+        && binding(item) === owner && Number(item.createdAt || 0) <= Number(run.createdAt || 0)).concat(run);
+    }
+    const receipts = members.flatMap(item => Array.isArray(item.data?.hqi_receipts) ? item.data.hqi_receipts : []);
+    const valid = receipts.filter(receipt => receipt?.version === 1 && receipt.operation === 'StartTriageProcess'
+      && receipt.state === 'created' && /^[A-Za-z0-9_-]{1,200}$/.test(receipt.task_id || '')
+      && receipt.task_url === 'https://opshub.apps.opendoor.com/tasks/' + receipt.task_id
+      && /^[A-Za-z0-9_-]{1,100}$/.test(receipt.flip_token || '')
+      && /^[a-f0-9]{64}$/.test(receipt.message_sha256 || ''));
+    return [...new Map(valid.map(receipt => [receipt.task_id, receipt])).values()];
+  }
   function workflowChecks(row) {
+    return [...hqiReports(row).map(receipt => ({action:'hqi', label:'HQI ticket filed', url:receipt.task_url})),
+      ...noteWorkflowChecks(row)];
+  }
+  function noteWorkflowChecks(row) {
     if (!['notes','escalations','verifications','merges'].includes(row.category)) return [];
     const data = row.run?.data || {};
-    if (data.source_refresh_required) return [];
+    const observation = noteObservation(row.run);
+    if (observation?.state === 'confirmed') {
+      const source = [...(row.runs || [])].filter(run => run.id !== row.run.id && run.data?.response_kind !== 'local_completion')
+        .sort((a,b)=>Number(b.createdAt || 0)-Number(a.createdAt || 0))[0];
+      const previous = data.response_kind === 'local_completion' && source ? noteWorkflowChecks({...row,run:source})
+        : escalationReceipts(data.workflow, data).sent ? [{action:'slack',label:'Slack sent'}] : [];
+      return [...previous.filter(item=>item.action !== 'note'), {action:'note',
+        label:observation.related ? 'Matching note verified · Another conversation' : 'Note verified in OpsHub'}];
+    }
+    if (data.response_kind === 'local_completion') {
+      const source = [...(row.runs || [])].filter(run => run.data?.response_kind !== 'local_completion')
+        .sort((a,b)=>Number(b.createdAt || 0)-Number(a.createdAt || 0))[0];
+      return source ? noteWorkflowChecks({...row,run:source}) : [];
+    }
+    const prior = priorNotePost(row.run, row.runs);
+    if (data.source_refresh_required) return prior ? [{action:'note', label:'Earlier note posted'}] : [];
     const receipts = escalationReceipts(data.workflow, data);
     const task = ['verifications','merges'].includes(row.category);
     const noteActivity = task && row.workflows?.find(item => item.category === 'notes' && item.confirmed);
     const posted = task ? Boolean(taskNotePost(data) || noteActivity) : receipts.posted || Boolean(data.post_receipt)
-      || ['posted','already_posted'].includes(data.post_status);
-    const earlier = (data.response_kind === 'maintenance' && data.draft_edit_draft)
+      || ['posted','already_posted'].includes(data.post_status) || Boolean(prior);
+    const currentCorrection = noteCorrectionPresentation(data);
+    const earlier = !currentCorrection?.confirmed && ((data.response_kind === 'maintenance' && data.draft_edit_draft)
       || (data.note_correction && data.note_correction.state !== 'posted')
-      || (task && noteActivity && noteActivity.runId !== row.run?.id);
+      || prior?.earlier || (task && noteActivity && noteActivity.runId !== row.run?.id));
     const checks = [];
     if (!task && receipts.sent) checks.push({action:'slack', label:earlier ? 'Earlier Slack sent' : 'Slack sent'});
-    if (posted) checks.push({action:'note', label:earlier ? 'Earlier note posted' : 'Note posted'});
+    // A historical success is not the outcome of the draft being displayed.
+    // Keep its receipt in history, not a green success badge on an unsaved edit.
+    if (posted && !(currentCorrection && !currentCorrection.confirmed)) {
+      checks.push({action:'note', label:currentCorrection?.confirmed ? 'Edit saved in OpsHub' : earlier ? 'Earlier note posted' : 'Note posted'});
+    }
     return checks;
+  }
+  function noteCorrectionPresentation(data = {}) {
+    const correction = data.note_correction;
+    if (!correction) return null;
+    const receipt = data.post_receipt || correction.receipt;
+    const confirmed = correction.state === 'posted' && correction.posted === true
+      && Boolean(receipt) && (!correction.body_sha256 || correction.body_sha256 === receipt.body_sha256);
+    if (confirmed) return {confirmed:true,tone:'success',attention:false,
+      headline:'Edit saved in OpsHub',draftHeading:'Current note · Edit saved in OpsHub',
+      detail:'The corrected version has a verified OpsHub receipt.'};
+    const unchanged = data.note_verification?.reason === 'original_note_unchanged';
+    const ready = correction.state === 'ready' && data.status !== 'partial';
+    const headline = correction.failure_code === 'operation_review_required' ? 'Edit blocked · Connector review required'
+      : ready ? 'Corrected draft only · Not saved to OpsHub'
+      : unchanged ? 'Edit not saved in OpsHub'
+      : correction.state === 'not_submitted' ? 'Edit not submitted to OpsHub'
+      : correction.state === 'submitting' ? 'Edit saving · Not yet verified'
+      : ['unconfirmed','posted'].includes(correction.state) ? 'Edit not verified in OpsHub'
+      : 'Edit blocked · Not saved to OpsHub';
+    const legacy = /^(?:Corrected-note posting is unconfirmed\. No automatic retry will run\.|Correction unresolved — posting is blocked\. The earlier post is not a corrected-post receipt\.|Corrected (?:draft|note) ready — not posted\.(?: Say “Post it” to post this exact note\.)?)$/i;
+    const concrete = correction.message && !legacy.test(correction.message) ? correction.message : '';
+    return {confirmed:false,tone:ready ? 'draft' : 'attention',attention:!ready,
+      headline,draftHeading:ready ? 'Corrected draft only · Not saved to OpsHub' : 'Corrected draft only · OpsHub edit incomplete',
+      detail:concrete || (ready ? 'This is a corrected draft, not a verified OpsHub save. No note was submitted.'
+        : (unchanged ? 'The read-back still matched the earlier note. '
+        : 'The earlier note’s posting receipt does not confirm this edit. ')
+        + 'The text below is a corrected draft only. No automatic retry will run.')};
   }
   function mentionedWorkflows(value) {
     // Legacy history has no sub-workflow ledger. Index explicit references as
@@ -296,7 +576,13 @@
       if (/\b(?:do not|don't|never|did not|didn't|no need to)\s+(?:\w+\s+){0,2}(?:merge|escalate|verify)\b|\bno (?:account )?merge\b/i.test(sentence)) continue;
       if (/\b(?:accounts?|profiles?|customers?)\s+merg(?:e|es|ed|ing)\b|\bmerg(?:e|es|ed|ing)\b[^;\n]{0,65}\b(?:accounts?|profiles?|duplicates?)\b|\bduplicate (?:accounts?|profiles?)\b/i.test(sentence)) found.add('merges');
       if (/\bagent[ -]verification\b|\bverify (?:this |the |an? )?agent\b|\bagent(?: status)?\s*[:—-]?\s+(?:was |is |has been )?verified\b(?!\s+(?:info(?:rmation)?|details|identity|caller)\b)|\bAlfred (?:case|verification|review)\b/i.test(sentence)) found.add('verifications');
-      if (/\bescalat(?:e|es|ed|ing|ions?)\b/i.test(sentence)) found.add('escalations');
+      // A negated reference is not a sub-workflow, even in an older copyable
+      // note. Keep actual requests/receipts independent of this prose index.
+      const escalationText = sentence
+        .replace(/\b(?:no|not an?|without(?: an?)?)\s+(?:(?:actual|new|additional|further)\s+)*escalations?\b/gi, '')
+        .replace(/\bescalations?\s+(?:(?:was|were|is|are|has been|have been)\s+)?(?:not|never)\s+(?:needed|required|requested|performed|sent|submitted)\b/gi, '')
+        .replace(/\bescalations?\s*[:—-]\s*(?:none|not applicable|not needed)\b/gi, '');
+      if (/\bescalat(?:e|es|ed|ing|ions?)\b/i.test(escalationText)) found.add('escalations');
       if (/\bOpsHub (?:post.call )?note\b/i.test(sentence)) found.add('notes');
     }
     return [...found];
@@ -315,7 +601,9 @@
     }
     const ordered = [...(row.runs || [])].sort((a,b) => Number(a.updatedAt || a.createdAt || 0) - Number(b.updatedAt || b.createdAt || 0));
     for (const run of ordered) {
-      const data = run.data || {}, kind = category(data.route || data.task_route || run.route);
+      const data = run.data || {}, routed = category(data.route || data.task_route || run.route);
+      const kind = routed === 'escalations' ? conversationCategory(run, row.runs) : routed;
+      if (data.response_kind === 'local_completion') continue;
       const maintenance = ['review','maintenance'].includes(data.response_kind);
       const pending = !maintenance && (pendingOutcome({route:run.route,...data}) || data.needs_input || ['partial','needs_input','error','timeout','contract_error'].includes(data.status)
         || ['needs_input','blocked','uncertain','integration_blocked','approval_blocked'].includes(data.workflow?.stage));
@@ -335,6 +623,18 @@
           add('verifications', 'Verified outcome', run.id, true);
         }
       }
+    }
+    const observation = noteObservation(row.run);
+    if (observation) add('notes', observation.state === 'confirmed'
+      ? observation.related ? 'Matching note verified · Another conversation' : 'Verified in OpsHub'
+      : 'Posting not verified', row.run.id, observation.state === 'confirmed');
+    else if (row.run?.data?.response_kind === 'local_completion' && !entries.get('notes')?.confirmed) {
+      add('notes', 'Posting not verified', row.run.id);
+    }
+    if (row.ticketNoteVerification) {
+      const verified = row.ticketNoteVerification.state === 'confirmed';
+      add('notes',verified ? 'Verified in OpsHub' : 'Current verification unavailable',
+        row.ticketNoteVerification.origin_request_id || row.run?.id,verified);
     }
     for (const part of row.parts || []) for (const kind of part.workflowMention === false ? [] : mentionedWorkflows(part.value)) {
       add(kind, 'Mentioned · Not confirmed', part.runId, false, true);
@@ -375,6 +675,8 @@
     }
     if (!entries.has(row.category) && workflowNames[row.category]) add(row.category,
       row.category === 'zendesk' ? 'See ticket status' : 'Outcome not confirmed', row.run?.id);
+    if (row.category === 'notes' && category(row.run?.route) === 'escalations'
+        && !entries.get('escalations')?.confirmed) entries.delete('escalations');
     return [...entries.values()];
   }
   function connectRelatedWorkflows(rows) {
@@ -417,8 +719,10 @@
     const checked = after.note_status;
     if (checked?.version === 1 && checked.state === 'confirmed') {
       const bound = existing?.route === 'xa-notes'
-        ? before.notes_chat?.id && before.notes_chat.id === after.notes_chat?.id
-          && before.notes_chat.call_id && before.notes_chat.call_id === after.notes_chat?.call_id
+        ? (before.notes_chat?.id || existing.notesChatId)
+          && (before.notes_chat?.id || existing.notesChatId) === after.notes_chat?.id
+          && (before.notes_chat?.call_id || existing.notesCallId)
+          && (before.notes_chat?.call_id || existing.notesCallId) === after.notes_chat?.call_id
         : existing?.route === 'xa-quick-slack' && before.workflow_id && before.workflow_id === after.workflow_id
           && after.workflow?.posted_note && after.post_receipt
           && after.workflow.posted_note.note_id === after.post_receipt.note_id
@@ -444,18 +748,26 @@
       && before.notes_chat.call_id === after.notes_chat?.call_id
       && !after.notes_chat.attention && !after.needs_input);
   }
-  function canCheckNoteStatus(run) {
+  function canCheckNoteStatus(run, runs = [], preferences = {}) {
     const data = run?.data || {};
+    if (data.request_started === false && data.recovery_action === 'new_call') return false;
+    const handledTarget = handledNoteTarget(run, runs, preferences);
+    if (handledTarget) return handledTarget.id === run.id && noteObservation(run)?.state !== 'confirmed';
+    if (data.response_kind === 'local_completion') return false;
     // A retained escalation whose note is already receipt-confirmed can still
     // have unconfirmed Slack delivery. Re-reading the exact records is the only
     // way that settles without asking the operator for a link they already
     // used, so a saved note receipt never disables the read-only check.
-    const bound = run?.route === 'xa-notes' ? data.notes_chat?.id && data.notes_chat.call_id && data.task_post_requested
+    const prior = priorNotePost(run, runs);
+    const intent = [run, ...notesCallMembers(run, runs).reverse()].find(item => typeof item?.data?.task_post_requested === 'boolean')?.data.task_post_requested;
+    const bound = run?.route === 'xa-notes' ? (data.notes_chat?.id || run.notesChatId)
+      && (data.notes_chat?.call_id || run.notesCallId) && (intent || prior)
       : run?.route === 'xa-quick-slack' && data.workflow_id && data.workflow
         && data.workflow.stage !== 'complete'
         && (data.workflow.stage === 'uncertain' || Boolean(data.workflow.posted_note)
           || pendingOutcome({route:run.route,...data})?.pendingPost);
     return Boolean(bound && run.state !== 'running' && run.state !== 'cancelled'
+      && !(run.route === 'xa-notes' && data.task_post_requested === false)
       && !data.post_receipt && !['posted','already_posted'].includes(data.post_status)
       && !data.source_refresh_required && !data.note_correction
       && data.recovery_action !== 'source_save' && !['maintenance','review'].includes(data.response_kind));
@@ -498,13 +810,15 @@
     if (!['xa-notes','xa-quick-slack','xa-admin-account-merge','agent-verification'].includes(data.route || data.task_route)
         || ['maintenance','review'].includes(data.response_kind) || data.status === 'cancelled') return null;
     const state = data.workflow || {};
+    const authExpired = state.blocker_code === 'opshub_auth_expired'
+      || data.blockers?.includes('opshub_auth_expired');
     const checked = data.note_status?.version === 1 && data.note_status.state === 'confirmed' && data.note_status.pending_reason;
     const outside = checked ? data.message || state.message || ''
       : String(data.result || '').replace(/```[\s\S]*?(?:```|$)/g, '').replace(/^[ \t]*>[^\n]*/gm, '').trim();
     const posted = Boolean(data.post_receipt || ['posted','already_posted'].includes(data.post_status)
       || state.posted_note || taskNotePost(data));
     const unverifiedCompletion = state.stage === 'complete' && !posted;
-    const reportedNotPosted = !posted && /(?:^|\n|[.!]\s+)(?:NOT POSTED\b|(?:the (?:OpsHub )?note (?:was |is ))?not posted\b)|\b(?:the )?(?:OpsHub )?note (?:remains|is still) unposted\b/i.test(outside);
+    const reportedNotPosted = !posted && /(?:^|\n|[.!;]\s+)(?:(?:(?:the\s+)?(?:OpsHub\s+)?note\s+(?:(?:was|is)\s+)?)?not posted\b)|\b(?:the )?(?:OpsHub )?note (?:remains|is still) unposted\b|\bneither\s+(?:the\s+)?report\s+nor\s+(?:the\s+)?note\s+(?:has|have)\s+been\s+(?:submitted|posted)\b/i.test(outside);
     // A concrete upstream blocker the workflow itself reported, e.g. "Cleanup
     // is blocked: OpsHub's Save button remains disabled." There the note is not
     // an unverified outcome: it is known not posted until that other step
@@ -516,7 +830,7 @@
     const reported = reportedBlocker(data);
     const documentationPending = (data.task_route || data.route) === 'agent-verification'
       && /\bIDV note\s*:[^\n.]{0,180}\b(?:pending|unconfirmed|not (?:posted|confirmed|verified))\b/i.test(outside);
-    const blocked = reported || documentationPending || data.needs_input || ['partial','needs_input','error','timeout','contract_error'].includes(data.status)
+    const blocked = authExpired || reported || documentationPending || data.needs_input || ['partial','needs_input','error','timeout','contract_error'].includes(data.status)
       || ['needs_input','blocked','uncertain','integration_blocked','approval_blocked'].includes(state.stage)
       || (state.stage === 'slack_sent' && !posted);
     const reportedPending = /\b(?:posting|(?:OpsHub|IDV|XA) note)\b[^.!?\n]{0,45}\b(?:pending|blocked|unconfirmed|not confirmed)\b/i.test(outside);
@@ -525,13 +839,14 @@
     // Older output-contract fallbacks copied a whole failure into the question
     // slot. Recover actual questions only; a connection failure is not a choice.
     const question = (retainedQuestion.trim() === String(data.result || '').trim()
-      ? inputQuestion(retainedQuestion) : retainedQuestion) || (!posted && !state.blocker_code
+      ? inputQuestion(retainedQuestion) : retainedQuestion) || (!posted && (!state.blocker_code || authExpired)
       && !['integration_blocked','approval_blocked','drafted'].includes(state.stage) ? inputQuestion(outside) : '');
     if (!blocked && !question && !pendingPost) return null;
-    const slackCheck = posted && !question && !reported
+    const slackCheck = posted && !question && !reported && !authExpired
       && ['integration_blocked','approval_blocked','uncertain'].includes(state.stage)
       && [undefined, '', 'mcp_externally_shared_channel_restricted', 'approval_rejected'].includes(state.blocker_code);
     const headline = slackCheck ? 'OpsHub note posted · Slack verification pending'
+      : authExpired ? 'Blocked — OpsHub connection expired'
       : reported?.auth ? 'Blocked — OpsHub connection expired (reported)'
       : upstreamBlocked && !posted ? 'Action required · ' + upstreamBlocked + ' blocked'
       : pendingPost
@@ -581,9 +896,8 @@
     }
     if (row.state === 'running') return 'Working';
     if (row.state === 'cancelled') return 'Stopped';
-    if (data.note_correction?.state === 'not_submitted') return 'Not posted · Stopped before submission';
-    if (data.note_correction && data.note_correction.state !== 'posted') return data.note_correction.state === 'ready'
-      ? 'Corrected draft · Not posted' : 'Correction unresolved · Posting blocked';
+    const correction = noteCorrectionPresentation(data);
+    if (correction && !correction.confirmed) return correction.headline;
     const pending = pendingOutcome({route:row.run?.route || (row.category === 'notes' ? 'xa-notes' : row.category === 'escalations' ? 'xa-quick-slack' : ''), ...data});
     if (pending?.blockedOn) return pending.blockedOn + ' blocked'
       + (pending.question ? ' · Reply needed' : ' · Review blocker');
@@ -600,10 +914,11 @@
     // This labels the independently evidenced note, not completion of Alfred,
     // identity validation, an account merge or any other retained action.
     if (taskNotePost(data)) return 'Note posted';
-    if (['posted','already_posted'].includes(data.post_status)) return data.note_action === 'updated' ? 'Updated' : 'Posted';
+    if (['posted','already_posted'].includes(data.post_status)) return data.note_action === 'updated' ? 'Edit saved in OpsHub' : 'Posted';
     if (data.response_kind === 'maintenance' && data.draft_edit_draft && data.workflow) {
       return data.workflow.posted_note ? 'Corrected draft · Earlier note posted' : 'Corrected draft · Not posted';
     }
+    if (row.category === 'notes' && escalationReceipts(data.workflow, data).posted) return 'Note posted';
     if (['complete','slack_sent'].includes(data.workflow?.stage)) {
       const receipts = escalationReceipts(data.workflow);
       if (receipts.posted) return receipts.sent ? 'Slack sent · Note posted' : 'Note posted';
@@ -633,6 +948,107 @@
     if (day.getTime() === today.getTime()) return 'Today';
     if (day.getTime() === yesterday.getTime()) return 'Yesterday';
     return 'Earlier';
+  }
+  function stripNegatedTicketMergeComparisons(context) {
+    return String(context || '').replace(/\b(?:no|not|without)\s+(?:(?:a|an|the|any|active|current|ongoing|continuing|verified|actual|same)\s+)*(?:split\s+conversation|conversation\s+split\s+across\s+tickets|merge\s+candidate)\b/gi, '');
+  }
+  function ticketMergeRecommendation(context) {
+    // Remove negated comparisons before splitting sentences/lines. Otherwise
+    // "not an active split conversation" (including wrapped text) becomes a
+    // positive keyword hit. Keep other affirmative recommendations eligible;
+    // "No merge was performed" is an action disclaimer, not a rejection.
+    const statements = stripNegatedTicketMergeComparisons(String(context || '').replace(/^>.*$/gm, '')).split(/\n|(?<=[.!?])\s+/);
+    const candidate = /\b(?:(?:possible|potential|proposed|recommended|suggested)\s+(?:ticket\s+)?merge|merge\s+(?:candidate|recommendation|proposal)|recommend(?:ed)?\s+(?:merging|(?:a\s+)?merge)|merge\s+(?:ticket\s+)?#\d+\s+(?:into|→|to)\s*(?:ticket\s+)?#\d+|(?:split conversation|conversation split across tickets))\b/i;
+    const negative = /\b(?:no|not a|without a|ruled out|do not recommend|not recommending)\s+(?:(?:possible|potential|proposed|recommended|suggested)\s+)?(?:ticket\s+)?merg(?:e|ing)\b|\b(?:no|not a)\s+(?:split conversation|merge candidate)\b|\b(?:not recommended|not a match|not related|unrelated|keep (?:them|tickets|these tickets) separate)\b/i;
+    if (!statements.some(part => candidate.test(part) && !negative.test(part))) return '';
+    const section = context.match(/^(?:#{1,6}\s*)?(?:\*\*)?Possible ticket merge(?:\*\*)?\s*:?[^\S\n]*\n([\s\S]*?)(?=^#{1,6}\s|$(?![\s\S]))/im);
+    return (section ? section[1] : context).trim();
+  }
+  function ticketHistoryLinks(value, number) {
+    // Internal-note/appendix references are read-only lookup hints, independent
+    // of merge eligibility. Never take history links from the customer draft.
+    const body=String(value || '');
+    const fences=[...body.matchAll(/^```[^\r\n]*\r?\n([\s\S]*?)\r?\n```[ \t]*(?=\r?\n|$)/gm)];
+    const appendix=body.replace(/^```[^\r\n]*\r?\n[\s\S]*?\r?\n```[ \t]*(?=\r?\n|$)/gm,'');
+    const context=((fences.length===2?fences[1][1]:'')+'\n'+appendix).replace(/^>.*$/gm,'');
+    const ids=[...context.matchAll(/https:\/\/opendoor\.zendesk\.com\/agent\/tickets\/([1-9][0-9]{4,14})(?=$|[\s);\]]|[.,](?=\s|$))/g)]
+      .map(match=>match[1]);
+    if (ticketMergeRecommendation(appendix)) {
+      for (const pair of appendix.matchAll(/#([1-9][0-9]{4,14})\s*(?:→|\binto\b|\bto\b)\s*#?([1-9][0-9]{4,14})\b/g)) ids.push(pair[1],pair[2]);
+    }
+    return [...new Set(ids.filter(id=>id!==String(number)))].slice(0,3);
+  }
+  function ticketMergeReview(value, number) {
+    // Display-only discovery from the generated internal note/appendix. A link
+    // is not proof of identity, eligibility, direction or action authorization.
+    const body = String(value || '');
+    const fences = [...body.matchAll(/^```[^\r\n]*\r?\n([\s\S]*?)\r?\n```[ \t]*(?=\r?\n|$)/gm)];
+    const context = body.replace(/^```[^\r\n]*\r?\n[\s\S]*?\r?\n```[ \t]*(?=\r?\n|$)/gm, '').replace(/^>.*$/gm, '');
+    const recommendation = ticketMergeRecommendation(context);
+    if (recommendation) return {kind:'suggested',recommendation};
+    const pendingSection=context.match(/^(?:#{1,6}\s*)?(?:\*\*)?Related ticket review needed(?:\*\*)?\s*:?([^]*?)(?=^#{1,6}\s|$(?![^]))/im)?.[1];
+    if ((fences.length !== 2 && pendingSection === undefined) || !/^\d{4,16}$/.test(String(number || ''))) return null;
+    const operator = ((fences.length===2 ? fences[1][1] : '') + '\n\n' + context).replace(/^>.*$/gm, '');
+    const rejected = /\b(?:keep (?:them|tickets|these tickets) separate|unrelated (?:issue|concern|ticket)|(?:no|not a) (?:ticket )?merge (?:needed|required|recommended)|merge (?:unavailable|blocked)|do not (?:merge|recommend merg)|already merged|not (?:a |the )?duplicate (?:request|ticket|conversation))\b/i;
+    const unresolved = /\b(?:unanswered|unresolved|not (?:yet )?(?:answered|resolved|addressed)|still (?:open|pending|waiting)|remains? (?:open|pending)|awaiting (?:a )?(?:reply|response)|needs? (?:a )?(?:reply|response|follow[- ]?up))\b/i;
+    // Answer coverage and ticket consolidation are independent. Old no-reply
+    // drafts may cite the answered duplicate without any merge appendix.
+    // Surface only a neutral review; this does not verify a match or direction.
+    const answered = /\b(?:(?:already|previously)\s+(?:(?:fully|directly)\s+)?(?:answered|resolved|addressed|handled|covered|covers)|(?:this |the )?same (?:question|ask|concern|issue|request)\s+(?:(?:was|is|has been)\s+)?(?:already\s+)?(?:answered|resolved|addressed|handled|covered)|duplicate (?:request|ticket|conversation))\b/i;
+    const noOutstanding = /\b(?:no (?:remaining )?(?:unanswered|unresolved)|nothing remains (?:unanswered|unresolved))\b/i;
+    const ticketLinks = paragraph => [...paragraph.matchAll(/https:\/\/opendoor\.zendesk\.com\/agent\/tickets\/(\d{4,16})(?=$|[\s);\]]|[.,](?=\s|$))/g)];
+    const excluded = new Set();
+    for (const paragraph of context.split(/\n\s*\n/)) {
+      const negated = stripNegatedTicketMergeComparisons(paragraph)!==paragraph;
+      if (!rejected.test(paragraph) && !negated) continue;
+      const matches = ticketLinks(paragraph);
+      // A justified appendix decision applies to the note's candidate too.
+      // Negated historical comparisons without IDs cannot reject other pairs.
+      if (!matches.length && /\b(?:keep (?:them|tickets|these tickets) separate|(?:no|not a) (?:ticket )?merge (?:needed|required|recommended)|merge (?:unavailable|blocked))\b/i.test(paragraph)) return null;
+      for (const match of matches) excluded.add(match[1]);
+    }
+    const links = new Map();
+    for (const paragraph of [...operator.split(/\n\s*\n/),...(pendingSection===undefined?[]:[pendingSection])]) {
+      if ((!answered.test(paragraph) && (!unresolved.test(paragraph) || noOutstanding.test(paragraph)) && paragraph!==pendingSection) || rejected.test(paragraph)
+        || stripNegatedTicketMergeComparisons(paragraph)!==paragraph) continue;
+      for (const match of ticketLinks(paragraph)) {
+        if (match[1] !== String(number) && !excluded.has(match[1])) links.set(match[1], match[0]);
+      }
+    }
+    return links.size ? {kind:'related',tickets:[...links].map(([id,url])=>({id,url}))} : null;
+  }
+  function ticketMergeBlocker(value, number) {
+    // Display a saved operator explanation, not an eligibility determination
+    // or fresh status claim. Never use the customer reply or rewrite history.
+    if (!/^\d{4,16}$/.test(String(number || ''))) return null;
+    const body=String(value || '');
+    const fences=[...body.matchAll(/^```[^\r\n]*\r?\n([\s\S]*?)\r?\n```[ \t]*(?=\r?\n|$)/gm)];
+    const context=body.replace(/^```[^\r\n]*\r?\n[\s\S]*?\r?\n```[ \t]*(?=\r?\n|$)/gm,'').replace(/^>.*$/gm,'');
+    const paragraphs=context.split(/\n\s*\n/).map(part=>part.trim());
+    const labeled=/^(?:#{1,6}\s*)?(?:\*\*)?Merge (?:unavailable|blocked)(?:\*\*)?\s*:/i;
+    const explicit=paragraphs.find(part=>labeled.test(part));
+    const legacy=paragraphs.find(part=>/\bno (?:ticket )?merge (?:needed|possible)\b/i.test(part)
+      && /\b(?:is|was|already|has been)\s+(?:already\s+)?closed\b/i.test(part.replace(/\b(?:not|never)\s+(?:already\s+)?closed\b/gi,''))
+      && !/\b(?:historical|unrelated|different support episode|already merged)\b/i.test(part));
+    if (!explicit && (!legacy || fences.length!==2)) return null;
+    const explanation=(explicit ? explicit.replace(labeled,'') : legacy).trim();
+    if (!explanation) return null;
+    const links=part=>[...new Map([...part.matchAll(/https:\/\/opendoor\.zendesk\.com\/agent\/tickets\/(\d{4,16})(?=$|[\s);\]]|[.,](?=\s|$))/g)]
+      .filter(match=>match[1]!==String(number)).map(match=>[match[1],{id:match[1],url:match[0]}])).values()];
+    const exact=links(explanation),note=fences.length===2 ? links(fences[1][1].replace(/^>.*$/gm,'')) : [];
+    // An unqualified reason cannot choose between several note-only links.
+    return {kind:'blocked',explanation,tickets:exact.length ? exact : note.length===1 ? note : []};
+  }
+  function ticketMergeForRow(row) {
+    if (!row.ticketId || handled(row) || ticketResolved(row)) return null;
+    const draft = [...(row.ticketTurns || [])].reverse().find(turn=>ticketDraftBoxes(turn));
+    const run = [...(row.runs || [])].filter(run=>run.state === 'finished'
+      && !['review','maintenance'].includes(run.data?.response_kind))
+      .sort((a,b)=>(b.updatedAt || b.createdAt || 0)-(a.updatedAt || a.createdAt || 0))[0];
+    const value = draft && (!run || Number(draft.at || 0)*1000 >= Number(run.updatedAt || run.createdAt || 0))
+      ? draft.text : run?.data?.result || draft?.text;
+    const review=ticketMergeReview(value,row.ticketId);
+    return review && !root.TicketMerge?.reviewCompleted?.(row.ticketId,review) ? review : null;
   }
   function ticketResolved(row) {
     const ticket = row.ticketStatus;
@@ -777,13 +1193,15 @@
     // Live terminal status finishes the ticket's attention lifecycle, not the
     // individual request's receipts. Keep errors/unsaved guidance in its history.
     if (ticketResolved(row)) return '';
+    if (ticketMergeForRow(row)) return 'Related tickets need merge review. Nothing has been merged.';
     if (row.currentDraft) {
       if (row.pendingDraftSourceSave) return 'Your requested future-use guidance save is still unresolved.';
       return '';
     }
     const pending = pendingOutcome({route:row.run?.route || (row.category === 'notes' ? 'xa-notes' : row.category === 'escalations' ? 'xa-quick-slack' : ''), ...data});
     if (pending) return pending.headline + ': ' + text(pending.question || pending.detail);
-    if (data.note_correction && ['unresolved','submitting','unconfirmed'].includes(data.note_correction.state)) return 'The correction or its posting outcome is unresolved. Do not repeat the earlier post.';
+    const correction = noteCorrectionPresentation(data);
+    if (correction?.attention) return correction.headline + ': ' + correction.detail;
     if (row.state === 'error' || ['error','contract_error','timeout','configuration_error'].includes(data.status)) return 'The last request could not finish. Review it before trying again.';
     if (data.correction_save?.status === 'blocked') return 'Your requested guidance change has not been saved.';
     if (data.status === 'partial') return 'Only part of the request finished. Check what still needs to be done.';
@@ -811,7 +1229,8 @@
       key:`ticket:${ticket.ticket_id}`, ticketId:ticket.ticket_id, category:'zendesk',
       ticketOpenedAt:(ticket.updated || 0) * 1000,
       updated:(ticket.updated || 0) * 1000, state:ticket.running ? 'running' : ticket.interrupted ? 'error' : 'finished',
-      runs:[], ticketTurns:[], unread:false, inboxSummary:ticket.inbox_summary});
+      runs:[], ticketTurns:[], unread:false, inboxSummary:ticket.inbox_summary,
+      ticketNoteVerification:root.TicketNoteStatus?.observation(ticket)});
     for (const run of runs) {
       const id = displayKey(run, preferences), prior = groups.get(id) || {key:id, runs:[], ticketTurns:[], unread:false, updated:0};
       prior.runs.push(run);
@@ -831,6 +1250,9 @@
           row.inboxSummary = {...row.inboxSummary,created_at:ticket.inbox_summary.created_at};
         }
         row.ticketTurns = ticket.turns || [];
+        const observed = root.TicketNoteStatus?.observation(ticket);
+        if (observed && (!row.ticketNoteVerification || observed.checked_at >= row.ticketNoteVerification.checked_at))
+          row.ticketNoteVerification = observed;
         if (row.run && ticketDraftSupersedes(ticket,row.run)) {
           row.currentDraft = ticketDraftOutcome(ticket);
           row.pendingDraftSourceSave = pendingTicketCorrection(ticket.ticket_id,row.runs);
@@ -843,6 +1265,7 @@
       // A newer finished turn must not hide another turn or server-side job still working.
       if (row.runs.some(run => run.state === 'running') || workingTickets.has(row.ticketId)) row.state = 'running';
       const preference = preferences[row.key] || {};
+      if (row.run) row.category = conversationCategory(row.run, row.runs);
       const input = row.runs.find(run => run.query && !/^(?:post it|check for new replies|correct)/i.test(run.query))?.query || row.run?.query;
       row.title = preference.title || (row.ticketId ? `Ticket #${row.ticketId}` : excerpt(input, '', 65) || labels[row.category]);
       row.pinned = Boolean(preference.pinned);
@@ -886,7 +1309,7 @@
       return normalize(query).split(/\s+/).filter(Boolean).every(word => matches(row.searchText,word)
         || aliases.includes(word) || word.length >= 3 && aliases.some(alias => alias.startsWith(word)));
     }
-    return rows.filter(row => (scope === 'all' || (scope === 'attention' ? needsAttention(row)
+    return rows.filter(row => (scope === 'all' || (scope === 'ticket-merges' ? Boolean(ticketMergeForRow(row)) : scope === 'attention' ? needsAttention(row)
       : row.category === scope || row.workflowCategories?.includes(scope))) && matchesConversation(row)).map(row => {
       let part = query && [...row.parts,...(row.relatedParts || [])].find(part => matches(part.value, query));
       if (!part && (query || workflowNames[scope] && scope !== row.category)) {
@@ -933,16 +1356,21 @@
         return [id, {...item, checking:checking.has(id), stale:Boolean(item?.stale || item && now() - item.checkedAt >= 60000)}];
       }));
     }
-    function refresh(ids, force = false) {
+    function refresh(ids, force = false, priority = null) {
       const numbers = [...new Set(ids.map(String))].filter(id => /^[1-9][0-9]{4,14}$/.test(id));
-      if (inflight) return force ? inflight.then(() => refresh(numbers, true)) : inflight;
+      if (inflight) return force ? inflight.then(() => refresh(numbers, true, priority)) : inflight;
       const due = numbers.filter(id => force || !items.has(id) || items.get(id).restored || now() - items.get(id).checkedAt >= 30000);
       if (!due.length) return Promise.resolve();
       for (const id of due) checking.add(id);
       inflight = Promise.resolve().then(async () => {
         changed();
-        for (let start = 0; start < due.length; start += 100) {
-          const batch = due.slice(start, start + 100);
+        // The current ticket must not wait behind hundreds of saved records.
+        // This changes read order only; a cached hint still proves no action.
+        const foreground = due.includes(priority) ? [priority] : [];
+        const remaining = due.filter(id => !foreground.includes(id));
+        const batches = foreground.length ? [foreground] : [];
+        for (let start = 0; start < remaining.length; start += 100) batches.push(remaining.slice(start,start+100));
+        for (const batch of batches) {
           try {
             const data = await request({ticket_ids:batch});
             if (data.status !== 'finished' || !Array.isArray(data.tickets)) throw Error('Status unavailable');
@@ -972,11 +1400,20 @@
     }
     return {snapshot, refresh};
   }
-  const api = {labels, category, key, displayKey, handled, matches, excerpt, inputQuestion, reportedBlocker, escalationState, escalationReceipts, taskNotePost, workflowChecks, confirmedNoteRefresh, confirmedEscalationRefresh, pendingOutcome, sourceSavePresentation, latestTicketSourceReview, pendingTicketCorrection, ticketDraftBoxes, ticketDraftOutcome, ticketDraftFailure, ticketDraftSupersedes, status, activity, activityTime, attentionReason, needsAttention, ticketResolved, ticketOpen, ticketTone, ticketOwnership, ticketTooltip, dateGroup, group, needsResponse, awaitingAgent, awaitingAnswer, waitingOnPerson, waitRank, waitTime, replyTime, replyDraftReady, createSidebarLayout, build, filter, createStatusTracker};
+  const api = {labels, category, key, displayKey, handled, matches, excerpt, inputQuestion, hasManualPostHandoff, reportedBlocker, escalationState, escalationReceipts, taskNotePost, workflowChecks, confirmedNoteRefresh, confirmedEscalationRefresh, pendingOutcome, sourceSavePresentation, latestTicketSourceReview, pendingTicketCorrection, ticketDraftBoxes, ticketDraftOutcome, ticketDraftFailure, ticketDraftSupersedes, ticketMergeRecommendation, ticketMergeReview, ticketMergeForRow, status, activity, activityTime, attentionReason, needsAttention, ticketResolved, ticketOpen, ticketTone, ticketOwnership, ticketTooltip, dateGroup, group, needsResponse, awaitingAgent, awaitingAnswer, waitingOnPerson, waitRank, waitTime, replyTime, replyDraftReady, createSidebarLayout, build, filter, createStatusTracker};
   api.originalWorkflowId = originalWorkflowId;
+  Object.assign(api, {conversationIntent, conversationCategory});
+  api.ticketMergeBlocker = ticketMergeBlocker;
+  api.ticketHistoryLinks = ticketHistoryLinks;
+  Object.assign(api, {handledNoteTarget, noteObservation, noteObservationRefresh});
   api.canCheckNoteStatus = canCheckNoteStatus;
+  api.priorNotePost = priorNotePost;
+  api.requestedFields = requestedFields;
+  api.hqiReports = hqiReports;
+  api.noteCorrectionPresentation = noteCorrectionPresentation;
   api.contactWorkflowLabel = contactWorkflowLabel;
-  Object.assign(api, {withoutManualFormReminders, workflowTicketHandoff});
+  api.interruptedEscalationPost = interruptedEscalationPost;
+  Object.assign(api, {withoutManualFormReminders, workflowTicketHandoff, unresolvedRequirement, explicitChoiceHeading});
   Object.assign(api, {workflowNames, mentionedWorkflows, workflowActivities});
   if (typeof module !== 'undefined') module.exports = api;
   root.HistoryView = api;

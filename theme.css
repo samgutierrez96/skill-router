@@ -1,6 +1,11 @@
 /* Workflow hierarchy uses separate reading, warning and next-step surfaces. */
 #note-status-panel:not([hidden]) { display:block; padding:4px 12px; border:0; background:transparent; color:var(--text-muted,#736D68); }
 #note-status-message { margin:0; }
+/* The latest edit owns the visible outcome; an old post is history, not success. */
+#note-correction-status:not([hidden]) { padding:12px 14px; border:1px solid var(--border-strong,#DEDAD7); border-radius:8px; line-height:1.5; }
+#note-correction-status[data-outcome="attention"] { color:var(--attention-heading,#9D3032); background:var(--attention-surface,#FAE4E4); border-color:var(--attention-border,#E9C2C2); }
+#notes-badge[data-outcome="attention"] { color:var(--error-text,#C34143); }
+#note-correction-status[data-outcome="success"] { color:var(--success-text,#007F5E); background:var(--success-surface,#EBF5EE); }
 /* Small closed control; request text appears only in the user-opened bubble. */
 #feedback-context-bar { position:relative; z-index:6; flex:none; display:flex; align-items:center; gap:8px; width:auto; max-width:100%; padding:0; margin:0; }
 #request-bubble { position:relative; flex:none; min-width:0; border:1px solid var(--border-strong,#DEDAD7); border-radius:16px; background:var(--card-surface,#FFFFFF); color:var(--text-body,#403E3C); }
@@ -25,6 +30,54 @@
 #feedback-copy-text { display:block; width:100%; height:40dvh; max-height:none; border:1px solid var(--border-strong,#DEDAD7); border-radius:8px; font-size:13px; }
 #feedback-copy-fallback form { margin-top:12px; text-align:right; }
 .composer-heading { flex-wrap:wrap; justify-content:flex-start; gap:4px 12px; min-height:32px; }
+#composer-size-reset { flex:none; min-height:28px; padding:3px 8px; border:0; border-radius:6px; background:transparent; color:var(--link-color,#0040E6); font-size:11px; font-weight:500; box-shadow:none; transform:none; }
+#composer-size-reset:hover { background:var(--surface-warm,#FAF8F7); }
+#composer-size-reset:focus-visible { outline:2px solid var(--focus-accent,#0040E6); outline-offset:2px; }
+/* One bottom-anchored field. Suggestions grow above it, never below it. Size is
+   a local presentation preference, not permission to enable/disable macros. */
+.workspace[data-composer-sizing] > .conversation-body { flex:1 1 0; }
+.workspace > footer.composer-area { align-content:end; }
+.workspace > .composer-area > .composer-heading { order:10; grid-column:1 / -1; }
+.workspace > .composer-area > .macro-anchor { order:20; }
+.workspace > .composer-area > .correction-mode { order:25; }
+.workspace > .composer-area > .search { order:30; }
+.workspace > .composer-area > .hint { order:40; }
+.workspace > .composer-area > .photo-panel { order:40; }
+.workspace > .composer-area:has(> .photo-panel:not([hidden]):not([open])) > .composer-heading { grid-column:1 / 3; }
+.workspace > .composer-area > .photo-panel:not([open]) { order:10; grid-column:3; align-self:center; }
+.workspace .composer-area #query { resize:none; max-height:none; }
+/* Reading a saved thread releases unused writing space in Auto only. Long
+   unsent text still grows; a manual height remains the operator's choice. */
+.workspace[data-composer-sizing="auto"]:has(#saved-history[open]:not([hidden])) .composer-area #query { min-height:42px; }
+.workspace[data-composer-sizing="auto"]:has(#saved-history[open]:not([hidden])) .composer-heading { flex-wrap:nowrap; overflow-x:auto; }
+.workspace[data-composer-sizing="auto"]:has(#saved-history[open]:not([hidden])) .composer-heading > * { flex-shrink:0; }
+.composer-area #workflow-panel[data-layout="status"] { grid-template-rows:auto auto; gap:4px; padding:10px 14px; }
+#workflow-panel[data-layout="status"] > .workflow-panel-body { display:contents; }
+#workflow-panel[data-layout="status"] #workflow-question:empty { display:none; }
+.composer-area #workflow-panel[data-layout="actions"] { padding:10px 14px; gap:6px 10px; }
+#workflow-panel[data-layout="actions"]:has(#workflow-question:empty) #workflow-context { grid-row:2; }
+@media (max-height:480px) {
+  .composer-area #workflow-panel[data-layout="status"] { grid-template-columns:minmax(0,1fr) auto; grid-template-rows:auto; padding:6px 10px; }
+  #workflow-panel[data-layout="status"] #workflow-context { grid-area:1 / 2; }
+  #workflow-panel[data-layout="status"] #workflow-context[open] { grid-area:2 / 1 / auto / -1; }
+  .composer-area #workflow-panel[data-layout="actions"]:has(#workflow-question:empty) { grid-template-columns:minmax(0,1fr) auto auto; padding:6px 10px; }
+  #workflow-panel[data-layout="actions"]:has(#workflow-question:empty) #workflow-context { grid-area:1 / 2; }
+  #workflow-panel[data-layout="actions"]:has(#workflow-question:empty) #workflow-buttons { grid-area:1 / 3; }
+}
+/* A generous seam: the whole band is draggable, not just the pill. The tint and
+   grip appear on approach so the divider reads as movable without hovering the
+   exact pixel line. Growth stays inside the composer padding, so no control's
+   clickable box moves. */
+#composer-resizer { position:absolute; z-index:3; top:-8px; left:0; right:0; height:20px; cursor:row-resize; touch-action:none; }
+#composer-resizer::before { content:''; position:absolute; left:0; right:0; top:2px; height:10px; background:transparent; transition:background 140ms ease; }
+#composer-resizer::after { content:''; position:absolute; top:4px; left:50%; width:48px; height:4px; margin-left:-24px; border-radius:3px; background:var(--text-subtle,#9D9893); opacity:.5; transition:background 140ms ease,opacity 140ms ease,width 140ms ease,margin-left 140ms ease; }
+#composer-resizer:hover::before,#composer-resizer:focus-visible::before,
+html[data-composer-resizing] #composer-resizer::before { background:var(--surface-selected,#DFEAF8); }
+#composer-resizer:hover::after,#composer-resizer:focus-visible::after,
+html[data-composer-resizing] #composer-resizer::after { background:var(--focus-accent,#0040E6); opacity:1; width:72px; margin-left:-36px; }
+#composer-resizer:focus-visible { outline:2px solid var(--focus-accent,#0040E6); outline-offset:1px; border-radius:4px; }
+@media (prefers-reduced-motion: reduce) { #composer-resizer::before,#composer-resizer::after { transition:none; } }
+html[data-composer-resizing],html[data-composer-resizing] * { cursor:row-resize !important; user-select:none !important; }
 .composer-heading:has(#feedback-context-bar:not([hidden])) > .composer-label { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
 .composer-heading > #composer-guide-open { margin-left:auto; }
 .composer-heading > #macro-library-open { margin-left:auto; }
@@ -49,8 +102,8 @@
 .correction-receipt > details > summary strong { color:inherit; font-size:12px; }
 .correction-receipt > details > summary:focus-visible { outline:2px solid var(--focus-accent,#0040E6); outline-offset:3px; border-radius:3px; }
 .correction-receipt > details[open] { padding:8px 12px; border:1px solid var(--border-soft,#ECE9E7); border-radius:8px; background:var(--surface,#FFFFFF); }
-/* The eligible macro strip keeps its space even when it has no match. Its
-   shared stylesheet owns visibility; hiding it here makes the input jump. */
+/* The macro stylesheet owns the tray; Auto has no blank reserved strip.
+   A manually chosen panel keeps its space while suggestions change. */
 /* Ticket utilities share one line instead of a second full-height header.
    The escalation action remains selectable before any handoff. */
 .workspace:has(#ticket-header-link:not([hidden])) > .conversation-context { display:flex; flex-wrap:wrap; align-items:center; gap:6px 12px; padding-top:8px; padding-bottom:8px; }
@@ -74,6 +127,7 @@
   .workspace:has(#ticket-header-link:not([hidden])) .composer-heading > #macro-library-open { grid-area:2 / 1; justify-self:start; margin-left:0; }
   .workspace:has(#ticket-header-link:not([hidden])) .composer-heading > #call-wording-open { grid-area:2 / 2; justify-self:start; }
   .workspace:has(#ticket-header-link:not([hidden])) .composer-heading > #macro-learning-open { grid-area:3 / 1 / 4 / -1; justify-self:end; }
+  .workspace:has(#ticket-header-link:not([hidden])) .composer-heading > #composer-size-reset { grid-area:2 / 3; justify-self:end; }
   .workspace:has(#ticket-header-link:not([hidden])) .composer-heading > #composer-guide-open { grid-area:2 / 4; justify-self:end; margin-left:0; }
 }
 /* Session information stays by the workflow title, not in the reader. */
@@ -227,7 +281,7 @@ html[data-theme="dark"] {
   font-weight:500;
 }
 /* A recognizable next-step card, separate from the red outcome and white note. */
-.composer-area > #workflow-panel[data-layout="reply"] > h2::before {
+#workflow-panel[data-layout="reply"] > h2::before {
   content:'Your next step';
   display:block;
   margin-bottom:3px;
@@ -238,11 +292,60 @@ html[data-theme="dark"] {
   text-transform:uppercase;
 }
 .composer-area > #workflow-panel[data-layout="reply"] > h2 { font-size:14px; }
+/* Short pending reviews read as one outcome → answer sequence. The new-request
+   composer stays bottom anchored; long deliverables retain their action dock. */
+.conversation-body > #workflow-panel[data-placement="inline"] {
+  gap:12px;
+  margin:12px 0 16px;
+  padding:16px;
+  border-radius:12px;
+  border-left:3px solid var(--focus-accent,#0040E6);
+  box-shadow:0 2px 8px #00000006;
+}
+/* The original guarded form stays reachable while structured merge/name/email
+   questions scroll in the reader. The separate new-request field stays small. */
+.conversation-body > #workflow-panel[data-placement="form"] > #workflow-form {
+  position:sticky; bottom:0; z-index:2; padding:10px 0 0;
+  background:var(--action-surface,var(--panel));
+  box-shadow:0 -8px 0 var(--action-surface,var(--panel));
+}
+#workflow-panel[data-placement="inline"] > h2 { font-size:14px; color:var(--channel-ink); }
+#workflow-panel[data-placement="inline"][data-quiet-context="true"] #workflow-context { display:none; }
+.conversation-body > #workflow-panel[data-placement="inline"] .workflow-buttons { display:grid; grid-template-columns:minmax(0,1fr); gap:8px; }
+#workflow-panel[data-placement="inline"] .workflow-buttons > button { min-width:0; text-align:left; overflow-wrap:anywhere; }
+#workflow-panel[data-placement="inline"] #workflow-question { line-height:1.55; }
+#workflow-panel[data-placement="inline"] #workflow-form:has(.workflow-answer-details:not([open])) { padding-top:0; border:0; }
+#workflow-panel[data-placement="inline"][data-choice-buttons="true"] #workflow-continue { min-height:40px; }
+#workflow-panel[data-placement="inline"][data-choice-buttons="true"]:not(:has(#workflow-answer-details[open])) .workflow-submit-row { display:none; }
+#workflow-panel[data-placement="inline"] .workflow-answer-details > summary { padding:4px 0; font-size:12px; }
+#workflow-panel[data-placement="inline"] #workflow-help { display:none; }
+#output:has(+ #workflow-panel:is([data-placement="inline"],[data-placement="form"]):not([hidden])) {
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  gap:8px 12px;
+  padding:0;
+  background:transparent;
+}
+#output:has(+ #workflow-panel:is([data-placement="inline"],[data-placement="form"]):not([hidden])) [data-workflow-blocker] { flex-basis:100%; margin:0; padding:12px 16px; }
+#output:has(+ #workflow-panel:is([data-placement="inline"],[data-placement="form"]):not([hidden])) [data-workflow-blocker] pre { line-height:1.55; }
+#output:has(+ #workflow-panel:is([data-placement="inline"],[data-placement="form"]):not([hidden])) .original-question-response { flex:1; margin:0; }
+#output:has(+ #workflow-panel:is([data-placement="inline"],[data-placement="form"]):not([hidden])) .original-question-response[open] { flex-basis:100%; }
+#output:has(+ #workflow-panel:is([data-placement="inline"],[data-placement="form"]):not([hidden])) > button.secondary { min-height:32px; padding:5px 10px; background:transparent; font-size:12px; }
+@media (prefers-reduced-motion:no-preference) {
+  #workflow-panel[data-placement="inline"] { animation:review-reveal 160ms ease-out; }
+  #workflow-panel button.secondary { transition:background-color 140ms ease,border-color 140ms ease; }
+  @keyframes review-reveal { from { opacity:.7; } to { opacity:1; } }
+}
+@media (prefers-reduced-motion:reduce) {
+  #workflow-panel,#workflow-panel button.secondary { animation:none; transition:none; }
+}
 #workflow-panel #workflow-buttons > button.secondary {
   border:1px solid var(--action-border);
   background:var(--card-surface);
   color:var(--text-strong,#21201F);
   box-shadow:0 1px 2px #00000006;
+  transform:none;
 }
 #workflow-panel #workflow-buttons > button.secondary:hover {
   background:var(--surface-selected,#DFEAF8);

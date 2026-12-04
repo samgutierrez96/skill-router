@@ -19,6 +19,7 @@
     const resizer = document.querySelector('#thread-rail-resizer');
     const collapse = document.querySelector('#thread-rail-collapse');
     const toggle = document.querySelector('#thread-rail-toggle');
+    const toggleLabel = document.querySelector('#thread-rail-toggle-label');
     const scrim = document.querySelector('#thread-rail-scrim');
     const scroll = document.querySelector('#thread-rail-scroll');
     const title = document.querySelector('#thread-rail-title');
@@ -82,7 +83,9 @@
         const offered = available && (narrow() || collapsed);
         toggle.hidden = !offered;
         toggle.setAttribute('aria-expanded', String(open));
-        toggle.textContent = open ? 'Hide thread' : 'Thread';
+        // Update only the label span: overwriting the whole button would delete
+        // its icon and leave a bare text control.
+        if (toggleLabel) toggleLabel.textContent = open ? 'Hide thread' : 'Thread';
       }
       if (collapse) collapse.hidden = !available;
       applyWidth();
@@ -182,11 +185,12 @@
     toggle?.addEventListener('click', toggleRail);
     document.addEventListener('keydown', event => {
       const key = String(event.key || '').toLowerCase();
-      // ⌘⌥B: the secondary-panel key, because plain ⌘B already collapses the
-      // conversation sidebar and ⌘⇧B belongs to the browser. Matched on the
+      // ⌘⌥T: the thread-panel key. Plain ⌘B collapses the conversation sidebar,
+      // and Chrome reserves ⌘⇧B (bookmarks bar) and ⌘⌥B (Bookmark Manager) on
+      // Mac, so a B chord would open Chrome's own UI instead. Matched on the
       // physical key, since ⌥ changes the produced character. The key is never
       // taken from a field the operator is typing in.
-      if ((event.metaKey || event.ctrlKey) && event.altKey && !event.shiftKey && event.code === 'KeyB') {
+      if ((event.metaKey || event.ctrlKey) && event.altKey && !event.shiftKey && event.code === 'KeyT') {
         const target = event.target;
         if (target && (target.isContentEditable || ['INPUT','TEXTAREA','SELECT'].includes(target.tagName))) return;
         if (!available) return;

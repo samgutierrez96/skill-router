@@ -2,13 +2,17 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
+import HistoryView from '../history-view.js';
 const html = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
-const context = vm.createContext({});
+const context = vm.createContext({HistoryView});
 vm.runInContext(html.slice(html.indexOf('      function listedReplyDecisions('),
   html.indexOf('      function renderConfirmationDecisions(')), context);
 const decisions = question => JSON.parse(JSON.stringify(context.confirmationDecisions(question)));
 for (const label of ['Enter corrected email','Paste the permalink','Specify the address']) {
   assert.equal(context.needsListedValue({label}), true);
+}
+for (const label of ['Someone else — provide the name','Other or unknown — explain']) {
+  assert.equal(context.needsListedValue({label}), true, 'A listed unknown answer still needs its value');
 }
 for (const label of ['Send and post it','Post the note','Provide access','Use alex@example.invalid']) {
   assert.equal(context.needsListedValue({label}), false, 'an action choice is not a value-entry request');
@@ -71,6 +75,24 @@ for (const question of [
 console.log('PASS: Generic explicit confirmations split independent decisions, retain exact question scope and reject unsafe inference.');
 
 const listed = question => JSON.parse(JSON.stringify(context.listedReplyDecisions(question)));
+const numberedQuestions = 'Please answer each separately:\n\n1. Who called?\n   - Alex Example\n   - Jordan Example\n   - Someone else — provide the name\n\n2. Who uses the verified phone?\n   - Alex only\n   - Jordan only\n   - Shared by Alex and Jordan\n   - Other or unknown — explain';
+for (const text of [numberedQuestions, numberedQuestions.replaceAll('\n\n','\n'),
+  numberedQuestions.replaceAll('   - ', '- '),
+  numberedQuestions.replace('Who called?', '**Who called?**').replace('verified phone', '`verified phone`'),
+  numberedQuestions.replace('1. Who called?', '- Who called?').replace('2. Who uses', '- Who uses'),
+  numberedQuestions.replace('1. Who called?', '1. Please provide the caller name.')]) {
+  const groups = listed(text);
+  assert.equal(groups.length,2,text);
+  assert.deepEqual(groups.map(group=>group.options.map(option=>option.label)), [
+    ['Alex Example','Jordan Example','Someone else — provide the name'],
+    ['Alex only','Jordan only','Shared by Alex and Jordan','Other or unknown — explain'],
+  ]);
+  assert.doesNotMatch(groups[0].options[0].answer,/phone|Shared|only/);
+  assert.doesNotMatch(groups[1].options[0].answer,/Who called|Please provide/);
+  const detail = context.pendingDisplayDetail({question:text,detail:'Posting remains blocked.\n\n'+text});
+  assert.match(detail,/Posting remains blocked/);
+  assert.doesNotMatch(detail,/Who called|Who uses|Shared by|Someone else|Alex only/);
+}
 const bulleted = '- Was Alex the caller, using primary@example.invalid?\n- Is this number legitimately shared with Taylor, or incorrectly attached to their account?';
 assert.deepEqual(decisions(bulleted).map(item => item.options.map(option => option.label)), [
   ['Yes','No'], ['this number legitimately shared with Taylor','incorrectly attached to their account'],
@@ -186,3 +208,65 @@ for (const text of [
   'Completed work\n\n- Same person\n- Separate customer',
 ]) assert.deepEqual(listed(text),[],text);
 console.log('PASS: Numbered and bulleted asks with slash- or or-separated offers become real controls; trailing explanation, options of a prior question and option labels stay out.');
+
+const callerOffer = 'Who called—Alex Example or Jordan Example?';
+const address = '123 Example Ln, Example City, TX 76177';
+const addressOffer = `Please confirm the property address: ${address}`;
+const lookupBlocker = 'The lookup did not return a verified match, so the escalation and note remain pending.';
+for (const prompt of [callerOffer, callerOffer.replace('—', ': '), callerOffer.replace('Who called', 'Which person called')]) {
+  assert.deepEqual(listed(prompt)[0].options.map(option => option.label),
+    ['Alex Example','Jordan Example','Someone else — provide the name']);
+  assert.equal(listed(prompt)[0].ask,true);
+}
+assert.deepEqual(listed('Who called—Stephanie Or Paul or Jordan Example?')[0].options.slice(0,2).map(option=>option.label),
+  ['Stephanie Or Paul','Jordan Example']);
+const addressPrompt = `Jordan Example is the caller. ${addressOffer}. ${lookupBlocker}`;
+assert.deepEqual(listed(addressPrompt)[0].options, [
+  {label:'Confirm address',answer:`Confirmed address: ${address}`},
+  {label:'Enter corrected address',answer:'Enter corrected address'},
+]);
+assert.equal(context.needsListedValue(listed(addressPrompt)[0].options[1]),true);
+assert.equal(listed(addressOffer+'?').length,1);
+assert.equal(listed(addressOffer).length,1,'An imperative needs no question mark');
+assert.equal(listed(addressOffer.replace('Example Ln', 'Example St.')).length,1,'Street abbreviations do not truncate the value');
+assert.equal(listed(addressOffer.replace('TX 76177', 'OR 97035')).length,1,'The state OR is not an alternative delimiter');
+assert.equal(listed(callerOffer+'\n\n'+addressOffer).length,2,'Caller and address stay independent');
+assert.doesNotMatch(listed(callerOffer)[0].options[0].answer,/address|merge|post|confirm/i);
+assert.doesNotMatch(listed(addressPrompt)[0].options[0].answer,/verified|match|sent|posted|Jordan/i);
+const remaining = detail({detail:addressPrompt,question:addressPrompt});
+assert.match(remaining,/Jordan Example is the caller/);
+assert.match(remaining,/lookup did not return a verified match/);
+assert.doesNotMatch(remaining,/Please confirm|123 Example/);
+assert.doesNotMatch(remaining,/\.\s*\./,'Removing a displayed confirmation leaves no stray punctuation');
+assert.equal(listed(callerOffer+'\n\nPlease confirm the street address.').length,1,'Unknown facts do not become confirmations');
+for (const prompt of [callerOffer,addressOffer]) {
+  for (const quoted of [`The customer said: ${prompt}`, `“${prompt}”`, '> '+prompt, '```\n'+prompt+'\n```']) {
+    assert.deepEqual(listed(quoted),[],quoted);
+  }
+}
+for (const prompt of [
+  'Who called—Alex Example or Alex Example?', 'Who called—Alex Example or post the note?',
+  'Who called—Alex Example or Jordan Example?'.replace(' or ', ' and '),
+  'Please confirm the property address.', 'Please confirm the property address: unknown.',
+  addressOffer+' or another property?', addressOffer+' if it is the right one.',
+  addressOffer.replace('123 Example', '123 Example or 456 Other'),
+  'Do not '+addressOffer, 'If it matches, '+addressOffer,
+]) assert.deepEqual(listed(prompt),[],prompt);
+console.log('PASS: Direct caller alternatives and supplied-address confirmations become scoped controls; unknown facts, lookup blockers, quotes and conditional values remain separate.');
+
+for (const prompt of [
+  'Should I use the retained case, with the assigned advisor, or did you intend a different case?',
+  'Should I use the retained case or should I leave it pending?',
+]) {
+  const [decision] = decisions(prompt);
+  assert.equal(decision.question,prompt);
+  assert.equal(decision.options.length,2);
+  assert.ok(decision.options.every(option=>option.answer.startsWith(`Regarding “${prompt}”: `)));
+  assert.doesNotMatch(decision.options[0].answer,/Yes\.|confirmed|sent|posted/);
+  for (const quoted of ['The customer asked: '+prompt,'“'+prompt+'”','> '+prompt,'```\n'+prompt+'\n```']) {
+    assert.deepEqual(decisions(quoted),[],quoted);
+  }
+}
+assert.deepEqual(decisions('Should primary@example.invalid or alternate@example.invalid be primary?'),[],
+  'A shared-predicate email alternative cannot become a binary confirmation');
+console.log('PASS: Qualified, explicitly offered alternative clauses become scoped buttons without inferring yes/no, identity or action receipts.');

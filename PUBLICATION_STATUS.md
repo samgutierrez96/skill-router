@@ -1,3 +1,1545 @@
+# Screen regression repair validation — passed, December 4, 2026
+
+All ten earlier screen-validation blockers below are resolved. This snapshot is
+validated for Sam's requested PR #16/main integration. The active canonical
+application workspace contains the same repairs; its branch/index and unrelated
+work remain preserved.
+
+Real fixes cover stale Solved/Done status after a new inbound, retaining exact
+confirmed submission receipts during a later unavailable/reopened status check,
+independent pending questions after note verification, concrete drafting errors
+surviving inbox refresh and a 44px Draft reply click target. Current ticket status
+still proves neither sending nor posting. Original-caller/version guards, exact
+approval, uncertain-action holds, duplicate protections and unsent text remain.
+
+Older fixtures now assert the accepted readable escalation overview, retained
+workflow controls, single wide/narrow conversation surfaces, truthful corrected-
+draft wording and retired post-solve approval. They do not restore the old UI or
+skip action checks. See design/publication-regression-repairs-2026-12-04.md for
+the cause-by-cause repair and test-assumption review.
+
+Definitive combined checks:
+
+- 175/175 JavaScript suites pass, including all ten original failures and the new
+  exact-ticket status reconciliation/coalescing/isolation/no-loop regression.
+- Full safe Python discovery: 1,512 tests, zero failures/errors, one optional SDK
+  skip. All 42 merge/operator/transport checks pass separately with the configured
+  connector interpreter, including that SDK protocol case.
+- Required submission handlers, 17 routing cases and nine fast paths pass.
+- Indexed publication guard, reviewed changes, syntax and whitespace checks pass.
+- Desktop/light and narrow/dark synthetic handoffs were inspected. The Opendoor
+  brand skill kept the target-size fix within the existing visual design.
+
+An earlier full backend rerun encountered a stale frozen dependency snapshot
+while separate accepted Escalations/account-merge maintenance was updating its
+owners. It was not treated as a Router pass or suppressed. After those source,
+mirror and inventory updates became consistent, the definitive full run above
+used the current canonical agent-skills repository. All 288 dependency/hash checks
+pass and their combined fingerprint is unchanged before/after validation:
+`8f4619984ae0c8196eec14332c9a4715743a7a9eb5fa83c2b29cda55ff6f6ecd`.
+Those unrelated skill edits are not included in this Router publication.
+
+Validation uses configured local authoritative skills and isolated synthetic
+state/headless browsers, not a clean hosted install or fresh-model/live-customer
+acceptance. No production conversation, customer record, service restart, working
+browser refresh or send/post/merge action was performed by these repairs. Backend
+source is unchanged by this repair; load the frontend changes only with an
+operator-controlled refresh after preserving unsent work. Publication outcome
+and remote verification are recorded in PR #16.
+
+# Publication validation — December 4, 2026
+
+Sam explicitly requested early publication to main. The reviewed agent-skills
+snapshot merged through PR #33 at
+`0b10e5a8cc00e7018cdf1fe498ec21699e868764`; fetched remote main and its complete
+tree match the active skills snapshot. Router publication remains blocked.
+
+Reconciled the current Router files with main and existing PR #16 in a separate
+physical checkout, preserving the active `codex/work` branch and index. The
+current application snapshot is committed at `6189c23`. Retained the existing
+publication-only README redaction; local customer-specific history remains local.
+No production customer conversation, request, browser or service was operated.
+
+Publication preparation fixed two stale source references without changing
+workflow policy: regenerated the 53-entry call-wording bundle from the verified
+Notes owner (only the CNML context changed), and reviewed the unchanged topic-only
+escalation macros against current owner sections before refreshing their evidence
+fingerprint. Also repaired missing actual-code dependencies in the confirmation
+and New chat VM fixtures, loaded current assets through the shared synthetic
+server for the adaptive-composer fixture, and honored the configured canonical
+repository/real path in three provenance tests. The active canonical workspace
+contains the same focused preparation fixes.
+
+Definitive combined validation uses authoritative local skills and isolated
+synthetic state, not a clean hosted environment or fresh-model/live acceptance:
+
+- Full safe Python discovery: 1,512 tests, zero failures/errors, one optional SDK
+  skip. The configured connector interpreter separately passes all 42 merge,
+  operator and transport tests, including that SDK protocol case.
+- Required submission-handler checks, 17 routing cases and nine fast paths pass.
+- All 174 JavaScript suites were rerun: 164 pass; ten remain failing below.
+- Indexed publication guard, reviewed additions and whitespace checks pass.
+- An additional app-venv attempt lacked PyYAML; the definitive full run above
+  used the existing system Python dependencies. Nothing was installed.
+
+Remaining screen-validation blockers (not waived or rewritten to force a pass):
+
+1. `test_automatic_message_drafts.mjs:362`: completed submission marker persists
+   after a synthetic new inbound reopens the ticket.
+2. `test_customer_message_chain.mjs:95`: compact draft-action target height
+   falls below the fixture's comfortable-click target.
+3. `test_escalation_post_recovery.mjs:75`: passive recovery panel exceeds the
+   compact-height expectation (122.5px in the first scenario).
+4. `test_note_only_conversation_ui.mjs:62`: expected retained escalation
+   controls are hidden.
+5. `test_note_status.mjs:186`: the old lookup question remains instead of the
+   independent email question after read-only note verification.
+6. `test_notes_reuse.mjs:183`: expected “not posted” wording differs from the
+   current “Not saved to OpsHub” corrected-draft status.
+7. `test_ticket_handoff_layout.mjs:71`: expected incoming-message summary
+   remains hidden and times out.
+8. `test_ticket_preflight.mjs:96`: generic drafting-failure display replaces
+   the fixture's concrete connection-unavailable explanation.
+9. `test_ticket_review.mjs:230`: saved-draft lookup-failure display times out.
+10. `test_ticket_submit.mjs:171`: status-only confirmation times out in the final
+    combined rerun. An earlier run stopped at the internal-note confirmation
+    on line 140; neither outcome is treated as passing.
+
+Review each against accepted behavior, repair real defects or demonstrably stale
+fixture assumptions, and validate the combined result before merging PR #16.
+The required submission suite is now passing, but this does not waive failures
+in the broader UI suites. Router main remains
+`9f3502e496c69e7e4c32d6bc884a638f27966e0b`; a pushed review branch is not main
+integration. No service activation or live repair is authorized by this check.
+
+# Merge preview / normal-send fix — local, December 3, 2026
+
+Saved locally in canonical Skill Router on existing `codex/work`. Fetched origin
+and compared the merge source/history on main and work; preserved the newer
+local neutral-card/recovery behavior and all unrelated work. No commit, push or
+main integration; publication validation remains with the scheduled 7 p.m. task.
+
+`ticket-merge.js` now reconciles superseded unsubmitted previews for the same
+source and ignores late responses that would resurrect retired holds or
+downgrade verified completion. It retains independent accepted/uncertain merges,
+different sources, closed-source guards and uncertain draft/submission holds.
+Preview focuses and reveals ticket/conversation evidence; missing/mismatched
+preview data cannot expose consent or confirmation. No business-rule changes.
+
+Passing: new pure receipt-state regression (red before the patch); 37 isolated
+Python merge/follow-up tests; synthetic preview/action UI including small-screen
+visibility and missing-data guards; full-page stale-preview recovery through
+normal exact review and one explicitly approved simulated send/solve for both
+email and SMS; optional follow-up UI; submission handlers; 17 routing and nine
+fast-path cases; syntax and whitespace checks. New state regression also runs
+through the standard submission-handler check. All data and transports synthetic.
+
+Known separate validation limitation: unchanged `scripts/test_ticket_submit.mjs`
+times out at line 171 waiting for status-only feedback. That fixture does not
+load the changed merge script. Left unrelated implementation/tests intact; do
+not report the broader suite green. Initial expanded recovery fixture also
+reported Open after simulating Solved; corrected that synthetic status response
+and reran successfully, without changing application submission behavior.
+
+Static-screen update only: no service restart needed. Existing open tabs require
+an operator-controlled idle refresh, preserving unsaved work. No live page refresh,
+customer/ticket/workflow continuation, persisted-state repair, send/post/merge,
+model turn, credentials change or service restart was performed.
+
+# Held/internal-only reply intent — local, December 3, 2026
+
+Fixed the transport interpretation of held/internal-only customer-reply
+deliverables. Whole operator placeholders are private regardless of exact
+wording; an escalation, private note or draft-update headline does not decide
+whether to contact the customer. Frontend tabs/history/defaults and independent
+server review/final-submit validation agree through a shared 42-case synthetic
+contract. An old public approval and automatic Solved default cannot survive a
+held revision. Preserve explicit safe choices, uncertain receipts and staged
+files; block unsafe review rather than discard/move attachments. Do not edit the
+workflow's business rules, draft text or saved customer conversations.
+
+All 118 focused isolated Python checks, the 42-case JavaScript contract,
+saved-draft history, submission handlers, 17 routing/nine fast-path cases,
+four synthetic headless browser suites, syntax and whitespace checks pass.
+Browser suites: ticket_reply_selection, draft_tabs, disposition_revision and
+ticket_note_only_completion. Final reply-selection timing was 2,661 ms monotonic
+with zero live requests; this is fixture timing, not a live-work performance claim.
+The first expanded UI run timed out on a select in a closed dialog; corrected
+the fixture to reopen Disposition and verified final reruns. Full-suite and
+publication validation remain with the scheduled sync, not claimed here.
+
+Fetched origin/main is 9f3502e496c69e7e4c32d6bc884a638f27966e0b. Confirmed
+the root repository owns these application files and compared the existing
+remote parser/history with the locally advanced working source. Preserved
+codex/work and unrelated local changes; no canonical skill/mirror edits were
+needed. Saved locally for the 7 p.m. America/New_York task, not yet committed,
+pushed or integrated. Activation requires a separately approved idle Router
+restart. No live browser/tab/composer, customer/ticket/workflow, persisted state,
+send/post, action replay or service restart was changed or performed.
+
+# Escalation reference continuity — local, December 3, 2026
+
+Saved the general internal-note wording rule in the registry/inventory-selected
+Zendesk skill and output adapter, not a Router business-rule overlay. Both
+active/canonical pairs and ownership hashes agree. Slack/thread and filed-ticket/
+report references belong in the internal-note box with their actual status,
+including later revisions; neither an unsent form nor a search hit proves filing.
+
+Application changes in server.py, workflow_switch.py and ticket_chats.py carry
+uniquely bound same-ticket child outcomes into subsequent drafts, preserve
+structured report receipts during compaction and invalidate reuse when related
+evidence changes. Evidence collection is read-only and bounded; conflicting
+parent bindings stop drafting. No active-tab fallback, external write or child
+continuation. Local exact saves remain unchanged.
+
+All 265 focused isolated Python tests pass, including ten new regressions.
+Submission handlers, 17 routing/nine fast-path cases, skill validation and both
+whitespace checks pass. An initial focused invocation named a nonexistent Python
+module for a JavaScript-only test; the corrected 265-test run is green. These
+are provider-free checks using configured local owners, not live-model behavior.
+Fetched main remains Router 9f3502e496c69e7e4c32d6bc884a638f27966e0b and
+agent-skills 085ce4584d00da5f0bf655535b5218aa24cae1fa. Existing local changes
+and branches are preserved. Full/publication validation and integration remain
+with the scheduled 7 p.m. sync; no commit or push. Backend activation still needs
+explicit idle-restart permission. No live case/chat/composer/browser/service,
+customer action, saved conversation or posting outcome was changed or replayed.
+
+Activation follow-up: Sam explicitly authorized the idle restart. The active
+connection cleared without interruption; two final checks found zero running
+requests/tickets/Escalations/tasks/Notes, checking/submitting action entries and
+established service connections, with stable state/source/launch identity.
+Gracefully replaced the exact port-4178 service (84547 -> 86912) with unchanged
+executable, arguments, environment, workspace and existing append-only log.
+Replacement health and launch identity passed; the three changed application
+source hashes match the tested versions. All 8,789 checked non-log saved-state
+files are unchanged, with zero additions/removals; volatile Zendesk pacing files
+were excluded. Backend activation is complete. No live browser refresh, customer
+lookup, model turn, conversation/composer edit, workflow continuation, send/post,
+refile or retry. Only the local activation record was updated afterward; GitHub
+publication and main integration remain with the existing evening task.
+
+# Reply-rail requester verification — local, December 3, 2026
+
+Fixed the operator API ticket read returning requester_id without its contact
+profile. The shared transport now validates the exact returned ticket, reads
+only that requester's current user record under the same verified operator,
+checks the returned user ID, and exposes only ID/name/email/phone. Both OpsHub
+SMS and linked-ticket history retain their independent contact/current-profile,
+ambiguity and stale-response guards. Existing embedded contacts and draft/card
+links cannot bypass verification. Missing contacts remain unresolved; mismatched
+profiles and failed/rate-limited reads fail closed without new automatic retries.
+No inbox-wide profile lookup, persistent identity cache or workflow rule added.
+
+Reproduced the missing-profile failures before implementation. All 127 focused
+isolated Python checks pass, including nine new regressions for exact binding,
+minimal fields, stale contacts, bad IDs/profiles, rate-limit propagation, missing
+contacts, rail-preview/OpsHub contact agreement, closed linked history and a
+different linked requester. Submission handlers, 17 routing/nine fast-path cases,
+the isolated linked-history browser fixture and whitespace checks pass. Browser
+checks reused cached Playwright via NODE_PATH after its initial missing-module
+error; no dependency install or working-browser connection. Full publication
+validation stays with the existing scheduled task; no full-suite/live claim.
+
+The owning source is this repository root. Confirmed remote main remains
+9f3502e496c69e7e4c32d6bc884a638f27966e0b and compared both operator files with
+that revision; changes are limited to this fix and its synthetic regressions.
+Preserved existing local work and `codex/work`; no commit/push/main integration.
+Saved locally for the existing 7 p.m. America/New_York sync. Activation still
+requires separately approved idle service restart. No live ticket/chat/composer,
+customer, workflow, browser, runtime-state repair, send/post/merge or restart.
+
+Activation follow-up: Sam explicitly authorized the idle restart. One active
+request/Notes lane was allowed to finish without interruption. Two final idle
+checks showed zero running requests/tickets/retained workflows/Notes lanes,
+checking/submitting journal entries and established service connections, with
+stable saved-state hashes. Gracefully replaced only the verified Router listener
+(75524 -> 84547), retaining the exact executable, arguments, environment, working
+directory and existing append-only log destination. The replacement passes
+runtime health and launch-identity checks. All 8,789 checked non-log saved-state
+files are hash-identical; zero added/removed/changed files. Only volatile Zendesk
+pacing files were excluded. No live browser/tab refresh, customer lookup, saved
+conversation/history/composer edit, model/workflow continuation, send/post/merge
+or action retry occurred. Backend requester fix is active; local source/document
+save remains awaiting the scheduled GitHub sync, with no commit/push/integration.
+
+# Independent OpsHub links and no-reply stage context — local, December 3, 2026
+
+Fixed missing-property and existing-property-URL gates that suppressed the ticket
+requester's independent customer-link lookup. The read-only endpoint now accepts
+an exact ticket without draft address text, verifies that ticket/requester, and
+uses only an address-headed subject for a bounded exact property match. Current
+customer reads replace event-feed-only identity checks. Independent failures,
+ambiguous/full search results, unsafe URLs, identity conflicts, changed versions
+and late replacement-panel responses do not become verified links or stage facts.
+Unattempted draft evidence and actual lookup failures have distinct display text;
+concrete sanitized blockers remain visible. Session caches expire and coalesce
+same-case reads. Copy boxes, composers and saved history remain unchanged.
+
+The inventory-selected Zendesk rules, fast index and STOP recipe now retain both
+matched links and the verified current process/exact header stage, original check
+time and palette namespace for known-property no-reply work. Active sources and
+agent-skills mirrors/hashes agree. This is a narrow source correction, not a Router
+workflow overlay or a change to no-contact/action boundaries. Existing theme-aware
+OpsHub palette matching remains in place and is tested with no-reply drafts.
+
+Validation: 139 focused source/transport checks; the final 18 focused resolver,
+HTTP and preview tests; provider-free enrichment/cache/version regressions;
+synthetic headless context and preview fixtures; all 61 typed status mappings,
+14 acquisition header states, submission handlers, 17 routing/nine fast-path cases,
+both skill validators, indexed publication guard and whitespace checks pass.
+The full isolated suite ran 1,472 tests with one skip and the two already-documented
+unrelated Notes saved-wording / Escalations runtime-topics fingerprint failures.
+Those owners/bundles were not changed. Not a live or fresh-model retrieval claim.
+
+No live ticket/customer/chat/composer/browser action, persisted-state repair,
+service restart, commit, push or main integration. Python endpoint activation
+awaits a separately approved idle Router restart. Saved locally on the existing
+Router and agent-skills branches for the 7 p.m. America/New_York sync. The legacy
+Zendesk project remote returned Repository not found; its active files are still
+matched to their inventory-established agent-skills canonical distribution.
+
+# Rollback: completed-thread guard restored — local, December 3, 2026
+
+Sam identified the reported request as a different caller/case entered in an
+already completed escalation, then explicitly requested rollback of the newly
+added permissive follow-up behavior. Surgically reverted only that implementation
+from `escalations.py` and `server.py`: classifier/exception, completed action
+phases, related note-status scoping and the runtime feature flag. Preserved all
+earlier accepted local work, existing identity/recovery/duplicate guards, owning
+skill sources and customer history. No persisted workflow used the removed
+per-phase fields, so no data migration or saved-record edit was needed.
+
+Replaced the obsolete follow-up-acceptance test file with three synthetic guard
+regressions and action/text variants. They verify completed-thread rejection
+before owner/model dispatch, a separately created workflow without inherited
+identity, and actual HTTP rejection preserving the original completed record.
+All 172 focused Python tests, submission handlers, 17 routing cases, nine fast-
+path cases and whitespace checks pass. Full-suite publication validation stays
+with the scheduled sync; the preceding run's two source-freshness failures below
+are not claimed resolved. Saved locally in the canonical workspace on preserved
+`codex/work`; no commit, push or main integration.
+
+The earlier implementation and activation below are historical and superseded
+by this explicit rollback. Activation follows the authorized idle-only restart;
+no customer workflow, send, post, merge, history repair or browser operation is
+authorized or performed by the rollback.
+
+Rollback activation completed: fresh idle request/workflow/caller/submission
+and connection checks passed. Replaced only the verified port-4178 service
+(73044 -> 75076), preserving its executable, arguments, environment, working
+directory and log destination. Runtime health is good and no longer advertises
+`escalation_completed_followups`. All 8,782 checked non-log saved-state files
+have identical hashes with zero additions/removals. No working browser/tab,
+customer record, conversation, composer or external action was operated. No
+frontend refresh is necessary for this backend rollback. GitHub remains queued
+for the existing end-of-day synchronization.
+
+# Superseded: completed escalation follow-ups — local, December 3, 2026
+
+Reproduced the blanket completed-workflow rejection with synthetic tests before
+editing. A substantive same-case free-text follow-up now reaches its retained
+owner/session. Prior receipts are archived as completed action phases instead
+of blocking the new request or falsely confirming it. The original workflow,
+caller/property binding, saved conversation and original receipts are preserved.
+New phases cannot consume archived note IDs, echoed receipt markers or an old
+saved note through automatic readback. Note-status matching is scoped to the
+new phase's saved request and action time. Generic post/send/retry controls and
+acknowledgements do not open a new phase. Source/provider/inflight/version and
+duplicate-request guards remain; stale direct-post tokens are not reused.
+
+Passing: 178 focused isolated Python tests, including nine new synthetic tests
+and a real HTTP saved-chat continuation; the submission-handler suite; 17 routing
+and nine fast-path cases; whitespace checks. The full isolated Python suite ran
+1,461 tests with one skip and the same two already-documented source-freshness
+failures: saved Notes wording bundle versus owner (`test_call_wording`) and the
+Escalations runtime-topics evidence fingerprint (`test_request_macro_sources`).
+Neither source/display bundle was changed by this fix. After the final scoped
+status-time adjustment, all 31 follow-up/note-status tests pass. No all-green
+full-suite claim. Tests use locally configured owning packages, not clean hosted
+dependencies or live/model acceptance.
+
+Canonical owner remains samgutierrez96/skill-router at this repository root.
+Preserved `codex/work`, existing accepted local changes and all owning skill
+packages. Saved locally only; no publication validation, commit, push or main
+integration. Publication stays with the existing 7 p.m. synchronization.
+
+Activation requires explicitly approved idle restart. No live service/browser
+was operated, no saved customer record/history/composer was edited, and no
+customer workflow, Slack action or note post was run or replayed.
+
+Activation follow-up — December 3, 2026: Sam explicitly approved restart. A first
+preflight detected saved-state movement and stopped before shutdown. Fresh idle
+checks then confirmed zero running requests/workflows/caller lanes, checking or
+submitting action-journal entries, and established request connections. Replaced
+only the verified port-4178 service (64989 -> 73044), preserving its executable,
+arguments, environment, working directory and existing log destination. Runtime
+health now confirms `escalation_completed_followups: true`; all 31 focused
+follow-up/note-status tests also pass with the new read-only capability flag.
+All 8,782 checked non-log persisted files are hash-identical across restart,
+with zero added/removed files. No browser/tab refresh, saved-chat edit, customer
+workflow continuation, send/post/merge or case retry occurred. The server-only
+fix is active without a frontend refresh. No GitHub publication was performed;
+the scheduled end-of-day sync remains pending.
+
+# Retry stays on the failed call — local, December 3, 2026
+
+Legacy Verify-loop follow-up: the reported page retained client-only verification
+rejections created before startup markers existed. Follow only their explicit
+chat_binding parent chain with matching original workflow until the original
+unstarted Notes record is reached; never infer a caller from matching contact,
+display grouping, a search result or the active session. Cycles/missing parents,
+cross-workflow lineage, persisted attempts and originals with submitted turns
+stop that recovery. Server-side original/version/no-turn/newer-work checks still
+authorize every startup retry. Generic Verify remains read-only, not a post.
+
+The strict isolated page test now covers two legacy Verify rejection revisions,
+recovery to the exact original saved ID, and a started-call negative. The first
+new fixture exposed legacy local errors being misclassified as newer executed
+work; the corrected same-lineage handling passes, as do submission handlers and
+whitespace checks. No backend implementation change, restart, working-browser
+action, customer retry/post or conversation repair occurred. Scoped original
+metadata was read without exporting the real record into a fixture. Local save;
+the end-of-day publication schedule remains unchanged.
+
+Identity-rejection follow-up: the first follow-up tested undefined versions but
+missed the finite Date.now fallback used by run completion. Startup Retry now
+always resolves the original saved server version; an unsaved rejected retry
+retains its original anchor and cannot replace that anchor with its own missing
+server ID through shared chat binding. The recovery button stays attached to
+the original note after rejection, and its pending lock is released even when
+the newly rendered rejected child is selected. Local rejected children do not
+masquerade as newer server-executed attempts; server history still rejects real
+newer/running/uncertain or completed work. No action/identity gate was removed.
+
+The synthetic page transport now actually rejects mismatched versions/IDs,
+instead of accepting every mocked run. It covers a finite wrong fallback,
+HTTP-400 rejection, a second Retry, exact original binding and lock re-enablement.
+The extended fixture, submission, Notes concurrency and parallel saved-resume
+checks pass. All 84 focused backend/history/continuity tests pass, including
+explicit wrong-child HTTP rejection followed by a correct original-bound retry.
+No backend implementation changed in this follow-up; no restart is required.
+Read-only service history/error metadata was scoped to the reported original
+request; no saved case was repaired, prompt submitted, note retried or posted.
+No working browser was operated. The current client source is served from disk;
+operator-safe refresh remains necessary. Saved locally; scheduled sync pending.
+
+Frontend follow-up after the reported no-op: the earlier finite-version guard
+could silently reject client-owned early startup failures whose response omitted
+history_updated_at; ordinary polling intentionally retained those client-owned
+objects. A synthetic real-page missing-version regression failed before the
+follow-up and now passes. Retry resolves only its original ID/query/origin in
+read-only saved history, verifies the explicit no-turn evidence and version,
+rejects newer metadata without overwriting it, and reports checking/failure
+feedback rather than silently swallowing a rejected start. A per-request guard
+survives replacement objects/history polls, and the bound isolated retry no
+longer waits for an unrelated global Notes-preparation promise. Blocker feedback
+survives same-version status rendering. No action is submitted by opening history.
+
+Passing follow-up checks: extended actual-page Retry fixture (missing version,
+unrelated failed preparation, missing saved record, blocker persistence, changed
+version during read, original binding, stale/duplicate/navigation/background
+guards), submission handlers, concurrent Notes and parallel saved resumes, and
+whitespace checks. No backend change/restart is needed for this follow-up. Browser
+inventory exposed no native Chrome DOM connection; no live UI was operated or
+fallback connection invented. Scoped saved-request metadata and service/assets
+were inspected read-only; no real record was copied into fixtures. No customer
+conversation, composer, note or posting outcome was changed, no customer retry
+was submitted, and no working tab was refreshed. Local save only; publication
+remains with the scheduled 7 p.m. synchronization.
+
+Fetched origin and reconciled the existing remote Retry/history implementation
+with the newer accepted local work. Router owns this transport fix. Canonical
+source is this repository-root workspace; preserved `codex/work`, unrelated
+changes and all owning skill packages. No commit, push or main integration;
+publication checks remain with the daily 7 p.m. America/New_York sync.
+
+The recording's navigation failure was reproduced with the actual Retry handler
+and request preflight in isolated synthetic memory before editing. The new
+versioned Notes-startup retry sends no global current-session status lookup.
+Backend validation recovers only the original saved shorthand/action limits,
+requires explicit no-turn startup evidence, rejects caller/context injection,
+and claims the saved version under the history insertion lock. Execution gets
+an independent Notes lane, never another caller's active runtime. UI pending
+work selection cannot fall back to the current caller when saved identity is
+missing. Rolled-back prior-caller snapshots cannot group a failed new request
+with the old caller or trigger its note-status check. Old services fail closed.
+
+Passing: six new synthetic backend tests, 78 existing focused Notes/history/
+continuity/resume tests, submission handlers, new real-page headless Retry test
+(parallel caller, old service, stale control, double click, typed retry, unsent
+input, background completion and navigation during a capability read), Notes
+concurrency, four parallel saved resumes, ticket failure isolation, 17 routing
+and nine fast-path cases, and whitespace checks. Initial direct browser-test
+invocation lacked Playwright on the default Node search path; using the bundled
+dependency runtime resolves it. No dependency was installed or cache edited.
+These are isolated fixtures with locally configured authoritative sources, not
+live/model acceptance or a rerun of the full publication suite.
+
+Activation requires explicit approval for an idle service restart and an
+operator-safe refresh after preserving unsent work. Neither occurred. No live
+customer conversation, saved caller, working composer, post/send/merge action or
+browser was operated. Supplied recording frames remain outside repository source.
+
+Activation follow-up — December 3, 2026: Sam explicitly approved the idle
+restart. After rechecking zero running request/caller/workflow markers, active
+action submissions and established request connections, replaced only the
+verified port-4178 server (20173 -> 64989). Preserved its executable, arguments,
+environment, working directory and existing log destination. Read-only runtime
+health advertises `bound_notes_startup_retry`; served index/history assets
+byte-match the canonical local files. All 8,779 checked non-log saved-state files
+retain identical hashes, with zero added/removed files. An initial idle-check
+script rejected a nested state object before any stop/write; the corrected
+check completed before shutdown. No working page was refreshed and no customer
+request, send, post, merge or retry was run. Operator-safe page refresh remains
+to load the client fix. Local activation is complete; GitHub publication remains
+with the scheduled synchronization, without a commit/push in this turn.
+
+# Manual-send Post it recovery — local, December 2, 2026
+
+Saved application-owned changes in the canonical repository-root workspace on
+preserved `codex/work`, after fetching origin and reviewing the remote handoff
+implementation/history against accepted newer local work. Existing unrelated
+changes are preserved. No owning skill, distribution mirror or inventory hash
+was edited; no commit, push or main integration was performed. Publication
+remains with the scheduled synchronization; this is not a synchronized claim.
+
+The shared display/backend handoff grammar now recognizes existing/saved/pending
+draft wording and named Slack channels. A send-then-Post-it command is not an
+unknown fact. A saved escalation can offer the explicit note-only button even
+without a connector draft ID when its own output offers that concrete handoff;
+it does not create a second draft or assert delivery. Quoted/copy-box/negative
+text cannot create that no-ID control. The familiar Post it button and existing
+Opendoor styling are retained; its helper explains the manual-send/check/missing-
+note sequence. Real questions, independent answers, original workflow identity,
+source/recovery checks, receipts and stale/duplicate-action guards remain.
+
+The new regressions first failed against the prior wording and restart guard.
+Passing: three backend handoff/restart tests; all 189 focused escalation tests;
+isolated headless action-handoff fixtures across Notes/tasks/Escalations, missing
+draft IDs, old/new question slots, source/recovery/posted guards, exact action
+binding and stale/double clicks; prose/numbered choices; pending outcomes;
+escalation workspace; lockbox/manual-form handoffs; submission handlers; and
+17 routing/nine fast-path checks. The submission DOM stub now provides the
+previously missing requestAnimationFrame API; real layout remains covered by
+browser fixtures. The synthetic Post it preview was visually inspected. No
+working Chrome or live connector was used.
+
+Full isolated Python discovery ran 1,446 tests in 80.6 seconds with one skip,
+two failures and one error, outside these changed files: saved wording differs
+from its registry-selected owner (`test_call_wording`); runtime-topics fingerprint
+differs (`test_request_macro_sources`); shared OpsHub context has a stale canonical
+inventory hash (`test_appointment_continuation`). Those owning sources/inventory
+were not modified here. This is not an all-green-suite or clean-hosted/model/live
+acceptance claim; tests use locally configured authoritative skill packages.
+
+Full activation requires an explicitly approved idle backend restart and safe
+page refresh. Neither occurred. Maintenance made no live customer-conversation,
+unsent-composer, saved-case, draft, Slack-send or OpsHub-post changes and did not
+continue/replay the screenshot's completed workflow.
+
+# Home Visits before missing-slot intake — local, December 2, 2026
+
+Corrected the inventory-selected shared opshub-context owner in agent-skills and
+its installed local copy, not a Router workflow overlay. Incomplete/missing
+caller-event schedule evidence now takes the focused same-property Home Visits
+fallback before asking the XA. Match the original caller, appointment context,
+status and actual slot; use only a needed linked detail. Sufficient evidence
+skips browsing. Real permission/background-browser blockers, no-new-lookups,
+ambiguity, original case/action scope and completed receipts remain independent.
+The shared browser-navigation owner still controls transport, background-window
+and focus safety. No live lookup, booking, note post or conversation was run.
+
+Canonical ownership and the four affected active/canonical records were checked
+against fetched agent-skills main before editing; required local mirrors and
+inventory hashes now agree. Existing unrelated work and branches are preserved
+(Router codex/work; agent-skills codex/zendesk-current-refresh). Seven new
+synthetic cases plus three revised event-only expectations cover the fallback
+and its failure boundaries. The test-only browser:* trace names describe UI-read
+milestones, not callable APIs. The Router regression now checks both shared
+references invalidate Notes/Escalations revisions while remaining on demand.
+
+Passing: 141 focused isolated Router tests; 31 note-validator tests, including
+44 scheduling fixtures and mutation/trace rejection; 41 ordinary golden-fixture
+checks; submission handlers; 17 routing/nine fast paths; canonical and installed
+skill validation; four mirror/inventory hash checks; whitespace checks. The
+first focused invocation included a nonexistent Python module name for an
+unneeded JavaScript UI suite; the corrected 141-test invocation is green.
+These checks use configured local authoritative dependencies. They are not
+fresh-model/live retrieval acceptance or a fully rerun suite/publication claim.
+
+Source changes load through the normal next authorized source-refresh/run path;
+maintenance does not submit a prompt to any customer chat, reopen/continue a
+completed case, operate a live browser or restart/refresh the running app.
+No commit, push or main integration; publication awaits the scheduled GitHub sync.
+
+# Compact input and visible next steps — local, December 2, 2026
+
+Saved application-only changes in the canonical root workspace on preserved
+`codex/work`, after fetched-main/history review. Empty result composers return
+to compact Auto, manual minimum is one row, hidden macro trays reserve no space,
+and clipped profile/structured merge reviews reveal their original next steps.
+Structured Submit remains sticky in the reader. Unsent drafts, exact independent
+choices, stale/duplicate guards, identity bindings and receipts are preserved.
+Opendoor brand styling remains. No owning skill or inventory hash changed.
+
+The new isolated reading-room test reproduced the original bug before the fix
+and now passes, alongside composer layout, macro motion, macro UI, compact
+workspace, workflow dock, profile review, name-field and escalation-workspace
+checks. Submission, 17 routing/nine fast paths, indexed-file publication guard
+and whitespace checks pass. Full Python: 1,448 tests, one skip and the same two
+previously documented source-freshness failures. The older adaptive-composer
+long-action test fails with or without this change in fixture responses; the
+current dock/overview suites pass. Not an all-green-suite claim. Details and
+activation: `design/composer-reading-room-2026-12-02.md`.
+
+Frontend-only; operator-safe refresh after idle/preserving unsent text. No live
+tab, customer case, composer, send/post/merge, service restart or refresh was
+operated. No commit or push; publication/main integration await the 7 p.m. sync.
+
+# Roomier Slack ticket fields — local, December 2, 2026
+
+Saved application-owned presentation changes in the canonical repository-root
+workspace on preserved `codex/work`. Fetched origin and reconciled the current
+field/status implementation with newer accepted local work. No checkout,
+commit, push, main integration, skill-source edit or inventory hash update.
+GitHub is not yet synchronized; publication checks and integration remain with
+the existing 7 p.m. America/New_York task.
+
+Ticket fields have a wider copy-only dialog, readable full-width paragraphs,
+single-column one/two-field forms and a smaller pinned manual-submit overview.
+Only exact redundant stock help can be omitted under the prepared/no-blocker
+gate; concrete blockers, uncertain outcomes, links and receipts stay visible.
+Original labels/order/text/editors, copy serialization, stale-dialog closure,
+keyboard/focus behavior and posting/continuation guards remain unchanged.
+Opendoor brand guidance informed spacing and controls. Details are in
+`design/slack-ticket-fields-2026-12-02.md`.
+
+Passing checks: new `test_workflow_ticket_layout.mjs` (first reproduced the old
+122.5px status card; then passed two themes/five window sizes, many/long fields,
+empty values, exact Copy/Copy all, keyboard/focus, fixed modal actions and
+concrete-blocker preservation), `test_pricing_copy_boxes.mjs`,
+`test_lockbox_workflow.mjs`, `test_escalation_workspace.mjs`,
+`test_workflow_dock.mjs`, `test_profile_review_choices.mjs`, submission handlers,
+17 routing/nine fast-path cases, inline JavaScript parse and whitespace checks.
+Synthetic desktop/mobile previews were visually inspected. Playwright comes
+from the bundled runtime; all browser checks use fresh headless browsers and
+synthetic loopback transports, not working Chrome or live connectors.
+
+Full isolated Python discovery completed 1,448 tests in 81.8 seconds, one skip
+and only the two already-documented failures: saved Notes wording bundle/source
+freshness (`test_call_wording`) and Escalations runtime-topics source fingerprint
+(`test_request_macro_sources`). Those owners/bundles were not changed here.
+This is not an all-green full-suite, clean hosted or live/model acceptance claim.
+Checks use locally configured authoritative skill dependencies.
+
+Frontend-only activation: normal operator-safe refresh after preserving unsent
+work; no backend restart needed. The supplied recording was UI evidence, not
+authorization to continue its case. No customer conversation, saved customer
+state, live browser/composer, send/post, service restart or live-page refresh
+was performed. Private recording frames and synthetic previews remain outside
+repository source.
+
+# Appointment lookup and continuation — local, December 2, 2026
+
+Saved in the canonical Router workspace on preserved `codex/work` and in the
+agent-skills distribution on preserved `codex/zendesk-current-refresh`, after
+fetching/reviewing both repositories' main history. Unrelated pending local work
+and remote changes are preserved; no commit, push or main integration occurred.
+Publication validation/integration remains with the existing 7 p.m. task.
+
+Business ownership: shared opshub-context now owns the promoted bounded
+assessment/Showami and showing/access reads. Notes' former references point to
+that owner. Compact Escalations and its inventoried local detailed maintainer
+require that supported read before asking for a missing slot, retain resolved
+facts and ask a usable remaining question. Unknown thread links need actual
+entry; Keep pending grants no external action. No appointment-type substitution,
+universal MCP/calendar claim, new post instead of a requested thread, or action
+authority is introduced. Six canonical/active pairs, both new shared reference
+owners and the detailed-maintainer hash agree with the provenance inventory.
+
+Router ownership: declarative required-input handoffs can recover the shared
+reply controls without invented answers or receipts. Explicit question/answer
+lists still win. Action/outcome/status/booking uncertainty does not become a
+missing-fact shortcut. Original workflow, stale/duplicate guards and completed
+receipts remain. Shared on-demand reference bodies are versioned without being
+attached to every turn; the existing source-refresh path includes them when
+needed. The existing recheck regression now expects those exact shared owners.
+
+Validation: 91 focused backend tests; the new isolated headless-browser fixture
+across Notes/tasks/Escalations; existing prose and numbered choice fixtures and
+pending-outcome fixture; submission handlers; 17 routing/nine fast-path cases;
+both skill validators; ownership/mirror hashes and whitespace checks pass.
+The final full isolated run completed 1,447 tests with one skip and only the two
+previously documented saved-wording/runtime-topics source-freshness failures.
+Those source sections/bundles were not changed here; no all-green full-suite
+claim is made. All tests use configured local owning packages, not a clean
+hosted environment. Synthetic source/transport and
+expected-output checks are not fresh-model or live retrieval acceptance.
+
+No live customer conversation, completed Slack/note, saved case state, browser
+tab or service was changed/replayed. No live model or external connector calls
+were used for validation. Backend activation requires an explicitly approved idle restart and
+safe page refresh; that permission has not yet been given. Nothing in this
+maintenance authorizes replaying the operator's completed workflow.
+
+# Interrupted ticket-escalation context — local, December 2, 2026
+
+Saved in the canonical Skill Router workspace on preserved `codex/work` after
+fetching/reviewing remote history. No competing remote implementation of the
+new ticket-context helper/tests was substituted; existing remote and unrelated
+local work remain intact. This is a Router transport/state correction, not a
+new workflow-rule overlay or an edit to the owning Escalations/Zendesk skills.
+
+The original ticket attachment is frozen with its claim before dispatch. Fresh
+verification and retained replies carry that original evidence, preserving the
+ticket reference even in legacy sessions that previously lost it. Legacy claims
+without an attachment resolve only against the exact original saved version;
+changed, unavailable, running, conflicting and mismatched contexts fail closed.
+A new authorized continuation retains recovered legacy evidence on its own new
+bound row, never by rewriting the original conversation. A failed fresh check
+keeps the earlier usable native session until a replacement is returned.
+Read-only verification, original action scope, receipts and duplicate guards are
+unchanged. No receipt is manufactured from an attached historical draft.
+
+Validation: 10 new synthetic recovery cases, including an HTTP cancellation /
+Resume / fresh Verify sequence; 66 focused ticket-handoff/recovery/resume tests;
+116 focused completion/receipt/history/source-preflight tests; submission
+handlers; 17 routing/nine fast-path cases; and whitespace checks pass. The wider
+isolated run before the final additional HTTP case completed 1,440 tests, one
+skip and only the two previously documented saved-wording/runtime-topics source-
+fingerprint failures. No all-green full-suite or live/model acceptance claim.
+Tests use locally configured authoritative skill packages.
+
+No live customer workflow, browser, saved customer state, note, send/post, service
+restart or active-tab refresh was performed by this maintenance. The backend
+advertises `ticket_escalation_recovery_context_v1` after an explicitly approved
+idle restart; that activation approval is still needed. The requested crowded
+workspace/scrolling/resize/progress cleanup is intentionally deferred until Sam
+confirms the escalation has been sent. Publication validation, commits, pushes
+and main integration remain with the existing 7 p.m. synchronization; GitHub is
+not yet synchronized.
+
+Activation follow-up: Sam explicitly approved the restart on December 2. Two
+fresh idle checks and the submission/merge journals showed no in-flight work.
+The verified port-4178 process was gracefully replaced with its executable,
+arguments, environment, working directory and log targets preserved exactly.
+The healthy replacement advertises `ticket_escalation_recovery_context_v1` and
+serves the byte-matched saved frontend. All 44 checked saved-state files remain
+byte-identical, with zero new state files. No saved customer conversation was
+repaired, resumed or replayed; no note, send/post or browser refresh occurred.
+Backend activation is complete. Layout cleanup remains deferred until Sam
+confirms sending. Publication still awaits the scheduled evening synchronization.
+
+# Specific transaction-stage colors — local, December 2, 2026
+
+Saved the display correction on preserved `codex/work` after fetching/reviewing
+remote history; the changed presentation modules have no competing fetched
+remote copy. Existing unrelated work and pending integration remain untouched.
+The owner adapter, lifecycle/report-intake guidance and shared OpsHub context
+are saved in their registered active/canonical sources on the existing
+agent-skills branch, with all four affected inventory hashes reconciled.
+
+New record-grounded stage checks use the matched Acquisition/Resale transaction
+header instead of stopping at Offered. Preserve both state/progress badges;
+Sent/Estimated is preliminary. Sam's acquisition Accepted clarification is
+retained as final-offer availability/reception, not seller acceptance/signature;
+actual message delivery and contract execution require independent evidence.
+
+The renderer keeps precise header badges separate and accepts exact comma-
+separated pairs. A bounded, source-evidenced display fallback colors the two
+misattributed broad flip labels: Offered sky and Contingencies Released blue.
+It cannot manufacture Estimated/Final progress, rewrite history/check times,
+recolor a resale status or bypass ambiguous/stale/invalid-source guards. Known
+scope/label/token provenance is in design/opshub-header-palette.md.
+
+Validation: pure stage/source-isolation tests, isolated headless record-context
+fixtures (both themes/two widths, all 61 Properties combinations as labels and
+codes, header pairs and legacy flip fallbacks), conversation/Details fixtures,
+submission handlers, 17 routing/nine fast-path cases, both skill validators and
+136 focused ownership/source-refresh/contract checks pass. Synthetic screenshots
+were visually inspected. The wider safe run completed 1,431 tests with one skip
+and the same two previously documented saved-wording/runtime-topics fingerprint
+failures; no all-green full-suite or live model/customer acceptance is claimed.
+Focused source and display checks were repeated after the final recipe/legacy-
+comma refinement. Existing local owning packages are required by these tests.
+
+No live customer request, chat turn, draft edit/redraft, send/post, saved-state
+mutation, working-browser interaction, tab refresh or service restart. The
+unsupported hidden-tab attempt stopped before opening a tab; primary code was
+read through GitHub instead, with the browser failure logged privately.
+Load the frontend with the operator's idle refresh after preserving input; new
+authorized requests use existing source-revision refresh. Previously saved
+broad statuses are not retroactively promoted to more specific stages.
+Publication validation, commits/pushes and main integration remain with the
+existing 7 p.m. America/New_York synchronization; GitHub is not yet synchronized.
+
+# Enter/button recovery for source-blocked requests — local, December 2, 2026
+
+Supersedes the earlier client guard that required New chat for a source-start
+failure. Explicit retry commands and a visible retry button now bind to the
+saved request/version and original action limits. Legacy compatibility checks
+the exact pre-dispatch error shape and durable execution journal; source-error
+prose alone never establishes retry safety. Typed no-start evidence, ordinary
+source validation, original identity, newer/stale/closed-work checks, atomic
+duplicate claims and retained-session/receipt guards remain in force.
+
+The retry remains in one original conversation and never rewrites its old turn.
+Missing capabilities preserve typed text without submission; rejected checks
+show their actual blocker and do not create a saved workflow turn. Remaining
+source failures stay recoverable. Source rules and active customer chats were
+not edited, and no operational request was submitted for maintenance testing.
+
+13 focused Python preflight/retry checks, 92 focused history/recovery/escalation
+checks, isolated actual Enter/button, selected-chat/resume, submission, routing/
+fast-path and whitespace tests pass. The wider safe run before the final added
+case completed 1,429 tests with one skip and the same two known reference-
+fingerprint failures. No all-green full-suite or live acceptance claim.
+
+Saved locally on preserved `codex/work` after fetched-history reconciliation.
+No live browser operation, customer action, service restart or tab refresh in
+this correction. Activation needs a newly approved idle restart and operator-safe
+refresh. Publication validation, commit/push and main integration remain pending
+the existing 7 p.m. America/New_York synchronization.
+
+Activation follow-up: Sam approved the corrected backend restart on December 2.
+Active ticket work was allowed to finish before fresh zero-in-flight checks and
+replacement of the verified port-4178 listener. Executable, arguments, environment
+and working directory are preserved. The healthy replacement advertises checked
+source retry and serves the exact saved frontend; 44 saved-state file hashes are
+unchanged and no state files were added. No customer request replay, live browser
+operation or working-tab refresh. Backend activation is complete; frontend loading
+requires the operator's safe refresh. GitHub publication is still pending.
+
+# Escalation source-preflight failure handling — local, December 2, 2026
+
+Saved source-start error handling and Escalations/Notes context isolation in the
+canonical Router workspace on preserved `codex/work`, after fetching/reviewing
+remote history. Existing owner/mirror/hash records already agree locally and
+were not overwritten. Source failures remain fail-closed, but are explicitly
+distinguished from an uncertain customer action. Legacy source warnings are a
+read-only display projection, not no-action proof or retry permission. Existing
+workflow handles and earlier receipts remain bound to their original requests.
+
+The new synthetic Python and headless-interface checks, 56 focused Python tests,
+submission/selected-chat/New chat/resume checks, routing/fast-path regression and
+whitespace checks pass. The wider isolated suite ran 1,420 tests, one skip, with
+only the two already documented saved-wording/runtime-topics fingerprint failures.
+Tests use locally configured owning packages, not a clean hosted environment.
+
+No source-rule overlay, live workflow continuation, customer-chat mutation,
+browser attachment, active-tab refresh, service restart, external send/post,
+commit/push or main integration. An approved idle restart is needed for backend
+activation, followed by an operator-safe frontend refresh. Publication validation
+and integration remain deferred to the existing 7 p.m. America/New_York task.
+
+Activation follow-up: Sam approved the idle service restart on December 2.
+Verified zero active saved requests/workflows/submissions immediately before
+replacing the exact port-4178 listener with its launch context preserved. The
+replacement is healthy, serves the byte-matched saved frontend, and all 44
+checked saved-state file hashes are unchanged. No browser refresh, model turn,
+customer action, history repair or replay. Backend activation is complete;
+client activation waits for the operator's safe refresh. Publication is pending.
+
+# Explicit escalation-to-note display conversion — local, December 1, 2026
+
+Saved a display-only conversation-type projection in history-view.js and the
+frontend. Explicitly converting the selected escalation to note-only now updates
+its badge, filters, header and continuation language. A confirmed note on a legacy
+prepared stage shows Note posted; a clean posted-note view has no redundant
+escalation continuation form. Merely posting the note in a real escalation does
+not convert it. Original transport/workflow IDs and action guards remain intact.
+No business-rule overlay, receipt migration or production chat repair was added.
+Historical confirmed Slack delivery stays visible; independent blockers,
+questions, pending source saves and unsaved note revisions remain unresolved.
+
+Validation: new pure-history and isolated headless-interface suites pass; existing
+history/multi-workflow, submission, contact-label, display-resolution, reply-draft,
+escalation-completion, sidebar receipt, workflow-resume, pending-outcome and typed
+reply suites pass. The sidebar fixture awaits its existing pointer-safe render.
+99 focused safe Python checks, 17 routing/nine fast-path cases and whitespace
+checks pass. Full safe run: 1,417 tests, one skip, only the two already documented
+Notes saved-wording / Escalations runtime-topics fingerprint failures. Browser
+fixtures use bundled Playwright via NODE_PATH and synthetic loopback APIs only.
+Publication validation remains deferred to the scheduled end-of-day workflow.
+
+Saved locally on existing `codex/work` after reviewing fetched remote history;
+unrelated work preserved. No live browser operation, customer history mutation,
+model continuation, note post, Slack send, service restart or active-page refresh.
+Frontend activation requires a normal idle refresh, not a backend restart.
+No commit/push/main integration; publication awaits the existing 7 p.m. sync.
+
+# Full typed status-color integration — local, December 1, 2026
+
+Implemented all 61 Properties type/status combinations across eight namespaces,
+plus 14 acquisition header labels and supported combined state/progress displays.
+Uses the verified corpus, actual theme tokens, process-type chips and exact
+label/code matching; unknown/conflicting/stale metadata remains neutral. Prior
+stages, links or caller roles cannot supply a missing process namespace.
+
+Zendesk output scope/type fields and shared current-record/MCP-coverage guidance
+are saved in their inventory-selected owners with matching canonical copies and
+hashes. No Router business-rule overlay or live customer workflow continuation.
+The reference's pending-integration notice is updated to reflect the local save.
+Validation: all 61 Properties combinations (labels/codes/legacy forms) and 14
+acquisition header states pass pure matching/fingerprint checks. The headless
+fixture passes 488 typed-state renders across both themes/two widths, plus
+existing context, Details, draft tabs/history, copy/input and isolation checks.
+Submission handlers, 17 routing/nine fast-path cases, both skill validators,
+source/canonical/inventory verification, indexed publication guard and whitespace
+checks pass. Full safe suite: 1,416 tests, one skip, the same two unrelated
+Notes saved-wording / Escalations runtime-topics fingerprint failures. No claim
+of an all-green publication or generated-model/live workflow acceptance run.
+No commit/push, service restart, working-tab refresh, send, post or history edit.
+Existing evening synchronization owns publication.
+
+# Observed stage-tag color handoff — local, December 1, 2026
+
+Saved optional exact property/stage/check-bound color metadata rendering and its
+Zendesk source-owned output instruction. Active/canonical adapter and inventory
+hash agree. Sam explicitly authorized direct header inspection. Live styles and
+loaded header code now verify Estimated violet, Sent sky, shared amber for
+Finalizing/Accepted, and Final emerald. Replaced provisional/screenshot-picked
+pairs with exact theme-aware source tokens and 10% alpha fills. Unknown, stale,
+ambiguous or other-side labels remain neutral; no broad stage inference.
+Only read-only OpsHub/browser inspection occurred; temporary tab closed, existing
+tabs and customer records preserved. Sanitized palette provenance is in design.
+Readability/CSS validation, synthetic theme/layout and ownership/contract checks,
+submission and routing tests pass. Not generated-model tag-capture acceptance.
+No commit, push, service restart, refresh or customer action; evening sync pending.
+
+# OpsHub banner and buyer/resale context — local, December 1, 2026
+
+Saved the compact theme-aware record banner, role/stage separation, hidden process
+prose, visible concrete verification gaps and original-time freshness labels.
+Link enrichment cannot infer caller side from historical property engagements.
+Synthetic UI regressions preserve copy boxes, unsent work, missing-context draft
+position, safe links and ticket isolation. The follow-up broadens the owning
+Zendesk and shared opshub-context requirement to current process side and exact
+stage for property/status work generally, independently of caller role, with
+historical/current, no-new-lookups and no-lookup draft boundaries preserved.
+Active sources and agent-skills mirrors/inventory agree locally; no Router overlay.
+Generalization follow-up: 173 focused isolated source/transport/contract checks and
+three skill validators pass; not a live/model property-stage acceptance run.
+
+Focused checks, submission/routing regressions, skill validation, whitespace and
+indexed publication guard pass. Full safe suite: 1,412 tests, one skip, two
+untouched owner-fingerprint failures (Notes saved wording; Escalations
+runtime-topics), reproduced independently. No all-green publication claim.
+No live lookup/continuation, customer draft/status edit, restart or working-tab
+refresh. Router/agent-skills fetches succeeded; legacy Zendesk remote is unavailable.
+No commit/push/integration; existing evening sync owns publication.
+
+# Two-call macro proposals and visible approval reminder — November 30, 2026
+
+Saved locally in canonical Skill Router on existing `codex/work` after fetching
+and checking current remote source/history. Preserved the accepted local
+complete-template, composer-motion and unrelated pending changes. No skill-owner
+overlay, approved team-library change, customer fixture or private state change.
+
+Private Notes/Escalations learning proposes normalized safe writing after two
+separate call/workflow groups. Older collecting rows counted twice are projected
+as pending without rewriting storage on read and remain explicitly approvable/
+combinable. Existing privacy, dedup, caller/scope, rejected/disabled/covered and
+version guards stay in place. The approved-matcher count guard also accepts two;
+the public catalog fingerprint is refreshed with unchanged catalog entries.
+
+An Opendoor-themed non-modal reminder adds Review macros and Later above input
+controls. Reuses existing metadata reads, never takes focus or opens itself, and
+requires explicit approval. Later dismisses only current ID/versions in page
+memory; a new candidate can surface. Unchanged reads remain quiet, unavailable
+data hides stale reminders, and visible suggestions cannot swallow button clicks.
+
+Validation: 28 isolated focused Python tests; the new real-backend/headless
+reminder fixture (passed twice), existing learning/template UI, composer layout,
+readability, learned/template/compound/common matcher checks, submission handlers,
+17 routing/nine fast paths, catalog/syntax and whitespace checks pass. Light/dark
+and mobile screenshots were visually checked outside the repository. Indexed-file
+publication guard passes, not a complete untracked-file publication review.
+The broader isolated suite still includes the previously documented unrelated
+Escalations `runtime-topics` source-reference fingerprint failure, independently
+reproduced. No business source/evidence was changed to suppress that check.
+
+Activation requires an explicitly authorized safe service restart and page
+refresh. Neither was performed, and no live request was submitted or replayed.
+No commit, push or main integration; publication awaits the existing 7 p.m.
+America/New_York sync with its final review/checks. Private learned data stays
+excluded from GitHub.
+
+# Showing/access evidence-first source correction — November 30, 2026
+
+Notes now checks caller/property-matched showing and access appointment evidence
+before asking for missing slot details, including `verified info` expansions.
+The business rule and on-demand `reference/viewing-schedule.md` belong to the
+registry-selected XA Notes owner in agent-skills, not a Router overlay.
+Caller-scoped `ListEventsForCustomers` is a captured read query in the configured
+connector. Identity-only lookups, event occurrence timestamps, ID-only tours
+and IWT records cannot establish a showing slot. Concrete missing/conflicting/
+unavailable evidence keeps its focused question and original pending intent.
+
+The active owner, CORE, project adapter, supporting reference, synthetic samples
+and provenance hashes match their canonical local copies on existing
+`codex/zendesk-current-refresh`; Router remains on existing `codex/work`.
+Fetched main/history were checked without discarding accepted pending changes.
+Router adds source-refresh coverage and rebuilds its source-derived wording
+bundle only; no duplicated workflow rules or application service changes.
+
+Validation: 168 focused isolated Router tests plus six saved-wording tests,
+30 offline validator regressions, 37 expected scheduling output/trace samples
+(ten new showing/access cases), both skill entrypoint validators, 19 Notes
+owner/mirror/hash records, submission checks, 17 routing/nine legacy formatter
+cases and both repository whitespace checks pass. Optional headless continuity
+fixtures were not run: this shell cannot resolve Playwright. These checks do
+not establish generated-model or live retrieval success. No working browser,
+customer conversation, existing note, booking, send/post, service restart,
+commit or push occurred. Publication/integration awaits the existing 7 p.m.
+America/New_York synchronization task.
+
+# Known-address recovery and older saved-draft context — November 30, 2026
+
+Known names/addresses now remain visible as inert text when an OpsHub URL is
+missing or invalid. Older internal-note output without the new context labels
+can supply its exact retained person/address text; the display does not read
+customer-reply prose or invent a verified identity/link. This covers preserved
+older/stopped drafts without changing their copy boxes, recovery controls,
+merge warning, original requests, unsent work or outcomes.
+
+Wording revisions can retain an earlier supplied link only from the same saved
+inbound version and exact matching person/property labels. Missing/conflicting
+bindings and changed cases do not inherit links; prior stage/check fields are
+not promoted to a fresh verification. Rendering performs no model, record lookup,
+continuation, send/post, merge or saved-history mutation.
+
+The owning Zendesk AGENTS and follow-up cards now require the narrow missing
+address/property and requester/customer identity checks on record-grounded
+work. This is required case verification, not optional appendix decoration.
+Draft-only bans writes, not needed reads; explicit no-new-lookups and genuine
+access/identity blockers remain. Verified links and original check evidence
+carry through wording edits without repeating sufficient retrieval. Four active/
+canonical owners and inventory hashes match on the existing agent-skills branch.
+
+Validation: 165 isolated focused tests, both skill validators, submission checks,
+17 routing/nine fast paths and four isolated headless browser suites pass. The
+fixtures cover unlabelled older/stopped notes, known text without URLs, safe/inert
+links, same-inbound link retention, changed/ambiguous cases, fresh-stage exclusion,
+copy/composer preservation, themes and responsive layout. The full isolated
+suite ran 1,364 tests with one skip and the previously documented unrelated
+Escalations runtime-topics evidence-fingerprint failure. Source/contract checks
+verify loading and revision tracking, not generated-model or live acceptance.
+Indexed-file publication/whitespace checks pass; final publication review remains
+with the scheduled evening sync. No commit, push or main integration.
+
+A scoped read-only attempt to fill missing links on the operator-selected older
+case could not verify property/customer links through the available OpsHub
+lookup connector: its property-address tool denied the current Support-role
+access. No URL was fabricated, no stopped request was retried, no draft was
+rewritten and no external record action was taken. Actual case details remain
+private, outside source/fixtures. No service restart or working-browser refresh
+was performed during this follow-up; client changes await a safe page refresh.
+
+# OpsHub identity links and stage-grounded replies — November 30, 2026
+
+Saved the operator-authorized exact-ticket reply/internal-note correction first
+through the existing version-bound local draft-save endpoint, before source or UI
+changes. The correction was read back against its original ticket/request/version;
+no customer reply, internal note, assignment, status change or escalation was sent
+or posted. Case details remain in private runtime history, not repository fixtures.
+No maintenance prompt was submitted to a production workflow composer.
+
+Ticket drafts now promote retained labeled person/full-address OpsHub links,
+transaction side, stage and check/evidence context into an always-visible panel.
+The shared display uses strict OpsHub URL paths, inert labels, new-tab links and
+existing brand/theme tokens; it performs no new record read, generation or action.
+Missing historical context stays unavailable, never inferred or backfilled. Known
+record context precedes copy boxes; the compact empty-history hint follows them
+so old drafts remain above the fold. Copy text and unsent work remain unchanged.
+
+The inventory-selected Zendesk AGENTS, Fast Index, document-follow-up card,
+stage-gate passage and acceptance scenarios now route appraisal/report intake
+through seller/acquisition-versus-buyer/resale identification and current qualified
+transaction evidence. Confirmed final-offer issuance is distinct from assessment
+completion, Finalizing, bare status labels, email subjects and an open call task.
+Business guidance remains in the owner, not a Router rule overlay. Active/canonical
+copies and five inventory hashes match on their existing branches; fetched remote
+main was inspected and earlier accepted local scheduling edits preserved.
+
+Validation: 164 focused isolated Python tests, the 13-test updated source-contract
+suite, source/mirror/hash verification, both skill validators, submission checks,
+17 routing/nine fast paths, and four synthetic headless browser suites (record
+context, supporting details, conversation history, inline draft saves) pass.
+The full isolated suite ran 1,363 tests with one skip and the previously documented
+unrelated Escalations runtime-topics evidence-fingerprint failure. Indexed-file
+publication and both repository whitespace checks pass; untracked publication
+review remains for the evening task. These checks use local authoritative packages,
+not a clean hosted install or generated-model/live-action acceptance.
+
+Saved locally in Router codex/work and agent-skills codex/zendesk-current-refresh.
+No service restart or working-tab refresh; client changes load at the operator's
+next safe refresh, and the source revision is checked on subsequent requests.
+No commit, push or main integration; GitHub publication remains with the existing
+7 p.m. America/New_York synchronization task.
+
+# Confirmed scheduling details saved locally — November 30, 2026
+
+The inventory-selected Notes, compact/detailed Escalations, Bot Tasks, final-offer
+appointment and Zendesk scheduling/drafting sources now record the confirmed
+calendar date, time/full window and known time zone for every new/rescheduled
+appointment. Missing/conflicting slot facts prompt a focused question before
+finalizing/posting; existing, requested, link-only and uncertain outcomes retain
+their actual status. Original case identity, call-date anchor, pending authority
+and completed receipts carry forward. No additional booking/send/post authority.
+
+The owning sources and canonical agent-skills mirrors/hashes are saved on their
+existing branch after reconciliation with fetched main. Router changed only its
+source-derived `call-wording.json` display bundle and this maintenance status;
+there is no Router scheduling-rule overlay or application logic change. No
+working browser, service, production runtime state, past note, customer record
+or saved conversation was operated. Start the next caller in a fresh chat so
+the edited source is loaded without replaying completed work.
+
+Validation: six skill validators, 26 offline validator tests, 41 existing/13 new
+scheduling/12 HQI acceptance samples, 226 focused isolated Router tests, submission,
+17 routing/nine legacy formatter regressions, 13 owner/mirror/hash pairs plus the
+detailed local Escalations hash, saved-wording freshness and both whitespace
+checks pass. These use configured authoritative local packages, not a clean
+hosted installation or generated-model/live-action acceptance. Full isolated
+suite: 1,362 tests, one skip and the already-documented unrelated Escalations
+runtime-topics evidence-fingerprint failure. The indexed-file publication guard
+passed; it does not review unstaged/untracked publication additions. No commit,
+push, restart or main integration; GitHub sync remains with the existing
+7 p.m. America/New_York task.
+
+# Negated ticket-merge comparison fix saved locally — November 24, 2026
+
+The shared display detector no longer treats "not an active split conversation"
+or equivalent negated comparisons as an affirmative merge recommendation.
+Wrapped text is handled before sentence/line splitting; rejected internal-note
+paragraphs cannot reappear through unresolved-link discovery. Banner, sidebar
+badge, merge-review filter and attention classification agree, while independent
+affirmative recommendations and unresolved candidates remain discoverable.
+Original notes and saved responses, owning skill guidance and all merge/action
+guards are unchanged.
+
+Saved in the canonical Router workspace on existing `codex/work` after comparing
+fetched main `9f3502e`, repository history and accepted local discovery work;
+unrelated changes are preserved. The provider-free negation regression first
+failed before the fix, then passed. Synthetic merge notice/discovery, action,
+recovery and completion browser fixtures pass, along with submission/history,
+17 routing/nine fast-path cases, syntax and whitespace checks. Full isolated
+Python suite: 1,321 tests, one skip, no failures. Tests use configured local skill
+packages and bundled Playwright, not clean-hosted dependencies or live tickets.
+The rejected-match fixture was visually inspected with its note and unsent
+composer preserved, no banner/badge, and an independent real suggestion retained.
+
+Client-only: the operator's next safe page refresh loads the change; no backend
+restart or saved-chat repair is needed. No production runtime state, working
+browser, saved customer conversation, ticket or service was operated. No commit,
+push or main integration; publication validation and GitHub synchronization
+remain with the existing 7 p.m. America/New_York task.
+
+# Reply-driven disposition reassessment saved locally — November 24, 2026
+
+Saved ticket classifications are context, not current-review operator locks.
+Draft-time and standalone proposals can replace a supported saved branch; the
+form reassesses even complete saved chains once and retains explicit manual
+choices/compatible ancestors, both unsent drafts and existing action guards.
+Late equal-value manual decisions invalidate pending advice. Only an explicit
+Review click carries the proposed visible fields to validation; reading a reply
+does not update a ticket, send, post or solve anything.
+
+Business criteria stay in the inventory-selected Zendesk AGENTS.md, not Router.
+Active rules and acceptance scenarios match agent-skills' canonical adapter and
+package, with both inventory hashes updated. Fetched-main/source/history review
+used Router `9f3502e` and agent-skills `e1f1535`; existing branches `codex/work`
+and `codex/zendesk-current-refresh` and unrelated edits are preserved.
+
+Validation: 1,308 isolated Python tests pass (one skip), including 84 focused
+server checks; dedicated synthetic disposition/revision/manual-race/review
+fixture, submission guards, 17 routing/nine fast paths, syntax and whitespace
+checks pass. Tests use configured local skill packages and bundled Playwright,
+not live records or clean-hosted dependencies. The older full-page submission
+fixture retains its documented completion-message timeout at line 171, before
+disposition tests; no full-page pass is claimed. No fresh-model semantic or live
+customer evaluation was performed.
+
+No runtime state, customer conversation/record, working browser or running
+service was operated. Activation still needs explicit approval for an idle
+backend restart and a later safe page refresh. No commit/push/integration;
+GitHub publication remains with the existing scheduled synchronization task.
+
+# Live-message automatic-draft handoff saved locally — November 23, 2026
+
+Fresh verified selected-ticket reads now join the existing bounded automatic
+draft queue when inbox discovery/activity lags. Saved rendering does not enqueue;
+current drafts, previous automatic attempts, edits, ownership, identity, status,
+capability and preflight/freshness guards remain. Queued/running work suppresses
+the redundant manual Draft notice while old-message drafts remain concealed.
+
+A new synthetic headless regression reproduces the old missing handoff and
+passes with the change, covering no-click draft-only generation and the safety
+guards. Existing automatic-draft, ticket-entry, live-message, timeout, runtime
+capability, queue and actual submission suites pass, together with 17 routing/
+nine fast paths, syntax and whitespace checks. The full isolated Python suite
+passes 1,305 tests (one skip), using locally configured owning skill packages.
+
+Saved in the canonical workspace on existing `codex/work`, after fetched-main
+source/history review and with unrelated changes preserved. Client-only: an
+operator-safe page refresh loads it; no service restart is needed. No working
+browser, customer conversation/record, provider action, persisted runtime state,
+commit, push or main integration was involved. Publication remains scheduled.
+
+# Startup/refresh and source-warning separation saved locally — November 23, 2026
+
+Prioritize the open ticket's read-only status before the saved backlog; reuse
+sidebar rows when collecting status IDs. Neutral saved-reply loading replaces
+the transient missing-receipt warning until form/delivery evidence resolves.
+Actual missing/uncertain sends, exact-body/incoming-message receipt matching and
+submission guards are unchanged. Unchanged history polls now return an opaque
+revision acknowledgment without rebuilding/transferring all transcripts; marking
+a result read no longer returns all customer history.
+
+Explicitly draft-only completed requests no longer inherit a correction-save failure
+from independently reconciled source edits. Projection requires registered
+owners, matching canonical content and inventory hashes; requested saves,
+unreconciled/unknown files and failures remain blocked. Original saved history is
+preserved, with the original warning retained as audit evidence, not rewritten.
+
+Validated with 1,290 isolated Python tests (one skip), submission handling,
+17 routing/nine fast paths, history-read/ticket-status tests and synthetic
+startup-refresh, sent-reply and source-save browser fixtures. The 803-request
+startup fixture checks current-ticket priority while background reads are held,
+neutral deferred evidence, receipt-backed Done, no unchanged-history rebuild and
+preserved unsent input. Browser tests reuse bundled Playwright via NODE_PATH in
+fresh headless browsers; no live customer data, connectors, actions or working
+browser are used. Whitespace/syntax checks pass. Dependencies are locally
+configured owning skill packages, not a clean hosted environment.
+
+Saved in the active canonical Router workspace on existing `codex/work` after
+fetching main, preserving unrelated work. No service restart, live chat/history
+repair, customer action, commit, push or main integration. Explicit permission
+for an idle restart is still required to activate the backend changes. GitHub
+publication remains with the scheduled synchronization task.
+
+Activation follow-up: Sam explicitly approved the idle restart. One running
+draft was allowed to finish without interruption. Final request, ticket,
+workflow, Notes, action-journal and open-connection counts were zero. The exact
+port-4178 service was replaced with identical launch settings, and its local
+health and byte-matched served page were verified. All 39 checked saved-state
+files retained identical hashes, with no additions/removals; application-source
+hashes were unchanged. No working-browser refresh or customer action was replayed.
+The client changes load on the operator's next safe refresh. No commit/push.
+
+# Unknown-role Point of Contact correction saved locally — November 23, 2026
+
+The recording showed an acknowledgment-only suggestion leaving Point of Contact
+blank because the sender's business role was unknown. The owning Zendesk source
+now explicitly uses the live General/Misc/Other fallback in that circumstance.
+It retains a supported contact if its dependent disposition is uncertain and
+preserves existing selections. Sam subsequently clarified the acknowledgment
+branch: suggest General/Misc/Other → Spam/Junk only after Support's verified
+prior answer, followed by closing thanks with no new or unresolved ask. Standalone
+thanks, thanks plus a question and unresolved exchanges do not qualify; missing
+history is not evidence of a prior answer. Existing unsolicited-spam rules remain
+separate. Router's
+standalone prompt now follows that same owner instead of imposing a separate
+all-or-nothing chain rule. Active/canonical sources and inventory hashes agree.
+
+Reconciled against fetched Router main `9f3502e` and agent-skills main `e1f1535`,
+preserving accepted unrelated local changes on the existing branches. Provider-free
+transport/source checks and the isolated full-page submission fixture pass,
+including partial fallback selection and no automatic review/post. Submission,
+routing/fast-path checks, skill validation and whitespace checks pass. These are
+synthetic/source checks, not a live model-behavior or customer-action verification.
+Full isolated Python suite: 1,283 tests, one skip; no failures. Tests use the
+configured local authoritative packages rather than a clean hosted environment.
+No live ticket/chat, working tab or customer action was changed for the correction.
+Sam authorized an idle service restart after the clarification; its verified
+activation is recorded below. GitHub publication remains with the scheduled sync.
+No commit or push was performed.
+
+Clarification/activation follow-up: 41 focused source/transport tests and the
+isolated full-page submission fixture passed, covering the supported post-answer
+closing-thanks pair and the isolated-acknowledgment non-spam case. Submission
+guards, skill validation, active/canonical hashes and whitespace checks pass.
+The full 1,283-test suite above preceded this narrow clarification. Under Sam's
+explicit restart permission, the exact service was restarted only after saved
+workflows, action journals and HTTP connections were idle. Original launch settings
+were preserved; the replacement is healthy and all 39 checked saved-state hashes
+are unchanged. No browser refresh, customer action or model replay occurred.
+
+# Buyer-draft efficiency saved locally — November 23, 2026
+
+Router draft-only ticket checks/edits request medium reasoning, including retained
+threads. Other workflows/action-capable entries and correction settings remain
+unchanged. Compact live-disposition input retains all choices and validation;
+the retained 211-option catalog is 13.8% smaller in characters offline, not a
+measured token or live-speed claim. Owning Zendesk buyer guidance and a bounded
+standard-library public-listing reader are saved with canonical mirrors and
+inventory hashes in agent-skills. Required evidence/current-policy checks remain.
+
+Source reconciliation used fetched Router main `9f3502e` and agent-skills main
+`e1f1535`, preserving unrelated work. Focused provider-free checks, submission,
+routing/fast paths, both skill validators and whitespace checks pass. Full isolated
+suite: 1,281 tests, one skip; final focused rerun: 71 passing checks. These use the
+configured local owning packages, not a clean hosted setup. No customer action, live model request,
+working browser operation or service restart. Backend activation needs explicit
+approval for an idle restart. Publication validation, commits, push and main
+integration remain with the scheduled sync; this is a local save, not GitHub sync.
+
+Activation follow-up: Sam explicitly approved the idle restart. Final checks
+confirmed zero active requests/workflows/Notes lanes, checking/submitting journal
+rows and request connections. Replaced only the verified port-4178 process with
+the same command, environment, working directory and log destination. The new
+process is healthy and serves the saved page. All 8,734 non-log persisted files
+are byte-identical, with zero additions/removals; backend source hashes are
+unchanged. Backend efficiency changes are active. No working-tab refresh, model
+request, ticket retry, customer action, commit or push was performed. This does
+not establish a measured live latency/token improvement; publication stays scheduled.
+
+# Access Requests SMS correction saved locally — November 23, 2026
+
+Canonical Router source on `codex/work` now permits verified existing Opendoor
+SMS conversations on both Support and Access Requests. Eligibility and the
+one-time send rule agree on the exact reviewed form; unsupported forms and
+post-review form changes fail closed. The existing correct draft and ticket
+form are not rewritten. Existing recipient, channel, requester, STOP, identity,
+approval, cleanup, handoff and duplicate/uncertain-send safeguards remain intact.
+
+New provider-free regressions cover both forms, exact-body/form preservation,
+separate service identity, stale approvals and wrong-form rules/recovery. Source
+and tests were compared with fetched `origin/main`; accepted local receipt work
+was preserved. No live ticket/draft, browser, account rule or service was changed.
+Activation awaits explicit permission for an idle service restart and safe
+operator refresh. Commits, pushes, publication validation and main integration
+remain with the scheduled synchronization task; this is a local save only.
+
+Validation: the regression reproduces the old route/rule failures. All 104
+focused SMS/connection/submission/operator checks, isolated reply-selection and
+full-page submit fixtures, submission handler, 17 routing/nine fast-path cases
+and whitespace checks pass. Bundled Playwright is a local fixture dependency;
+these are not clean-hosted or live-delivery results.
+The final full isolated suite passes: 1,272 tests, one skip. An initial run's
+unrelated owning-reader mirror mismatch passed on standalone recheck and final
+rerun; no reader or owning-skill changes were made in this SMS correction.
+
+Activation follow-up: Sam explicitly approved the idle restart. Immediately
+before signaling the verified port-4178 service, all request/workflow/Notes,
+submission-journal and request-connection checks were idle. Its healthy
+replacement reuses the same executable, arguments, environment, working
+directory and log destination. All 8,734 checked non-log saved-state files are
+byte-identical, with zero additions or removals; current backend source hashes
+are unchanged. No working-tab refresh, customer action, draft edit, message or
+SMS rule was performed. Backend activation is complete; safe operator refresh
+and a fresh review/send remain separate. No GitHub publication was performed.
+
+# Collection reads and ticket failure isolation — November 23, 2026
+
+Corrected the earlier reader's incomplete stop: generic recipe collections can
+no longer be paged as one required rule. Policy cards select a focused section.
+The registered active sources, canonical copies and inventory hashes agree.
+Router now rejects cross-ticket renders, filters fallback history, and binds
+retries to a retained same-ticket durable parent instead of a client-only error.
+Current-message/preflight reads share in-flight work and honor reported quota
+cooldowns. Focus events do not force duplicate reads, and comment-batch limits
+also stop queued/new inbox discovery until the retry time. No longer timeout,
+model change, quota bypass or automatic operational retry was introduced.
+
+New tests cover the reader stop, focused policy route, actual-page history/render
+isolation, failed-preflight continuation, preserved input, rejected lineage and
+read/inbox cooldowns. Existing production records were not repaired or relinked.
+Saved locally in the canonical repositories on their existing branches, preserving
+unrelated changes. Safe client refresh is required; no live browser, model run,
+ticket retry, service restart, commit or push was performed. Publication remains
+with the scheduled sync; synthetic checks are not a live latency guarantee.
+
+Validation: 1,272 isolated Python tests (one skip), final focused source/continuity/
+parity checks, submission, 17/17 routing and 9/9 fast paths, inbox-sync quota
+coverage and isolated ticket/history/navigation/live-message/retained-workflow
+page suites pass. Owning-source hash, skill and whitespace checks pass. The last
+focused rerun also covers safe startup restoration and recovery after a failed
+message check; scheduled message freshness is preserved.
+
+# Zendesk source-read correction saved locally — November 23, 2026
+
+The longer-timeout workaround was rejected and removed; the original four-minute
+deadline remains. Owning Zendesk instructions now use exact-tool discovery and
+the registered read-only source reader, whose one combined packet budget avoids
+multi-chunk output overflow. Named-entry selection retains the governing preamble
+and nested exceptions. Continuations are revision-bound, and missing/ambiguous
+material fails closed. Shared KB instructions route directly to saved topic
+references instead of loading the maintenance procedure during ordinary research.
+Active/canonical source copies and inventory hashes agree locally. No Router
+business overlay, model change, automatic retry or browser repair was added.
+Saved timeouts remain unresolved until an explicit bound continuation.
+The real page shows one full error, compact message-footer status, no redundant
+workspace/undrafted-reply warning, and no claim that an absent draft exists.
+Existing drafts, stale-message guards, recovery controls and unsent input survive.
+
+Validation passes: 1,262 isolated Python tests (one skip), final focused
+reader/ownership/revision/parity checks, submission, 17/17 routing and 9/9 fast
+paths, timeout/existing-draft page fixtures, both skill validators, copy/hash and
+whitespace checks. These use local
+authoritative packages, not a clean hosted setup or measured live latency.
+Publication validation is deferred to the existing scheduled task.
+
+Canonical local source: this workspace, branch `codex/work`, reconciled with
+fetched `origin/main` (`9f3502e`) while preserving unrelated work. New regression
+fixtures contain synthetic tickets only. New native ticket sessions use current
+owning sources; the client display change needs a safe refresh. No working browser, customer turn,
+service restart, commit or push was used. GitHub publication and main integration
+remain with the scheduled synchronization task; this is not a synchronized claim.
+
+# Handled-chat note observations saved locally — November 23, 2026
+
+Done/Mark handled no longer hides the original saved note from automatic
+read-only verification. A separate version-bound observation preserves closure,
+request timestamps/order, unread state, owner state and unsent input. An exact
+live read may independently show a matching note from another saved conversation;
+the other conversation cannot choose this caller or complete Slack/merge work.
+Missing, changed, ambiguous or unavailable evidence stays Posting not verified,
+not a new not-posted claim. No model turn, live repair or action replay is used.
+
+Synthetic Python, pure display-model and actual-page regressions cover Notes and
+Escalations, legacy Mark handled, older selected turns, caller/account ambiguity,
+exact body/read-back, prior-note windows, concurrent reopening/corrections,
+preserved closure and drafts, explicit related navigation and old-service gates.
+The full isolated Python suite passed (1,248 tests, one skip); final focused
+checks cover the additional unavailable/ambiguity/reviewed-draft cases. Routing,
+fast paths, submission, history, headless note-status, continuity and sidebar
+receipt checks passed. All browser tests use isolated synthetic servers/browsers.
+
+Canonical source is local on existing `codex/work`; fetched `origin/main`
+(`9f3502e`) and local changes were reconciled without discarding unrelated work.
+No production state, working tab, service, note or customer conversation was
+operated. Backend activation requires explicit permission for an idle restart;
+the client is gated by `xa_handled_note_status` until then. No commit, push or
+main integration was performed. Publication remains with the existing 7 p.m.
+America/New_York synchronization task, including review of new untracked files.
+
+# Retired warm-call recovery and visible posting receipts — November 23, 2026
+
+Saved-call follow-ups now resolve both caller handles and recover retired warm
+callers into isolated runtime lanes using their bounded original history and
+receipts, without replacing/resuming a newer caller. Display-only history retains
+the earlier posted-note badge, note copy and customer link independently of a
+failed follow-up or unposted correction. Read-only note status recovers original
+posting evidence after response-less errors; Verify outcome uses it directly.
+It never completes unrelated follow-up work, overrides draft-only intent or
+replays a write. New synthetic lifecycle/API and full-page regressions cover the
+reported state plus caller, stale, duplicate, correction and unsent-text guards.
+
+Validation passed: full isolated Python run (1,216 tests, one skip), final
+focused recovery checks (8), submission/history, 17/17 routing, 9/9 fast paths,
+five isolated UI suites, indexed-file publication guard and whitespace checks.
+New untracked local source/tests still require evening publication review.
+
+Canonical changes are local on `codex/work`, reconciled against fetched
+`origin/main` (`9f3502e`) without altering unrelated changes. No live case,
+working browser, service restart, commit or push was used. Backend activation
+awaits explicit permission for an idle restart and safe page refresh. Publication
+validation/commits/pushes/main integration remain with the existing 7 p.m.
+America/New_York synchronization task; this is not a GitHub-synchronized claim.
+
+Activation follow-up: Sam explicitly authorized an idle service restart. The
+verified replacement is healthy with its original launch configuration and serves
+the saved display fix. All 8,729 checked non-log state files are unchanged, with
+zero added files, new/updated requests or active workflows/action submissions.
+No production conversation turn, customer action, note repost or working-tab
+reload was submitted. Backend activation is complete; the operator-safe display
+refresh and scheduled GitHub publication remain outstanding.
+
+# First-read ticket conversation fix saved locally — November 23, 2026
+
+The shared ticket reviewer now distinguishes a real preview revision from a
+saved-history refresh that merely recreates the same preview object. Full-thread
+results and read failures are no longer discarded until the next polling tick.
+Initial saved-only previews show loading; existing full comments are retained
+only for matching requester/thread evidence, with newer-source, stale-view,
+hidden-page, cross-ticket and author guards unchanged. Drafts, unsent input,
+manual expansion and routine-poll focus remain protected.
+
+The new isolated regression fails on the original implementation and passes
+with the fix, with polling disabled. Eight isolated browser regressions cover
+loading/recovery, live and missing messages, navigation, ticket workspaces,
+reply rails, conversation chains and responsive switching. All 1,190 isolated
+Python tests pass (one skip), plus submission, 17/17 routing, 9/9 fast paths,
+syntax and whitespace checks. Cached Playwright is a local test dependency;
+these are synthetic results, not a live network-latency claim.
+
+Saved locally in the canonical workspace on codex/work; existing remote history
+was fetched and inspected without merging or altering unrelated local work.
+No live browser, service restart, customer action, commit or push was used.
+The operator must safely refresh Router to load this client-only fix. GitHub
+publication validation, commits/pushes and main integration are deferred to the
+existing 7 p.m. America/New_York synchronization task.
+
+# Recheck continuation rule reconciled and live case completed — November 23, 2026
+
+The registered Escalations owner's active/canonical copies and inventory hash
+now distinguish the read-only reread turn from later factual-answer continuation.
+The last required answer resumes the original authorized remaining actions;
+an immediately all-resolved reread still offers a self-contained continuation
+question, never a bare list. Identity, merge/cleanup, uncertain-mutation,
+receipt and explicit draft-only guards remain. This is owning-source guidance,
+not a Router-authored business-rule overlay or a code hot-patch.
+
+The new synthetic session/scope/receipt regression and the full isolated Python
+suite pass, as do submission, 17/17 routing, 9/9 fast paths, both skill validators,
+ownership/hash readback, indexed-publication and repository whitespace checks.
+The already-authorized retained Router case subsequently completed its Slack
+send and CONTACT note with successful matching receipts and a verified completion
+display. No duplicate action, merge, service restart or working-tab reload was
+performed. Customer details and evidence remain private. Changes are saved on
+the existing branches for the 7 p.m. America/New_York GitHub task; no commit,
+push or main integration was performed during this correction.
+
+# Numbered answer-button fix saved locally — November 23, 2026
+
+Shared pending-question controls now parse numbered prompts with their own
+answer lists rather than treating the prompts as answer options. Nested and
+adjacent groups, inline Markdown, unknown-value entry, independent decisions,
+collapsed original responses and nonduplicated outcome summaries are covered.
+Hidden/completed workflow forms reject stale leftover submissions.
+
+Parser and isolated desktop/mobile browser regressions cover Notes, retained
+tasks and Escalations. Existing composer/submission checks, 1,189 isolated Python
+checks (one skip), 17/17 routing, 9/9 fast paths, indexed-publication and whitespace
+checks pass. Synthetic layouts and current live controls were visually verified.
+The fixed client is open in a separate background Router tab; the original
+working tab was not refreshed and no service was restarted. No external case
+mutation occurred. Saved on codex/work for the existing evening GitHub sync;
+no commit, push or main integration was performed.
+
+# Escalation contact gates and verification saved locally — November 23, 2026
+
+The inventory-selected Escalations owner and agent-skills distribution now
+require a concrete duplicate/contact signal before a full-contact audit; omitted
+optional fields alone do not block a unique verified caller. Existing actual
+merge, cleanup, identity and mutation guards remain. The package hash matches.
+
+Router recovery filters delivery-reference context to actual sends and
+independently evidenced posted-note links, excluding incidental search/read
+candidates. Read-only note status reports the absence of a complete saved body
+without changing the workflow or obscuring its original blocker. Synthetic
+regressions cover both changes. No live case continuation, send, post or merge
+was used for maintenance validation; backend activation awaits an explicitly
+approved idle restart. Saved on the existing working branches; no commit, push
+or main integration was performed. Publication remains with the existing
+7 p.m. America/New_York synchronization task.
+
+Validation: 1,189 isolated Python tests pass (one skip); submission checks;
+17/17 routing and 9/9 fast paths; isolated automatic Notes/Escalations note-status
+browser checks; both skill validators; active/canonical ownership/hash readback;
+indexed-publication guard and both repository whitespace checks. These checks
+do not establish a live escalation's delivery or posting outcome.
+
+Activation follow-up: Sam explicitly approved the restart. The exact idle Router
+service is healthy under its original launch configuration; all 8,720 checked
+non-log saved files are unchanged across restart. The updated read-only status
+path and source attachment were verified through Router. The retained live case
+now needs a genuine identity clarification, not an optional-contact audit; no
+send, CONTACT post or merge was performed. This is an activated local fix, not
+a completed customer escalation or a published GitHub change.
+
 # Zendesk draft lease scope saved locally — November 23, 2026
 
 Answered Sam's question about a reported 205-second ticket draft from the local
@@ -4277,3 +5819,72 @@ healthy, current client assets match local source and the recovered draft remain
 saved. No working tab was refreshed and no customer action was replayed. Backend
 activation is complete; client display activation awaits an operator-safe refresh.
 No commit, push or main integration was added by this restart.
+
+## Local compact draft fallback — November 23, 2026
+
+Owner: Skill Router root application source, existing `codex/work` branch.
+Fetched origin and reconciled the targeted client files with `origin/main`;
+preserved the working copy's separate message-loading, cooldown and error-display
+changes. No skill source, installed package or business-rule overlay changed.
+
+The desktop reply rail owns customer-message context. Extra drafting controls
+are hidden during automatic queue/preflight/generation and for matching ready
+drafts. An idle undrafted/failed request retains a compact guarded manual fallback,
+with `Retry draft` for failed attempts. Queue presentation includes synchronous
+ticket/message reservations, without changing scheduling or action authority.
+Narrow-screen context, explicit supporting Details, missing-message reasons,
+assignment blockers, saved drafts and unsent edits remain available.
+
+Validation: the isolated Python suite passes 1,292 tests (one skip); submission
+handlers, 17 routing/nine fast-path cases, 14 focused Node suites and whitespace
+checks pass. Synthetic headless desktop/mobile screenshots were visually checked;
+no customer data or screenshots were added to source. Dependencies are local,
+not a clean hosted environment. No working tab was attached/refreshed, service
+restarted, customer action replayed or production conversation edited.
+
+Saved locally only. No commit, push or main integration was performed. Publication
+validation/integration remains with the existing scheduled synchronization. The
+client change loads on an operator-safe refresh; no backend restart is required.
+# November 24, 2026 — automatic customer drafts after confirmed escalation (local)
+
+Saved Router's once-per-workflow, original-ticket-bound draft handoff and its
+isolated Zendesk drafting path. Confirmed Slack outcome is required; note-only
+receipts, unsent forms, read-only checks and history opens do not generate drafts.
+The original context is rechecked after queueing; failures retain the escalation
+receipt and never authorize a retry. Background completion preserves other
+tickets, unsent composers, copy-box edits and independent escalation questions.
+The UI reveals a clean selected result or offers review of the existing automatic
+draft. The capability flag keeps old-service help honest before activation.
+
+The inventory-selected Zendesk project/skill now acknowledges legitimate,
+unacknowledged questions after escalation without waiting for the team's answer.
+No duplicate holding reply, no-contact override, unverified send claim, promised
+timeline or implied resolution. Active/canonical copies and synthetic acceptance
+scenarios are saved in agent-skills on its existing branch; no Router business
+rule overlay was added. These changes do not regenerate the recorded live case.
+
+Activation requires an explicitly approved idle service restart and safe UI
+refresh. Neither occurred in this maintenance turn. Commit/push/main integration
+remain with the existing 7 p.m. synchronization; this is not GitHub-synchronized.
+
+Validation: 1,334 isolated Python checks pass (one skip), plus 17 routing/nine
+fast-path cases, submission guards, five focused headless browser fixtures, both
+skill validators, all three affected source/mirror/hash checks and whitespace in
+both repositories. New deterministic fixtures cover once-only attempts,
+draft-only isolation, stale ticket context, failures preserving sent receipts,
+no-click screen updates, unsaved editor/background isolation, pending questions
+and reload without replay. These use configured local sources and synthetic
+transports, not live-model accuracy or production-action verification.
+
+Activation follow-up: Sam approved the idle restart. All active-work, submission
+and connection counts were zero at final preflight. Restarted only the exact
+port-4178 service with its retained launch settings; replacement health exposes
+the automatic-drafting capability and served HTML matches source. No browser
+refresh, customer prompt, workflow replay or send/post was initiated.
+
+Preservation caveat: 8,772 of 8,773 checked runtime files matched; one changed
+during restart/polling. The transient check did not retain its filename, so a
+fully unchanged-state claim is unavailable. Follow-up found normal browser
+polling, a mutable request-budget database, no running saved requests/tickets
+and no workflow/send/submission endpoint calls after restart. No state repair or
+second restart was performed. GitHub publication remains scheduled, not complete.

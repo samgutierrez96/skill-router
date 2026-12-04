@@ -10,6 +10,7 @@ from workflow_feedback import recover_format_error, source_edit_recovery
 from workflow_feedback import is_correction_introduction, is_notes_context_followup, is_notes_correction
 from notes_corrections import body as note_body
 import chat_continuity
+import workflow_resume
 
 
 class ChatHistory:
@@ -49,6 +50,21 @@ class ChatHistory:
             if request_id in self.items:
                 raise ValueError('This request was already submitted. Open its saved conversation.')
             selected = chat_continuity.selected(self, payload['chat_binding']) if payload.get('chat_binding') else None
+            notes_retry = payload.get('notes_startup_retry')
+            if notes_retry is not None:
+                anchor = workflow_resume.notes_retry_anchor(self, notes_retry)
+                if (not selected or selected['id'] != anchor['id'] or query != anchor['query']
+                        or payload.get('new_chat') or payload.get('workflow_route') != 'xa-notes'
+                        or payload.get('notes_chat_context')):
+                    raise ValueError('The original failed call changed. No retry was started.')
+            retry = payload.get('source_preflight_retry')
+            if retry is not None:
+                # Revalidate under the insertion lock: two tabs can pass the
+                # read-only preflight, but only one may claim this saved version.
+                anchor = workflow_resume.preflight_retry_anchor(self, retry)
+                if (not selected or selected['id'] != anchor['id'] or query != anchor['query']
+                        or payload.get('new_chat') or payload.get('workflow_route') != anchor['route']):
+                    raise ValueError('The original source-blocked request changed. No retry was started.')
             now = time.time() * 1000
             context = payload.get('notes_chat_context') or {}
             # A follow-up belongs to the existing caller even before a result.
@@ -62,6 +78,12 @@ class ChatHistory:
                 self.items[request_id]['notesChatId'] = context['id']
             if selected:
                 self.items[request_id]['origin_workflow_id'] = chat_continuity.original_workflow(self, selected)
+            if payload.get('escalation_mode') in {'draft', 'post_note', 'send_and_post'}:
+                self.items[request_id]['escalationMode'] = payload['escalation_mode']
+            if retry is not None:
+                self.items[request_id]['sourcePreflightRetry'] = copy.deepcopy(retry)
+            if notes_retry is not None:
+                self.items[request_id]['notesStartupRetry'] = copy.deepcopy(notes_retry)
             anchor_id = payload.get('review_context_id')
             anchor = self.items.get(anchor_id) if isinstance(anchor_id, str) else None
             if (anchor and not payload.get('new_chat') and not payload.get('ticket_id')
@@ -359,6 +381,8 @@ class ChatHistory:
         if item.get('ticketId'): return 'ticket:' + str(item['ticketId'])
         data = item.get('data') or {}
         if item.get('route') == 'xa-notes':
+            if data.get('request_started') is False and data.get('recovery_action') == 'new_call':
+                return item.get('origin_workflow_id') or 'notes:' + item['id']
             call = (data.get('notes_chat') or {}).get('call_id') or item.get('notesCallId')
             return 'notes:' + str(call) if call else item.get('origin_workflow_id') or 'notes:' + item['id']
         workflow = data.get('workflow_id') or data.get('task_workflow_id') or item.get('workflowId')

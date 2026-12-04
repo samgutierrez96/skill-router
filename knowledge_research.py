@@ -70,6 +70,9 @@ def observed_links(evidence):
 
 
 class Client:
+    allowed_tools = READ_TOOLS
+    required_tool = SEARCH
+
     def __init__(self, workspace, cancel_event=None):
         binary = os.environ.get('SKILL_ROUTER_CODEX_BIN') or shutil.which('codex')
         if not binary:
@@ -98,13 +101,15 @@ class Client:
                 for item in status.get('data', []):
                     if item.get('name') == 'codex_apps':
                         for name, tool in item.get('tools', {}).items():
-                            if name in READ_TOOLS and isinstance(tool.get('inputSchema'), dict):
+                            if name in self.allowed_tools and isinstance(tool.get('inputSchema'), dict):
                                 self.tools[name] = tool['inputSchema']
                 cursor = status.get('nextCursor')
                 if not cursor:
                     break
-            if SEARCH not in self.tools:
+            if self.required_tool and self.required_tool not in self.tools:
                 raise ValueError('Glean search is not available in Skill Router’s connected apps. Connect Glean in Codex, then retry. Nothing was saved.')
+            if not self.tools:
+                raise ValueError('No supported connected read tools are available. Nothing was changed.')
             return self
         except (app_server.RpcError, app_server.TransportError, TimeoutError, OSError, KeyError):
             self.runtime.close()

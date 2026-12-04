@@ -33,6 +33,46 @@ class RecoveryTests(unittest.TestCase):
     def setUp(self):
         isolate_app_state(self)
 
+    def test_verification_excludes_incidental_search_and_read_targets(self):
+        unrelated = URL.replace('1234567890123456', '1234567890777777')
+        flows = escalations.Workflows()
+        first = flows.execute('Buyer called, escalate to Alex Example.', lambda *args:{
+            'status':'finished', 'session_id':'original', 'result':
+                'Contact lookup incomplete. Nothing sent or posted.',
+            'escalation_evidence':{'slack_urls':[unrelated],
+                'slack_message_keys':['CTEST/p1234567890777777']}}, request_id='initial')
+        prompts = []
+        flows.execute('Verify current escalation', lambda *args:prompts.append(args[0]) or {
+            'status':'finished', 'session_id':'checked', 'result':'No case-specific delivery recorded.'},
+            workflow_id=first['workflow_id'], action='verify', request_id='verify')
+        self.assertEqual(len(prompts), 1)
+        self.assertNotIn(unrelated, prompts[0])
+        self.assertNotIn('CTEST/p1234567890777777', prompts[0])
+        self.assertNotIn('posted_note', flows.items[first['workflow_id']]['state'])
+
+    def test_recovery_keeps_actual_send_and_note_bound_manual_delivery_only(self):
+        unrelated = URL.replace('1234567890123456', '1234567890777777')
+        for automatic in (True, False):
+            with self.subTest(automatic=automatic):
+                flows = escalations.Workflows()
+                first = self.complete(flows)
+                retained = flows.items[first['workflow_id']]
+                retained['slack_urls'].append(unrelated)
+                retained['slack_message_keys'] = ['CTEST/p1234567890777777']
+                if not automatic:
+                    retained['sent_slack_urls'] = []
+                prompt = escalations.recovery_query('Verify without making changes.', retained)
+                self.assertIn(URL, prompt)
+                self.assertNotIn(unrelated, prompt)
+                self.assertNotIn('CTEST/p1234567890777777', prompt)
+
+    def test_unbacked_legacy_slack_marker_is_not_a_delivery_reference(self):
+        retained = {'state':{'stage':'uncertain','slack_url':URL},
+                    'slack_urls':[URL], 'slack_message_keys':['CTEST/p1234567890123456']}
+        prompt = escalations.recovery_query('Verify without making changes.', retained)
+        self.assertNotIn(URL, prompt)
+        self.assertIn('does not prove no action occurred', prompt)
+
     def complete(self, flows, **kwargs):
         return flows.execute('send and post it', lambda *args: native(),
             requested='send_and_post', request_id='original', **kwargs)
@@ -172,6 +212,26 @@ class RecoveryTests(unittest.TestCase):
                     action='reply', request_id='answer', source_revision='new')
                 self.assertEqual(calls[1][1:3], ('send_and_post', 'original-session'))
 
+    def test_clean_recheck_does_not_invent_a_contact_or_continue_question(self):
+        flows = escalations.Workflows()
+        first = flows.execute('Seller called; escalate to Example Advisor.', lambda *args: {
+            'status':'finished', 'session_id':'original', 'result':'Escalation prepared.'},
+            requested='send_and_post', request_id='original', source_revision='old')
+        result = ('The retained caller matches the supplied contact details. No contact changes are needed. '
+                  'Nothing was changed. The Showami workflow still requires manual submission; '
+                  'submission and note posting are not confirmed.')
+        calls = []
+        checked = flows.execute('check again', lambda *args: calls.append(args) or {
+            'status':'finished', 'session_id':'original', 'loaded_instruction_revision':'new', 'result':result},
+            workflow_id=first['workflow_id'], action='recheck', request_id='checked', source_revision='new')
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][1:3], ('recheck', 'original'))
+        self.assertFalse(checked.get('needs_input'))
+        self.assertFalse(checked['workflow'].get('question'))
+        self.assertEqual(checked['result'], result)
+        self.assertEqual(flows.items[first['workflow_id']]['mode'], 'send_and_post')
+        self.assertNotIn('posted_note', checked['workflow'])
+
     def test_server_recheck_refreshes_exact_sources_only_when_changed(self):
         flows = server._escalation_workflows
         first = flows.execute('Escalate to Alex Example', lambda *args: {
@@ -191,7 +251,77 @@ class RecoveryTests(unittest.TestCase):
             self.assertEqual(model.call_args.kwargs.get('attach_source', False), index == 0)
             if index == 0:
                 self.assertEqual(model.call_args.kwargs['native_refresh_sources'],
-                    (server.workflow_workspace('xa-quick-slack') / 'AGENTS.md',))
+                                 (server.workflow_workspace('xa-quick-slack') / 'AGENTS.md',
+                                  *server.lookup_runtime_sources(include_references=True)))
+
+    def test_final_factual_answer_after_recheck_keeps_send_and_post_scope(self):
+        # Transport regression only: the owning skill decides when evidence is
+        # sufficient. Its final-answer tool receipts must complete, not verify
+        # again or silently change the retained request to a draft-only mode.
+        flows = escalations.Workflows()
+        both = ('Who called?\n- Alex Example\n- Jordan Example\n\n'
+                'Who uses the phone?\n- Alex only\n- Shared')
+        phone = 'Who uses the phone?\n- Alex only\n- Shared'
+        first = flows.execute('Buyer called. Escalate to the assigned partner.', lambda *args:{
+            'status':'finished','session_id':'original','result':both}, request_id='original')
+        handle = first['workflow_id']
+        calls = []
+        def run(query, mode, session, context):
+            calls.append((query,mode,session))
+            return native() if query == 'Alex only' else {
+                'status':'finished','session_id':'original','result':both if mode == 'recheck' else phone}
+        flows.execute('check again',run,workflow_id=handle,action='recheck',request_id='reread')
+        flows.execute('Alex Example',run,workflow_id=handle,action='reply',request_id='caller')
+        done = flows.execute('Alex only',run,workflow_id=handle,action='reply',request_id='phone')
+        self.assertEqual([call[1] for call in calls],['recheck','send_and_post','send_and_post'])
+        self.assertEqual([call[2] for call in calls],['original']*3)
+        self.assertEqual(done['workflow']['stage'],'complete')
+        self.assertIn('posted_note',done['workflow'])
+        self.assertEqual(flows.items[handle]['mode'],'send_and_post')
+        again = flows.execute('Alex only',lambda *args:self.fail('No duplicate continuation'),
+            workflow_id=handle,action='reply',request_id='phone')
+        self.assertEqual(again,done)
+
+    def test_supplied_property_link_after_verification_retains_pending_action_scope(self):
+        link = 'https://opshub.apps.opendoor.com/property/11111111-1111-4111-8111-111111111111/flip/EXAMPLE123'
+        for original, expected in [('Escalate to the closed homes team', 'send_and_post'),
+                                   ('post it', 'post_note'), ('draft it', 'draft')]:
+            with self.subTest(original=original):
+                flows = escalations.Workflows()
+                first = flows.execute(original, lambda *args:{'status':'finished', 'session_id':'original',
+                    'result':'Property lookup failed. Nothing sent or posted.'}, request_id='initial', project_native=True)
+                calls = []
+                def run(query, mode, session, context):
+                    calls.append((query, mode, session))
+                    return {'status':'finished', 'session_id':'checked',
+                            'result':'Verification is read-only. No case-specific delivery is recorded.'}
+                flows.execute('Verify current escalation', run, workflow_id=first['workflow_id'],
+                    action='verify', request_id='verify', project_native=True)
+                self.assertEqual(flows.items[first['workflow_id']]['mode'], expected)
+                query = link + '\n\nThe address does not appear in search; here is the property link, sorry.'
+                flows.execute(query, run, workflow_id=first['workflow_id'], action='reply',
+                    request_id='property', project_native=True)
+                self.assertEqual(calls[-1], (query, expected, 'checked'))
+                self.assertEqual(flows.items[first['workflow_id']]['mode'], expected)
+                self.assertNotIn('posted_note', flows.items[first['workflow_id']]['state'])
+
+    def test_property_link_reply_does_not_override_explicit_scope_or_source_feedback(self):
+        link = 'https://opshub.apps.opendoor.com/property/11111111-1111-4111-8111-111111111111'
+        for query in [link+' Draft only.', link+' Do not send or post.',
+                      'Save this guidance: use '+link, 'Why did the OpsHub search fail? '+link,
+                      'The caller said "'+link+'".', '> '+link, '```\n'+link+'\n```',
+                      link+' Read-only verification only.', 'Just inspect '+link,
+                      link+'.unrelated',
+                      link.replace('opshub.apps.opendoor.com', 'opshub.apps.opendoor.com.example.invalid')]:
+            with self.subTest(query=query):
+                flows = escalations.Workflows()
+                first = flows.execute('Escalate to the closed homes team', lambda *args:{
+                    'status':'finished','session_id':'original','result':'Property lookup failed.'}, request_id='initial')
+                calls = []
+                flows.execute(query, lambda *args:calls.append(args) or {
+                    'status':'finished','session_id':'original','result':'No actions performed.'},
+                    workflow_id=first['workflow_id'], action='reply', request_id='reply')
+                self.assertEqual(calls[0][1], 'draft')
 
     def test_reviewed_draft_posts_in_same_workflow_with_fresh_sources_and_no_send(self):
         flows = escalations.Workflows()

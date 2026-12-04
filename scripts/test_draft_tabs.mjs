@@ -281,6 +281,14 @@ try{
   await page.evaluate(id=>refreshTickets(id,true),ids[0]);
   assert.equal(await page.locator('#draft-tab-internal-note').getAttribute('aria-selected'),'true','No-reply placeholders default to the note');
   assert.equal(await page.locator('.draft-no-reply-notice').isVisible(),true);
+  for(const placeholder of ['[Reply held pending specialist guidance. Keep current status.]',
+    '[Unfamiliar operator-only guidance. Await internal review.]']){
+    sources.set(ids[0],pair(placeholder,'Fictional private note with the handoff details.'));
+    await page.evaluate(id=>refreshTickets(id,true),ids[0]);
+    assert.equal(await page.locator('#draft-tab-internal-note').getAttribute('aria-selected'),'true','Held/operator-only drafts open on the internal note');
+    assert.equal(await page.locator('.draft-no-reply-notice').isVisible(),true);
+    assert.equal(await page.locator('#draft-panel-internal-note > pre').textContent(),'Fictional private note with the handoff details.');
+  }
   await select('Customer reply');assert.equal(await page.getByRole('button',{name:'Copy customer reply',exact:true}).isVisible(),true);
   // Grouped message content is directly readable; new inbound work stays prominent.
   await page.evaluate(()=>TicketReview.instance.refreshCurrent(true));

@@ -113,6 +113,39 @@ class ProjectParityTests(unittest.TestCase):
             httpd.shutdown()
             httpd.server_close()
 
+    def test_http_record_context_is_bound_to_the_original_ticket_and_request(self):
+        httpd = server.ThreadingHTTPServer(('127.0.0.1', 0), server.Handler)
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        release = threading.Event()
+        def draft(*args, **kwargs):
+            progress = args[3]
+            entry = {'type':'record_context','ticket_id':'5123457',
+                'context_text':'OpsHub customer: [Alex Example](https://opshub.apps.opendoor.com/customers/synthetic-customer)'}
+            progress(entry)  # A different ticket is never forwarded.
+            progress({**entry,'ticket_id':'5123456','request_id':'untrusted-override'})
+            release.wait(3)
+            return {'status':'error','message':'Synthetic draft stopped'}
+        try:
+            with patch.object(server, 'execute_ticket_chat', side_effect=draft):
+                conn = HTTPConnection('127.0.0.1', httpd.server_port, timeout=2)
+                conn.request('POST', '/api/run', json.dumps({'query':'Draft for ticket 5123456',
+                    'ticket_id':'5123456','workflow_route':'zendesk','request_id':'synthetic-preview-request'}),
+                    {'Accept':'application/x-ndjson','Content-Type':'application/json'})
+                response = conn.getresponse()
+                entry = json.loads(response.readline())
+                while entry['type'] == 'progress':
+                    entry = json.loads(response.readline())
+                self.assertEqual(entry['type'], 'record_context')
+                self.assertEqual(entry['ticket_id'], '5123456')
+                self.assertEqual(entry['request_id'], 'synthetic-preview-request')
+                self.assertEqual(entry['route'], 'zendesk')
+                self.assertFalse(release.is_set(), 'Context is forwarded before the draft finishes')
+                release.set()
+                self.assertEqual(json.loads(response.readline())['type'], 'result')
+                conn.close()
+        finally:
+            release.set(); httpd.shutdown(); httpd.server_close()
+
     def test_http_uses_model_and_preserves_solution(self):
         note = "```\nProperty Address: N/A\n\nReason for Call: Seller called about their offer.\n\nCustomer Concerns: Offer expired.\n\nSolution Offered: Refreshed the offer.\n\nFollow Up Link: N/A\n```"
         httpd = server.ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)

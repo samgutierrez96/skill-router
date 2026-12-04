@@ -17,6 +17,10 @@ LATENCY_CONTEXT_TOKENS = 100000
 WORKFLOW_REASONING_EFFORT = 'low'
 
 
+class RetiredCall(ValueError):
+    """A warm session has advanced; its old caller needs isolated recovery."""
+
+
 class NotesChat:
     def __init__(self, path, *, _registry=None):
         self.path = Path(path)
@@ -38,7 +42,7 @@ class NotesChat:
                 # Never silently replace an unreadable conversation/action state.
                 self.state = {'attention': True, 'storage_error': True}
 
-    def for_session(self, chat_id=None, *, required=True):
+    def for_session(self, chat_id=None, *, call_id=None, required=True):
         """Resolve an exact retained session without replacing another caller."""
         if not chat_id:
             return self
@@ -49,12 +53,20 @@ class NotesChat:
                 if path.stem not in root.sessions:
                     root.sessions[path.stem] = NotesChat(path, _registry=root)
             lanes = [root, *root.sessions.values()]
-            active = [lane for lane in lanes if lane.state.get('id') == chat_id]
+            active = [lane for lane in lanes if lane.state.get('id') == chat_id
+                      and (call_id is None or lane.state.get('call_id') == call_id)]
+            if call_id is None:
+                # A recovered old caller has its own runtime, but retains the
+                # original public binding. Unscoped warm-up still selects the
+                # original session; action paths must supply both handles.
+                primary = [lane for lane in active if not lane.state.get('shared_call_recovery')]
+                active = primary or active
             if len(active) > 1:
                 raise ValueError('The saved notes session has conflicting owners. No caller was changed.')
             if active:
                 return active[0]
             archived = [lane for lane in lanes if any(item.get('id') == chat_id
+                        and (call_id is None or item.get('call_id') == call_id)
                         for item in lane.state.get('archived_sessions', []))]
             if len(archived) > 1:
                 raise ValueError('The saved notes session has conflicting archives. No caller was changed.')
@@ -76,13 +88,19 @@ class NotesChat:
             raise ValueError('Reopen the intended saved call before continuing.')
         with self.sessions_lock:
             root = self._registry
-            owner = root.for_session(chat_id)
+            owner = root.for_session(chat_id, call_id=call_id, required=False)
+            if owner.state.get('id') != chat_id and not any(
+                    item.get('id') == chat_id and item.get('call_id') == call_id
+                    for item in owner.state.get('archived_sessions', [])):
+                owner = root.for_session(chat_id)
             if owner.state.get('id') == chat_id:
                 if owner.state.get('call_id') != call_id:
-                    raise ValueError('The selected saved call does not match this notes session.')
+                    raise RetiredCall('This notes session has moved to another caller. The saved call needs its own recovery session.')
                 return owner
             matches = [item for item in owner.state.get('archived_sessions', [])
                        if (item.get('id'),item.get('call_id')) == (chat_id,call_id)]
+            if not matches:
+                raise RetiredCall('This saved warm session has advanced. The caller needs its own recovery session.')
             if len(matches) != 1 or not matches[0].get('thread_id') or matches[0].get('running'):
                 raise ValueError('This saved call cannot be resumed. No new call was started.')
             previous = matches[0]
@@ -101,6 +119,31 @@ class NotesChat:
             root.sessions[key] = lane
             owner.state['archived_sessions'] = [item for item in owner.state.get('archived_sessions', []) if item is not previous]
             owner._save(durable=True)
+            return lane
+
+    def recover_call(self, chat_id, call_id, revision, *, requests, post_requested, receipts):
+        """Create only an isolated runtime handle from server-verified history.
+
+        No shared native thread is reused and no note/context text is persisted.
+        The server supplies frozen original history on the first explicit turn.
+        """
+        with self.sessions_lock:
+            root = self._registry
+            try:
+                return root.for_call(chat_id, call_id)
+            except RetiredCall:
+                pass
+            key = 'recovered-' + hashlib.sha256((chat_id+'\0'+call_id).encode()).hexdigest()
+            path = root.path.with_suffix('') / (key+'.json')
+            if key in root.sessions or path.exists():
+                raise ValueError('The saved-call recovery owner could not be verified. Nothing was overwritten.')
+            lane = NotesChat(path, _registry=root)
+            lane.state = dict(id=chat_id, call_id=call_id, revision=revision,
+                shared_call_recovery=True, deferred_start=True, requests=list(requests),
+                post_requested=bool(post_requested), post_receipts=copy.deepcopy(receipts),
+                call_count=1, attention=True, needs_input=False)
+            lane._save(durable=True)
+            root.sessions[key] = lane
             return lane
 
     def independent_session(self, revision, request_id):
@@ -168,7 +211,7 @@ class NotesChat:
         s = self.state
         return {'id': s.get('id'), 'call_id': s.get('call_id'),
                 'rotation_reason': s.get('rotation_reason'),
-                'context': self.context_status(), 'rotation_due': self.context_status()['rotation_due'],
+                'context': self.context_status(), 'rotation_due': self.context_status()['rotation_due'] or bool(s.get('shared_call_recovery')),
                 'call_count': s.get('call_count', 0), 'running': s.get('running', False),
                 'ready': bool(self.verified and s.get('thread_id')),
                 'needs_input': s.get('needs_input', False),
@@ -229,7 +272,7 @@ class NotesChat:
             changed = bool(s.get('revision') and s['revision'] != revision)
             if changed and not (reset or new_call or separate):
                 return self.error('Saved instructions changed. Start the next settled call for a fresh session, or use Reset notes session after verifying previous outcomes.')
-            rotate = bool(new_call and self.context_status()['rotation_due'])
+            rotate = bool(new_call and (self.context_status()['rotation_due'] or s.get('shared_call_recovery')))
             if not separate and (reset or changed or rotate) and (s.get('needs_input') or s.get('attention')):
                 return self.error('Resolve or verify the current call before replacing its XA notes chat.')
             if separate or reset or changed or rotate or not s.get('id'):
@@ -319,7 +362,8 @@ class NotesChat:
                 return response if scope == old_scope else self.error('This request ID belongs to another note.')
             if request_id in s.get('requests', []):
                 return self.error('This request was already submitted. Check its existing outcome before retrying.')
-            deferred = bool(s.get('deferred_start') and action == 'new_call')
+            deferred = bool(s.get('deferred_start') and (action == 'new_call'
+                or s.get('shared_call_recovery') and action == 'follow_up'))
             if (not s.get('thread_id') and not deferred) or chat_id != s.get('id'):
                 return self.error('Reconnect to the current XA notes chat before submitting this call.')
             retained_follow_up = (action == 'follow_up' and call_id and call_id == s.get('call_id'))
@@ -377,7 +421,7 @@ class NotesChat:
                     else:
                         result = self.error('The XA thread changed unexpectedly. Verify the current call before continuing.')
                     # Never accept action receipts from a different conversation.
-                    for key in ('post_receipt', 'note_receipts', 'post_status', 'post_link'):
+                    for key in ('post_receipt', 'note_receipts', 'hqi_receipts', 'post_status', 'post_link'):
                         result.pop(key, None)
                 elif result.get('thread_id'):
                     s['thread_id'] = result['thread_id']

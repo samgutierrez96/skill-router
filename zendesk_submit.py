@@ -19,6 +19,7 @@ from urllib.parse import quote
 from zendesk_attachments import AttachmentStore, ids as attachment_ids, metadata as attachment_metadata
 import zendesk_assignment
 import zendesk_sms
+from reply_intent import reply_intent
 from zendesk_transport import open_response, RateLimited, WriteApprovalExpired
 
 from zendesk_notes import NoteAPI, NoteActions, NoteConflict, NoteUnconfirmed, HOST, digest, note_body
@@ -84,8 +85,8 @@ def choices(value):
     if result['mode']=='fields_only':
         if result['body']!='':raise ReviewUnavailable('Status/disposition-only submission cannot include a message.')
     else:result['body']=note_body(result['body'])
-    if result['mode'] in {'email_reply','sms_reply'} and re.match(r'(?i)^\s*\[?(?:no (?:(?:customer )?(?:reply|response)|outbound(?: message| reply)?|need to (?:reply|respond))|do not (?:reply|send)|not applicable|n/a)\b',result['body']):
-        raise ReviewUnavailable('This draft recommends no customer reply. Choose internal-note or status/disposition-only submission.')
+    if result['mode'] in {'email_reply','sms_reply'} and reply_intent(result['body'])['kind']!='customer_reply':
+        raise ReviewUnavailable('This draft holds or recommends no customer reply, or contains an operator-only placeholder. Choose internal-note or status/disposition-only submission.')
     status_id=result['custom_status_id']
     if status_id is not None and (type(status_id) is not int or status_id<=0):
         raise ReviewUnavailable('Choose a verified Zendesk status.')

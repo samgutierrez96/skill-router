@@ -124,10 +124,11 @@ try {
   failRead = true;
   await page.getByRole('button',{name:'Draft reply',exact:true}).click();
   await page.waitForFunction(() => !document.querySelector('#ticket-draft-status').hidden);
-  assert.match(await page.locator('#ticket-draft-status').textContent(),/Nothing was drafted|unavailable/);
+  assert.match(await page.locator('#ticket-draft-status').textContent(),/Drafting could not finish/);
+  assert.match(await page.locator('#output').textContent(),/Synthetic preview unavailable/,'The saved failure preserves the actual read blocker');
   assert.equal(calls.some(c => c.path === '/api/run'),false,'A failed evidence read never starts a draft');
   failRead = false;
-  await page.getByRole('button',{name:'Draft reply',exact:true}).click();
+  await page.getByRole('button',{name:'Retry draft',exact:true}).click();
   await page.waitForFunction(() => document.querySelectorAll('#output .copy-card').length === 2);
   assert.equal(calls.filter(c => c.path === '/api/run').length,1);
   const run = calls.find(c => c.path === '/api/run').payload;

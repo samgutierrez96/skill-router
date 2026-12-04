@@ -75,6 +75,39 @@ class ChatContinuityTests(unittest.TestCase):
             with self.subTest(changes=changes),self.assertRaises(ValueError):
                 continuity.bind_reply(self.history,{**payload,**changes})
 
+    def test_http_switched_caller_fails_before_history_or_workflow_execution(self):
+        httpd=server.ThreadingHTTPServer(('127.0.0.1',0),server.Handler)
+        worker=threading.Thread(target=httpd.serve_forever,daemon=True);worker.start()
+        self.addCleanup(httpd.server_close)
+        self.addCleanup(lambda:(httpd.shutdown(),worker.join()))
+        saved=copy.deepcopy(self.history.items)
+        persisted=self.history.path.read_bytes()
+        with patch.object(server,'execute_with_codex',side_effect=AssertionError('No workflow on a changed caller')), \
+                patch.object(server,'run_owned_project',side_effect=AssertionError('No model on a changed caller')):
+            for index,query in enumerate(('Synthetic operational follow-up',
+                                         'Synthetic display-only repair; no tools',
+                                         'Synthetic maintenance explanation')):
+                with self.subTest(query=query):
+                    conn=HTTPConnection(*httpd.server_address,timeout=5)
+                    try:
+                        conn.request('POST','/api/run',json.dumps({
+                            'query':query,'request_id':'switched-'+str(index),
+                            'workflow_route':'xa-notes','chat_binding':self.binding,
+                            'notes_chat_context':{'id':'session-call-b','call_id':'call-b',
+                                                  'action':'follow_up'}}),
+                            {'Content-Type':'application/json'})
+                        response=conn.getresponse();result=json.loads(response.read())
+                        self.assertEqual(response.status,400,result)
+                    finally:
+                        conn.close()
+                    self.assertEqual(self.history.items,saved,
+                                     'A rejected follow-up must not create a repair turn in either chat')
+                    self.assertEqual(self.history.path.read_bytes(),persisted)
+        bound=continuity.bind_reply(self.history,{'query':'Synthetic authorized follow-up',
+                                                 'chat_binding':self.binding})
+        self.assertEqual(bound['notes_chat_context']['call_id'],'call-a',
+                         'The newer unrelated caller is never a fallback target')
+
     def test_every_status_stays_in_one_original_thread_after_reload(self):
         for index,status in enumerate(('cancelled','error','partial','finished')):
             payload=continuity.bind_reply(self.history,{'query':'Synthetic follow-up','chat_binding':self.binding})

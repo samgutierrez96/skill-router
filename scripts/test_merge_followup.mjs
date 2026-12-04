@@ -21,8 +21,8 @@ const fixture=createServer(async(req,res)=>{
     if(path==='/api/zendesk-merge'){
       if(body.action==='preview'){
         if(!row){
-          const {action,flow_version,draft,...selection}=body;
-          assert.equal(flow_version,2);assert.equal(draft.customer_reply,'Original unsent reply.');
+          const {action,flow_version,draft,prefer_newer,...selection}=body;
+          assert.equal(flow_version,3);assert.equal(draft.customer_reply,'Original unsent reply.');
           row={status:'finished',state:'ready',approval_id:'a'.repeat(32),selection,expires_at:Date.now()/1000+600,
             follow_up:{state:'waiting_merge',destination_ticket_id:'5123457'},
             preview:{errors:[],source:{id:5123456,status:'open',requester_id:43,subject:'Source'},
@@ -75,6 +75,7 @@ const fixture=createServer(async(req,res)=>{
         const response=await fetch('/api/zendesk-submit',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});return response.json();},
         current:()=>({ticket,renderedTicket:ticket,version,route:'zendesk',busy:false,mergeHold:TicketMerge.gateFor(ticket)})});
       TicketMerge.mount(document.querySelector('#merge-card'),{ticketId:'5123456',source:'5123456',target:'5123457',
+        candidateTickets:[{ticket_id:'5123456',created_at:'2026-12-01T12:00:00Z'},{ticket_id:'5123457',created_at:'2026-12-02T12:00:00Z'}],
         getContext:()=>({ticket_id:ticket,context_version:'${'a'.repeat(20)}'}),getCurrentTicket:()=>ticket,
         getDraft:()=>({customer_reply:'Original unsent reply.',internal_note:'Original unsent note.'}),
         onState:()=>TicketSubmit.instance.refreshActions(),onDraftReady:async(data,kind)=>{
@@ -110,13 +111,13 @@ try{
   await page.screenshot({path:'/tmp/skill-router-post-merge-no-response.png',fullPage:true});
 
   await reset();await merge();holdDraft={};
-  await page.getByRole('button',{name:'Review reply & solve',exact:true}).evaluate(button=>{button.click();button.click();});
+  await page.locator('[data-merge-followup-choice="customer_reply"]').evaluate(button=>{button.click();button.click();});
   while(!holdDraft.resolve)await new Promise(resolve=>setTimeout(resolve,10));
   assert.equal(draftBuilds,1);assert.equal(submissions,0);holdDraft.resolve();holdDraft=null;
   await page.waitForFunction(()=>window.ticket==='5123457'&&document.querySelector('#ticket-disposition')?.open);
   assert.equal(await page.getByLabel('What to submit',{exact:true}).inputValue(),'email_reply');
   assert.equal(await page.getByLabel('Ticket status',{exact:true}).inputValue(),'700');
-  await page.getByRole('button',{name:'Review submission',exact:true}).click();await page.locator('[data-submit-approve]').waitFor();
+  await page.locator('[data-submit-prepare]').click();await page.locator('[data-submit-approve]').waitFor();
   assert.match(await page.locator('#ticket-submit-review').innerText(),/5123457|Continuing synthetic conversation/);
   assert.match(await page.locator('#ticket-submit-review').innerText(),/Fresh destination reply/);
   assert.equal(submissions,0,'Opening exact review never sends');
@@ -130,7 +131,7 @@ try{
   await page.waitForFunction(()=>window.ticket==='5123457'&&document.querySelector('#ticket-disposition')?.open);
   assert.equal(await page.getByLabel('What to submit',{exact:true}).inputValue(),'internal_note');
   assert.equal(await page.getByLabel('Ticket status',{exact:true}).inputValue(),'unchanged');
-  await page.getByRole('button',{name:'Review submission',exact:true}).click();await page.locator('[data-submit-approve]').waitFor();
+  await page.locator('[data-submit-prepare]').click();await page.locator('[data-submit-approve]').waitFor();
   assert.match(await page.locator('[data-submit-approve]').innerText(),/Post internal note/);assert.equal(submissions,0);
   await page.locator('[data-submit-approve]').click();
   await page.waitForFunction(()=>document.querySelector('[data-submit-status]')?.textContent.includes('Internal note confirmed'));

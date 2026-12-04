@@ -801,8 +801,10 @@ try {
   await ticket.getByRole('button',{name:'provide its Slack permalink',exact:true}).click();
   const permalink = page.getByRole('textbox',{name:'Slack permalink',exact:true});
   assert.equal(await permalink.isVisible(),true,'A value request opens its own field');
-  assert.match(await page.locator('#workflow-reply').inputValue(),/provide its Slack permalink:\s*$/,
-    'The value field is labeled, and no placeholder value is invented');
+  assert.equal(await page.locator('#workflow-reply').inputValue(),'',
+    'Optional free text stays blank instead of exposing the generated answer');
+  assert.match(await page.evaluate(()=>workflowForm.choiceDraft),/provide its Slack permalink:\s*$/,
+    'The separate structured answer retains its labeled value request without inventing a value');
   await page.locator('#workflow-continue').click();
   assert.equal(calls.length,beforeAsks,'An unset value cannot be submitted');
   await permalink.fill('https://example.invalid/archives/C000000/p1700000000000000');

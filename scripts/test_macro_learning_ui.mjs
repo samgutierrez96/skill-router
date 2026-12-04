@@ -17,13 +17,14 @@ const origin=`http://127.0.0.1:${first.port}`,screenshots=await mkdtemp('/tmp/ro
 const browser=await chromium.launch({headless:true});
 const phrase='agent called to ask about the showing appointment';
 const calls=[],errors=[];
+let fixturePage=null;
 const serverRead=async()=>{const response=await fetch(origin+'/api/macro-learning');assert(response.ok);return response.json();};
 const serverWrite=async payload=>{
   const response=await fetch(origin+'/api/macro-learning',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify(payload)});
   const body=await response.json();assert(response.ok,JSON.stringify(body));return body;
 };
 try{
-  const page=await browser.newPage({viewport:{width:1280,height:900}});
+  const page=fixturePage=await browser.newPage({viewport:{width:1280,height:900}});
   await page.route('**/*',route=>route.request().url().startsWith(origin+'/')?route.continue():route.abort());
   page.on('pageerror',error=>errors.push(error.message));
   page.on('request',request=>{if(request.url().startsWith(origin+'/api/'))calls.push({path:new URL(request.url()).pathname,method:request.method(),body:request.postData()?JSON.parse(request.postData()):null});});
@@ -52,7 +53,8 @@ try{
   const option=page.locator('#request-macros').getByRole('option').first();
   assert.match(await option.textContent(),/approved by you/);
   const state=await before();await input.press('Tab');
-  assert.equal(await input.inputValue(),phrase+'\nAgent asked about the showing appointment.');
+  assert.equal(await input.inputValue(),'Agent asked about the showing appointment.','An approved trigger is replaced with its selected wording, without a duplicate line');
+  assert.match(await page.locator('#request-macro-status').textContent(),/completed in place/);
   assert.equal((await before()).caller,state.caller);assert.equal((await before()).workflow,state.workflow);
   assert.deepEqual({...await before(),text:state.text},state,'Insertion does not change the exact draft/view binding');
   await input.press('ControlOrMeta+z');assert.equal(await input.inputValue(),phrase);
@@ -113,4 +115,10 @@ try{
   assert(writes.every(call=>['review_saved','approve','feedback','disable','settings','reset'].includes(call.body.action)));
   assert.equal(writes.some(call=>call.body.query||call.body.text||call.body.call_id||call.body.ticket_id),false,'Typing never uploads a draft or identity');
   console.log(JSON.stringify({status:'PASS',checks:'real guarded Python store + page; explicit saved review; privacy; repeat threshold; approval/insertion/undo; unchanged context; new submitted-call hook; pending guards; stale version; disable/pause/reset; mobile/dark/full labels; no workflow actions',screenshots}));
+}catch(error){
+  console.error(JSON.stringify({errors,state:await fixturePage?.evaluate(()=>({focus:document.activeElement.id,
+    open:document.querySelector('#macro-learning-panel').open,dialog:document.querySelector('#macro-learning-panel').getBoundingClientRect().toJSON(),
+    enabled:document.querySelector('#macro-learning-enabled').getBoundingClientRect().toJSON(),status:document.querySelector('#macro-learning-status').textContent}))}));
+  if(fixturePage)await fixturePage.screenshot({path:`${screenshots}/failure.png`});
+  throw error;
 }finally{await browser.close();child.kill('SIGTERM');await once(child,'exit');}

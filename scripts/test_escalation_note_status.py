@@ -62,6 +62,22 @@ class EscalationNoteStatusTests(unittest.TestCase):
         model.assert_not_called();runtime.assert_not_called()
         return result
 
+    def test_prerequisite_blocker_without_prepared_note_is_not_a_posting_error(self):
+        blocker = 'Required caller identity is unresolved. Slack and OpsHub remain unsent/unposted.'
+        server._chat_history.items['saved-request']['data']['result'] = blocker
+        before = copy.deepcopy(server._chat_history.items)
+        flow = copy.deepcopy(self.flow)
+        with patch.object(note_status.client, 'call') as read:
+            response = self.check()
+        self.assertEqual(response['state'], 'not_prepared')
+        self.assertTrue(response['read_only'])
+        self.assertEqual(response['request_id'], 'saved-request')
+        self.assertEqual(response['expected_updated_at'], self.version)
+        self.assertIn('Resolve the escalation blocker below', response['message'])
+        self.assertEqual(server._chat_history.items, before)
+        self.assertEqual(self.flow, flow)
+        read.assert_not_called()
+
     def test_exact_note_with_separate_slack_box_gets_receipt_without_confirming_slack(self):
         before=RESULT
         result=self.check();data=result['run']['data'];state=data['workflow']

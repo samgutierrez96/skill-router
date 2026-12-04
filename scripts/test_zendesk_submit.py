@@ -209,6 +209,53 @@ class SubmissionTests(unittest.TestCase):
         chosen=selection('email_reply');chosen['body']='Hi Alex, no need to reply to this confirmation.'
         self.assertEqual(submit.choices(chosen)['body'],chosen['body'])
 
+    def test_shared_private_intents_fail_closed_before_email_or_sms_lookup(self):
+        cases=json.loads((Path(__file__).parent/'fixtures/reply-intents.json').read_text())
+        for case in cases:
+            if not case['text'].strip():continue  # Empty bodies have their own validation.
+            for mode in ('email_reply','sms_reply'):
+                chosen=selection(mode);chosen['body']=case['text']
+                with self.subTest(mode=mode,text=case['text']):
+                    if case['kind']=='customer_reply':
+                        self.assertEqual(submit.choices(chosen)['body'],case['text'])
+                    else:
+                        with patch.object(self.api,'context',side_effect=AssertionError('No delivery lookup allowed')):
+                            with self.assertRaisesRegex(submit.ReviewUnavailable,'operator-only placeholder'):
+                                self.actions.prepare('5123456',chosen)
+        self.assertEqual(self.api.writes,[])
+        self.assertEqual(self.actions.receipts('5123456')['actions'],[])
+
+    def test_held_placeholder_cannot_reuse_a_previously_prepared_public_approval(self):
+        for mode in ('email_reply','sms_reply'):
+            chosen=selection(mode)
+            chosen['body']='[Operator decision recorded. Await internal review.]'
+            original_context=self.api.context
+            def sms_context(*args,**kwargs):
+                result=original_context(*args,**kwargs)
+                result['sms']={'allowed':True,'route':'zendesk_text'}
+                return result
+            # Simulate the old parser accepting this exact body, preserving a
+            # real ready approval. The current final-send guard must reject it.
+            with patch.object(submit,'reply_intent',return_value={'kind':'customer_reply','reason':'reply'}), \
+                 patch.object(self.api,'context',side_effect=sms_context):
+                ready=self.actions.prepare('5123456',chosen)
+            with self.subTest(mode=mode),self.assertRaises(submit.ReviewUnavailable):
+                self.actions.submit(ready['approval_id'],'5123456',chosen)
+            with self.actions._connect() as db:
+                self.assertEqual(self.actions._load(db,ready['approval_id'],'5123456')['state'],'ready')
+        self.assertEqual(self.api.writes,[])
+
+    def test_private_note_review_keeps_status_and_exact_note_without_external_write(self):
+        chosen=selection('internal_note','unchanged')
+        chosen['body']='Synthetic internal handoff recorded. Awaiting specialist guidance.'
+        ready=self.actions.prepare('5123456',chosen)
+        self.assertEqual(ready['mode'],'internal_note')
+        self.assertEqual(ready['body'],chosen['body'])
+        self.assertEqual(ready['plan']['status'],'unchanged')
+        self.assertFalse(ready['public'])
+        self.assertEqual(self.api.ticket['status'],'open')
+        self.assertEqual(self.api.writes,[])
+
     def test_edit_status_disposition_or_body_after_review_is_rejected(self):
         row=self.actions.prepare('5123456',selection())
         for key,value in [('body','Edited'),('status','pending'),('fields',{'101':'seller','103':'resolved_seller'})]:
@@ -414,8 +461,15 @@ class HTTPTests(unittest.TestCase):
             self.assertEqual(request({**body,'assignee_id':42}),400)
             self.assertEqual(request(body,{'Origin':'https://attacker.invalid'}),403)
             directory.assert_not_called()
-        def recommend(number,payload,run):
+        options={'status':'finished','ticket_id':'5123456'}
+        with patch.object(submit.TicketActions,'options',return_value=options), \
+             patch.object(server,'disposition_source_revision',return_value='synthetic-rules'):
+            self.assertEqual(request({'action':'options','ticket_id':'5123456'}),200)
+            self.assertEqual(options['disposition_source_revision'],'synthetic-rules')
+        def recommend(number,payload,run,*,source_revision,revision_check):
             self.assertEqual(number,'5123456')
+            self.assertEqual(source_revision,server.disposition_source_revision())
+            self.assertEqual(revision_check(),source_revision)
             return run('Synthetic disposition-only operator question.')
         with patch.object(server.zendesk_disposition,'recommend',side_effect=recommend) as proposal, \
              patch.object(server,'run_owned_project',return_value={'status':'finished','fields':{}}) as native:

@@ -12,7 +12,7 @@ import sys
 from zendesk_review import ReviewUnavailable
 
 ROOT = Path(__file__).resolve().parent
-TOOLS = {'merge_tickets', 'get_merge_status'}
+TOOLS = {'merge_tickets', 'get_merge_status', 'reopen_merge_source'}
 
 
 class MergeConnectionChanged(ReviewUnavailable):
@@ -22,7 +22,7 @@ class MergeConnectionChanged(ReviewUnavailable):
 class MergeConnector:
     def call(self, tool, arguments, expected_connection=None):
         if tool not in TOOLS:
-            raise ReviewUnavailable('Only the guarded merge and read-only verification tools are supported.')
+            raise ReviewUnavailable('Only guarded merge, separately approved source reopening and read-only verification are supported.')
         try:
             config = json.loads(Path(os.environ.get('SKILL_ROUTER_MCP_CONFIG',
                 Path.home()/'.cursor/mcp.json')).read_text())['mcpServers']['zendesk']
@@ -71,7 +71,7 @@ async def child(request):
         async with ClientSession(reader, writer) as session:
             await session.initialize()
             names = {entry.name for entry in (await session.list_tools()).tools}
-            if not TOOLS <= names:
+            if not {'merge_tickets', 'get_merge_status', tool} <= names:
                 raise ReviewUnavailable('Refresh the Zendesk connector to expose its merge tools.')
             response = await session.call_tool(tool, arguments)
             if response.isError:

@@ -1,6 +1,6 @@
 // Isolated, headless synthetic inbox. Never attaches to working Chrome.
 import assert from 'node:assert/strict';
-import {createServer} from 'node:http';
+import {createServer, artifactPath} from './browser_fixture.mjs';
 import {once} from 'node:events';
 import {readFile} from 'node:fs/promises';
 import {createRequire} from 'node:module';
@@ -16,6 +16,14 @@ const historyReadPending = new Promise(resolve => { historyReadStarted = resolve
 const ids = ['5123456','5123457','5123458'];
 const messages = new Map(ids.map(id => [id,101]));
 let enabled = false, failure = null, elsewhere = null, mismatch = null, active = 0, peak = 0;
+let lifecycle=false,lifecycleStatus='open',lifecycleApproval=null;
+const lifecycleActions=[];
+const submissionContext=id=>({stamp:'synthetic-'+messages.get(id),subject:'Synthetic support request',ticket_status:lifecycleStatus,
+  incoming_id:messages.get(id),actor:{id:10,name:'Test Agent'},requester:{id:42,name:'Alex Example'},
+  email:{allowed:false,reason:'Synthetic SMS thread'},
+  sms:{allowed:true,applicable:true,route:'opendoor_webhook',to:'+12025550109',sender:'+12025550108'},
+  schema:{form_id:10,form_name:'Synthetic support form',fields:[],conditions:[],
+    statuses:[{id:700,agent_label:'Solved',status_category:'solved',active:true}]}});
 const text = (id,incoming) => '```\nSynthetic reply ' + id + ':' + incoming + '.\n```\n\n```\nSynthetic internal note.\n```';
 const chat = id => {
   if (!chats.has(id)) chats.set(id,{ticket_id:id,updated:1,running:false,turns:[],
@@ -24,7 +32,7 @@ const chat = id => {
 };
 const ticket = id => {
   const incoming = messages.get(id) + (mismatch === id ? 1 : 0);
-  return {ticket_id:id,status:'open',requester_id:42,checked_at:Date.now()/1000,
+  return {ticket_id:id,status:lifecycle&&id==='5123458'?lifecycleStatus:'open',requester_id:42,checked_at:Date.now()/1000,
     ownership:elsewhere === id ? 'elsewhere' : 'yours',draft_allowed:elsewhere !== id,incoming_id:incoming,
     latest_customer_message:{id:incoming,author_id:42,body:'Synthetic customer message.'}};
 };
@@ -49,7 +57,7 @@ const server = createServer(async (req,res) => {
     else if (path === '/api/zendesk-review') {
       if (payload.action === 'discover') {
         ids.forEach(chat);
-        Object.assign(data,{tickets:ids.map(ticket_id => ({ticket_id,status:'open',updated_at:String(messages.get(ticket_id))})),
+        Object.assign(data,{tickets:ids.map(ticket_id => ({ticket_id,status:ticket(ticket_id).status,updated_at:String(messages.get(ticket_id))})),
           saved_tickets:[...chats.values()],has_more:false});
       } else if (payload.action === 'activity') data.tickets = payload.ticket_ids.map(ticket_id => ({
         ticket_id,available:true,reply_received:messages.get(ticket_id)>101,
@@ -60,7 +68,23 @@ const server = createServer(async (req,res) => {
         if (readFailure === payload.ticket_id) data = {status:'error',message:'Synthetic customer-message connection unavailable.'};
         else Object.assign(data,{ticket:ticket(payload.ticket_id),review_id:'a'.repeat(32)});
       }
-    } else if (path === '/api/zendesk-status') data.tickets = [];
+    } else if (path === '/api/zendesk-status') data.tickets = lifecycle?payload.ticket_ids.map(ticket_id=>({
+      ticket_id,status:ticket(ticket_id).status,label:ticket(ticket_id).status,available:true,ownership:'yours'})):[];
+    else if(path==='/api/zendesk-submit'&&lifecycle){
+      if(payload.action==='options')Object.assign(data,{ticket_id:payload.ticket_id,context:submissionContext(payload.ticket_id),
+        values:{},system_values:{status:lifecycleStatus},saved_actions:lifecycleActions});
+      else if(payload.action==='prepare')data=lifecycleApproval={...data,ticket_id:payload.ticket_id,state:'ready',
+        approval_id:'synthetic-lifecycle',context:submissionContext(payload.ticket_id),selection:payload.selection,
+        mode:payload.selection.mode,body:payload.selection.body,plan:{status:payload.selection.status,review_fields:[]},
+        expires_at:Date.now()/1000+300,status_change_requested:true};
+      else if(payload.action==='submit'){
+        assert.deepEqual(payload.selection,lifecycleApproval.selection);
+        lifecycleStatus=payload.selection.status;chat(payload.ticket_id).inbox_summary.status=lifecycleStatus;
+        data={...lifecycleApproval,state:'confirmed',ticket_update_verified:true,current_ticket_status:lifecycleStatus,
+          audit_id:70,comment_id:71,delivery_state:'sms_webhook_accepted'};lifecycleActions.unshift(data);
+      }else if(payload.action==='receipts')data.actions=lifecycleActions;
+      else errors.push('Unexpected lifecycle action: '+payload.action);
+    }
     else if (path === '/api/run') {
       const id = payload.ticket_id, incoming = payload.automatic_incoming_id, record = chat(id);
       record.running = true; record.automatic_draft_incoming_ids.push(incoming);
@@ -140,10 +164,31 @@ try {
   heldReads.get('5123457')();
   await page.waitForFunction(() => [...requestRuns().values()].filter(run => run.stage==='Drafting…').length===2);
   await page.waitForFunction(() => document.querySelector('#ticket-incoming').dataset.ticketId==='5123457');
-  assert.equal(await page.locator('#ticket-incoming').isVisible(),true,'Customer message is readable while draft generation is still held');
+  assert.equal(await page.locator('#ticket-incoming').isVisible(),false,'Auto-drafting does not repeat the message/progress card beside the rail');
+  assert.equal(await page.locator('[data-incoming-draft]').isVisible(),false,'A running draft has no manual drafting button');
+  assert.match(await page.locator('#thread-rail-scroll').innerText(),/Synthetic customer message/,'The customer conversation stays readable in the rail');
+  for (const width of [1440,390]) for (const theme of ['light','dark']) {
+    await page.setViewportSize({width,height:900});
+    await page.evaluate(theme => document.documentElement.dataset.theme=theme,theme);
+    await page.waitForFunction(wide => document.querySelector('#ticket-incoming').dataset.conversationSurface===(wide?'rail':'inline'),width>=1200);
+    assert.equal(await page.locator('[data-incoming-draft]').isVisible(),false);
+    assert.equal(await page.locator('.ticket-incoming-footer').isVisible(),false,'Progress never renders a duplicate manual action');
+    assert.equal(await page.locator('#ticket-incoming').isVisible(),width<1200,'Narrow windows retain access to the in-place conversation');
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth>innerWidth),false);
+    if (process.env.DRAFT_FALLBACK_SCREENSHOTS) {
+      const path=await artifactPath(`auto-drafting-${width}-${theme}.png`);
+      await page.screenshot({path}); console.log(path);
+    }
+  }
+  await page.setViewportSize({width:1440,height:900});
   assert.equal(reading('5123457'),1,'No extra read is needed when preflight completes');
   await page.evaluate(() => openTicket('5123456'));
   assert.equal(await page.locator('#ticket-incoming').getAttribute('data-ticket-id'),'5123456','Returning to a running draft immediately restores its verified message');
+  await page.evaluate(() => openTicket('5123458'));
+  await page.waitForFunction(() => document.querySelector('#ticket-incoming').dataset.draftState==='queued');
+  assert.equal(await page.locator('#ticket-incoming').isVisible(),false,'Waiting for a drafting slot is not a failed draft');
+  assert.equal(await page.locator('[data-incoming-draft]').isVisible(),false,'Queued automatic work has no premature manual action');
+  assert.match(await page.locator('#thread-rail-scroll').innerText(),/Synthetic customer message/);
   await page.evaluate(() => startNewChat(false));
   assert.equal(runs().length,2); assert.equal(peak,2);
   assert.match(await page.locator('#request-list [data-conversation-key="ticket:5123456"]').textContent(),/Drafting/);
@@ -193,6 +238,14 @@ try {
   assert(await page.evaluate(() => [...requestRuns().values()].some(run => run.ticketId==='5123460'
     && run.data.message==='Synthetic evidence expired. No draft started.' && !run.data.reply_check_draft)),
     'An unbound early error preserves the real cause instead of inventing a cross-ticket mismatch');
+  await page.evaluate(id => openTicket(id),failure);
+  await page.waitForFunction(() => document.querySelector('#ticket-incoming').dataset.draftState==='fallback');
+  assert.equal(await page.getByRole('button',{name:'Retry draft',exact:true}).isVisible(),true,'A failed automatic attempt offers one deliberate retry');
+  assert.equal(await page.locator('.ticket-incoming-context').isVisible(),false,'A fallback does not duplicate the right-rail message');
+  assert.match(await page.locator('[data-incoming-help]').innerText(),/could not finish/);
+  if (process.env.DRAFT_FALLBACK_SCREENSHOTS) {
+    const path=await artifactPath('auto-draft-failed.png');await page.screenshot({path});console.log(path);
+  }
   // A changed preflight message does not draft using the stale queued ID.
   mismatch = '5123461'; ids.push(mismatch); messages.set(mismatch,101); await tick(); await settled(mismatch);
   assert.equal(runs().length,5);
@@ -252,7 +305,9 @@ try {
     assert.equal(nextRequest.workflow_action,undefined,'Automatic work stays draft-only');
     await page.waitForFunction(() => document.querySelector('[data-incoming-draft]')?.textContent==='Drafting…');
     assert.equal(await page.locator('[data-incoming-draft]').isDisabled(),true);
-    assert.equal(await page.locator('#ticket-incoming').isVisible(),true,'The new customer message remains readable while drafting');
+    assert.equal(await page.locator('#ticket-incoming').isVisible(),false,'Follow-up drafting does not restore the duplicate card');
+    assert.equal(await page.locator('[data-incoming-draft]').isVisible(),false);
+    assert.match(await page.locator('#thread-rail-scroll').innerText(),/Synthetic customer message/,'The new message remains readable in the rail');
     assert.equal(await page.locator('#output .copy-card').first().isVisible(),false,'Previous message drafts remain hidden during generation');
     const completed = page.waitForFunction(({id,incoming}) => [...requestRuns().values()].some(run =>
       run.ticketId===id && run.payload?.automatic_incoming_id===incoming && run.state==='finished'),
@@ -276,6 +331,41 @@ try {
   await tick(); assert.equal(followupRuns().length,countBeforeReopen,'Reopening keeps the source warning without replaying draft/save actions');
   assert.equal(calls.some(call=>['/api/preview-correction','/api/apply-correction'].includes(call.path)),false,
     'New drafts and reopening never retry a reusable-source save');
+  // Exercise the whole normal lifecycle through the real app controls:
+  // one approved SMS + Solved, then a new inbound + one fresh draft, not a solve replay.
+  lifecycle=true;await page.reload();
+  await page.waitForFunction(()=>window.discoveryTicks.length&&requestRuns.tickets?.length===7);
+  await page.evaluate(id=>openTicket(id),followupTicket);
+  await page.waitForFunction(()=>document.querySelector('[data-submit-prepare]')?.textContent==='Review reply & solve'
+    &&!document.querySelector('[data-submit-prepare]').disabled);
+  assert.equal(lifecycleStatus,'open','Loading a proposed Solved reply does not change the ticket');
+  await page.locator('[data-ticket-disposition]').click();
+  assert.equal(await page.getByLabel('Ticket status',{exact:true}).inputValue(),'700');
+  await page.locator('[data-disposition-close]').click();
+  await page.locator('[data-submit-prepare]').click();
+  const approve=page.getByRole('button',{name:'Send SMS & mark solved',exact:true});await approve.waitFor();
+  const lifecycleSubmits=()=>calls.filter(call=>call.path==='/api/zendesk-submit'&&call.payload.action==='submit');
+  assert.equal(lifecycleSubmits().length,0,'Review is not sending or solving');
+  await approve.click();await page.locator('.ticket-submit-completed').waitFor();
+  assert.equal(lifecycleSubmits().length,1);assert.equal(lifecycleStatus,'solved');
+  assert.equal(lifecycleSubmits()[0].payload.selection.mode,'sms_reply');
+  assert.equal(lifecycleSubmits()[0].payload.selection.status,'solved');
+  assert.equal(lifecycleSubmits()[0].payload.selection.body,'Synthetic reply 5123458:106.');
+  const beforeNext=runs().length;
+  lifecycleStatus='open';messages.set(followupTicket,107);chat(followupTicket).inbox_summary.status='open';
+  await page.locator('#query').fill('');
+  const reopenedDraft=once(server,'fixture-run-received',{signal:AbortSignal.timeout(10000)});
+  await tick();const [newRequest]=await reopenedDraft;
+  assert.equal(newRequest.ticket_id,followupTicket);assert.equal(newRequest.automatic_incoming_id,107);
+  releases.get(followupTicket)();
+  await page.waitForFunction(()=>document.querySelector('#output')?.textContent.includes('Synthetic reply 5123458:107.'));
+  assert.equal(await page.locator('.ticket-submit-completed').count(),0,'A fresh reopened ticket must retire the previous completion badge');
+  assert.equal(await page.evaluate(id=>ticketStatusTracker.snapshot()[id].status,followupTicket),'open');
+  assert.equal(lifecycleStatus,'open','The new customer answer keeps its reopened status');
+  assert.equal(runs().length,beforeNext+1,'The new inbound drafts exactly once in the same ticket');
+  assert.equal(lifecycleSubmits().length,1,'New-message drafting never resends or reapplies Solved');
+  assert.equal(await page.evaluate(()=>activeTicket),followupTicket);
+  await tick();assert.equal(runs().length,beforeNext+1);assert.equal(lifecycleSubmits().length,1);
   assert.deepEqual(errors,[]);
   console.log('PASS: shared preflight, cross-ticket isolation, two-slot drafting, edit/assignment/stale guards, unresolved source-save follow-ups with retained warnings, active-correction exclusion and reload-safe duplicate suppression.');
 } finally {

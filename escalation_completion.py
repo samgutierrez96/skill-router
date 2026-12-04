@@ -11,6 +11,13 @@ import app_server
 from codex_runner import request_context
 
 
+class CompletionBlocked(Exception):
+    """Safe phase metadata, never connector payloads or customer content."""
+    def __init__(self, phase):
+        self.phase = phase
+        super().__init__('Saved note completion stopped at ' + phase)
+
+
 class Completion:
     def __init__(self, sources, workspace, revision):
         entries = [row for row in sources.values()
@@ -58,11 +65,20 @@ class Completion:
             raise ValueError('The connector runtime is unavailable. Nothing was posted.')
         cancel = getattr(request_context, 'cancel_event', None)
         allowed = {('codex_apps','slack.slack_search_public_and_private'), ('opshub','call_operation')}
-        with app_server.client_lease(binary, self.workspace, cancel_event=cancel) as client:
-            if client is None:
-                raise ValueError('Stopped before connector access. Nothing was posted.')
-            with client.direct_tools(item['session_id'], allowed, cancel) as call:
-                response = self.owner.complete(item['post_completion'], call, before_write, confirmed)
+        phase = 'connector_access'
+        try:
+            with app_server.client_lease(binary, self.workspace, cancel_event=cancel) as client:
+                if client is None:
+                    raise ValueError('Stopped before connector access.')
+                with client.direct_tools(item['session_id'], allowed, cancel) as call:
+                    phase = 'saved_note_check'
+                    def invoke(server, tool, arguments):
+                        nonlocal phase
+                        phase = 'slack_verification' if server == 'codex_apps' else 'note_submission'
+                        return call(server, tool, arguments)
+                    response = self.owner.complete(item['post_completion'], invoke, before_write, confirmed)
+        except Exception:
+            raise CompletionBlocked(phase) from None
         response['durationMs'] = round((time.perf_counter() - started) * 1000)
         response['runtime_timing'] = {'completed_ms':response['durationMs'], 'model_turns':0}
         return response

@@ -128,8 +128,20 @@ try {
     }
     await page.locator('#query').fill('Unsent fictional follow-up.');
     const typing = await geometry(); // Textarea may resize to fit the typed line.
-    await page.locator('.ticket-incoming-summary').click();
-    assert.deepEqual((await geometry()).input,typing.input,'Expanding message context leaves typing controls in place');
+    // Retrieved messages now live in the reply rail, not the obsolete hidden
+    // inline summary. Exercise the actual reader without relaxing geometry or
+    // unsent-text assertions (a narrow drawer deliberately overlays the page).
+    if(width<1200) {
+      await page.locator('#thread-rail-toggle').click();
+      await page.locator('#ticket-thread-rail[data-drawer="open"]').waitFor();
+      assert.deepEqual((await geometry()).input,typing.input,'Opening the reply drawer leaves typing controls in place');
+      await page.locator('#thread-rail-collapse').click();
+      await page.waitForFunction(()=>document.querySelector('#ticket-thread-rail').dataset.drawer==='closed');
+    } else {
+      assert.equal(await page.locator('#ticket-thread-rail').isVisible(),true,'Desktop message context is already open');
+      await page.locator('#thread-rail-scroll').evaluate(el=>el.scrollTop=el.scrollHeight);
+    }
+    assert.deepEqual((await geometry()).input,typing.input,'Reading message context leaves typing controls in place');
     assert.equal(await page.locator('#query').inputValue(),'Unsent fictional follow-up.');
     await page.close();
   }

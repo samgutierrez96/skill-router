@@ -53,6 +53,16 @@ class SourceCatalog:
     def snapshot(self, route):
         return self._snapshot(route, ROUTES.get(route))
 
+    def check_draft_sources(self, route):
+        """Check owners/copies for drafting, not reusable-save verification.
+
+        Matching active and canonical text is enough to revise a local draft
+        even when distribution bookkeeping is stale. Return no snapshot that
+        could be mistaken for verified save evidence, and never repair metadata.
+        Local-only sources still require their hash: they have no second copy.
+        """
+        self._snapshot(route, ROUTES.get(route), require_inventory_hash=False)
+
     def operator_guide(self, route, guide):
         """Serve a read-only excerpt from the verified workflow owner, not Router rules."""
         if (route, guide) != ('zendesk', 'ticket-merge'):
@@ -67,6 +77,18 @@ class SourceCatalog:
         if not match or not match[1].strip():
             raise ValueError('The owning workflow has no operator guide.')
         return {'guide':match[1].strip(), 'source_verified':True}
+
+    def escalation_destinations(self):
+        """Read picker labels from the registered owner; never decide a case's route."""
+        sources = self.snapshot('xa-quick-slack')
+        owner = sources[str(self.registry['xa-quick-slack'])]
+        section = re.search(r'^## Channel IDs\n(.*?)(?=^## |\Z)', owner['text'], re.M | re.S)
+        if not section:
+            raise ValueError('The escalation destination directory is unavailable.')
+        channels = list(dict.fromkeys(re.findall(r'`(#[a-z0-9][a-z0-9_-]{0,79})`', section[1])))
+        if not channels or len(channels) > 40:
+            raise ValueError('The escalation destination directory could not be verified.')
+        return {'destinations':channels, 'source_verified':True, 'source_revision':digest(owner['text'])}
 
     def runtime_snapshot(self, package):
         """Version shared runtime dependencies without inventing editable owners."""
@@ -89,7 +111,7 @@ class SourceCatalog:
             raise ValueError('The note-completion owner is not registered unambiguously.')
         return result
 
-    def _snapshot(self, route, package, *, include_code=False):
+    def _snapshot(self, route, package, *, include_code=False, require_inventory_hash=True):
         if not package or (route in ROUTES and route not in self.registry):
             raise ValueError('Choose a supported workflow for this source correction.')
         result = {}
@@ -110,7 +132,7 @@ class SourceCatalog:
             canonical = read_regular(destination, self.repository)
             if canonical != self.packaged(record, text):
                 raise ValueError(f'Conflicting active and canonical copies. Reconcile before saving: {source} and {destination}')
-            if digest(canonical) != record['sha256']:
+            if require_inventory_hash and digest(canonical) != record['sha256']:
                 raise ValueError(f'Canonical inventory hash is stale. Reconcile before saving: {destination}')
             if str(source) in result or any(item['canonical_path'] == str(destination) for item in result.values()):
                 raise ValueError('Ambiguous duplicate ownership in the source inventory. Nothing can be saved.')

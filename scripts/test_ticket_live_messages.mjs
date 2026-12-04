@@ -107,11 +107,10 @@ try {
       assert.equal(await page.locator('.conversation-body').evaluate(el=>el.scrollWidth>el.clientWidth),false);
       const action=page.locator('#ticket-incoming [data-incoming-draft]');
       const actionBox=await action.boundingBox(),footerBox=await page.locator('.ticket-incoming-footer').boundingBox();
-      assert.ok(actionBox.height>=44,'The main action retains the current 44px minimum target on every screen');
-      assert.ok(actionBox.width>=200 || width===390,'Desktop drafting is a prominent primary action');
-      if(width===390)assert.ok(Math.abs(actionBox.width-footerBox.width)<2,'The mobile action spans the full card width');
+      assert.ok(actionBox.height>=(width===390?44:36),'The compact fallback keeps a reachable target, including 44px on mobile');
+      assert.ok(actionBox.width<footerBox.width,'The fallback is not a full-width drafting banner');
       assert.equal(await page.getByRole('button',{name:'Draft reply',exact:true}).count(),1,'One accessible drafting action, not a duplicate button');
-      assert.equal(await page.getByRole('heading',{name:'Draft your next reply',exact:true}).isVisible(),true);
+      assert.equal(await page.getByRole('heading',{name:'Draft your next reply',exact:true}).isVisible(),false,'No redundant next-step heading');
       await action.focus();
       assert.equal(await action.evaluate(el=>el===document.activeElement),true,'The large action is keyboard reachable');
       if(process.env.DRAFT_ACTION_SCREENSHOT_DIR)await page.locator('#ticket-incoming').screenshot({path:`${process.env.DRAFT_ACTION_SCREENSHOT_DIR}/draft-reply-${width}-${theme}.png`});
@@ -124,6 +123,8 @@ try {
     TicketReview.instance.refreshActions();
   });
   assert.equal(await page.locator('#ticket-incoming [data-incoming-draft]').isDisabled(),true);
+  assert.equal(await page.locator('#ticket-incoming [data-incoming-draft]').isVisible(),false,'A running request removes the manual fallback');
+  assert.equal(await page.locator('#ticket-incoming').isVisible(),false,'The conversation rail replaces the duplicate progress card');
   assert.equal(await page.locator('#ticket-incoming [data-incoming-draft]').textContent(),'Working…','An unrelated ticket request must not claim to draft');
   await page.evaluate(()=>{requestRuns().get('synthetic-button-busy').query='Why is the draft hidden?';TicketReview.instance.refreshActions();});
   assert.equal(await page.locator('#ticket-incoming [data-incoming-draft]').textContent(),'Working…','Mentioning a draft in a question is not draft generation');
@@ -131,6 +132,8 @@ try {
   assert.equal(await page.locator('#ticket-incoming [data-incoming-draft]').textContent(),'Drafting…');
   await page.evaluate(()=>{requestRuns().delete('synthetic-button-busy');TicketReview.instance.refreshActions();});
   assert.equal(await page.locator('#ticket-incoming [data-incoming-draft]').isEnabled(),true);
+  await page.setViewportSize({width:1000,height:1000});
+  await page.waitForFunction(()=>document.querySelector('#ticket-incoming').dataset.conversationSurface==='inline');
   await page.locator('#ticket-incoming summary').click();
   assert.equal(await page.locator('#ticket-incoming details').evaluate(el=>el.open),true,'Full context opens on request');
   await tick();
@@ -208,6 +211,7 @@ try {
   assert.equal(await page.locator('[data-previous-ticket-response]').count(),0,'Previous-ticket notices never leak across navigation');
   assert.doesNotMatch(await page.locator('#ticket-incoming').textContent(),/customer reply 106/);
   // The inbox retains list checks, while closing it retains message checks.
+  await page.setViewportSize({width:1440,height:1000});
   await page.locator('#ticket-inbox-open').click();
   await page.getByRole('button',{name:'View reply for ticket 5123457',exact:true}).waitFor();
   await page.locator('#ticket-inbox-close').click();

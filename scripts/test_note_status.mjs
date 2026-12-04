@@ -62,7 +62,14 @@ function verifiedEscalation(run){
     note_status:{version:1,state:'confirmed',expected_updated_at:run.updatedAt,source_request_id:run.id,
       original_result:run.data.result,pending_reason:complete?'complete':question?'operator_question':'slack_delivery'}}};
 }
-let runs=initial(),held=[],outcome='confirmed',supported=true,escalationSupported=true;
+let runs=initial(),held=[],outcome='confirmed',supported=true,escalationSupported=true,handledSupported=true,preferences={};
+function observedHandled(run) {
+  return {...run,data:{...run.data,note_observation:{version:1,request_id:run.id,request_version:run.updatedAt,
+    origin_workflow_id:History.originalWorkflowId(run),checked_at:Date.now()/1000,state:'confirmed',read_only:true,
+    related:true,source_request_id:'other',source_workflow_id:'notes:other-call',
+    receipt:{note_id:'matching-note',customer_url:'https://opshub.apps.opendoor.com/customers/synthetic',body_sha256:'a'.repeat(64)},
+    message:'Matching note verified in OpsHub · another conversation. This chat remains handled; no action was repeated.'}}};
+}
 assert.equal(History.canCheckNoteStatus(escalationRun()),true,'Escalations share automatic note eligibility');
 const readOnlyVerification=escalationRun();
 readOnlyVerification.data.result='Both still exist, confirmed through live read-only checks. No changes made.';
@@ -85,14 +92,15 @@ const server=createServer(async(req,res)=>{
         const base={status:'finished',read_only:true,request_id:payload.request_id,expected_updated_at:payload.expected_updated_at};
         if(outcome==='unavailable'){res.end(JSON.stringify({...base,state:'unavailable',message:'OpsHub connection unavailable. Nothing was posted or retried.'}));return;}
         if(outcome==='unconfirmed'){res.end(JSON.stringify({...base,state:'unconfirmed',message:'No exact note found. Posting remains unconfirmed; nothing was retried.'}));return;}
-        const run=runs.find(row=>row.id===payload.request_id),saved=run.route==='xa-quick-slack'?verifiedEscalation(run):verified(run,outcome==='remaining');
+        const run=runs.find(row=>row.id===payload.request_id),saved=run.data.response_kind==='local_completion'
+          ?observedHandled(run):run.route==='xa-quick-slack'?verifiedEscalation(run):verified(run,outcome==='remaining');
         if(outcome==='foreign')saved.id='another-request';
         else runs=runs.map(row=>row.id===saved.id?saved:row);
         res.end(JSON.stringify({...base,state:'confirmed',run:saved,message:'Matching OpsHub note verified. Nothing was posted again.'}));
       });return;
     }
-    const data=path==='/api/runtime'?{integration:'codex-project-runtime-v1',zendesk_project_native:true,xa_saved_note_status:true,xa_automatic_note_status:supported,xa_escalation_note_status:escalationSupported}
-      :path==='/api/chat-history'?{runs,preferences:{},ticket_history:[]}
+    const data=path==='/api/runtime'?{integration:'codex-project-runtime-v1',zendesk_project_native:true,xa_saved_note_status:true,xa_automatic_note_status:supported,xa_escalation_note_status:escalationSupported,xa_handled_note_status:handledSupported}
+      :path==='/api/chat-history'?{runs,preferences,ticket_history:[]}
       :path==='/api/notes-chat'?{notes_chat:{id:'other-session',call_id:'other-call',ready:true}}
       :{tickets:[]};
     res.end(JSON.stringify({status:'finished',...data}));return;
@@ -108,10 +116,10 @@ try{
   browser=await chromium.launch({channel:'chrome',headless:true});
   const context=await browser.newContext({viewport:{width:1440,height:950}});
   await context.route('**/*',route=>new URL(route.request().url()).hostname==='127.0.0.1'?route.continue():route.abort());
-  const page=await context.newPage();page.on('pageerror',error=>errors.push(error.message));
+  const page=await context.newPage();page.on('pageerror',error=>{errors.push(error.message);console.error('Fixture page error:',error.message);});
   const checkCount=()=>calls.filter(row=>row.path==='/api/note-status').length;
   const reset=async(mode='confirmed')=>{
-    runs=initial();outcome=mode;held=[];
+    runs=initial();outcome=mode;held=[];preferences={};
     await page.goto(`http://127.0.0.1:${server.address().port}/`);
     await page.waitForFunction(()=>requestRuns().has('lookup')&&requestRuns.noteStatusAvailable!==undefined);
   };
@@ -172,10 +180,15 @@ try{
   assert.equal(await page.evaluate(()=>notesChat.call_id),'saved-call');
   supported=true;
 
-  await reset('remaining');await open();await release();
+  await reset('remaining');await open();
+  await page.locator('#workflow-reply').fill('Unsent original detail stays with this caller.');
+  await release();
+  assert.equal(await page.locator('#workflow-reply').inputValue(),'Unsent original detail stays with this caller.');
   assert.match(await own.locator('.workflow-confirmation').textContent(),/Note posted/);
   assert.match(await own.textContent(),/Needs attention/);
   assert.match(await page.locator('#workflow-question').textContent(),/Which email/);
+  assert.match(await page.locator('#workflow-message').textContent(),/OpsHub note posted/);
+  assert.doesNotMatch(await page.locator('#workflow-message').textContent(),/Posting pending/);
 
   for(const mode of ['unconfirmed','unavailable','foreign']){
     await reset(mode);await open();await release();
@@ -280,10 +293,54 @@ try{
   escalationSupported=false;const prior=checkCount();await openEscalation('confirmed');
   assert.equal(checkCount(),prior,'An old live service is never sent the new escalation check');
   assert.equal(await page.locator('#note-status-panel').isVisible(),false);
+  escalationSupported=true;
+  for (const route of ['xa-notes','xa-quick-slack']) {
+    const original=route==='xa-notes'?initial()[0]:escalationRun();
+    const origin=History.originalWorkflowId(original);
+    const done={id:'handled-done',route,state:'finished',createdAt:now,updatedAt:now,
+      origin_workflow_id:origin,data:{status:'finished',route,response_kind:'local_completion',result:'Marked done by you. No action was taken.'}};
+    runs=[original,done,initial().at(-1)];held=[];outcome='confirmed';
+    preferences={[origin]:{closed:true,handled:{requests:{[original.id]:original.updatedAt,[done.id]:done.updatedAt}}}};
+    const openHandled=async()=>{
+      await page.goto(`http://127.0.0.1:${server.address().port}/`);
+      await page.waitForFunction(()=>requestRuns().has('handled-done')&&requestRuns.handledNoteStatusAvailable!==undefined);
+      await page.evaluate(id=>showRequest(id),original.id);
+    };
+    await openHandled();
+    await page.waitForFunction(()=>requestRuns.noteChecks?.get('handled-done')?.pending===true);
+    assert.match(await page.locator('#output').textContent(),/Done by you/);
+    await page.evaluate(()=>{input.value='Keep this unsent follow-up';});
+    const workVersion=await page.evaluate(()=>requestRuns().get('handled-done').updatedAt);
+    await release();
+    const row=page.locator(`.conversation-row[data-conversation-key="${origin}"]`);
+    assert.match(await row.locator('.workflow-confirmation').textContent(),/Matching note verified.*Another conversation/);
+    assert.match(await row.textContent(),/Handled by you/);
+    assert.doesNotMatch(await row.textContent(),/Pending · Not posted/);
+    assert.match(await page.locator('[data-handled-note-status]').textContent(),/Matching note verified in OpsHub.*another conversation/);
+    assert.equal(await page.locator('#output > details').getAttribute('open'),null,'Original warnings stay collapsed');
+    assert.equal(await page.evaluate(()=>input.value),'Keep this unsent follow-up');
+    assert.equal(await page.evaluate(()=>requestRuns().get('handled-done').updatedAt),workVersion);
+    assert.equal(await page.evaluate(()=>[...requestRuns().values()].find(isCurrentRun).id),original.id,'Receipt does not navigate to another conversation');
+    assert.equal(await page.locator('#chat-done').textContent(),'Reopen chat');
+    const checked=checkCount();await page.evaluate(()=>refreshSelectedNoteStatus(true));
+    assert.equal(checkCount(),checked,'A verified handled observation does not repeat reads');
+    await page.getByRole('button',{name:'View matching conversation',exact:true}).click();
+    assert.equal(await page.evaluate(()=>[...requestRuns().values()].find(isCurrentRun).id),'other');
+    runs=runs.map(row=>row.id===done.id?structuredClone(done):row);handledSupported=false;
+    const oldCount=checkCount();await openHandled();
+    assert.equal(checkCount(),oldCount,'An old service never receives a handled-note observation');
+    handledSupported=true;
+    outcome='unavailable';await openHandled();
+    await page.waitForFunction(()=>requestRuns.noteChecks?.get('handled-done')?.pending===true);
+    await release();
+    assert.match(await page.locator('[data-handled-note-status]').textContent(),/Posting not verified.*unavailable/);
+    assert.doesNotMatch(await page.locator('[data-handled-note-status]').textContent(),/Checking automatically/);
+    assert.match(await page.locator(`.conversation-row[data-conversation-key="${origin}"]`).textContent(),/Handled by you/);
+  }
   assert.equal(calls.some(row=>row.path==='/api/run'||row.path==='/api/notes-chat'&&['ready','reset','verify_post'].includes(row.payload.action)),false);
   assert.equal(calls.filter(row=>row.path==='/api/note-status').every(row=>Object.keys(row.payload).sort().join() === 'expected_updated_at,request_id'),true);
   assert.deepEqual(errors,[]);
-  console.log('PASS: automatic Notes/Escalations receipts, independent Slack delivery, copyable drafts, remaining questions/blockers, background isolation, stale/version guards, old-service gates, and responsive themes. No live actions.');
+  console.log('PASS: automatic Notes/Escalations receipts, handled/Done observations, explicit related navigation, independent Slack delivery, preserved drafts/closure, unavailable reads, background/stale guards, old-service gates and responsive themes. No live actions.');
 }finally{
   for(const finish of held)finish();
   await browser?.close();await new Promise(resolve=>server.close(resolve));

@@ -52,38 +52,27 @@
 .ticket-incoming[data-draft-ready="true"]:has(.ticket-incoming-context:not([open])) .ticket-incoming-footer { display:none; }
 .ticket-incoming-action-copy { min-width:0; }
 .ticket-incoming-action-title { display:none; }
-/* Undrafted incoming messages have one unmistakable next action. Keep the
-   existing control and guards; drafted messages retain their compact context. */
-.ticket-incoming[data-draft-ready="false"]:has([data-incoming-draft]) { padding:14px 16px; }
-.ticket-incoming[data-draft-ready="false"]:has([data-incoming-draft]) .ticket-incoming-footer {
-  display:grid; grid-template-columns:minmax(0,1fr) minmax(180px,220px); gap:12px;
-  align-items:center; margin-top:12px; padding:12px 0 2px;
-}
-.ticket-incoming[data-draft-ready="false"]:has([data-incoming-draft]) .ticket-incoming-action-title {
-  display:block; margin:0 0 4px; color:var(--text-strong,#21201F);
-  font-size:15px; line-height:1.35; font-weight:500; letter-spacing:-.02em;
-}
-.ticket-incoming[data-draft-ready="false"] .ticket-incoming-footer .ticket-review-help {
+/* The reply rail owns desktop message context. Keep only a compact fallback
+   or concrete warning here, never a second customer-message/progress card.
+   Preserve the hidden attribute as workflow state (stale-draft guards use it). */
+.ticket-incoming [hidden] { display:none !important; }
+.ticket-incoming[data-conversation-surface="rail"][data-message-state="available"] .ticket-incoming-context { display:none; }
+.ticket-incoming[data-conversation-surface="rail"][data-message-state="available"]:has(.ticket-incoming-footer[hidden]) { display:none; }
+.ticket-incoming[data-conversation-surface="rail"][data-message-state="available"] .ticket-incoming-footer { margin:0; padding:0; border:0; }
+.ticket-incoming .ticket-incoming-footer .ticket-review-help {
   display:block; max-width:440px; color:var(--text-muted,#736D68); font-size:12px; line-height:1.65;
 }
-.ticket-incoming[data-draft-ready="false"] [data-incoming-draft] {
+.ticket-incoming [data-incoming-draft] {
   display:inline-flex; align-items:center; justify-content:center; gap:10px;
-  width:100%; min-height:44px; padding:10px 16px; border:1px solid transparent;
-  border-radius:8px; background:#0040E6; color:#FFFFFF; font-size:14px; line-height:1.5;
-  font-weight:500; text-align:center; box-shadow:0 3px 8px #0040E61A;
+  min-height:44px; padding:7px 12px; border:1px solid transparent;
+  border-radius:6px; background:#0040E6; color:#FFFFFF; font-size:12px; line-height:1.5;
+  font-weight:500; text-align:center;
 }
-.ticket-incoming[data-draft-ready="false"] [data-incoming-draft]::after {
-  content:''; width:18px; height:18px; flex:none;
-  background:center/18px no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12h14m-6-6 6 6-6 6'/%3E%3C/svg%3E");
-}
-.ticket-incoming[data-draft-ready="false"] [data-incoming-draft]:hover:not(:disabled) { background:#002F93; }
+.ticket-incoming [data-incoming-draft]:hover:not(:disabled) { background:#002F93; }
 .ticket-incoming [data-incoming-draft]:focus-visible { outline:3px solid var(--focus-accent,#0040E6); outline-offset:4px; }
-.ticket-incoming[data-draft-ready="false"] [data-incoming-draft]:disabled { opacity:.65; cursor:wait; box-shadow:none; }
 @media(max-width:760px) {
-  .ticket-incoming[data-draft-ready="false"]:has([data-incoming-draft]) { padding:14px; }
-  .ticket-incoming[data-draft-ready="false"]:has([data-incoming-draft]) .ticket-incoming-footer {
-    grid-template-columns:minmax(0,1fr); gap:10px; padding-top:12px; margin-top:12px;
-  }
+  .ticket-incoming-footer { flex-wrap:wrap; }
+  .ticket-incoming [data-incoming-draft] { min-height:44px; }
 }
 #ticket-live-status { margin:4px 2px 8px; font-size:10px; }
 .conversation-body:has(#output[data-draft-pair="true"]) #request-time { margin:6px 2px; font-size:11px; }
@@ -197,6 +186,9 @@
 .ticket-draft-context [role="tabpanel"] { min-width:0; padding:16px; }
 .ticket-draft-context [hidden],.supporting-tabs [hidden] { display:none !important; }
 #ticket-draft-context-body #ticket-incoming { margin:0; padding:0; border:0; background:transparent; }
+/* Explicitly opened supporting Details may still reveal message evidence. */
+#ticket-draft-context-body #ticket-incoming[data-conversation-surface="rail"] { display:block; }
+#ticket-draft-context-body #ticket-incoming[data-conversation-surface="rail"] .ticket-incoming-context { display:block; }
 #ticket-draft-context-body .ticket-incoming-summary { display:none; }
 #ticket-draft-context-body .ticket-incoming-heading { padding-top:0; }
 #ticket-draft-context-body .ticket-incoming-message { max-height:none; overflow:visible; margin-bottom:8px; }

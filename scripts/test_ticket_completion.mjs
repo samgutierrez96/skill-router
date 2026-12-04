@@ -71,7 +71,7 @@ try{
     await page.getByRole('button',{name:/^(Load ticket options|Refresh details)$/}).click();
     await page.getByLabel('Ticket status',{exact:true}).selectOption(status);
     await page.getByLabel('What to submit',{exact:true}).selectOption('fields_only');
-    await page.getByRole('button',{name:'Review submission',exact:true}).click();await page.locator('[data-submit-approve]').waitFor();
+    await page.locator('[data-submit-prepare]').click();await page.locator('[data-submit-approve]').waitFor();
   };
   await page.goto(`http://127.0.0.1:${server.address().port}/`);await row(ids[3]).getByText('Solved',{exact:true}).waitFor();
   const watchHandoffs=()=>page.evaluate(()=>{
@@ -246,6 +246,30 @@ try{
   assert.equal(await completion.evaluate(node=>node.scrollWidth<=node.clientWidth),true,'Completion card fits mobile width');
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
   if(process.env.COMPLETION_SCREENSHOT)await page.locator('.ticket-submit-panel').screenshot({path:`${process.env.COMPLETION_SCREENSHOT}-mobile.png`});
+  // A status-only solve is not a receipt for a newer, sendable customer draft.
+  const beforeUnsent=requests.length,submissionsBeforeUnsent=count('submit');
+  await page.locator('.copy-card pre').first().evaluate(node=>{node.textContent='Synthetic intake reply that has not been submitted.';});
+  await page.locator('.ticket-submit-completed').waitFor();
+  assert.equal(await page.locator('#output').getAttribute('data-ticket-complete'),'true');
+  assert.match(await completion.innerText(),/Ticket complete/);
+  assert.equal(await page.locator('[data-next-open]').isVisible(),true);
+  assert.deepEqual(await page.evaluate(()=>TicketSubmit.instance.draftDeliveryState().confirmed),[],
+    'A finished ticket does not establish delivery of an old saved draft');
+  await completion.getByRole('button',{name:'View previous drafts & context',exact:true}).click();
+  assert.match(await page.locator('.ticket-completion-history').innerText(),/Sending of the saved reply draft is not verified/);
+  const replyTab=page.locator('#draft-tab-customer-reply');if(await replyTab.isVisible())await replyTab.click();
+  await page.locator('#query').fill('Keep this unsent operator request.');
+  for(const theme of ['light','dark'])for(const width of [1280,390]){
+    await page.setViewportSize({width,height:900});
+    await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);
+    assert.equal(await completion.isVisible(),true);
+    assert.equal(await page.locator('.copy-card pre').first().isVisible(),true,'Historical drafts stay copyable on demand');
+    assert.equal(await page.locator('#query').inputValue(),'Keep this unsent operator request.');
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+    if(process.env.COMPLETION_SCREENSHOT)await page.screenshot({path:`${process.env.COMPLETION_SCREENSHOT}-unsent-${theme}-${width}.png`});
+  }
+  assert.equal(count('submit'),submissionsBeforeUnsent,'Displaying the finished ticket and draft history never submits or reopens');
+  assert.equal(requests.slice(beforeUnsent).filter(r=>r.path==='/api/run').length,0);
   offline=true;await refresh();assert.equal(await page.locator('.ticket-submit-completed').count(),0,'Unavailable status must not claim done');
   assert.equal(await completion.count(),0);
   assert.equal(requests.filter(r=>r.path==='/api/run').length,0);assert.deepEqual(errors,[]);

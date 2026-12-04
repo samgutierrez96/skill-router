@@ -73,6 +73,24 @@ const noMatch=History.build([make('negative-search','xa-quick-slack',{workflow_i
 assert.equal(History.filter(noMatch,'all','no synthetic match').length,0,'Alias notes must not make an unrelated no search match');
 assert.deepEqual(History.mentionedWorkflows('Agent verified info before the call note.'),[],
   'Ordinary caller-info verification is not the Agent verification workflow');
+for (const statement of ['No escalation or work-order submission is verified.',
+  'There was no escalation; only an OpsHub note was posted.',
+  'This was not an escalation.', 'Escalation was not needed.', 'Escalation: none.']) {
+  assert.equal(History.mentionedWorkflows(statement).includes('escalations'),false,
+    'Negated escalation prose must not create a workflow: '+statement);
+}
+assert.equal(History.mentionedWorkflows('No escalation was needed earlier, but escalate this new issue.').includes('escalations'),true,
+  'A real later request is not erased by a negated earlier reference');
+const noteOnly=make('note-only-ticket','zendesk',{result:'No escalation or work-order submission is verified.'},
+  {ticketId:'5123497'});
+const noteOnlyBefore=JSON.stringify(noteOnly);
+const noteOnlyRow=History.build([noteOnly],[],{},[{ticket_id:'5123497',
+  opshub_note_status:{version:1,ticket_id:'5123497',context_version:'synthetic',origin_request_id:noteOnly.id,
+    state:'confirmed',checked_at:at/1000,receipt:{note_id:'synthetic-note'}}}],
+  {'5123497':{status:'solved',label:'Solved'}})[0];
+assert.equal(noteOnlyRow.workflows.some(item=>item.category==='escalations'),false);
+assert.equal(History.filter([noteOnlyRow],'escalations').length,0);
+assert.equal(JSON.stringify(noteOnly),noteOnlyBefore,'The display fix never rewrites old draft text');
 const solved=History.build(fixtures,[],{},[],{'5123456':{status:'solved',label:'Solved'}});
 assert.ok(History.filter(solved,'attention').some(row=>row.key==='ticket:5123456'),
   'Solving the parent ticket does not clear the linked escalation blocker');

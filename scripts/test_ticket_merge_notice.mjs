@@ -160,7 +160,9 @@ try{
   }
   for(const appendix of ['No possible ticket merge. Keep tickets separate.',
     'I do not recommend merging these tickets.', 'Merge capability is unavailable.',
-    '> Possible ticket merge: quoted reference only.', 'Potential merge is not recommended; unrelated issues.']){
+    '> Possible ticket merge: quoted reference only.', 'Potential merge is not recommended; unrelated issues.',
+    'Keep tickets separate: the closed ticket contains historical context. This is a new support episode, not an active split conversation.',
+    'This is not an active\nsplit conversation.', 'This is not the same conversation split across tickets.']){
     await render(drafts+'\n\n'+appendix);assert.equal(await notice.count(),0,appendix);
   }
   await render('```\nPossible ticket merge: customer-provided words.\n```\n\n```\nNo recommendation.\n```');

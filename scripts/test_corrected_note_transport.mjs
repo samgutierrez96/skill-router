@@ -9,9 +9,9 @@ const note='```\nProperty Address: N/A\n\nReason for Call: Caller asked.\n\nCust
 const body=note.replace(/^```\n|\n```$/g,'');
 const hash=crypto.createHash('sha256').update(body).digest('hex');
 const target='https://opshub.apps.opendoor.com/customers/synthetic-customer';
-async function run({customer=target,sha=hash,response={notes:{createNote:{note:{id:'synthetic-note'}}}},fullAddress=null,text=note,already=false,repost=false,updateReceipt=null,identifiers={phone:'2025550112'}}={}) {
+async function run({customer=target,sha=hash,response={notes:{createNote:{note:{id:'synthetic-note'}}}},fullAddress=null,text=note,already=false,repost=false,updateReceipt=null,identifiers={phone:'2025550112'},disconnect=false}={}) {
   const calls=[];
-  const client={callTool:async(name,args)=>{calls.push({name,args});return name==='whoami'?{token:'synthetic-operator'}:name==='call_operation'?response:{};}};
+  const client={callTool:async(name,args)=>{calls.push({name,args});if(disconnect)throw Error('PRIVATE diagnostic');return name==='whoami'?{token:'synthetic-operator'}:name==='call_operation'?response:{};}};
   const context=vm.createContext({crypto,opshubClient:client,loadConfiguredMcp:()=>({opshub:{}}),
     extractPostIdentifiers:()=>identifiers,customerCandidates:()=>[{uuid:'synthetic-customer',phone_numbers:'2025550112'}],
     normalizePhone:value=>value,firstValue:(data,keys)=>keys.includes('token')?'synthetic-operator':keys.includes('fullAddress')?fullAddress:null,
@@ -79,4 +79,29 @@ for(const updateReceipt of [{...prior,customer_url:target+'-other'}, {...prior,n
 const conflicted=await run({updateReceipt:prior,repost:true});
 assert.equal(conflicted.result.post_attempted,false);
 assert.equal(conflicted.calls.length,0);
+for (const [response,code] of [
+  [{_dry_run:true},'preview_only'],
+  [{dry_run:true},'preview_only'],
+  [{dry_run:true,gate:'UNREVIEWED_SOURCE_MUTATION',would_have_called:'UpdateCustomerNote',
+    notes:{updateNote:{note:{id:prior.note_id}}}},'operation_review_required'],
+  [{_error:'OPERATION_NOT_YET_CAPTURED PRIVATE diagnostic'},'operation_unavailable'],
+  [{errors:[{message:'Forbidden PRIVATE diagnostic'}]},'access_denied'],
+  [{_error:'PRIVATE diagnostic'},'connector_rejected'],
+  [{isError:true,notes:{updateNote:{note:{id:prior.note_id}}}},'connector_rejected'],
+  [{notes:{updateNote:{note:{id:'other-note'}}}},'receipt_mismatch'],
+  [{claimed:'updated'},'missing_receipt'],
+]) {
+  const failed=await run({updateReceipt:prior,response});
+  assert.equal(failed.result.note_update_failure.code,code);
+  assert.equal(failed.result.post_attempted,!['preview_only','operation_review_required'].includes(code));
+  assert.equal(failed.result.preflight_error,code==='operation_review_required'?'operation_review_required':code==='preview_only'?'update_preview':undefined);
+  assert.equal(failed.calls.length,1);
+  assert.equal(failed.result.note_receipts,undefined);
+  assert.doesNotMatch(JSON.stringify(failed.result),/PRIVATE diagnostic/);
+}
+const interrupted=await run({updateReceipt:prior,disconnect:true});
+assert.equal(interrupted.result.note_update_failure.code,'connection_error');
+assert.equal(interrupted.result.post_attempted,true);
+assert.equal(interrupted.calls.length,1);
+assert.doesNotMatch(JSON.stringify(interrupted.result),/PRIVATE diagnostic/);
 console.log('PASS: same-call in-place update uses one MCP call; wrong IDs, targets and uncertain outcomes cannot create/delete/retry.');

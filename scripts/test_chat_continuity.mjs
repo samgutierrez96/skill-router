@@ -48,7 +48,7 @@ try{
   await page.waitForFunction(()=>requestRuns().has('original')&&requestRuns.selectedChatAvailable===true);
   await page.evaluate(()=>showRequest('original'));
   for(const status of ['error','cancelled','finished']){
-    await page.locator('#query').fill('Change the draft wording for this same call.');
+    await page.locator('#query').fill('Actually remove this note. The seller wants to ask about appliances. Draft only.');
     await page.locator('#submit').click();await page.waitForFunction(()=>runInFlight);
     assert.deepEqual(work.at(-1).notes_chat_context,{id:'session-a',call_id:'call-a',action:'follow_up'});
     assert.equal(work.at(-1).chat_binding.original_workflow_id,'notes:call-a');
@@ -56,6 +56,13 @@ try{
     finish(status);await page.waitForFunction(()=>!runInFlight);
     assert.equal(await page.locator('.conversation-row').count(),2,'Errors, stops and completed drafts keep the same row');
   }
+  const beforeNewCaller=work.length;
+  const differentCaller='+1 202-555-0199 seller called about another appointment. Draft only.';
+  await page.locator('#query').fill(differentCaller);
+  await page.locator('#submit').click();
+  assert.equal(work.length,beforeNewCaller,'Genuine new callers cannot reuse the selected saved call');
+  assert.equal(await page.locator('#query').inputValue(),differentCaller,'Blocked new-caller text stays untouched');
+  assert.match(await page.locator('#status').innerText(),/New chat or Next caller/);
   await page.reload();await page.waitForFunction(()=>requestRuns().has('original'));
   const row=page.locator('.conversation-row[data-conversation-key="notes:call-a"]');
   await row.locator('.conversation-open').click();

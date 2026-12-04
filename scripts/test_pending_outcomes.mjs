@@ -3,8 +3,15 @@ import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
 import {readFile} from 'node:fs/promises';
 import {createRequire} from 'node:module';
+import {homedir} from 'node:os';
+import {dirname,join} from 'node:path';
 import History from '../history-view.js';
 const {chromium} = createRequire(import.meta.url)('playwright');
+const registry=JSON.parse(await readFile(new URL('../registry.json',import.meta.url),'utf8'));
+const mergeOwner=registry.skills.find(row=>row.id==='xa-admin-account-merge');
+assert.ok(mergeOwner,'Use the registered account-merge source, not a Router rule copy');
+const mergeSource=mergeOwner.source.replace(/^~(?=\/)/,homedir());
+const mergeCases=JSON.parse(await readFile(join(dirname(mergeSource),'references/routine-contact-check-cases.json'),'utf8'));
 const note = '```\nProperty Address: N/A\n\nReason for Call: Synthetic access question.\n\nCustomer Concerns: Appointment access.\n\nSolution Offered: Explained appointment access timing.\n\nFollow Up Link: N/A\n```';
 const blocker = 'Not posted. Customer-detail lookup failed, so the caller record could not be verified. Please provide the caller email or OpsHub customer-page link.';
 const call = {id:'saved-session',call_id:'saved-call',ready:true,attention:true};
@@ -374,6 +381,39 @@ try {
     assert.match(answer,/Was Alex the caller/);
     assert.doesNotMatch(answer,/Taylor|incorrectly|merge/);
   }
+  // Source-owned comparison prose must remain visible while the original full
+  // response stays collapsed. These are presentation tests, not a model run or
+  // evidence that a live merge/lookup completed.
+  for (const scenario of mergeCases.presentation_cases) {
+    for (const mode of ['notes','task','escalation']) {
+      for (const withNote of [false,true]) {
+        const extra=mode==='notes' ? {route:'xa-notes',notes_chat:call,task_post_requested:true}
+          :mode==='task' ? {route:'xa-admin-account-merge',task_route:'xa-admin-account-merge',task_workflow_id:'comparison-task'}
+          :{route:'xa-quick-slack',workflow_id:'comparison-escalation',workflow:{stage:'needs_input',question:scenario.response}};
+        const data={status:'partial',needs_input:true,input_question:scenario.response,
+          result:(withNote?note+'\n\n':'')+scenario.response,...extra};
+        const frozen=JSON.stringify(data),before=calls.length;
+        await page.evaluate(data=>displayRunResult(data,1),data);
+        assert.equal(await alert.isVisible(),true,scenario.id+' '+mode);
+        const visible=await alert.textContent();
+        for (const fact of scenario.visible) assert.ok(visible.includes(fact),'Visible comparison: '+fact);
+        assert.match(visible,/Not posted/,'Keep the actual outcome visible');
+        assert.doesNotMatch(visible,/Does this account belong|Which primary email|Which, if any/,'Do not repeat reply questions');
+        assert.equal(await page.locator(withNote?'details.operator-context':'.original-question-response').getAttribute('open'),null);
+        assert.deepEqual(await page.locator('#workflow-buttons button').allTextContents(),scenario.options,
+          'Profile facts/links are not answer choices');
+        if(withNote) assert.equal(await page.locator('.copy-card pre').textContent(),note.split('```')[1].trim());
+        if(scenario.decision_count===2) {
+          assert.equal(await page.locator('#workflow-buttons fieldset').count(),2,'Identity and email remain independent decisions');
+          await page.getByRole('button',{name:'relay@example.invalid',exact:true}).click();
+          assert.equal(await page.getByRole('button',{name:'Yes—same person',exact:true}).getAttribute('aria-pressed'),'false');
+          assert.doesNotMatch(await page.locator('#workflow-reply').inputValue(),/Yes—same person/);
+        }
+        assert.equal(calls.length,before,'Rendering or selecting email cannot submit a merge/post');
+        assert.equal(JSON.stringify(data),frozen,'Presentation preserves original targets, note and receipts');
+      }
+    }
+  }
   const beforeCheck=calls.length;
   const stale={status:'needs_input',route:'xa-quick-slack',workflow_id:'stale-profile',source_refresh_required:true,
     workflow:{stage:'blocked',message:'Guidance changed. Recheck the saved request here. This check will not send or post.'},
@@ -411,5 +451,5 @@ try {
   await page.evaluate(()=>displayRunResult({status:'finished',route:'xa-notes',result:'Verified completion.',post_status:'posted',post_receipt:{note_id:'synthetic'}},1));
   assert.equal(await alert.count(),0);
   assert.deepEqual(errors,[]);
-  console.log('PASS: visible unposted/unknown outcomes, imperative requests, legacy caller continuity, Notes/tasks/Merge/Escalations choices, receipt clearing and duplicate guards; no live actions.');
+  console.log('PASS: visible unposted/unknown outcomes, imperative requests, legacy caller continuity, Notes/tasks/Merge/Escalations choices, 12 source-owned profile-comparison presentations, receipt clearing and duplicate guards; no live actions.');
 } finally {await browser.close();await new Promise(resolve=>server.close(resolve));}

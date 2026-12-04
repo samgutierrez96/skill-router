@@ -74,6 +74,23 @@ class TicketReuseTests(unittest.TestCase):
                 self.assertNotIn('draft_reused',self.check('changed',**options))
                 self.assertEqual(len(self.calls),2)
 
+    def test_changed_related_workflow_evidence_invalidates_reuse(self):
+        def check(request, related=None):
+            metadata = {'review_incoming_id':101}
+            if related:
+                metadata['related_context_sha256'] = related
+            return self.store.execute('5123456', reply_check_query('5123456'), self.run_model,
+                request_id=request, reply_check=True, metadata=metadata,
+                review_snapshot=self.review(), instruction_mode='native', source_revision='rev-a')
+        check('before-escalation')
+        self.assertNotIn('draft_reused', check('after-escalation', 'a' * 64))
+        self.assertEqual(len(self.calls), 2)
+        self.assertTrue(check('same-escalation', 'a' * 64)['draft_reused'])
+        self.assertNotIn('draft_reused', check('changed-escalation', 'b' * 64))
+        self.assertEqual(len(self.calls), 3)
+        self.assertNotIn('draft_reused', check('missing-escalation'))
+        self.assertEqual(len(self.calls), 4)
+
     def set_fresh_store(self):
         self.store = TicketChats(self.path.with_name(f'fixture-{len(list(self.path.parent.iterdir()))}.json'))
         self.calls.clear()

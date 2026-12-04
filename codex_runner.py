@@ -9,11 +9,14 @@ import time
 import threading
 import app_server
 import note_receipts
+import hqi_receipts
+import incident_receipts
 import escalation_receipts
 import conversation_snapshot
 import corrections
 import tool_receipts
 import workflow_checkpoints
+import record_context_preview
 from types import SimpleNamespace
 from pathlib import Path
 
@@ -113,7 +116,9 @@ def parse_events(stdout):
     source_edit_paths = set()
     observed_tools = tool_receipts.Collector()
     receipts = {}
+    report_receipts = {}
     note_updates = []
+    note_bodies = []
     escalation_evidence = {"posted_notes": [], "slack_urls": []}
     usage = None
     finished = False
@@ -169,6 +174,15 @@ def parse_events(stdout):
                 receipt = note_receipts.from_item(item)
                 if receipt:
                     receipts[(receipt['note_id'], receipt['customer_url'])] = receipt
+                    body = ((item.get('arguments') or {}).get('variables') or {}).get('body')
+                    if isinstance(body,str) and len(body) <= 12000:
+                        note_bodies.append({'receipt':receipt,'body':body})
+                report = hqi_receipts.from_item(item)
+                if report:
+                    report_receipts[(report['task_id'], report['flip_token'])] = report
+                incident = incident_receipts.from_item(item)
+                if incident:
+                    report_receipts[('incident:' + incident['report_token'], incident['flip_token'])] = incident
                 update = note_receipts.update_from_item(item)
                 if update:
                     note_updates.append(update)
@@ -190,7 +204,9 @@ def parse_events(stdout):
                 calls.append({"command": item.get("command", ""), "exit_code": item.get("exit_code")})
     return {"result": messages[-1] if messages else "", "trace": calls,
             "usage": usage, "thread_id": thread_id, "errors": errors, "finished": finished, "blockers": list(dict.fromkeys(blockers)), "note_receipts": list(receipts.values()), "escalation_evidence": escalation_evidence,
-            "note_updates":note_updates,
+            "note_updates":note_updates, "note_bodies":note_bodies,
+            "hqi_receipts":[row for row in report_receipts.values() if row.get('operation') == 'StartTriageProcess'],
+            "incident_receipts":[row for row in report_receipts.values() if row.get('operation') == 'ReportIncident'],
             "conversation_evidence":conversation_evidence, "tool_receipts":observed_tools.receipt(),
             "source_edit_paths":sorted(source_edit_paths)[:200]}
 
@@ -438,10 +454,19 @@ def run_project(query, workspace, source, *, post=False, timeout=240, on_progres
         started = time.perf_counter()
         activity = []
         def report_event(event):
+            preview = record_context_preview.from_event(event)
+            if preview:
+                if on_progress:
+                    on_progress(preview)
+                # Case details belong only to this request's display channel,
+                # never the activity/timing log or completed draft contract.
+                event = {'type':'item.completed', 'item':{'type':'agent_message'}}
             label = activity_label(event)
             item = event.get('item', {})
             # Show only public assistant commentary, never reasoning or tool payloads.
             detail = item.get('text', '').strip() if event.get('type') == 'item.completed' and item.get('type') == 'agent_message' and item.get('phase') == 'commentary' else ''
+            if '<opshub-record-context' in detail:
+                detail = ''  # A malformed display envelope is not a log entry.
             if detail: label = 'Workflow update'
             if label:
                 entry = {"label": label, "elapsed_ms": round((time.perf_counter() - started) * 1000)}
@@ -502,7 +527,8 @@ def run_project(query, workspace, source, *, post=False, timeout=240, on_progres
                   "recovery_required": outcome.get("recovery_required", False), "runtime_timing": outcome.get("runtime_timing", {}), "turn_submitted": outcome.get("turn_submitted", True),
                   **({'request_started':False} if outcome.get('turn_submitted') is False else {}),
                   "durationMs": round((time.perf_counter() - started) * 1000), "blockers": parsed["blockers"], "escalation_evidence": parsed["escalation_evidence"], "note_receipts": parsed["note_receipts"], "note_updates":parsed['note_updates'],
-                  "conversation_evidence":parsed["conversation_evidence"], "tool_receipts":parsed["tool_receipts"],
+                  "conversation_evidence":parsed["conversation_evidence"], "tool_receipts":parsed["tool_receipts"], "hqi_receipts":parsed['hqi_receipts'],
+                  "incident_receipts":parsed['incident_receipts'], "note_bodies":parsed['note_bodies'],
                   "source_edit_paths":parsed["source_edit_paths"]}
         if outcome.get('workflow_checkpoint'):
             common['workflow_checkpoint'] = outcome['workflow_checkpoint']
@@ -563,7 +589,7 @@ def run_project(query, workspace, source, *, post=False, timeout=240, on_progres
     except subprocess.TimeoutExpired as exc:
         partial = parse_events(exc.stdout or "")
         return {"status": "timeout", "message": "Codex did not finish within the run limit. Check any requested Slack or OpsHub actions before retrying; their outcome is unconfirmed.",
-                "thread_id": partial["thread_id"] or resume_thread, "activity": activity, "tool_receipts":partial["tool_receipts"]}
+                "thread_id": partial["thread_id"] or resume_thread, "activity": activity, "tool_receipts":partial["tool_receipts"], "hqi_receipts":partial['hqi_receipts'], "incident_receipts":partial['incident_receipts'], "note_receipts":partial['note_receipts']}
     except OSError:
         return {"status": "configuration_error", "message": "Could not start Codex. Check the installed CLI and login."}
     parsed = parse_events(completed.stdout)
@@ -574,8 +600,8 @@ def run_project(query, workspace, source, *, post=False, timeout=240, on_progres
             if len(_instruction_versions) > 2048:
                 del _instruction_versions[next(iter(_instruction_versions))]
     if completed.returncode or parsed["errors"] or not parsed["result"] or not parsed["finished"]:
-        return {"status": "error", "message": parsed["errors"][-1] if parsed["errors"] else "Codex did not return a completed response. No fallback model was used.", "runtime": "codex", "activity": activity, "thread_id": parsed["thread_id"] or resume_thread, "blockers": parsed["blockers"], "tool_receipts":parsed["tool_receipts"]}
+        return {"status": "error", "message": parsed["errors"][-1] if parsed["errors"] else "Codex did not return a completed response. No fallback model was used.", "runtime": "codex", "activity": activity, "thread_id": parsed["thread_id"] or resume_thread, "blockers": parsed["blockers"], "tool_receipts":parsed["tool_receipts"], "hqi_receipts":parsed['hqi_receipts'], "incident_receipts":parsed['incident_receipts'], "note_receipts":parsed['note_receipts']}
     return {"status": "finished", "result": parsed["result"], "usage": parsed["usage"],
             "runtime": "codex", "execution_mode": "codex-project", "trace": parsed["trace"], "blockers": parsed["blockers"],
             "thread_id": parsed["thread_id"] or resume_thread, "activity": activity, "escalation_evidence": parsed["escalation_evidence"], "note_receipts": parsed["note_receipts"], "note_updates":parsed['note_updates'], "source_edit_paths":parsed['source_edit_paths'],
-            "conversation_evidence":parsed["conversation_evidence"], "tool_receipts":parsed["tool_receipts"], "durationMs": round((time.perf_counter() - started) * 1000)}
+            "conversation_evidence":parsed["conversation_evidence"], "tool_receipts":parsed["tool_receipts"], "hqi_receipts":parsed['hqi_receipts'], "incident_receipts":parsed['incident_receipts'], "note_bodies":parsed['note_bodies'], "durationMs": round((time.perf_counter() - started) * 1000)}

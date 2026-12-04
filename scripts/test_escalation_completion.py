@@ -94,6 +94,25 @@ class CompletionTests(unittest.TestCase):
                                    (BODY,url,CUSTOMER)]:
             with self.assertRaises(ValueError):self.adapter.posted_body(original,link,prop)
 
+    def test_adapter_reports_safe_failure_phase_without_connector_payloads(self):
+        for phase in ('connector_access', 'saved_note_check', 'slack_verification', 'note_submission'):
+            with self.subTest(phase=phase), patch.object(escalation_completion.shutil, 'which', return_value='/fixture/codex'), \
+                    patch.object(app_server, 'client_lease') as lease:
+                client = lease.return_value.__enter__.return_value
+                invoke = client.direct_tools.return_value.__enter__.return_value
+                item = self.item()
+                if phase == 'connector_access':
+                    client.direct_tools.side_effect = ValueError('PRIVATE-PAYLOAD')
+                elif phase == 'saved_note_check':
+                    item['post_completion']['body'] += ' Changed body'
+                else:
+                    invoke.side_effect = (ValueError('PRIVATE-PAYLOAD') if phase == 'slack_verification'
+                                          else [self.search(), ValueError('PRIVATE-PAYLOAD')])
+                with self.assertRaises(escalation_completion.CompletionBlocked) as raised:
+                    self.adapter.post(item, lambda *args:None, lambda *args:None)
+                self.assertEqual(raised.exception.phase, phase)
+                self.assertNotIn('PRIVATE-PAYLOAD', str(raised.exception))
+
     def test_draft_or_preview_alone_never_establishes_post_readiness(self):
         for events in ([], [self.draft], [self.preview]):
             observer = self.owner.Observer()
@@ -155,6 +174,24 @@ class CompletionTests(unittest.TestCase):
         combined = combined.replace('1 of 1','2 of 2').replace('## Messages (1 results)','## Messages (2 results)')
         with self.assertRaises(ValueError):
             self.owner.match_message(content({'results':combined,'pagination_info':'End of results - No more pages available.'}),self.snapshot,time.time())
+
+    def test_group_mentions_never_equal_person_style_group_ids(self):
+        group = '<!subteam^SFAKE1|@synthetic-team>'
+        invalid = '<@SFAKE1|synthetic-team>'
+        self.assertEqual(self.owner.normalized(group), self.owner.normalized('<!subteam^SFAKE1>'))
+        self.assertNotEqual(self.owner.normalized(group), self.owner.normalized(invalid))
+        snapshot = {**self.snapshot, 'message': MESSAGE.replace('<@UFAKE>', group)}
+        self.assertTrue(self.owner.match_message(self.search(message=snapshot['message']), snapshot, time.time()))
+        with self.assertRaises(ValueError):
+            self.owner.match_message(self.search(message=MESSAGE.replace('<@UFAKE>', invalid)), snapshot, time.time())
+
+    def test_invalid_group_draft_cannot_prepare_automatic_note_completion(self):
+        draft = copy.deepcopy(self.draft)
+        draft['item']['arguments']['message'] = MESSAGE.replace('<@UFAKE>', '<@SFAKE1|synthetic-team>')
+        observer = self.owner.Observer()
+        for value in (draft, self.preview):
+            observer.observe(value)
+        self.assertIsNone(observer.prepare(response()))
 
     def test_incomplete_search_cannot_establish_uniqueness(self):
         for key,value in (('pagination_info','More results available'),('next_cursor','next-page'),('has_more',True),('total',11)):
@@ -247,7 +284,53 @@ class CompletionTests(unittest.TestCase):
     def test_stale_button_cannot_fall_through_to_a_model(self):
         flows,first=self.prepared_workflow()
         with patch.object(self.adapter,'post',side_effect=AssertionError('Stale action')):
-            self.assertEqual(self.finish(flows,first,version=False)['status'],'needs_input')
+            blocked = self.finish(flows,first,version=False)
+            self.assertEqual(blocked['status'],'needs_input')
+            self.assertTrue(blocked['post_recovery_required'])
+            self.assertIn('Verify current state', blocked['workflow']['message'])
+
+    def test_failed_preflight_keeps_version_and_recovers_read_only_after_reload(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'workflows.json'
+            flows, first = self.prepared_workflow(path)
+            with patch.object(self.adapter, 'post', side_effect=escalation_completion.CompletionBlocked('slack_verification')) as post:
+                failed = self.finish(flows, first)
+            self.assertEqual(post.call_count, 1)
+            self.assertTrue(failed['post_recovery_required'])
+            self.assertIn('sent Slack message could not be verified', failed['message'])
+            self.assertEqual(failed['workflow']['post_completion_version'], first['workflow']['post_completion_version'])
+            self.assertNotIn('post_completion_attempt', flows.items[first['workflow_id']])
+            reopened = escalations.Workflows(path)
+            captured = []
+            checked = reopened.execute('', lambda *args: captured.append(args) or {
+                'status':'finished', 'session_id':'checked-thread', 'result':'Current note is still pending.'},
+                workflow_id=first['workflow_id'], request_id='verify-failed-preflight', action='verify')
+            self.assertEqual(len(captured), 1)
+            self.assertEqual(captured[0][1], 'verify')
+            self.assertIsNone(captured[0][2])
+            self.assertIn('without making changes', captured[0][0])
+            self.assertIn(CUSTOMER, captured[0][0])
+            self.assertNotIn('post_completion', reopened.items[first['workflow_id']])
+            self.assertNotIn('post_completion_failure', reopened.items[first['workflow_id']])
+            self.assertEqual(checked['workflow_id'], first['workflow_id'])
+
+    def test_explicit_post_after_preflight_failure_uses_checked_recovery_not_direct_retry(self):
+        flows, first = self.prepared_workflow()
+        with patch.object(self.adapter, 'post', side_effect=ValueError('PRIVATE-CONNECTOR-PAYLOAD')) as post:
+            failed = self.finish(flows, first)
+            self.assertNotIn('PRIVATE-CONNECTOR-PAYLOAD', json.dumps(failed))
+            captured = []
+            result = flows.execute('post it', lambda *args: captured.append(args) or {
+                'status':'finished', 'session_id':'fresh-thread', 'result':'Blocked: Required evidence is unavailable.'},
+                workflow_id=first['workflow_id'], request_id='checked-post', action='post_note',
+                completion=self.adapter, completion_version=failed['workflow']['post_completion_version'],
+                source_revision='synthetic-revision')
+            self.assertEqual(post.call_count, 1, 'A failed fast path is not blindly retried')
+            self.assertEqual(len(captured), 1)
+            self.assertIsNone(captured[0][2])
+            self.assertIn('Post only the missing matching note', captured[0][0])
+            self.assertIn(CUSTOMER, captured[0][0])
+            self.assertNotIn('posted_note', result['workflow'])
 
     def test_no_receipt_never_confirms_or_retries_the_mutation(self):
         for value in ({'_dry_run':True},{'errors':[{'message':'synthetic'}]},{'notes':{'createNote':{'note':{}}}}):
