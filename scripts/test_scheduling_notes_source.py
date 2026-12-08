@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class SchedulingNotesSourceTests(unittest.TestCase):
     def setUp(self):
+        self.lookup = server.lookup_runtime_sources
         isolate_app_state(self)
         self.registry = server.load_registry()
         self.owner = server.resolve_source(next(row['source'] for row in self.registry
@@ -36,6 +37,33 @@ class SchedulingNotesSourceTests(unittest.TestCase):
         self.assertIn(str(self.owner.parent / 'reference/viewing-schedule.md'), snapshot)
         self.assertGreaterEqual(len([case for case in json.loads(cases.read_text())
                                      if 'expected_tool_trace' in case]), 8)
+
+    def test_shared_schedule_owner_is_registered_without_eager_reference_loading(self):
+        reference = str(Path.home() / '.codex/skills/opshub-context/references/assessment-schedule.md')
+        shared = server.owning_source_catalog().runtime_snapshot('opshub-context')
+        self.assertEqual(shared[reference]['record']['destination'],
+                         'skills/opshub-context/references/assessment-schedule.md')
+        self.assertNotIn(reference, self.lookup())
+        self.assertIn(reference, self.lookup(include_references=True))
+
+    def test_shared_slot_rule_refreshes_all_consumers_without_running_a_workflow(self):
+        reference = str(Path.home() / '.codex/skills/opshub-context/references/assessment-schedule.md')
+        shared = self.lookup(include_references=True)
+        changed = {name: {**row, 'text': row['text'] + '\nSynthetic slot-evidence revision.\n'}
+                   if name == reference else row for name, row in shared.items()}
+        with patch.object(server, 'browser_runtime_sources', return_value={}), \
+                patch.object(server, 'owning_source_catalog') as catalog, \
+                patch.object(server.app_server, 'config_revision', return_value='synthetic-config'), \
+                patch.object(server, 'run_project', side_effect=AssertionError('No model allowed')):
+            catalog.return_value.completion_snapshot.return_value = {}
+            for route in ('xa-notes', 'xa-quick-slack', 'zendesk'):
+                revision = (server.notes_revision if route == 'xa-notes'
+                            else lambda: server.workflow_source_revision(route))
+                with self.subTest(route=route), \
+                        patch.object(server, 'lookup_runtime_sources', return_value=shared):
+                    before = revision()
+                with patch.object(server, 'lookup_runtime_sources', return_value=changed):
+                    self.assertNotEqual(before, revision())
 
     def test_missing_slot_routes_to_exact_registered_source_without_app_overlay(self):
         query = 'Seller called, scheduled iwt. Post it.'

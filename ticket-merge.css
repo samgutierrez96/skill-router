@@ -20,7 +20,7 @@
 .ticket-merge-dialog .ticket-merge-warning {padding:10px;border-left:3px solid #0040E6;background:var(--surface-raised,#FAF8F7)}
 .ticket-merge-ack {display:flex;align-items:flex-start;gap:9px;font-size:13px;line-height:1.5;margin:18px 0}
 .ticket-merge-ack input {flex:0 0 auto;margin-top:4px;accent-color:#0040E6}
-.ticket-merge-actions {display:flex;flex-wrap:wrap;justify-content:flex-end;gap:10px;margin-top:20px}
+.ticket-merge-actions {display:flex;flex-wrap:wrap;justify-content:flex-end;gap:10px;margin-top:20px;position:sticky;bottom:-24px;padding:12px 0;background:var(--surface,#fff);border-top:1px solid var(--border-soft,#DEDAD7);z-index:1}
 .ticket-merge-actions button,.ticket-merge-preview button {border:1px solid var(--border-soft,#DEDAD7);border-radius:6px;padding:10px 14px;background:var(--surface,#fff);color:var(--text-body,#403E3C);cursor:pointer;font:inherit}
 .ticket-merge-dialog button:disabled {opacity:.5;cursor:not-allowed}
 .ticket-merge-actions button[data-merge-preview-button][data-merge-reviewed="true"] {background:var(--surface,#fff);color:var(--text-body,#403E3C);border:1px solid var(--border-soft,#DEDAD7)}
@@ -30,4 +30,4 @@
 .ticket-merge-followup {margin-top:18px;padding-top:16px;border-top:1px solid var(--border-soft,#DEDAD7)}
 .ticket-merge-followup-actions {display:flex;gap:10px;flex-wrap:wrap;margin-top:12px}
 .ticket-merge-followup-actions button {border:1px solid var(--border-soft,#DEDAD7);border-radius:6px;padding:10px 12px;background:var(--surface,#fff);color:var(--text-body,#403E3C);font:inherit;cursor:pointer}
-@media(max-width:480px){.ticket-merge-dialog{padding:18px}.ticket-merge-actions button{flex:1 1 auto}}
+@media(max-width:480px){.ticket-merge-dialog{padding:18px}.ticket-merge-actions{bottom:-18px}.ticket-merge-actions button{flex:1 1 auto}}

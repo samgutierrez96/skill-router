@@ -393,7 +393,18 @@ try {
         const data={status:'partial',needs_input:true,input_question:scenario.response,
           result:(withNote?note+'\n\n':'')+scenario.response,...extra};
         const frozen=JSON.stringify(data),before=calls.length;
-        await page.evaluate(data=>displayRunResult(data,1),data);
+        if(scenario.id==='phone-assignment-separate-from-ownership' && !withNote) {
+          // Continuation checks need a genuinely selected retained fixture, not
+          // display-only injection over the previous scenario's request row.
+          await page.evaluate(({data,mode})=>{
+            const id='phone-ownership-'+mode;
+            requestRuns().set(id,{id,route:data.route,state:'finished',query:'Synthetic retained profile review',
+              createdAt:Date.now(),updatedAt:Date.now(),data,
+              workflowId:data.task_workflow_id ? 'task:'+data.task_workflow_id : data.workflow_id || null,
+              notesChatId:data.notes_chat?.id,notesCallId:data.notes_chat?.call_id});
+            showRequest(id);
+          },{data,mode});
+        } else await page.evaluate(data=>displayRunResult(data,1),data);
         assert.equal(await alert.isVisible(),true,scenario.id+' '+mode);
         const visible=await alert.textContent();
         for (const fact of scenario.visible) assert.ok(visible.includes(fact),'Visible comparison: '+fact);
@@ -411,6 +422,20 @@ try {
         }
         assert.equal(calls.length,before,'Rendering or selecting email cannot submit a merge/post');
         assert.equal(JSON.stringify(data),frozen,'Presentation preserves original targets, note and receipts');
+        if(scenario.id==='phone-assignment-separate-from-ownership' && !withNote) {
+          await page.getByRole('button',{name:scenario.options[0],exact:true}).click();
+          await page.waitForFunction(()=>runInFlight);
+          assert.equal(calls.length,before+1,'One complete explicit answer continues the retained workflow once');
+          assert.ok(calls.at(-1).query.includes(scenario.options[0]),
+            'Keep duplicate ownership and selected-caller merge intent together');
+          if(mode==='notes') assert.deepEqual(calls.at(-1).notes_chat_context,
+            {id:call.id,call_id:call.call_id,action:'follow_up'});
+          else if(mode==='task') assert.equal(calls.at(-1).task_workflow_id,'comparison-task');
+          else assert.equal(calls.at(-1).workflow_id,'comparison-escalation',JSON.stringify(calls.at(-1)));
+          await page.locator('#workflow-continue').evaluate(button=>button.click());
+          assert.equal(calls.length,before+1,'Duplicate clicks cannot replay the correction');
+          complete();await page.waitForFunction(()=>!runInFlight);
+        }
       }
     }
   }
@@ -451,5 +476,5 @@ try {
   await page.evaluate(()=>displayRunResult({status:'finished',route:'xa-notes',result:'Verified completion.',post_status:'posted',post_receipt:{note_id:'synthetic'}},1));
   assert.equal(await alert.count(),0);
   assert.deepEqual(errors,[]);
-  console.log('PASS: visible unposted/unknown outcomes, imperative requests, legacy caller continuity, Notes/tasks/Merge/Escalations choices, 12 source-owned profile-comparison presentations, receipt clearing and duplicate guards; no live actions.');
+  console.log(`PASS: visible unposted/unknown outcomes, imperative requests, legacy caller continuity, Notes/tasks/Merge/Escalations choices, ${mergeCases.presentation_cases.length*6} source-owned profile-comparison presentations, bound duplicate-ownership continuations, receipt clearing and duplicate guards; no live actions.`);
 } finally {await browser.close();await new Promise(resolve=>server.close(resolve));}

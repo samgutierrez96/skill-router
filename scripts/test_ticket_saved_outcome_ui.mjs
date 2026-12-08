@@ -82,9 +82,9 @@ try{
   await page.goto(origin);await page.waitForFunction(()=>requestRuns.ticketHistory?.length===3);
   for(const [id,,,reply,note,label] of cases){
     await page.locator('[data-conversation-key="ticket:'+id+'"] .conversation-open').click();
-    await page.locator('[data-ticket-draft-saved]').waitFor({state:'visible'});
-    assert.match(await page.locator('[data-ticket-draft-saved]').innerText(),new RegExp(label+' · Saved locally · Not posted'));
-    assert.equal(await page.locator('[data-draft-processing-time]').isVisible(),true);
+    await page.locator('[data-ticket-status-summary]').waitFor({state:'visible'});
+    assert.match(await page.locator('[data-ticket-status-summary]').innerText(),new RegExp(label+' · Saved locally · Not posted'));
+    assert.equal(await page.locator('[data-draft-processing-time]').isVisible(),false,'Timing is retained in collapsed History & timing');
     assert.equal(await page.locator('[data-draft-processing-time]').textContent(),'Processing time unavailable for this saved draft.','Never borrow timing from a previous failed request');
     assert.doesNotMatch(await page.locator('[data-ticket-draft-saved]').innerText(),/Saved \d|This Mac\./,'Saved clock time no longer occupies the prominent line');
     await page.evaluate(id=>{
@@ -95,7 +95,10 @@ try{
         data:{ticket_id:id,result:'No new draft.',timing:{total_ms:99000}}});
       renderSavedTicketDraftStatus(chat);
     },id);
-    assert.equal(await page.locator('[data-draft-processing-time]').innerText(),'Processing time: 4.3s','Use this draft’s measured total, not a later check or elapsed fallback');
+    assert.equal(await page.locator('[data-draft-processing-time]').textContent(),'Processing time: 4.3s','Use this draft’s measured total, not a later check or elapsed fallback');
+    await page.locator('[data-ticket-status-details] > summary').click();
+    assert.match(await page.locator('[data-ticket-status-details]').innerText(),/Processing time: 4.3s/);
+    await page.locator('[data-ticket-status-details] > summary').click();
     assert.equal(await page.locator('#ticket-draft-context').evaluate(node=>node.open),false);
     await page.locator('#ticket-draft-context > summary').click();
     assert.match(await page.locator('#ticket-saved-time').innerText(),/^Saved .*This Mac\./);
@@ -117,7 +120,7 @@ try{
         await page.setViewportSize({width,height:width===390?844:900});
         await page.evaluate(theme=>{document.documentElement.dataset.theme=theme;draftReader.scrollTop=0;},theme);
         assert.equal(await page.locator('#ticket-draft-context').evaluate(node=>node.open),false);
-        assert.equal(await page.locator('[data-draft-processing-time]').isVisible(),true,`${theme}/${width}: time remains visible with Details collapsed`);
+        assert.equal(await page.locator('[data-ticket-status-details]').evaluate(node=>node.open),false,`${theme}/${width}: timing starts collapsed`);
         assert.equal(await page.locator('#correction-receipt > details').evaluate(node=>node.open),false);
         const firstScreen=await page.locator('#draft-panel-customer-reply > pre').evaluate(node=>{
           const text=node.getBoundingClientRect(),reader=document.querySelector('.conversation-body').getBoundingClientRect();
@@ -133,8 +136,8 @@ try{
   }
   // The original failing model response must not replace the newer saved note.
   await page.evaluate(run=>showRequest(run.id),runs[0]);
-  assert.equal(await page.locator('[data-ticket-draft-saved]').isVisible(),true);
-  assert.match(await page.locator('[data-ticket-draft-saved]').innerText(),/Internal note updated/);
+  assert.equal(await page.locator('[data-ticket-status-summary]').isVisible(),true);
+  assert.match(await page.locator('[data-ticket-status-summary]').innerText(),/Internal note updated/);
   assert.equal(await page.locator('#request-recovery').isVisible(),false);
   assert.equal(await page.locator('[data-incomplete-answer]').count(),0);
   await page.locator('#query').fill('Keep this unsent request.');
@@ -167,19 +170,19 @@ try{
     cached:HistoryView.ticketDraftOutcome(ticketChatFor({ticket_id:activeTicket})),
     current:currentOutput(true),output:output.innerText,
   }))));
-  assert.match(await page.locator('[data-ticket-draft-saved]').innerText(),/Internal note updated/);
+  assert.match(await page.locator('[data-ticket-status-summary]').innerText(),/Internal note updated/);
   assert.equal(await page.locator('[data-incomplete-answer]').count(),0,'Direct editing resolves the old draft failure even without a selected request-run handle');
   assert.equal(await page.locator('#query').inputValue(),'Keep this unsent request.');
   await page.reload();await page.waitForFunction(()=>requestRuns.ticketHistory?.length===3);
   await page.locator('[data-conversation-key="ticket:5123456"] .conversation-open').click();
   assert.equal(await page.locator('#draft-panel-internal-note > pre').textContent(),'A second corrected synthetic note.');
-  assert.match(await page.locator('[data-ticket-draft-saved]').innerText(),/Internal note updated/);
+  assert.match(await page.locator('[data-ticket-status-summary]').innerText(),/Internal note updated/);
   assert.equal(await page.locator('#request-recovery').isVisible(),false);
   confirmedBody='A second corrected synthetic note.';
   await page.reload();await page.waitForFunction(()=>requestRuns.ticketHistory?.length===3);
   await page.locator('[data-conversation-key="ticket:5123456"] .conversation-open').click();
   await page.waitForFunction(()=>document.querySelector('[data-ticket-draft-saved] strong')?.textContent.endsWith('· Posted'));
-  assert.doesNotMatch(await page.locator('[data-ticket-draft-saved]').innerText(),/Not posted/,
+  assert.doesNotMatch(await page.locator('[data-ticket-status-summary]').innerText(),/Not posted/,
     'A matching confirmed Zendesk receipt replaces the local Not posted label');
   rejectSave=true;
   await page.getByRole('button',{name:'Edit internal note draft',exact:true}).click();
@@ -187,10 +190,10 @@ try{
   await page.getByRole('button',{name:'Save internal note draft',exact:true}).click();
   await page.waitForFunction(()=>document.querySelector('#draft-panel-internal-note [data-draft-persistence]')?.textContent.includes('not confirmed'));
   assert.equal(await page.locator('[data-ticket-draft-saved]').count(),0,'A failed save cannot keep the previous success message');
-  assert.equal(await page.locator('[data-local-draft-save="error"]').isVisible(),true,'The failure is prominent, not only below the note');
+  assert.match(await page.locator('[data-ticket-status-summary]').innerText(),/Draft not saved/,'The failure is prominent, not only below the note');
   await page.evaluate(()=>openTicket('5123457'));await page.evaluate(()=>openTicket('5123456'));
   assert.equal(await page.locator('[data-ticket-draft-saved]').count(),0,'Reopening an unsaved visible edit cannot manufacture a successful-save banner');
-  assert.equal(await page.locator('[data-local-draft-save="error"]').isVisible(),true);
+  assert.match(await page.locator('[data-ticket-status-summary]').innerText(),/Draft not saved/);
   assert.match(await page.locator('#draft-panel-internal-note [data-draft-persistence]').innerText(),/not confirmed/);
   assert.equal([...chats.get('5123456').turns.at(-1).text.matchAll(/```\n([\s\S]*?)\n```/g)][1][1],'A second corrected synthetic note.');
   assert.equal(requests.filter(request=>request.path==='/api/run'||/correction/.test(request.path)||request.path==='/api/stop').length,0);

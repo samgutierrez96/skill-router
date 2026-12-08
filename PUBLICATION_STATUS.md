@@ -1,3 +1,45 @@
+# OpsHub history startup/recovery — local, December 7, 2026
+
+Resolved the configured connector's startup crash: its uvx environment had
+selected gumstack-mcp 2.x, which removes the FastMCP API used by the OpsHub
+connector. The local `.cursor/mcp.json` opshub arguments now explicitly constrain
+that dependency to `>=1.23.3,<2`; credentials, configured source and other server
+settings are preserved. Do not publish private MCP configuration. Metadata-only
+startup/tool discovery and a read-only operator identity/roles diagnostic pass;
+no customer lookup or workflow/customer mutation was used for verification.
+
+Router now adds at most two automatic retries (15s then 60s, respecting provider
+backoff) for selected-ticket transient OpsHub history errors through its existing
+refresh path. Hidden views, sign-in/identity/ambiguous-match blockers do not
+auto-retry. OpsHub auth failures carry a sanitized sign_in_required code. Exact
+requester/view guards, existing manual drafting and unsent text remain intact.
+
+46 focused isolated Python checks, four headless/synthetic history UI suites,
+submission handlers, 17 routing/nine fast paths, syntax and whitespace pass.
+Full isolated discovery: 1,516 tests, one optional skip, 11 unrelated stale
+Zendesk source-inventory errors and the already documented Escalations
+runtime-topics macro fingerprint failure. Those owning sources/inventory were
+not changed. Publication validation remains with the scheduled evening task.
+
+Saved in the canonical Router workspace on codex/work after fetched-main/content
+comparison, preserving unrelated work. The dependency repair is saved locally;
+the full backend/browser update still needs explicit idle-restart and normal
+page-refresh activation. No live Router restart, working-tab reload, case retry,
+send/post or history repair occurred. Customer history loading is not claimed as
+live-verified. GitHub sync remains pending the existing 7 p.m. America/New_York task.
+
+Activation follow-up: Sam explicitly approved the idle restart on December 7.
+After zero-active-work/session/journal/socket checks, the exact port-4178 service
+was gracefully replaced (12625 -> 99139), preserving its full launch context and
+append-only log destination. Replacement health, automatic-history capability,
+served source hashes and unchanged tested implementation files were verified.
+All 8,794 non-log saved-state files are hash-identical, with zero additions or
+removals. No working-browser refresh, customer lookup, saved-conversation edit,
+model turn, workflow continuation or send/post/retry occurred. Backend activation
+is complete; the browser update loads on an operator-safe normal page refresh
+after preserving unsent text. No live customer-history success is claimed.
+Local documentation is saved; GitHub publication remains with the evening sync.
+
 # Screen regression repair validation — passed, December 4, 2026
 
 All ten earlier screen-validation blockers below are resolved. This snapshot is

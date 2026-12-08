@@ -36,6 +36,8 @@
     let optionsGeneration=0,optionsLoading=false,preparing=false,assignmentLoading=false;
     let deliveryLoading=false,verifying=false;
     let dispositionLoading=false,dispositionMessage='',dispositionAttempted=false,dispositionAutoRetry=false,dispositionAutoRuns=0;
+    let dispositionRecovering=false,pendingMergeRefresh=null;
+    const refreshedMerges=new Set();
     let suggestedFields=new Set();
     let savedActions=[],settingsDialog=null,boundView=null,actionRow=null;
     let handoffIntent=null;
@@ -266,6 +268,10 @@
     }
     function refreshActions(){
       if(!panel)return;
+      if(pendingMergeRefresh&&selected(boundView)&&!busy&&!optionsLoading&&!attachmentBusy&&!dispositionRecovering
+          &&!current().busy&&!current().staleDraft&&!pendingAction()&&approval?.state!=='ready'){
+        pendingMergeRefresh=null;void load({preserveSelections:true,requireSameIdentity:Boolean(options)});return;
+      }
       if(completed){
         const ticket=current().ticketStatus;
         const category=ticket&&!ticket.stale&&!ticket.unavailable?ticket.status:options?.context.ticket_status;
@@ -359,7 +365,7 @@
       recovery.textContent=verifying?'Verifying saved attempt…':'Verify submission outcome';
       const deliveryRetry=panel.querySelector('[data-delivery-retry]');if(deliveryRetry)deliveryRetry.disabled=deliveryLoading||busy||completed;
       const suggest=panel.querySelector('[data-disposition-suggest]');
-      if(suggest)suggest.disabled=dispositionLoading||busy||completed||Boolean(view.busy||view.staleDraft)||Boolean(pendingAction());
+      if(suggest)suggest.disabled=optionsLoading||dispositionLoading||dispositionRecovering||busy||completed||Boolean(view.busy||view.staleDraft)||Boolean(pendingAction());
       const dispositionButton=panel.querySelector('[data-ticket-disposition]');
       dispositionButton.disabled=busy;
       dispositionButton.textContent='Disposition';
@@ -907,7 +913,7 @@
       // Start as soon as the mounted draft can actually use a proposal, so the
       // read-only turn overlaps the operator reading the ticket instead of
       // starting when Disposition opens. Opening Disposition still calls this.
-      if(!options?.disposition_autofill||!selected(boundView)||optionsLoading
+      if(!options?.disposition_autofill||!selected(boundView)||optionsLoading||dispositionRecovering||mergeHold()
           ||dispositionLoading||busy||completed||current().busy||current().staleDraft||pendingAction()||approval?.state==='ready')return;
       const schema=options.context.schema,ids=new Set(schema.fields.filter(f=>/disposition/i.test(f.title)).map(f=>String(f.id)));
       for(let i=0;i<schema.fields.length;i++)for(const condition of schema.conditions)
@@ -932,12 +938,14 @@
       }
       return fields;
     }
-    async function suggestDisposition(auto=false){
-      if(!selected(boundView)||!options||optionsLoading||dispositionLoading||busy||completed||current().busy||current().staleDraft||pendingAction()||approval?.state==='ready')return;
+    async function suggestDisposition(auto=false,recovered=false){
+      if(!selected(boundView)||!options||optionsLoading||dispositionLoading||dispositionRecovering||busy||completed||current().busy||current().staleDraft||pendingAction()||approval?.state==='ready')return;
       if(auto){if(dispositionAutoRuns>=2)return;dispositionAutoRuns++;dispositionAutoRetry=false;}
+      dispositionAttempted=true;
       const view=current(),target=panel,generation=optionsGeneration;
       const reply=draftText(0),note=draftText(1),snapshot=JSON.stringify({...options.values,...edits}),chosenStatus=statusChoice;
       const currentFields=operatorDispositionFields();
+      let refreshContext=false;
       const statusNode=()=>panel?.querySelector('[data-disposition-suggestion-status]');
       dispositionLoading=true;dispositionMessage=(auto?'Finding the disposition automatically':'Finding the full disposition')+' from Zendesk’s live options… Nothing will be submitted.';
       if(statusNode())statusNode().textContent=dispositionMessage;refreshActions();
@@ -978,10 +986,30 @@
         if(typeof result.source_revision==='string'&&result.source_revision)options.disposition_source_revision=result.source_revision;
         invalidate();panel.querySelector('[data-submit-fields]').replaceChildren();renderFields();
         dispositionMessage=(Object.keys(result.fields).length?'Suggested disposition choices are filled in below. Check or change before review; unresolved fields stay open. ':'No supported disposition could be selected. ')+String(result.reason||'');
-      }catch(error){if(selected(view)&&panel===target&&generation===optionsGeneration)dispositionMessage='Disposition could not be suggested. Your selections were kept; nothing was submitted. '+error.message;}
+      }catch(error){if(selected(view)&&panel===target&&generation===optionsGeneration){
+        refreshContext=!recovered&&error.errorKind==='disposition_context_changed';
+        dispositionMessage=refreshContext?'The ticket changed. Refreshing its options once before suggesting again… Nothing will be submitted.'
+          :'Disposition could not be suggested. Your selections were kept; nothing was submitted. '+error.message;
+      }}
       finally{
         if(panel===target&&generation===optionsGeneration){dispositionLoading=false;if(statusNode())statusNode().textContent=dispositionMessage;
           const button=panel.querySelector('[data-disposition-suggest]');if(button)button.textContent='Suggest full disposition';refreshActions();}
+      }
+      if(refreshContext&&selected(view)&&panel===target&&generation===optionsGeneration
+          &&reply===draftText(0)&&note===draftText(1)&&snapshot===JSON.stringify({...options.values,...edits})){
+        // Only a failed read is retried, once. A changed requester/form/actor,
+        // draft, approval or navigation cannot borrow the old suggestion intent.
+        dispositionRecovering=true;
+        let refreshed=false;
+        try{refreshed=await load({preserveSelections:true,requireSameIdentity:true});}
+        finally{dispositionRecovering=false;}
+        if(refreshed&&selected(view)&&panel===target&&reply===draftText(0)&&note===draftText(1))
+          await suggestDisposition(auto,true);
+        else if(selected(view)&&panel===target){
+          dispositionAttempted=true;dispositionAutoRetry=false;
+          dispositionMessage='Disposition could not be suggested. Review the ticket details message above; your choices were kept. Nothing was submitted.';
+          if(statusNode())statusNode().textContent=dispositionMessage;refreshActions();
+        }
       }
     }
     async function loadDelivery(){
@@ -1019,7 +1047,7 @@
       retry.dataset.deliveryRetry='';
       retry.addEventListener('click',()=>{delete options.delivery_error;void loadDelivery();});notice.append(retry);
     }
-    async function load(){
+    async function load({preserveSelections=false,requireSameIdentity=false}={}){
       if(busy||attachmentBusy||completed&&!replyNeedsVerification()||optionsLoading)return;
       const priorOptions=options,priorEdits={...edits},priorSuggested=new Set(suggestedFields),priorMessage=dispositionMessage;
       const view=current(),target=panel,generation=++optionsGeneration;optionsLoading=true;assignmentLoading=false;deliveryLoading=false;
@@ -1034,16 +1062,30 @@
         const sameContext=priorOptions&&priorOptions.context.stamp===data.context.stamp
           &&priorOptions.context.schema.form_id===data.context.schema.form_id
           &&priorOptions.context.requester?.id===data.context.requester?.id;
+        const sameIdentity=priorOptions&&priorOptions.context.schema.form_id===data.context.schema.form_id
+          &&priorOptions.context.requester?.id!=null&&priorOptions.context.requester.id===data.context.requester?.id
+          &&priorOptions.context.actor?.id!=null&&priorOptions.context.actor.id===data.context.actor?.id;
+        if(requireSameIdentity&&!sameIdentity)throw Error('The requester, form or signed-in operator changed. Review this ticket’s details before requesting another suggestion.');
         const guidanceChanged=Boolean(priorOptions&&data.disposition_source_revision
           &&priorOptions.disposition_source_revision!==data.disposition_source_revision);
         options=data;edits={};suggestedFields=new Set();
-        if(sameContext)for(const [id,value] of Object.entries(priorEdits)){
+        if(sameContext||preserveSelections&&sameIdentity)for(const [id,value] of Object.entries(priorEdits)){
           if(priorSuggested.has(id)&&guidanceChanged)continue;
+          if(!sameContext){
+            if(priorSuggested.has(id))continue;
+            const before=priorOptions.context.schema.fields.find(field=>String(field.id)===id);
+            const field=data.context.schema.fields.find(field=>String(field.id)===id);
+            if(!field?.editable||field.system||field.type!==before?.type)continue;
+            if(['tagger','multiselect'].includes(field.type)&&!(Array.isArray(value)?value:[value]).every(v=>v==null||v===''||field.options.some(option=>option.value===v)))continue;
+          }
           edits[id]=value;if(priorSuggested.has(id))suggestedFields.add(id);
         }
         if(guidanceChanged||!sameContext){dispositionAttempted=false;dispositionAutoRetry=false;dispositionAutoRuns=0;}
         if(sameContext&&!guidanceChanged)dispositionMessage=priorMessage;
-        if(!sameContext){assignmentEdit=null;assignmentPendingUser=null;statusChoice='unchanged';statusExplicit=false;modeExplicit=false;}
+        if(!sameContext&&!(preserveSelections&&sameIdentity)){assignmentEdit=null;assignmentPendingUser=null;statusChoice='unchanged';statusExplicit=false;modeExplicit=false;}
+        else if(!sameContext&&statusChoice!=='unchanged'&&!data.context.schema.statuses.some(row=>String(row.id)===statusChoice)){
+          statusChoice='unchanged';statusExplicit=false;
+        }
         smsProvider=options.context.sms?.allowed?smsProviderKey():'';
         savedActions=(data.saved_actions||[]).filter(row=>row.ticket_id===view.ticket);
         if(!modeExplicit)mode=replyAllowed()&&draftText(0).trim()&&!noReply(draftText(0))?replyMode():usableReply()?'fields_only':'internal_note';approval=null;
@@ -1057,10 +1099,17 @@
         else if(['solved','closed'].includes(data.context.ticket_status))completion(true,data.context.ticket_status);
         onOptions(data);
         if(data.delivery_deferred&&(!completed||replyNeedsVerification()))void loadDelivery();
+        return true;
       }catch(error){if(selected(view)&&panel===target){
         panel.querySelector('[data-submit-status]').textContent=`Could not load ticket details: ${error.message}`;
         panel.querySelector('[data-submit-load]').textContent='Retry ticket details';
       }}finally{if(generation===optionsGeneration){optionsLoading=false;if(panel===target){panel.querySelector('[data-submit-load]').disabled=false;refreshActions();applyHandoffIntent();}}}
+    }
+    function mergeCompleted(data){
+      if(data?.state!=='completed'||!data.approval_id||refreshedMerges.has(data.approval_id)
+          ||!selected(boundView)||String(data.selection?.target_ticket_id)!==boundView.ticket)return;
+      refreshedMerges.add(data.approval_id);pendingMergeRefresh=data.approval_id;
+      refreshActions();
     }
     function applyHandoffIntent(){
       if(!handoffIntent||!options||optionsLoading||busy||!selected(boundView)||handoffIntent.ticket!==boundView.ticket)return;
@@ -1143,7 +1192,7 @@
       output.querySelector('[data-ticket-completion]')?.remove();delete output.dataset.ticketComplete;delete output.dataset.showCompletedDrafts;
       output.querySelector('[data-ticket-submission-outcome]')?.remove();
       output.querySelector('[data-ticket-current-status]')?.remove();
-      ++version;++attachmentGeneration;++optionsGeneration;closeSettings();panel?.remove();settingsDialog=null;actionRow=null;optionsLoading=false;assignmentLoading=false;dispositionLoading=false;dispositionMessage='';dispositionAttempted=false;dispositionAutoRetry=false;dispositionAutoRuns=0;suggestedFields=new Set();attachments=[];attachmentBusy=false;savedActions=[];card=next;panel=null;options=null;approval=null;edits={};assignmentEdit=null;assignmentPendingUser=null;completed=false;statusExplicit=false;closeReview();boundView=view;if(!card)return;
+      ++version;++attachmentGeneration;++optionsGeneration;closeSettings();panel?.remove();settingsDialog=null;actionRow=null;optionsLoading=false;assignmentLoading=false;dispositionLoading=false;dispositionRecovering=false;pendingMergeRefresh=null;refreshedMerges.clear();dispositionMessage='';dispositionAttempted=false;dispositionAutoRetry=false;dispositionAutoRuns=0;suggestedFields=new Set();attachments=[];attachmentBusy=false;savedActions=[];card=next;panel=null;options=null;approval=null;edits={};assignmentEdit=null;assignmentPendingUser=null;completed=false;statusExplicit=false;closeReview();boundView=view;if(!card)return;
       panel=make('section');panel.className='ticket-submit-panel ticket-submit-dock';panel.setAttribute('aria-label','Zendesk disposition and submission');
       const target=panel,guard=handler=>()=>{if(panel===target&&selected(view))return handler();};
       const header=make('div');header.className='ticket-submit-header';const intro=make('div');intro.append(make('h3','Disposition & submit'),make('p','Choose how to finish this ticket. You stay in control of the final action.'));header.append(intro);
@@ -1194,7 +1243,7 @@
       const old=card;attach();
       if(old===card&&changes.some(r=>[...output.querySelectorAll('.copy-card')].some(c=>c.contains(r.target))))invalidate();
     });
-    observer.observe(output,{childList:true,subtree:true});attach();return {attach,invalidate,refreshStatus,refreshActions,openSettings,draftDeliveryState,reviewHandoff};
+    observer.observe(output,{childList:true,subtree:true});attach();return {attach,invalidate,refreshStatus,refreshActions,openSettings,draftDeliveryState,reviewHandoff,mergeCompleted};
   }
   root.TicketSubmit={create,replyIntent,isNoReply:noReply};
 })(typeof window==='undefined'?globalThis:window);

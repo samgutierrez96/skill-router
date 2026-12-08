@@ -65,7 +65,22 @@
       method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
     if(response.status===404)throw Error('This control is saved locally, but the running server needs the update activated. Nothing was submitted. Restart Skill Router when idle.');
     const data=await response.json();
-    if(!response.ok||data.status!=='finished')throw Error(data.message || 'The request was not confirmed. Check result before another action.');
+    if(!response.ok||data.status!=='finished'){
+      const error=Error(data.message || 'The request was not confirmed. Check result before another action.');
+      error.errorKind=data.error_kind;throw error;
+    }
+    if(payload.approval_id&&(data.approval_id!==payload.approval_id||data.selection?.ticket_id!==payload.ticket_id))
+      throw Error('The result did not match the original merge approval. Nothing further was submitted.');
+    const previous=payload.approval_id&&savedFlows.get(payload.approval_id);
+    if(previous&&!Object.keys(previous.selection).every(key=>data.selection?.[key]===previous.selection[key]))
+      throw Error('The result did not match the approved ticket direction. Do not submit again.');
+    if(data.state==='completed'){
+      const result=data.result,selection=data.selection;
+      if(!selection||String(result?.source_ticket_id)!==selection.source_ticket_id
+          ||String(result?.target_ticket_id)!==selection.target_ticket_id||result.source_status!=='closed'
+          ||result.private_reciprocal_notes_verified!==true)
+        throw Error('The merge receipt is incomplete. Completion is still unconfirmed; do not submit again.');
+    }
     remember(data);return data;
   }
   function followup(host,data,options){
@@ -74,6 +89,7 @@
     const current=String(options.getCurrentTicket?.() || options.ticketId || data.selection.ticket_id);
     const selected=()=>host.isConnected&&String(options.getCurrentTicket?.() || options.ticketId || current)===current;
     const stage=data.follow_up;
+    host.dataset.mergeFollowupState=stage.state;
     host.append(node('h3','After the merge'),node('p',stage.message || 'Choose what is still needed on the continuing ticket. No additional message has been sent.'));
     let busy=false;
     const buttons=node('div',null,'ticket-merge-followup-actions');host.append(buttons);
@@ -116,7 +132,7 @@
     entry.dataset.mergeOpen='true';
     const header=options.reviewCandidates&&card.querySelector('.merge-header');
     if(header)header.append(entry);else card.insertBefore(entry,card.querySelector('[data-ticket-merge-guide]'));
-    const outcome=node('p','','ticket-merge-outcome'); outcome.setAttribute('role','status');
+    const outcome=node('div','','ticket-merge-outcome'); outcome.setAttribute('role','status');
     card.insertBefore(outcome,card.querySelector('[data-ticket-merge-guide]'));
     entry.addEventListener('click',()=>open(card,options,outcome));
   }
@@ -191,7 +207,9 @@
     preview.dataset.mergePreviewButton='true'; confirm.dataset.mergeConfirm='true';confirm.hidden=true;confirm.disabled=true;
     const verify=node('button','Check result');verify.type='button';verify.hidden=true;verify.dataset.mergeVerify='true';
     actions.append(cancel,preview,confirm,verify);
-    let saved=null,busy=false,accepted=false,generation=0,completed=false,verificationTimer=null,checks=0,automaticDirection=true;
+    let saved=null,busy=false,accepted=false,generation=0,completed=false,verificationTimer=null,checks=0,automaticDirection=true,verificationStarted=0,verificationError='';
+    const verificationDelays=[1000,2000,3000,5000,5000,7500,7500,10000,10000,15000,15000,15000];
+    const awaitingVerification=()=>['submitting','pending','unconfirmed','reopening','reopen_unconfirmed'].includes(saved?.state);
     const context=()=>{
       const current=options.getContext?.();
       return current && String(current.ticket_id)===owner && /^[a-f0-9]{20}$/.test(current.context_version || '') ? current : null;
@@ -204,7 +222,8 @@
       if(!reason.value.trim())throw Error('Enter a private merge note.');
       return {ticket_id:owner,source_ticket_id:src,target_ticket_id:dst,internal_note:reason.value.trim(),context_version:current.context_version};
     };
-    const live=()=>dialog.isConnected && !!context();
+    const live=()=>dialog.isConnected && !!context()
+      &&(!saved||context().context_version===saved.selection.context_version);
     const privacyIds=()=>saved?.preview?.privacy_review?.additional_collaborator_ids || [];
     const validPrivacy=()=>!saved?.preview?.privacy_review || (Array.isArray(privacyIds())&&privacyIds().length>0
       &&privacyIds().every(id=>Number.isSafeInteger(id)&&id>0)
@@ -263,6 +282,23 @@
     function show(data) {
       remember(data);options.onState?.(data);
       saved=data;review.replaceChildren();ack.checked=false;privacyCheck.checked=false;
+      if(data.state==='completed'){
+        clearTimeout(verificationTimer);
+        accepted=true;
+        const dst=String(data.selection.target_ticket_id);
+        if(card.isConnected){
+          outcome.textContent='Merge verified · #'+data.selection.source_ticket_id+' closed → #'+dst+'. Nothing additional was sent.';
+          if(owner!==dst){
+            const link=node('button','Open continuing ticket #'+dst);link.type='button';link.dataset.mergeDestination='true';
+            link.addEventListener('click',()=>options.openTicket?.(dst));outcome.append(link);
+          }
+        }
+        // Completion is a receipt, not another follow-up decision or a send.
+        // Leave the current ticket, drafts and normal submission controls in place.
+        dialog.close();
+        if(!completed){completed=true;options.onComplete?.(data);}
+        return;
+      }
       if(data.selection?.ticket_id===owner){
         setTicket(source,data.selection.source_ticket_id);setTicket(target,data.selection.target_ticket_id);
         previousSource=valueOf(source);previousTarget=valueOf(target);
@@ -333,37 +369,40 @@
       } else if(acceptedStates.includes(data.state))accepted=true;
       else {accepted=false;confirm.hidden=true;}
       preview.hidden=accepted;
-      if(data.state==='completed') {
-        const result=data.result || {}, src=result.source_ticket_id,dst=result.target_ticket_id;
-        message.textContent='Verified: #'+src+' is '+result.source_status+'; continue on #'+dst+' ('+result.target_status+'). Private merge notes verified.';
-        if(card.isConnected)outcome.textContent=message.textContent;
-        const link=node('button','Open continuing ticket #'+dst);link.type='button';link.dataset.mergeDestination='true';
-        link.addEventListener('click',()=>{dialog.close();options.openTicket?.(String(dst));});review.append(link);
-        const next=node('section',null,'ticket-merge-followup');review.append(next);
-        followup(next,data,{...options,getCurrentTicket:()=>options.getContext?.()?.ticket_id,
-          onChange:show,onDraftReady:async(result,kind)=>{
-            if(!dialog.isConnected||!context())return;
-            await options.onDraftReady?.(result,kind);if(dialog.isConnected)dialog.close();
-          }});
-        preview.hidden=true;acknowledgment.hidden=true;
-        if(!completed){completed=true;options.onComplete?.(data);if(data.follow_up)dialog.scrollTop=Math.max(0,next.offsetTop-16);}
-      }
       lock();
     }
     function scheduleVerification(){
       clearTimeout(verificationTimer);
-      if(!saved||!['submitting','pending','unconfirmed','reopening','reopen_unconfirmed'].includes(saved.state)||checks>=3||!live())return;
+      if(!awaitingVerification()||!live())return;
+      if(!verificationStarted)verificationStarted=Date.now();
+      if(checks>=verificationDelays.length||Date.now()-verificationStarted>=120000){
+        verify.hidden=false;
+        message.textContent='Automatic checks paused; the outcome is still unconfirmed. '
+          +(verificationError?verificationError+' ':'')+'Check result when ready. Do not submit again.';
+        return;
+      }
+      verify.hidden=true;
+      if(!busy)message.textContent='Waiting for Zendesk verification… This window closes automatically once verified. No merge will be repeated.';
       verificationTimer=setTimeout(async()=>{
-        if(busy||!live())return;
+        if(!live())return;
+        if(busy){scheduleVerification();return;}
         checks++;await checkResult();scheduleVerification();
-      },[1000,2500,5000][checks]);
+      },verificationDelays[checks]);
     }
     async function checkResult(){
       if(busy||!saved||!live())return;
       busy=true;message.textContent='Checking the saved merge result…';lock();
-      try{const data=await request({action:'verify',ticket_id:owner,approval_id:saved.approval_id});
-        if(dialog.isConnected)show(data);
-      }catch(error){if(dialog.isConnected)message.textContent=error.message;}
+      const approvalId=saved.approval_id;
+      try{const data=await request({action:'verify',ticket_id:owner,approval_id:approvalId});
+        if(live()&&data.approval_id===approvalId){
+          if(!Object.keys(saved.selection).every(key=>data.selection?.[key]===saved.selection[key]))
+            throw Error('Verification did not match the approved ticket direction. Do not submit again.');
+          verificationError='';show(data);
+        }else if(dialog.isConnected)message.textContent='The selected request changed. Reopen the original saved ticket to review this merge; no action was repeated.';
+      }catch(error){if(live()){
+        verificationError=error.message;message.textContent=error.message;
+        if(error.errorKind==='sign_in_required')checks=verificationDelays.length;
+      }}
       finally{busy=false;if(dialog.isConnected)lock();}
     }
     form.addEventListener('submit',async event=>{
@@ -389,11 +428,11 @@
       try {if(JSON.stringify(selected())!==JSON.stringify(saved.selection))throw Error('This review changed. Preview again.');}
       catch(error){invalidate();message.textContent=error.message;return;}
       // Disable synchronously before awaiting, including double-clicks.
-      accepted=true;busy=true;message.textContent='Submitting the approved merge once…';lock();
+      accepted=true;busy=true;checks=0;verificationStarted=0;verificationError='';message.textContent='Submitting the approved merge once…';lock();
       try {
         const data=await request({action:'submit',ticket_id:owner,approval_id:saved.approval_id,selection:saved.selection,
           confirmed:true,approved_collaborator_ids:privacyIds()});
-        if(dialog.isConnected)show(data);
+        if(live())show(data);
       } catch(error){if(dialog.isConnected){show({...saved,state:'unconfirmed'});message.textContent=error.message;verify.hidden=false;}}
       finally{busy=false;if(dialog.isConnected){lock();scheduleVerification();}}
     });
@@ -401,7 +440,7 @@
       if(busy||accepted||options.canUseReview?.()===false||saved?.state!=='blocked'||!saved.preview?.source_reopen_available)return;
       try{if(JSON.stringify(selected())!==JSON.stringify(saved.selection))throw Error('This review changed. Check these tickets again.');}
       catch(error){invalidate();message.textContent=error.message;return;}
-      accepted=true;busy=true;message.textContent='Reopening the older ticket only. No merge is being submitted…';lock();
+      accepted=true;busy=true;checks=0;verificationStarted=0;verificationError='';message.textContent='Reopening the older ticket only. No merge is being submitted…';lock();
       try{const data=await request({action:'reopen_source',ticket_id:owner,approval_id:saved.approval_id,selection:saved.selection,confirmed:true});
         if(dialog.isConnected)show(data);
       }catch(error){if(dialog.isConnected){show({...saved,state:'reopen_unconfirmed'});message.textContent=error.message;}}

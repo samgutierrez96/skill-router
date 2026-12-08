@@ -23,6 +23,7 @@ class ZendeskEfficiencyTests(unittest.TestCase):
         self.package = self.source.parent
         self.project = server.workflow_workspace('zendesk')
         self.references = [self.package / 'ROUTING-DETAILS.md',
+            self.package / 'recipes/offer-status.md',
             *(self.package / 'guides').glob('*.md'),
             *(self.package / 'recipes' / name for name in (
                 'privacy-initial.md', 'privacy-follow-up.md', 'property-removal.md',
@@ -88,6 +89,20 @@ class ZendeskEfficiencyTests(unittest.TestCase):
             with self.subTest(path=target), patch.object(Path, 'read_text', changed):
                 self.assertNotEqual(before, server.workflow_source_revision('zendesk'))
                 self.assertNotEqual(native_before, codex_runner.project_revision(self.project, self.source))
+
+    def test_routine_offer_card_fits_one_complete_read_and_keeps_exception_targets(self):
+        # Source-delivery checks only: this does not prove generated-model
+        # routing, live latency, policy freshness or a customer-action outcome.
+        card = self.package / 'recipes/offer-status.md'
+        text = card.read_text()
+        self.assertLessEqual(len(text), 12000)
+        self.assertLessEqual(len(text.splitlines()), 200)
+        sections = set(re.findall(r'^#{1,6} (.+?)\s*$', self.source.read_text(), re.M))
+        targets = re.findall(r'\]\(\.\./SKILL\.md#([^)]*)\)', text)
+        slug = lambda heading: re.sub(r'[^\w\s-]', '', heading.lower()).replace(' ', '-')
+        self.assertGreaterEqual(len(targets), 4)
+        for target in targets:
+            self.assertIn(target, {slug(heading) for heading in sections})
 
 
 if __name__ == '__main__':

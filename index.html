@@ -833,6 +833,7 @@
         <small id="ticket-inbox-sync-status" role="status" hidden></small>
         <div class="history-search"><label class="visually-hidden" for="history-search">Search all conversations and workflows (⌘K)</label><input type="search" id="history-search" placeholder="Search chats & workflows…" autocomplete="off" aria-controls="request-list"><button id="history-search-clear" type="button" aria-label="Clear history search" hidden>×</button></div>
         <label class="visually-hidden" for="history-filters">Filter saved conversations</label><select class="history-filter-select" id="history-filters" aria-label="Filter saved conversations" title="Counts are matching conversations, not completed actions. A conversation can involve several workflows; text-only mentions are not confirmation."><option value="all">All conversations</option></select>
+        <p id="history-star-status" role="status" aria-live="polite"></p>
         <section class="request-activity" id="request-activity" aria-label="Conversations">
           <h2 id="request-activity-title">Conversations</h2>
           <div class="history-list-tools"><p id="history-search-status" role="status" aria-live="polite"></p><span id="history-pull-status" role="status" aria-live="polite" hidden></span><button type="button" id="history-refresh" aria-label="Refresh inbox and replies" title="Refresh inbox and replies. At the top of the list, pull down or keep scrolling up and hold to refresh." aria-controls="request-list"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5M6 7a7 7 0 0 1 12-1l2 6M4 12l2 6a7 7 0 0 0 12-1"/></svg><span>Refresh</span></button></div>
@@ -1150,6 +1151,8 @@
     <script src="/ticket-note-submit.js"></script>
     <script src="/ticket-submit.js"></script>
     <script src="/ticket-merge.js"></script>
+    <script src="/ticket-status-summary.js"></script>
+    <link rel="stylesheet" href="/ticket-status-summary.css">
     <link rel="stylesheet" href="/escalation-destination.css" />
     <script src="/escalation-destination.js"></script>
     <script src="/ticket-note-status.js"></script>
@@ -2148,7 +2151,7 @@
             : [`Ticket #${activeTicket} opened.`, 'No draft is displayed. Choose Draft reply to prepare a customer reply and internal note; nothing will be sent or posted.']
           : welcome[route] || ['Let’s take care of it.', 'Add the details below to get started.'];
         const loadState = document.querySelector('#ticket-load-state');
-        loadState.hidden = !load;
+        loadState.hidden = !load?.loading && !load?.error;
         document.querySelector('#ticket-load-message').textContent = load?.error
           ? `Could not load ticket #${activeTicket}: ${load.error} Existing work is preserved. Nothing was sent or posted.`
           : load?.loading ? `Loading saved conversation for ticket #${activeTicket}…` : '';
@@ -3151,7 +3154,7 @@
         if (!workState.hidden) statuses.unshift('Request in progress — result not final.');
         if (statuses.length) sections.push('Current status / questions:\n' + [...new Set(statuses)].join('\n'));
         if (output.classList.contains('visible')) {
-          const outcomes = [...output.querySelectorAll('[data-workflow-blocker], [data-context-answer], [data-incomplete-answer], [data-ticket-draft-saved]')]
+          const outcomes = [...output.querySelectorAll('[data-workflow-blocker], [data-context-answer], [data-incomplete-answer], [data-ticket-draft-saved], [data-ticket-status-summary] > [role="status"]')]
             .filter(visible).map(node => node.innerText.trim()).filter(Boolean);
           if (outcomes.length) sections.push('Result status / blocker:\n' + [...new Set(outcomes)].join('\n'));
           // Include every current deliverable, even an inactive draft tab, in
@@ -3415,9 +3418,19 @@
               notice.dataset.mergeSource=data.selection.source_ticket_id;
               notice.dataset.mergeTarget=data.selection.target_ticket_id;
             }
-            syncTicketMergeState(data);TicketSubmit.instance?.refreshActions?.();renderRequestActivity();
+            syncTicketMergeState(data);
+            if(data.state==='completed')TicketSubmit.instance?.mergeCompleted?.(data);
+            else TicketSubmit.instance?.refreshActions?.();
+            renderRequestActivity();
           },
-          openTicket:ticket=>openTicket(ticket),onComplete:()=>{void refreshTicketStatuses(true);},
+          openTicket:ticket=>openTicket(ticket),onComplete:data=>{
+            TicketSubmit.instance?.mergeCompleted?.(data);void refreshTicketStatuses(true);
+            if(activeTicket===ticketId&&renderedTicket===ticketId){
+              const next=activeTicket===data.selection.target_ticket_id
+                ?document.querySelector('[data-ticket-disposition]'):output.querySelector('[data-merge-destination]');
+              next?.focus({preventScroll:true});
+            }
+          },
         });
         return notice;
       }
@@ -3462,6 +3475,7 @@
         if(activeTicket===data.selection.target_ticket_id)result.append('Continue with the normal reply controls below. Nothing additional was sent.');
         else{
           const button=document.createElement('button');button.type='button';button.textContent='Open continuing ticket';
+          button.dataset.mergeDestination='true';
           button.addEventListener('click',()=>openTicket(data.selection.target_ticket_id));result.append(button);
         }
         output.prepend(result);
@@ -5462,6 +5476,42 @@
         return /^\s*(?:please\s+)?(?:try\s+(?:(?:it|this|the original request)\s+)?again|retry(?:\s+(?:it|this|the original request))?|continue|proceed|resume)(?:\s+please)?[.!\s]*$/i.test(String(query || ''));
       }
 
+      function canRetryNoteCorrection(run) {
+        const data=run?.data || {}, call=data.notes_chat;
+        return Boolean(run?.route === 'xa-notes' && ['finished','error'].includes(run.state)
+          && Number.isFinite(run.updatedAt) && call?.id && call.call_id
+          && data.note_correction?.state === 'unresolved' && !data.needs_input && !call.needs_input
+          && !run.ticketId && !run.workflowId && !data.task_workflow_id
+          && !data.post_receipt && !['posted','already_posted'].includes(data.post_status)
+          && !historyPreferences[HistoryView.originalWorkflowId(run)]?.closed
+          && ![...requestRuns().values()].some(other => other.id !== run.id
+            && HistoryView.originalWorkflowId(other) === HistoryView.originalWorkflowId(run)
+            && (other.state === 'running' || other.createdAt > run.createdAt || other.updatedAt > run.updatedAt)));
+      }
+
+      async function retryNoteCorrection(run, command = null) {
+        if (runInFlight || run.recovering || !isCurrentRun(run) || !canRetryNoteCorrection(run)) return;
+        const view=outputVersion, updated=run.updatedAt;
+        const current=() => view === outputVersion && isCurrentRun(run) && run.updatedAt === updated
+          && !runInFlight && canRetryNoteCorrection(run);
+        run.recovering=true;
+        const button=document.querySelector('#retry-request');button.disabled=true;
+        try {
+          if (requestRuns.notesCorrectionRetryAvailable !== true) await refreshRuntimeCapabilities();
+          if (!current()) return;
+          if (requestRuns.notesCorrectionRetryAvailable !== true) {
+            document.querySelector('#recovery-message').textContent='Retry correction needs the updated local service. Your saved call and text are unchanged.';
+            return;
+          }
+          const call=run.data.notes_chat;
+          await runRequest('Retry correction',null,{query:'retry',workflow_route:'xa-notes',
+            notes_correction_retry:{request_id:run.id,updated_at:updated},
+            notes_chat_context:{id:call.id,call_id:call.call_id,action:'follow_up'},
+            chat_binding:{request_id:run.id,original_workflow_id:HistoryView.originalWorkflowId(run)}},command,
+            {preserveComposer:command == null,continuationGuard:current});
+        } finally {run.recovering=false;if (view === outputVersion) button.disabled=false;}
+      }
+
       async function retrySourcePreflight(run, command = null) {
         if (runInFlight || run.recovering || !isCurrentRun(run) || !sourcePreflightBlock(run.data, run.route)) return;
         if (!Number.isFinite(run.updatedAt)) {
@@ -5548,9 +5598,10 @@
         const chat = run?.ticketId && ticketChatFor({...run.data,ticket_id:run.ticketId});
         const sourceEdit = run?.data?.recovery_action === 'source_save';
         const resumable = canResumeWorkflow(run);
+        const noteCorrectionRetry = canRetryNoteCorrection(run);
         panel.dataset.priorRequestNotice = String(run?.state === 'cancelled' && !sourceEdit && !run?.data?.recovery_required);
         // Escalations already expose a receipt-aware Verify action in their workflow panel.
-        panel.hidden = !run || sourcePreflightBlock(run.data, run.route) || !['error','cancelled'].includes(run.state) || (!sourceEdit && !resumable && Boolean(run.data?.workflow_id));
+        panel.hidden = !run || sourcePreflightBlock(run.data, run.route) || (!noteCorrectionRetry && !['error','cancelled'].includes(run.state)) || (!sourceEdit && !resumable && Boolean(run.data?.workflow_id));
         if (run?.ticketId && (HistoryView.ticketDraftSupersedes?.(chat,run)
             || HistoryView.ticketDraftFailure?.(run,chat))) panel.hidden = true;
         if (panel.hidden) return;
@@ -5577,10 +5628,14 @@
         document.querySelector('#request-recovery-summary').textContent = 'Ticket finished · Previous request details (optional)';
         document.querySelector('#request-recovery-summary').hidden = !resolved;
         const button = document.querySelector('#retry-request');
-        button.textContent = sourceEdit ? 'Retry instruction edit' : notesStartupRetryTarget(run) ? 'Try note again' : run.ticketId ? 'Check previous request' : 'Verify outcome';
+        button.textContent = noteCorrectionRetry ? 'Retry correction' : sourceEdit ? 'Retry instruction edit' : notesStartupRetryTarget(run) ? 'Try note again' : run.ticketId ? 'Check previous request' : 'Verify outcome';
         button.disabled = Boolean(runInFlight || run.recovering || requestRuns.notesRetryPending?.has(notesStartupRetryTarget(run)));
-        button.onclick = () => retryRequest(run);
-        document.querySelector('#recovery-message').textContent = sourceEdit
+        const retryVersion=run.updatedAt;
+        button.onclick = noteCorrectionRetry
+          ? () => view === outputVersion && run.updatedAt === retryVersion && isCurrentRun(run) && retryNoteCorrection(run)
+          : () => retryRequest(run);
+        document.querySelector('#recovery-message').textContent = noteCorrectionRetry
+          ? 'Retry the saved correction for this caller. This rebuilds the draft and continues only its original authorized edit; completed or uncertain actions are not replayed.' : sourceEdit
           ? 'Retry the instruction edit using the owning-source checks. This will not send Slack, post an OpsHub note, or replay the escalation.' : unstartedNotesCall(run)
           ? 'This request did not start. Try it again with the current instructions.' : notesStartupRetryTarget(run)
           ? 'Check the original saved note and retry only if it still has no started attempt. A rejected retry is not a new caller.' : run.ticketId
@@ -5594,6 +5649,7 @@
       }
 
       async function retryRequest(run, composerCommand = null) {
+        if (canRetryNoteCorrection(run)) return retryNoteCorrection(run,composerCommand);
         if (runInFlight || run.recovering || !['error','cancelled'].includes(run.state)) return;
         if (sourcePreflightBlock(run.data, run.route)) {
           return retrySourcePreflight(run, composerCommand);
@@ -6763,6 +6819,7 @@
       let historyScope = 'all';
       let historyQuery = '';
       let historyPreferences = {};
+      const historyStarsPending = new Set();
       let historySelectionVersion = 0;
       let historyListSignature = null;
       let historyPointerActive = false;
@@ -6829,6 +6886,37 @@
         renderRequestActivity(true);
         const current = [...requestRuns().values()].find(isCurrentRun);
         if (!Object.hasOwn(changes,'handled_reply') && current && row.runs.some(run => run.id === current.id) && !runInFlight && !outputHasEdits) showRequest(current.id);
+      }
+      async function toggleHistoryStar(row) {
+        // Bind to the clicked saved row, not the currently open caller/ticket.
+        const keys = row.starred ? [...row.starredKeys] : [row.key];
+        if (keys.some(key=>historyStarsPending.has(key))) return;
+        const starred = !row.starred;
+        const focusedStar = document.activeElement?.closest?.('.conversation-star');
+        const restoreStarFocus = focusedStar?.closest('.conversation-row')?.historyRow?.key === row.key;
+        const notice = document.querySelector('#history-star-status');
+        notice.textContent = 'Saving star…';
+        keys.forEach(key=>historyStarsPending.add(key));
+        historyMutationVersion += 1;
+        renderRequestActivity(true);
+        try {
+          const result = await saveRequest('chat-history', {action:'set_starred', keys, starred});
+          if (!keys.every(key=>result.preferences?.[key]?.starred === starred))
+            throw Error('The star was not confirmed saved. Reopen saved conversations and try again.');
+          // Apply only this bookmark. Concurrent display saves for other chats
+          // must not be replaced by the snapshot returned for this request.
+          for (const key of keys) historyPreferences[key] = {...historyPreferences[key], starred};
+          notice.textContent = starred ? 'Conversation starred.' : 'Star removed.';
+        } catch (error) {
+          notice.textContent = 'Could not confirm the star change. ' + error.message;
+        } finally {
+          keys.forEach(key=>historyStarsPending.delete(key));
+          historyMutationVersion += 1; // Discard polls begun before this save settled.
+          renderRequestActivity(true);
+          if (restoreStarFocus && document.activeElement === document.body)
+            (focusedStar.isConnected ? focusedStar : document.querySelector('#history-filters')).focus({preventScroll:true});
+        }
+        // No navigation, read receipt, composer update or workflow continuation.
       }
       function chatBinding(run) {
         return {request_id:run.id,original_workflow_id:HistoryView.originalWorkflowId(run)};
@@ -6990,7 +7078,8 @@
       function revealTicketConversation(number) {
         // Only explicit navigation clears filters and reveals a ticket.
         const mergeMatch = historyScope === 'ticket-merges' && HistoryView.filter(conversationRows(),'ticket-merges').some(row=>row.ticketId===number);
-        historyScope = ['all','attention','zendesk'].includes(historyScope) || mergeMatch ? historyScope : 'all';
+        const starMatch = historyScope === 'starred' && HistoryView.filter(conversationRows(),'starred').some(row=>row.ticketId===number);
+        historyScope = ['all','attention','zendesk'].includes(historyScope) || mergeMatch || starMatch ? historyScope : 'all';
         sidebarTicketToReveal = {ticket:number, version:outputVersion, scope:historyScope, until:Date.now() + 15000};
         historyQuery = '';
         document.querySelector('#history-search').value = '';
@@ -7081,7 +7170,7 @@
         document.querySelector('#history-search-clear').hidden = !historyQuery;
         list.dataset.searching = String(Boolean(historyQuery));
         const rowSignatures = rows.map(row => JSON.stringify([historyQuery, row.key, row.title, row.preview, row.inboxSummary?.subject, row.category, row.updated, HistoryView.activityTime(row),
-            row.status, row.workflows, row.relatedWorkflows, HistoryView.workflowChecks(row), row.ticketStatus?.checking, row.state, row.unread, HistoryView.activity(row), HistoryView.attentionReason(row), HistoryView.ticketTone(row), HistoryView.ticketTooltip(row), row.pinned, row.sidebarGroup, HistoryView.needsResponse(row), HistoryView.replyTime(row), HistoryView.replyDraftReady(row), row.handledReplyId, row.run?.id, row.match,
+            row.status, row.workflows, row.relatedWorkflows, HistoryView.workflowChecks(row), row.ticketStatus?.checking, row.state, row.unread, HistoryView.activity(row), HistoryView.attentionReason(row), HistoryView.ticketTone(row), HistoryView.ticketTooltip(row), row.pinned, row.starred, row.starredKeys, [row.key,...row.starredKeys].some(key=>historyStarsPending.has(key)), row.sidebarGroup, HistoryView.needsResponse(row), HistoryView.replyTime(row), HistoryView.replyDraftReady(row), row.handledReplyId, row.run?.id, row.match,
             row.runs.some(run => run.state === 'running'),
             (requestRuns.tickets || []).some(ticket => ticket.ticket_id === row.ticketId && ticket.running)]));
         const signature = JSON.stringify([historyScope, historyQuery, all.length, rowSignatures]);
@@ -7108,8 +7197,8 @@
         const ordered = [];
         if (!rows.length) {
           const hint = document.createElement('p'); hint.className = 'empty-conversations';
-          hint.textContent = historyQuery ? 'No matching conversations. Try a workflow, name, address or ticket number.' : historyScope === 'attention' ? 'No conversations need attention.' : historyScope === 'all' ? 'Your chats will appear here.' : 'No saved conversations involving this workflow yet.'; ordered.push(hint);
-          if (historyScope !== 'all') { const reset = document.createElement('button'); reset.type='button'; reset.textContent=historyScope === 'attention' ? 'Show all conversations' : 'Search all workflows'; reset.addEventListener('click', () => {historyScope='all';renderRequestActivity(true);}); ordered.push(reset); }
+          hint.textContent = historyQuery ? 'No matching conversations. Try a workflow, name, address or ticket number.' : historyScope === 'starred' ? 'No starred conversations yet. Use the star beside a conversation to save unusual calls for later.' : historyScope === 'attention' ? 'No conversations need attention.' : historyScope === 'all' ? 'Your chats will appear here.' : 'No saved conversations involving this workflow yet.'; ordered.push(hint);
+          if (historyScope !== 'all') { const reset = document.createElement('button'); reset.type='button'; reset.textContent=['attention','starred'].includes(historyScope) ? 'Show all conversations' : 'Search all workflows'; reset.addEventListener('click', () => {historyScope='all';renderRequestActivity(true);}); ordered.push(reset); }
         }
         let group = '';
         for (const [index,row] of rows.entries()) {
@@ -7228,6 +7317,18 @@
             button.addEventListener('click', () => openHistoryRow(wrapper.historyRow));
             wrapper.append(button);
           }
+          let star = wrapper.querySelector('.conversation-star');
+          if (!star) {
+            star = document.createElement('button'); star.type='button'; star.className='conversation-star';
+            star.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9Z"></path></svg>';
+            star.addEventListener('click', () => void toggleHistoryStar(wrapper.historyRow));
+            wrapper.append(star);
+          }
+          star.setAttribute('aria-pressed', String(row.starred));
+          star.setAttribute('aria-label', (row.starred ? 'Unstar conversation: ' : 'Star conversation: ') + row.title);
+          star.title = row.starred ? 'Remove from Starred' : 'Star this conversation to find it later';
+          star.disabled = [row.key,...row.starredKeys].some(key=>historyStarsPending.has(key));
+          star.setAttribute('aria-busy', String(star.disabled));
           const actions = document.createElement('details');actions.className='history-actions';
           const summary = document.createElement('summary');summary.textContent='⋯';summary.setAttribute('aria-label','Options for '+row.title);actions.append(summary);
           const menu = document.createElement('div');menu.className='history-action-panel';
@@ -7362,6 +7463,7 @@
           workflowResumeAvailable = data.bound_workflow_resume === true;
           requestRuns.sourceRetryAvailable = data.bound_source_preflight_retry === true;
           requestRuns.notesRetryAvailable = data.bound_notes_startup_retry === true;
+          requestRuns.notesCorrectionRetryAvailable = data.bound_notes_correction_retry === true;
           requestRuns.sourceRecheckAvailable = data.escalation_read_only_recheck === true;
           requestRuns.noteStatusAvailable = data.xa_automatic_note_status === true;
           requestRuns.escalationNoteStatusAvailable = data.xa_escalation_note_status === true;
@@ -7547,6 +7649,7 @@
         if (!retryPayload && !action && !newChatPending && sourceRetryCommand(query)) {
           const selected=[...requestRuns().values()].find(isCurrentRun);
           if (selected && sourcePreflightBlock(selected.data, selected.route)) return retrySourcePreflight(selected, query);
+          if (selected && canRetryNoteCorrection(selected)) return retryNoteCorrection(selected, query);
           if (selected && notesStartupRetryTarget(selected)) return retryRequest(selected, query);
         }
         if (!retryPayload && !action && completionOnlyCommand(query)) {
@@ -8365,6 +8468,12 @@
         document,
         request:payload => saveRequest('zendesk-notes',payload),
         current:() => ({ticket:activeTicket, renderedTicket, version:outputVersion, route:selectedXaRoute || workflowMode.value, busy:runInFlight,staleDraft:ticketReplyNeedsDraft()}),
+      });
+      if (typeof window !== 'undefined' && window.TicketStatusSummary) window.ticketStatusSummary = TicketStatusSummary.create({
+        output,dock:document.querySelector('.composer-area'),timer:document.querySelector('#request-time'),
+        loadState:document.querySelector('#ticket-load-state'),
+        current:()=>({ticket:activeTicket,renderedTicket,version:outputVersion,route:selectedXaRoute||workflowMode.value,
+          loading:ticketLoadStates.get(activeTicket)?.loading,loadError:ticketLoadStates.get(activeTicket)?.error}),
       });
       if (typeof window !== 'undefined' && window.RequestMacros) window.requestMacroComposer = RequestMacros.create({
         input, panel:document.querySelector('#request-macros'),status:document.querySelector('#request-macro-status'),
