@@ -17,10 +17,11 @@ const preview={source:{id:Number(source),status:'open',requester_id:43,subject:'
 let merge,requests=[],verifyReads=0,releaseVerify,held=false,submissionApproval,ticketStatus='open';
 const reset=()=>{verifyReads=0;requests=[];merge={status:'finished',state:'unconfirmed',approval_id:'b'.repeat(32),selection,preview,
   expires_at:Date.now()/1000+600,follow_up:{state:'waiting_merge',destination_ticket_id:number},message:'The result is not fully verified. Check result; do not submit again.'};};reset();
-const context={subject:'Synthetic continuing ticket',stamp:'fixture',ticket_status:'open',incoming_id:20,
-  actor:{id:42,name:'Test Agent'},email:{allowed:!smsMode,to:[],cc:[],followers:[]},
+const context={subject:'Synthetic continuing ticket',stamp:'fixture-before-merge',ticket_status:'open',incoming_id:20,
+  actor:{id:42,name:'Test Agent'},requester:{id:43},email:{allowed:!smsMode,to:[],cc:[],followers:[]},
   sms:smsMode?{allowed:true,route:'opendoor_webhook',to:'+12025550109',sender:'+12025550108',service_actor_id:99}:{allowed:false},
-  schema:{form_id:10,form_name:'Fixture form',fields:[],conditions:[],statuses:[
+  schema:{form_id:10,form_name:'Fixture form',fields:[{id:101,title:'Disposition contact',type:'tagger',editable:true,system:false,required:true,
+    options:[{value:'agent',name:'Agent'}]}],conditions:[],statuses:[
     {id:600,status_category:'open',agent_label:'Open',active:true},{id:700,status_category:'solved',agent_label:'Solved',active:true}]}};
 const fixture=createServer(async(req,res)=>{
   const path=new URL(req.url,'http://localhost').pathname;
@@ -39,8 +40,12 @@ const fixture=createServer(async(req,res)=>{
         latest_customer_message:{id:20,author_id:43,public:true,body:'Synthetic unresolved question.',created_at:'2026-11-23T14:00:00Z'}};
     }
     if(path==='/api/zendesk-submit'){
-      if(body.action==='options')Object.assign(data,{ticket_id:body.ticket_id,context,values:{},system_values:{status:'open'},saved_actions:[],
+      if(body.action==='options')Object.assign(data,{ticket_id:body.ticket_id,context,values:{},system_values:{status:'open'},saved_actions:[],disposition_autofill:true,
         merge_state:merge,merge_hold:merge.state==='completed'?null:{message:'Verify the retained merge first.'},merge_followup:merge.state==='completed'?merge:null});
+      else if(body.action==='recommend_disposition'){
+        assert.equal(body.stamp,'fixture-after-merge','No proposal may use stale pre-merge options');
+        Object.assign(data,{ticket_id:body.ticket_id,form_id:10,stamp:context.stamp,fields:{'101':'agent'},reason:'Synthetic requester role.'});
+      }
       else if(body.action==='prepare')data=submissionApproval={...data,ticket_id:number,state:'ready',approval_id:'e'.repeat(32),context,
         selection:body.selection,mode:body.selection.mode,body:body.selection.body,plan:{status:body.selection.status,review_fields:[]},expires_at:Date.now()/1000+300};
       else if(body.action==='submit'){
@@ -55,6 +60,7 @@ const fixture=createServer(async(req,res)=>{
       assert.equal(body.action,'verify','Recovery must never preview, merge, regenerate, or send');verifyReads++;
       assert.equal(body.ticket_id,selection.ticket_id);assert.equal(body.approval_id,merge.approval_id);
       if(held)await new Promise(resolve=>{releaseVerify=resolve;});
+      context.stamp='fixture-after-merge';
       merge={...merge,state:'completed',follow_up:{...merge.follow_up,state:'decision'},result:{status:'completed',
         source_ticket_id:Number(source),target_ticket_id:Number(number),source_status:'closed',target_status:'open',private_reciprocal_notes_verified:true}};
       data=merge;
@@ -92,15 +98,20 @@ try{
   assert.equal(await dialog.locator('[data-merge-confirm]').isVisible(),false);
   await page.waitForFunction(()=>document.querySelector('.ticket-merge-message')?.textContent.includes('Checking the saved'));
   while(!releaseVerify)await new Promise(resolve=>setTimeout(resolve,10));
+  const optionReadsBeforeVerification=requests.filter(row=>row.body.action==='options').length;
   releaseVerify();held=false;
-  await dialog.locator('[data-merge-destination]').waitFor();
+  await dialog.waitFor({state:'detached'});
+  await page.waitForFunction(()=>!document.querySelector('[data-submit-prepare]')?.disabled);
+  assert.equal(requests.filter(row=>row.body.action==='options').length-optionReadsBeforeVerification,1,'Verified completion refreshes the form once automatically');
+  assert.equal(requests.filter(row=>row.body.action==='recommend_disposition').length,1,'Only the fresh post-merge form starts a suggestion');
+  assert.equal(await page.locator('[data-ticket-disposition]').evaluate(node=>node===document.activeElement),true,'Keyboard focus returns to the current ticket’s next control');
   assert.equal(await page.locator('[data-ticket-merge-notice]').count(),0,'Verified recommendation retires immediately');
   assert.match(await page.locator('[data-ticket-merge-result]').innerText(),/Merge verified.*normal reply controls/);
   assert.equal(await page.locator('.copy-card[data-deliverable="customer-reply"] pre').textContent(),reply);
   assert.equal(await page.locator('.copy-card[data-deliverable="internal-note"] pre').textContent(),note);
   assert.equal(await page.locator('[data-submit-prepare]').isDisabled(),false,'Destination normal review released without a follow-up choice/model');
   assert.equal(await page.locator('[data-submit-pending]').isVisible(),false,'The stale merge blocker clears with the verified receipt');
-  await dialog.getByRole('button',{name:'Close',exact:true}).click();
+  assert.equal(await dialog.count(),0,'A verified recovery closes without another operator action');
   await page.locator('[data-submit-prepare]').click();await page.locator('[data-submit-approve]').waitFor();
   assert.equal(requests.filter(row=>row.path==='/api/zendesk-submit'&&row.body.action==='prepare').length,1);
   assert.equal(requests.some(row=>row.body.action==='submit'||row.path==='/api/run'),false,'Testing review never sends or generates');
@@ -118,7 +129,7 @@ try{
   for(const savedText of [text,relatedText]){
     chat.turns[1].text=savedText;
     await page.reload();await page.waitForFunction(()=>nativeProjectAvailable);await page.evaluate(()=>openTicket('5123456'));
-    await page.locator('[data-ticket-merge-result]').waitFor();
+  await page.locator('[data-ticket-merge-result]').waitFor({state:'attached'});
     assert.equal(await page.locator('[data-ticket-merge-notice]').count(),0);
     assert.equal(await page.locator('[data-submit-prepare]').isDisabled(),false);
     assert.equal(await page.locator('[data-merge-open]').count(),0,'A verified review cannot offer another merge');

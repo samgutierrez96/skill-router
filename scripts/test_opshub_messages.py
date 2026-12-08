@@ -166,6 +166,41 @@ class MessageTests(unittest.TestCase):
                 with self.subTest(name=name),self.assertRaises(messages.ReviewUnavailable):client.call(name,args)
             start.assert_not_called()
 
+    def test_message_auth_failures_are_typed_sanitized_and_never_retried_as_transient(self):
+        client=messages.MessageReadClient()
+        for reason in ('Auth redirect (302) from Athena', 'Auth failed (401)', 'Auth failed (403)',
+                'session has expired', 'Refresh your Ops Hub cookie and retry.'):
+            for result in (
+                    {'isError':True,'content':[{'type':'text','text':reason+' PRIVATE CONNECTOR SECRET'}]},
+                    {'structuredContent':{'_error':reason+' PRIVATE CONNECTOR SECRET'}},
+                    {'structuredContent':{'errors':[{'message':reason+' PRIVATE CONNECTOR SECRET'}]}},
+                    {'structuredContent':{'result':[{'type':'text','text':json.dumps({'_error':reason})}]}}):
+                with self.subTest(reason=reason,result=result), patch.object(client,'_start'), \
+                        patch.object(client,'_rpc',return_value=result) as rpc, patch.object(client,'close') as close:
+                    with self.assertRaises(messages.ReviewSignInRequired) as raised:
+                        client.call('list_customers',{'email':EMAIL,'limit':5})
+                    self.assertEqual(raised.exception.code,'sign_in_required')
+                    self.assertIn('OpsHub sign-in has expired',str(raised.exception))
+                    self.assertNotIn('PRIVATE',str(raised.exception))
+                    self.assertEqual(rpc.call_count,1)
+                    close.assert_called_once()
+
+    def test_temporary_failure_is_sanitized_and_successful_prose_does_not_become_an_auth_error(self):
+        client=messages.MessageReadClient()
+        with patch.object(client,'_start'),patch.object(client,'_rpc',return_value={
+                'isError':True,'content':[{'type':'text','text':'Gateway timed out PRIVATE SECRET'}]}), \
+                patch.object(client,'close') as close:
+            with self.assertRaises(messages.ReviewUnavailable) as raised:
+                client.call('list_customers',{'email':EMAIL,'limit':5})
+            self.assertEqual(raised.exception.code,'unavailable')
+            self.assertNotIn('PRIVATE',str(raised.exception))
+            close.assert_called_once()
+        data={'smsMessages':[{'body':'An old message mentioning Auth redirect (302).'}]}
+        self.assertEqual(messages._decode_message_result({'structuredContent':data}),data)
+        with self.assertRaises(messages.ReviewUnavailable) as raised:
+            messages._decode_message_result({'structuredContent':{**data,'has_more':True}})
+        self.assertNotIsInstance(raised.exception,messages.ReviewSignInRequired)
+
     def test_http_allows_only_ticket_bound_read_and_does_not_echo_connector_secrets(self):
         httpd=server.ThreadingHTTPServer(('127.0.0.1',0),server.Handler)
         threading.Thread(target=httpd.serve_forever,daemon=True).start()
@@ -185,6 +220,10 @@ class MessageTests(unittest.TestCase):
         with patch.object(messages,'read_thread',side_effect=ValueError('PRIVATE CONNECTOR SECRET')):
             code,result=request({'action':'opshub-thread','ticket_id':'5123456'})
             self.assertEqual(code,400);self.assertNotIn('PRIVATE',json.dumps(result))
+        with patch.object(messages,'read_thread',side_effect=messages.ReviewSignInRequired('Reconnect OpsHub.')):
+            code,result=request({'action':'opshub-thread','ticket_id':'5123456'})
+            self.assertEqual(code,400)
+            self.assertEqual(result['error_kind'],'sign_in_required')
 
 
 if __name__ == '__main__':unittest.main()

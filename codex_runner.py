@@ -381,7 +381,7 @@ def stream_process(args, prompt, timeout, on_event):
 
 
 def run_project(query, workspace, source, *, post=False, timeout=240, on_progress=None, preload_source=False,
-                retain_session=False, resume_thread=None, adapter_context="", cancel_event=None, shared_sources=(), entry_source=None, runtime_scope=None, ready_mcp=None, project_native=False, attach_source=False, native_refresh_sources=(), native_shared_sources=(), checkpoint_observer=None, reasoning_effort=None):
+                retain_session=False, resume_thread=None, adapter_context="", cancel_event=None, shared_sources=(), entry_source=None, runtime_scope=None, ready_mcp=None, project_native=False, attach_source=False, native_refresh_sources=(), native_shared_sources=(), native_shared_sources_on_demand=False, before_native_submit=None, checkpoint_observer=None, reasoning_effort=None):
     if reasoning_effort is not None and reasoning_effort not in {'low', 'medium', 'high'}:
         raise ValueError('Unsupported explicit workflow reasoning effort')
     cancel_event = cancel_event or getattr(request_context, "cancel_event", None)
@@ -430,6 +430,9 @@ def run_project(query, workspace, source, *, post=False, timeout=240, on_progres
     # A long-lived project runtime is the production path. The exec adapter is
     # available only as an explicitly selected diagnostic mode, never a retry.
     transport = os.environ.get("SKILL_ROUTER_CODEX_TRANSPORT", "app-server")
+    if before_native_submit is not None and (not callable(before_native_submit)
+            or not project_native or transport != 'app-server'):
+        raise ValueError('A native pre-submission evidence check requires the project app-server.')
     if transport not in {"app-server", "exec"}:
         return {"status": "configuration_error", "message": "Choose app-server or exec as the Codex transport."}
     source_text = Path(source).read_text(encoding='utf-8') if attach_source else ''
@@ -440,13 +443,15 @@ def run_project(query, workspace, source, *, post=False, timeout=240, on_progres
         raise ValueError('Instruction refresh requires a native source attachment.')
     refreshed = {str(Path(path).resolve()): Path(path).read_text(encoding='utf-8')
                  for path in native_refresh_sources if Path(path).resolve() != Path(source).resolve()}
-    if native_shared_sources and (not project_native or transport != 'app-server'):
+    if (native_shared_sources or native_shared_sources_on_demand) and (not project_native or transport != 'app-server'):
         raise ValueError('Native shared sources require the native app-server.')
     dependencies = {str(Path(path).resolve()): Path(path).read_text(encoding='utf-8')
                     for path in native_shared_sources}
     if any(not content.strip() for content in dependencies.values()):
         raise ValueError('A native shared instruction source is empty.')
-    dependency_revision = hashlib.sha256(json.dumps(sorted(dependencies.items())).encode()).hexdigest() if dependencies else None
+    dependency_revision = hashlib.sha256(json.dumps({
+        'on_demand':native_shared_sources_on_demand, 'sources':sorted(dependencies.items())
+    }).encode()).hexdigest() if dependencies else None
     with _instruction_lock:
         attach_dependencies = bool(dependencies and (not resume_thread
             or _native_dependency_versions.get(resume_thread) != dependency_revision))
@@ -500,13 +505,24 @@ def run_project(query, workspace, source, *, post=False, timeout=240, on_progres
                     f'<current_project_source path="{path}">\n{content}\n</current_project_source>',
                     'text_elements':[]} for path, content in refreshed.items())
             if attach_dependencies:
-                # Exact inventory-owned instructions, not a Router-authored
-                # recovery policy. Refresh shared sources independently of the
-                # main skill so retained workflows cannot pin stale guidance.
-                native_options.setdefault('extra_inputs', []).extend({'type':'text', 'text':
-                    f'<skill>\n<path>{path}</path>\n{content}\n</skill>', 'text_elements':[]}
-                    for path, content in dependencies.items() if path not in refreshed
-                    and not (attach_source and path == str(Path(source).resolve())))
+                if native_shared_sources_on_demand:
+                    # Paths and current hashes only. The owning project's rules,
+                    # not a Router classifier, require reading these before use.
+                    index = {'shared_source_index_v1':[
+                        {'path':path, 'sha256':hashlib.sha256(content.encode('utf-8')).hexdigest()}
+                        for path, content in sorted(dependencies.items())]}
+                    native_options.setdefault('extra_inputs', []).append({
+                        'type':'text', 'text':json.dumps(index, separators=(',', ':')), 'text_elements':[]})
+                else:
+                    # Other workflows retain complete independent source refreshes.
+                    native_options.setdefault('extra_inputs', []).extend({'type':'text', 'text':
+                        f'<skill>\n<path>{path}</path>\n{content}\n</skill>', 'text_elements':[]}
+                        for path, content in dependencies.items() if path not in refreshed
+                        and not (attach_source and path == str(Path(source).resolve())))
+            if before_native_submit is not None:
+                prompt = before_native_submit(prompt)
+                if not isinstance(prompt, str) or not prompt.strip():
+                    raise ValueError('The native pre-submission evidence check returned no request.')
             outcome = client.run(prompt, resume_thread=resume_thread,
                 retain_session=retain_session, timeout=timeout, on_event=report_event, cancel_event=cancel_event, ready_mcp=ready_mcp, **native_options)
             outcome.setdefault('runtime_timing', {})['pool_queue_ms'] = pool_wait_ms

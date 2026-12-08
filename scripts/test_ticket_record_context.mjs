@@ -111,7 +111,7 @@ try{
     assert.equal(await panel.locator('.ticket-record-stage-value').textContent(),'Sold');
     assert.doesNotMatch(await panel.textContent(),/Retained matched|operator|Seller|Acquisition/);
     assert.match(await panel.textContent(),/Last checked: December 1, 2026/);
-    assert.equal(await panel.locator('[data-record-kind="customer"] > .ticket-record-label').count(),0,'Buyer is retained as a fact, not an allowed contact heading');
+    assert.equal(await panel.locator('[data-record-kind="customer"] > .ticket-record-label').textContent(),'Buyer','Buyer role is visible independently of property stage');
     assert.equal(await page.locator('#draft-panel-customer-reply > pre').textContent(),reply);
     assert.equal(await page.locator('#draft-panel-internal-note > pre').textContent(),note);
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
@@ -123,7 +123,7 @@ try{
       document.documentElement.dataset.theme=theme;
       renderOutput(pair+context+'\nContact role: '+role,'zendesk');
     },{pair,context,role,theme});
-    assert.deepEqual(await panel.locator('[data-record-kind="customer"] > .ticket-record-label').allTextContents(),label==='Contact'?[]:[label]);
+    assert.deepEqual(await panel.locator('[data-record-kind="customer"] > .ticket-record-label').allTextContents(),[label==='Contact'?'Role not confirmed':label]);
     assert.equal(await panel.getByRole('link',{name:'Alex Example ↗',exact:true}).getAttribute('href'),customer);
     assert.equal(await page.locator('#draft-panel-customer-reply > pre').textContent(),reply);
     assert.equal(await page.locator('#draft-panel-internal-note > pre').textContent(),note);
@@ -135,7 +135,7 @@ try{
     const savedPair=pair.replace(note,savedNote);
     const savedContext=context.replace('Transaction side: Seller / Acquisition','Transaction side: Acquisition');
     await page.evaluate(({savedPair,savedContext})=>renderOutput(savedPair+savedContext,'zendesk'),{savedPair,savedContext});
-    assert.deepEqual(await panel.locator('[data-record-kind="customer"] > .ticket-record-label').allTextContents(),label==='Contact'?[]:[label],'Saved notes show only supported explicit caller roles');
+    assert.deepEqual(await panel.locator('[data-record-kind="customer"] > .ticket-record-label').allTextContents(),[label==='Contact'?'Role not confirmed':label],'Saved notes show only supported explicit caller roles');
     assert.equal(await page.locator('#draft-panel-internal-note > pre').textContent(),savedNote);
     assert.equal(await page.locator('#draft-panel-customer-reply > pre').textContent(),reply);
     assert.equal(await page.locator('#query').inputValue(),'Unsent synthetic request stays untouched.');

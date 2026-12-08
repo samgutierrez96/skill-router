@@ -75,6 +75,35 @@ def draft_evidence(number, review, instruction_mode, source_revision):
             'incoming_id':incoming}
 
 
+def ticket_read_receipt(number, review, instruction_mode, source_revision):
+    """Bounded receipt for an inspected complete server-held Zendesk read only.
+
+    It does not refresh any record or grant a write. A missing receipt leaves
+    the source packet available but cannot certify its coverage or freshness.
+    """
+    evidence = draft_evidence(number, review, instruction_mode, source_revision)
+    if (not evidence or review.get('read_only') is not True
+            or review['requester_id'] <= 0):
+        return None
+    comments = review.get('comments')
+    latest = review.get('latest_customer_message') or {}
+    if (type(review.get('omitted_comments')) is not int or review['omitted_comments'] != 0
+            or not isinstance(comments, list) or not comments
+            or latest.get('truncated') is not False
+            or any(not isinstance(row, dict) or row.get('truncated') is not False
+                   or not isinstance(row.get('body'), str) for row in comments)
+            or not any(row.get('id') == evidence['incoming_id']
+                       and row.get('author_id') == review['requester_id']
+                       and row.get('body') == latest.get('body') for row in comments)):
+        return None
+    return {'ticket_id':number, 'requester_id':review['requester_id'],
+        'incoming_id':evidence['incoming_id'], 'checked_at':evidence['checked_at'],
+        'valid_until':evidence['checked_at'] + REVIEW_MAX_AGE,
+        'evidence_fingerprint':evidence['fingerprint'], 'source_revision':source_revision,
+        'ticket_read_satisfied':True, 'current_comments_satisfied':True,
+        'comment_count':len(comments), 'other_records_refreshed':False}
+
+
 def reusable_draft(item, draft, evidence):
     if not evidence or not draft or item['turns'][-1] is not draft:
         return False
@@ -88,6 +117,7 @@ def reusable_draft(item, draft, evidence):
         and all(previous.get(key) == evidence[key] for key in
                 ('fingerprint', 'instruction_mode', 'source_revision', 'incoming_id'))
         and previous.get('related_context_sha256', '') == evidence.get('related_context_sha256', '')
+        and previous.get('shared_context_sha256', '') == evidence.get('shared_context_sha256', '')
         and draft.get('incoming_id') == evidence['incoming_id']
         and len(re.findall(r'```[^\n]*\n[\s\S]*?```', draft['text'])) == 2)
 
@@ -449,8 +479,10 @@ class TicketChats:
                         'automatic_draft_skipped':True, 'turn_submitted':False, 'model_calls':0,
                         'message':'This message already has a draft or an automatic attempt. Saved work is unchanged; review it before retrying manually.'}
             reuse_evidence = draft_evidence(number, review_snapshot, instruction_mode, source_revision)
-            if reuse_evidence and (metadata or {}).get('related_context_sha256'):
-                reuse_evidence['related_context_sha256'] = metadata['related_context_sha256']
+            if reuse_evidence:
+                for field in ('related_context_sha256', 'shared_context_sha256'):
+                    if (metadata or {}).get(field):
+                        reuse_evidence[field] = metadata[field]
             if (reply_check and draft_change is None and incoming_id == (reuse_evidence or {}).get('incoming_id')
                     and reusable_draft(item, prior_draft, reuse_evidence)):
                 # This is a new local reuse receipt, never a replay of the old

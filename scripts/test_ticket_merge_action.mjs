@@ -5,7 +5,7 @@ import {readFile} from 'node:fs/promises';
 import {createRequire} from 'node:module';
 const {chromium}=createRequire(import.meta.url)('playwright');
 const root=new URL('../',import.meta.url);
-let calls=[],submits=0,failSubmit=false,missing=false,malformed=false,holdPreview=null;
+let calls=[],submits=0,failSubmit=false,missing=false,malformed=false,holdPreview=null,pendingVerifications=0;
 const selection={ticket_id:'5123456',source_ticket_id:'5123456',target_ticket_id:'5123457',
   internal_note:'Same verified concern; retain the unanswered question.',context_version:'a'.repeat(20)};
 const ready=selected=>({status:'finished',state:'ready',approval_id:'b'.repeat(32),selection:selected,
@@ -27,7 +27,8 @@ const fixture=createServer(async(req,res)=>{
     } else if(payload.action==='submit'){
       submits++;last={...last,state:'pending',message:'Zendesk is processing the merge.'};
       if(failSubmit){res.destroy();return;}
-    } else if(payload.action==='verify')last={...last,state:'completed',result:{
+    } else if(payload.action==='verify'&&pendingVerifications>0)pendingVerifications--;
+    else if(payload.action==='verify')last={...last,state:'completed',result:{
       source_ticket_id:5123456,target_ticket_id:5123457,source_status:'closed',target_status:'open',
       private_reciprocal_notes_verified:true}};
     res.setHeader('Content-Type','application/json');res.end(JSON.stringify(last));return;
@@ -89,18 +90,21 @@ try{
   assert.equal(await dialog.locator('[data-merge-confirm]').isHidden(),true,'Edited direction invalidates the preview');
   await dialog.locator('[data-merge-target]').fill('5123457');await preview();
   await dialog.locator('[data-merge-ack]').check();
+  pendingVerifications=3;
   await dialog.locator('[data-merge-confirm]').evaluate(button=>{button.click();button.click();});
-  await dialog.locator('[data-merge-verify]').waitFor();assert.equal(submits,1,'Double click submits once');
+  await page.waitForFunction(()=>document.querySelector('.ticket-merge-message')?.textContent.includes('closes automatically'));
+  assert.equal(submits,1,'Double click submits once');
+  assert.equal(await dialog.locator('[data-merge-verify]').isHidden(),true,'Automatic verification does not ask the operator to click');
   assert.equal(await dialog.locator('[data-merge-ack]').isVisible(),false,'Accepted merges never ask for consent again');
   assert.equal(await dialog.locator('[data-merge-target]').isDisabled(),true);
   assert.deepEqual(await page.evaluate(()=>opened),[],'No automatic ticket switch');
-  await dialog.locator('[data-merge-verify]').click();
-  await dialog.locator('[data-merge-destination]').waitFor();
-  assert.match(await dialog.locator('.ticket-merge-message').innerText(),/Verified: #5123456 is closed.*#5123457 \(open\)/);
+  await dialog.waitFor({state:'detached'});
+  assert.equal(calls.filter(row=>row.action==='verify').length,4,'Processing beyond the old three-check cutoff completes automatically');
+  assert.match(await page.locator('.ticket-merge-outcome').innerText(),/Merge verified.*5123456 closed.*5123457/);
   assert.equal(await page.locator('#unsent').inputValue(),'Synthetic unsent draft, do not change');
   assert.equal(await page.evaluate(()=>completions),1);
-  await dialog.screenshot({path:'/tmp/skill-router-merge-action-completed.png'});
-  await dialog.locator('[data-merge-destination]').click();assert.deepEqual(await page.evaluate(()=>opened),['5123457']);
+  await page.screenshot({path:'/tmp/skill-router-merge-action-completed.png'});
+  await page.locator('[data-merge-destination]').click();assert.deepEqual(await page.evaluate(()=>opened),['5123457']);
 
   // Changed saved chat must invalidate approval, even when remote IDs are unchanged.
   await open();await fill();await preview();await dialog.locator('[data-merge-ack]').check();
@@ -112,10 +116,11 @@ try{
 
   // Lost POST response: never enable another submit; verification is read-only.
   failSubmit=true;await open();await fill();await preview();await dialog.locator('[data-merge-ack]').check();
-  await dialog.locator('[data-merge-confirm]').click();await dialog.locator('[data-merge-verify]').waitFor();
+  await dialog.locator('[data-merge-confirm]').click();
+  await page.waitForFunction(()=>document.querySelector('.ticket-merge-message')?.textContent.includes('closes automatically'));
   assert.equal(await dialog.locator('[data-merge-confirm]').isDisabled(),true);
-  const accepted=submits;await dialog.locator('[data-merge-verify]').click();await dialog.locator('[data-merge-destination]').waitFor();
-  assert.equal(submits,accepted);failSubmit=false;await dialog.getByRole('button',{name:'Close',exact:true}).click();
+  const accepted=submits;await dialog.waitFor({state:'detached'});
+  assert.equal(submits,accepted);failSubmit=false;
 
   // Late preview cannot enable confirmation on a different selected ticket.
   await open();await fill();holdPreview={};await dialog.locator('[data-merge-preview-button]').click();

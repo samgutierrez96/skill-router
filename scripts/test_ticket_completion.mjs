@@ -173,21 +173,21 @@ try{
   states.set(ids[0],'closed');await refresh();
   assert.match(await currentStatus.innerText(),/Ticket marked Closed/);
   offline=true;await refresh();assert.equal(await currentStatus.count(),0,'Unavailable status cannot claim solved beside an uncertain write');
-  assert.equal(await outcome.isVisible(),true);
+  assert.equal(await page.locator('[data-ticket-status-summary]').isVisible(),true);
+  assert.match(await page.locator('[data-ticket-status-summary]').innerText(),/submission unconfirmed/);
   offline=false;states.set(ids[0],'open');await refresh();
   assert.equal(await currentStatus.count(),0,'Reopening removes only the resolved status notice');
-  assert.equal(await outcome.isVisible(),true);
+  assert.match(await page.locator('[data-ticket-status-summary]').innerText(),/submission unconfirmed/);
   states.set(ids[0],'solved');await refresh();
   await page.reload();await row(ids[0]).getByText('Solved',{exact:true}).waitFor();await open(ids[0]);
   await watchHandoffs();
-  await currentStatus.waitFor();
-  assert.equal(await outcome.isVisible(),true,'Reopened history preserves the unresolved submission alongside solved status');
+  await currentStatus.waitFor({state:'attached'});
+  assert.match(await page.locator('[data-ticket-status-summary]').innerText(),/Ticket marked Solved.*submission unconfirmed/s,'Reopened history preserves both outcomes in one banner');
   assert.equal(await page.locator('.ticket-submit-completed').count(),0);
   for(const theme of ['light','dark'])for(const width of [1280,390]){
     await page.setViewportSize({width,height:900});
     await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);
-    assert.equal(await currentStatus.isVisible(),true);
-    assert.equal(await outcome.isVisible(),true);
+    assert.match(await page.locator('[data-ticket-status-summary]').innerText(),/Ticket marked Solved.*submission unconfirmed/s);
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
   }
   await page.setViewportSize({width:1280,height:900});

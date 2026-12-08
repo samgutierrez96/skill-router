@@ -47,7 +47,7 @@ def main():
         server.workflow_workspace = lambda route: project
         server.owning_source_catalog = lambda: source_catalog.SourceCatalog(repository, home, registry)
         server.project_revision = lambda *_: hashlib.sha256((owner.read_text() + skill.read_text()).encode()).hexdigest()
-        server.lookup_runtime_sources = lambda: {}
+        server.lookup_runtime_sources = lambda **_: {}
         server.zendesk_status.draft_access = lambda *_: {'ownership':'yours', 'draft_allowed':True}
         ticket, other = '5123456', '5123457'
         server.zendesk_disposition.prepare = lambda *_, **__: {

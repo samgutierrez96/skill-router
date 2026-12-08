@@ -1,7 +1,7 @@
 /* Display-only history model. Nothing here is sent to an agent or connector. */
 (function (root) {
   'use strict';
-  const labels = {all:'All conversations', attention:'Needs attention', 'ticket-merges':'Ticket merge review', notes:'Call notes', escalations:'Escalations', zendesk:'Zendesk', merges:'Account merges', verifications:'Agent verification', other:'Other workflows', unclassified:'Unclassified'};
+  const labels = {all:'All conversations', starred:'Starred', attention:'Needs attention', 'ticket-merges':'Ticket merge review', notes:'Call notes', escalations:'Escalations', zendesk:'Zendesk', merges:'Account merges', verifications:'Agent verification', other:'Other workflows', unclassified:'Unclassified'};
   const workflowNames = {notes:'OpsHub note', escalations:'Escalation', zendesk:'Zendesk ticket', merges:'Account merge', verifications:'Agent verification'};
   const workflowTerms = {notes:'call notes OpsHub note', escalations:'escalate escalated escalating escalation Slack',
     zendesk:'Zendesk ticket', merges:'account merge merges merged merging duplicate accounts profiles',
@@ -865,6 +865,8 @@
         && row.relatedWorkflows.some(item=>item.key === ticket.key));
       if (!children.length) continue;
       ticket.subworkflows = children;
+      ticket.starredKeys = [...ticket.starredKeys, ...children.flatMap(row=>row.starredKeys)];
+      ticket.starred = ticket.starredKeys.length > 0;
       ticket.threadRuns = [...ticket.runs,...children.flatMap(row=>row.runs)]
         .sort((a,b)=>(a.createdAt || 0)-(b.createdAt || 0));
       ticket.latestThreadRun = [...ticket.threadRuns].sort((a,b)=>(b.updatedAt || b.createdAt || 0)-(a.updatedAt || a.createdAt || 0))[0];
@@ -1269,6 +1271,8 @@
       const input = row.runs.find(run => run.query && !/^(?:post it|check for new replies|correct)/i.test(run.query))?.query || row.run?.query;
       row.title = preference.title || (row.ticketId ? `Ticket #${row.ticketId}` : excerpt(input, '', 65) || labels[row.category]);
       row.pinned = Boolean(preference.pinned);
+      row.starred = preference.starred === true;
+      row.starredKeys = row.starred ? [row.key] : [];
       row.handled = preference.handled;
       row.handledReplyId = preference.handledReplyId;
       row.replyActivity = ticketActivity[row.ticketId];
@@ -1309,11 +1313,11 @@
       return normalize(query).split(/\s+/).filter(Boolean).every(word => matches(row.searchText,word)
         || aliases.includes(word) || word.length >= 3 && aliases.some(alias => alias.startsWith(word)));
     }
-    return rows.filter(row => (scope === 'all' || (scope === 'ticket-merges' ? Boolean(ticketMergeForRow(row)) : scope === 'attention' ? needsAttention(row)
+    return rows.filter(row => (scope === 'all' || (scope === 'starred' ? row.starred : scope === 'ticket-merges' ? Boolean(ticketMergeForRow(row)) : scope === 'attention' ? needsAttention(row)
       : row.category === scope || row.workflowCategories?.includes(scope))) && matchesConversation(row)).map(row => {
       let part = query && [...row.parts,...(row.relatedParts || [])].find(part => matches(part.value, query));
       if (!part && (query || workflowNames[scope] && scope !== row.category)) {
-        const relevant = item => (scope === 'all' || scope === 'attention' || item.category === scope)
+        const relevant = item => (['all','attention','starred'].includes(scope) || item.category === scope)
           && (!query || matches(workflowTerms[item.category],query));
         const own = row.workflows?.find(relevant);
         const linked = !own && row.relatedWorkflows?.find(item => item.activities.some(relevant));

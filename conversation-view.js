@@ -384,12 +384,9 @@
       const group = node('div', null, 'ticket-record-link');
       group.dataset.recordKind = kind;
       const label = kind === 'customer' ? recordContactLabel({records, facts}) : 'Property';
-      // The requested contact headings are exactly Seller / Agent / Vendor.
-      // Missing/unsupported roles retain the name/link without a generic label
-      // or a fabricated classification. Raw saved facts remain unchanged.
-      if (kind === 'property' || ['Seller','Agent','Vendor'].includes(label)) {
-        group.append(node('span', label, 'ticket-record-label'));
-      }
+      // A missing role is a visible evidence gap, never a guessed Seller/Agent.
+      // Buyer is a supported business role too; property stage remains separate.
+      group.append(node('span', kind==='customer'&&label==='Contact'?'Role not confirmed':label, 'ticket-record-label'));
       const rows = records.filter(row => row.kind === kind);
       if (rows.length) for (const row of rows) {
         if (row.url) group.append(sourceLink(row.url, row.label + ' ↗'));

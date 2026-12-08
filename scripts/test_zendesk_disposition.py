@@ -91,6 +91,14 @@ class DispositionTests(unittest.TestCase):
         self.assertEqual(self.api.force_reads,[False],
             'A suggestion must reuse the loaded ticket form instead of forcing a schema reload')
 
+    def test_changed_ticket_returns_a_typed_read_only_refresh_signal_before_model(self):
+        self.api.ticket['updated_at']='2026-12-07T17:02:00Z'
+        with self.assertRaises(disposition.DispositionContextChanged) as caught:
+            disposition.recommend('5123456',self.payload,self.no_model,lambda:self.api)
+        self.assertEqual(caught.exception.code,'disposition_context_changed')
+        self.assertFalse(self.api.writes)
+        self.assertFalse(self.prompts)
+
     def draft_time(self, proposal):
         disposition.proposals.prepare('5123456', self.api.context('5123456', include_delivery=False))
         return disposition.proposals.attach('5123456', proposal)

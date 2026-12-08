@@ -994,6 +994,8 @@ assert.match(context.status.textContent,/Open the current call/);
 console.log('PASS: Email buttons submit the chosen email once in the same call, disable while running and reject stale caller choices.');
 
 for (const [question, expected] of [
+  ['The current handoff shows December 10, 2026, at 19:00 UTC, but provider confirmation is not established. Is that the appointment you scheduled?\nAnswers:\n- Yes, that slot\n- A different slot\n- Not booked', ['Yes, that slot','A different slot','Not booked']],
+  ['The current records show different slots. Which did you schedule on this call?\nAnswers:\n- December 10, 2026, at 12 p.m. CT\n- December 11, 2026, at 9 a.m. CT\n- A different slot', ['December 10, 2026, at 12 p.m. CT','December 11, 2026, at 9 a.m. CT','A different slot']],
   ['Which name is correct: Alex Example or Jordan Example?', ['Alex Example','Jordan Example']],
   ['Is this Alex Example or Jordan Example?', ['Alex Example','Jordan Example']],
   ['Which name is correct—Alex Example or Jordan Example?', ['Alex Example','Jordan Example']],

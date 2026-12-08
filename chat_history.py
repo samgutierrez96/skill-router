@@ -50,6 +50,14 @@ class ChatHistory:
             if request_id in self.items:
                 raise ValueError('This request was already submitted. Open its saved conversation.')
             selected = chat_continuity.selected(self, payload['chat_binding']) if payload.get('chat_binding') else None
+            correction_retry = payload.get('notes_correction_retry')
+            if correction_retry is not None:
+                anchor,source,context,_ = workflow_resume.correction_retry_anchor(self,correction_retry)
+                if (not selected or selected['id'] != anchor['id'] or query != source['query']
+                        or payload.get('notes_chat_context') != context
+                        or payload.get('notes_correction_source') != {'request_id':source['id'],'updated_at':source['updatedAt']}
+                        or payload.get('workflow_route') != 'xa-notes' or payload.get('new_chat')):
+                    raise ValueError('The saved correction changed. No retry was started.')
             notes_retry = payload.get('notes_startup_retry')
             if notes_retry is not None:
                 anchor = workflow_resume.notes_retry_anchor(self, notes_retry)
@@ -84,6 +92,9 @@ class ChatHistory:
                 self.items[request_id]['sourcePreflightRetry'] = copy.deepcopy(retry)
             if notes_retry is not None:
                 self.items[request_id]['notesStartupRetry'] = copy.deepcopy(notes_retry)
+            if correction_retry is not None:
+                self.items[request_id]['notesCorrectionRetry'] = copy.deepcopy(correction_retry)
+                self.items[request_id]['notesCorrectionSource'] = copy.deepcopy(payload['notes_correction_source'])
             anchor_id = payload.get('review_context_id')
             anchor = self.items.get(anchor_id) if isinstance(anchor_id, str) else None
             if (anchor and not payload.get('new_chat') and not payload.get('ticket_id')
@@ -103,8 +114,10 @@ class ChatHistory:
             data = copy.deepcopy(response)
             for key in ('trace', 'thread_id', 'session_id', 'ticket_chat'):
                 data.pop(key, None)
+            previous_key = self.display_key(item)
             item.update(data=data, updatedAt=time.time()*1000,
                         route=data.get('route', item['route']), ticketId=data.get('ticket_id') or item['ticketId'])
+            self._carry_star(previous_key, item)
             self._save()
 
     def finish(self, request_id, response):
@@ -115,10 +128,12 @@ class ChatHistory:
             data = copy.deepcopy(response)
             for key in ('trace', 'thread_id', 'session_id', 'ticket_chat'):
                 data.pop(key, None)
+            previous_key = self.display_key(item)
             item.update(data=data, updatedAt=time.time()*1000, seenAt=None,
                 route=data.get('route', item['route']), ticketId=data.get('ticket_id') or item['ticketId'],
                 state='cancelled' if data.get('status') == 'cancelled' else
                       'finished' if data.get('status') in {'finished', 'partial', 'needs_input'} else 'error')
+            self._carry_star(previous_key, item)
             self._save()
             updated = item['updatedAt']
             # The optional learner gets submitted operator wording and minimal
@@ -296,6 +311,44 @@ class ChatHistory:
         with self.lock:
             return copy.deepcopy(self.preferences)
 
+    def _carry_star(self, previous_key, item):
+        """Keep a bookmark when a first result establishes its retained ID."""
+        key = self.display_key(item)
+        previous = self.preferences.get(previous_key, {})
+        if key == previous_key or 'starred' not in previous:
+            return
+        self.preferences.setdefault(key, {}).setdefault('starred', previous['starred'])
+        if not any(self.display_key(row) == previous_key for row in self.items.values()):
+            previous.pop('starred')
+            if not previous:
+                self.preferences.pop(previous_key, None)
+
+    def set_starred(self, keys, starred, *, tickets=()):
+        """Atomic local bookmarks, independent of execution and read receipts.
+
+        A displayed ticket can include several retained workflow groups. Clear
+        their bookmarks together without merging or continuing those workflows.
+        """
+        if (not isinstance(keys, list) or not 1 <= len(keys) <= 100
+                or any(not isinstance(key, str) or not key or len(key) > 180 for key in keys)
+                or len(set(keys)) != len(keys) or type(starred) is not bool):
+            raise ValueError('Choose saved conversations and a valid star preference.')
+        with self.lock:
+            allowed = {self.display_key(item) for item in self.items.values()}
+            allowed.update('ticket:' + ticket['ticket_id'] for ticket in tickets
+                           if self.visible_ticket(ticket))
+            if any(key not in allowed for key in keys):
+                raise ValueError('This saved conversation changed or is unavailable. Reopen it before starring.')
+            before = copy.deepcopy(self.preferences)
+            try:
+                for key in keys:
+                    self.preferences.setdefault(key, {})['starred'] = starred
+                self._save()
+            except Exception:
+                self.preferences = before
+                raise
+            return {key:copy.deepcopy(self.preferences[key]) for key in keys}
+
     def display_key(self, item):
         key = item.get('origin_workflow_id') or item.get('displayParentKey') or self.conversation_key(item)
         visited = set()
@@ -325,6 +378,8 @@ class ChatHistory:
             if any(row['state'] == 'running' for row in members):
                 raise ValueError('Wait for both conversations to finish.')
             self.preferences.setdefault(key, {})['combinedInto'] = target
+            if self.preferences[key].get('starred'):
+                self.preferences.setdefault(target, {})['starred'] = True
             self.preferences.setdefault(target, {})['handled'] = {
                 'at':time.time()*1000,
                 'requests':{row['id']:row['updatedAt'] for row in members}}

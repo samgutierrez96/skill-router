@@ -5,10 +5,47 @@ Customer matches come from current ticket contacts, never names or message prose
 """
 import atexit
 from datetime import datetime
+import json
 import re
 import time
 
-from zendesk_review import ReadClient, ReviewUnavailable, decode_result, ticket_id
+from zendesk_review import ReadClient, ReviewUnavailable, ReviewSignInRequired, decode_result, ticket_id
+
+
+def _message_error_text(result):
+    if not isinstance(result, dict):
+        return ''
+    content = result.get('content', [])
+    content = content if isinstance(content, list) else []
+    if result.get('isError'):
+        return ' '.join(str(row.get('text', '')) for row in content if isinstance(row, dict)).casefold()
+    data = result.get('structuredContent')
+    if isinstance(data, dict) and isinstance(data.get('result'), list):
+        return _message_error_text({'content':data['result']})
+    if not isinstance(data, dict):
+        try:
+            data = json.loads(next(row['text'] for row in content
+                if isinstance(row, dict) and row.get('type') == 'text'))
+        except (ValueError, TypeError, KeyError, StopIteration):
+            return ''
+    return ' '.join(json.dumps(data.get(key), default=str) for key in ('error','_error','errors')).casefold() if isinstance(data, dict) else ''
+
+
+def _decode_message_result(result):
+    try:
+        data = decode_result(result)
+        if not _complete(data):
+            raise ReviewUnavailable('Incomplete OpsHub response.')
+        return data
+    except ReviewUnavailable:
+        # Inspect only failed envelopes, never message prose. Do not expose the
+        # connector's raw response (which can include credentials or payloads).
+        error = _message_error_text(result)
+        if any(marker in error for marker in ('auth redirect', 'auth failed (401)', 'auth failed (403)',
+                'http 401', 'http 403', 'session expired', 'session has expired',
+                'cookie is expired', 'cookie likely expired', 'refresh your ops hub cookie')):
+            raise ReviewSignInRequired('OpsHub sign-in has expired. Reconnect OpsHub to load history. Nothing was changed.') from None
+        raise
 
 
 def _uuid(value):
@@ -90,10 +127,11 @@ class MessageReadClient(ReadClient):
         with self.lock:
             try:
                 self._start()
-                data = decode_result(self._rpc('tools/call', {'name':name, 'arguments':arguments}))
-                if not _complete(data):
-                    raise ReviewUnavailable('Incomplete OpsHub response.')
+                data = _decode_message_result(self._rpc('tools/call', {'name':name, 'arguments':arguments}))
                 return data
+            except ReviewSignInRequired:
+                self.close()
+                raise
             except ReviewUnavailable:
                 self.close()
                 raise ReviewUnavailable('OpsHub messages could not be verified. Check the OpsHub MCP connection. Nothing was changed.') from None

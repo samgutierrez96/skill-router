@@ -1,0 +1,10 @@
+/* Receipts remain in place for their original owners; only their display folds. */
+[data-compact-ticket-status] { display:none !important; }
+#output .ticket-status-summary { grid-column:1 / -1; min-width:0; margin:0 0 12px; padding:10px 14px; border:1px solid var(--border-strong,#DEDAD7); border-radius:8px; background:var(--card-surface,var(--surface,#FAF8F7)); color:var(--text-strong,#21201F); font-size:13px; line-height:1.45; overflow-wrap:anywhere; white-space:normal; }
+.ticket-status-summary strong { font-weight:500; }
+#output .ticket-status-summary p { margin:5px 0 0; color:var(--text-muted,#736D68); font-size:12px; line-height:1.5; }
+.ticket-status-summary details { margin-top:5px; }
+.ticket-status-summary summary { width:fit-content; min-height:28px; display:list-item; align-content:center; color:var(--text-muted,#736D68); cursor:pointer; font-size:12px; }
+.ticket-status-summary summary:focus-visible { outline:2px solid var(--focus-accent,#0040E6); outline-offset:3px; border-radius:3px; }
+.ticket-status-summary details > div { padding-top:3px; }
+.ticket-status-summary [hidden] { display:none !important; }

@@ -7,6 +7,70 @@ import copy
 import math
 import re
 import chat_continuity
+import workflow_feedback
+
+
+def correction_retry_anchor(history, binding):
+    """Resolve a failed correction through its saved caller, never a display group."""
+    if (not isinstance(binding,dict) or set(binding) != {'request_id','updated_at'}
+            or not isinstance(binding['request_id'],str)
+            or type(binding['updated_at']) not in (int,float) or not math.isfinite(binding['updated_at'])):
+        raise ValueError('Reopen the latest saved correction before retrying.')
+    row = history.items.get(binding['request_id'])
+    data = (row or {}).get('data') or {}
+    call = data.get('notes_chat') or {}
+    if (not row or row.get('route') != 'xa-notes' or row.get('updatedAt') != binding['updated_at']
+            or row.get('state') not in {'finished','error'}
+            or (data.get('note_correction') or {}).get('state') != 'unresolved'
+            or data.get('needs_input') or call.get('needs_input')
+            or not call.get('id') or not call.get('call_id')
+            or row.get('ticketId') or row.get('workflowId') or data.get('task_workflow_id') or data.get('workflow_id')
+            or data.get('post_receipt') or data.get('post_status') in {'posted','already_posted'}):
+        raise ValueError('This correction changed or needs a different recovery step. Open its latest saved response.')
+    origin = chat_continuity.original_workflow(history,row)
+    if history.preferences.get(origin,{}).get('closed'):
+        raise ValueError('Reopen this saved call before retrying its correction.')
+    related = [item for item in history.items.values()
+               if chat_continuity.original_workflow(history,item) == origin]
+    if any(item['id'] != row['id'] and (item.get('notesCorrectionRetry') == binding or item.get('state') == 'running'
+            or item.get('createdAt',0) > row.get('createdAt',0)
+            or item.get('updatedAt',0) > row.get('updatedAt',0)) for item in related):
+        raise ValueError('This call has newer or running work. Open its latest saved correction.')
+    context = {'id':call['id'],'call_id':call['call_id'],'action':'follow_up'}
+    same_call = [item for item in related if item.get('route') == 'xa-notes'
+        and history.conversation_key(item) == 'notes:' + call['call_id']]
+    if history.conversation_key(row) != 'notes:' + call['call_id']:
+        raise ValueError('The saved correction and original caller do not match.')
+    candidates = [item for item in same_call if item.get('state') != 'running'
+        and ((item.get('data') or {}).get('note_correction') or {}).get('state') == 'unresolved'
+        and workflow_feedback.is_notes_correction(item.get('query',''))
+        and not workflow_feedback.is_corrected_note_request(item.get('query',''))]
+    source = max(candidates,key=lambda item:item.get('createdAt',0),default=None)
+    if not source:
+        raise ValueError('The original requested correction is unavailable. No old note or verification command was replayed.')
+    return row,source,context,same_call
+
+
+def prepare_correction_retry(history, payload, get_gate):
+    allowed = {'query','request_id','workflow_route','notes_correction_retry','chat_binding','notes_chat_context'}
+    if (set(payload)-allowed or payload.get('workflow_route') != 'xa-notes'
+            or not source_retry_command(payload.get('query'))):
+        raise ValueError('Retry correction must stay with its original saved caller and edit.')
+    with history.lock:
+        row,source,context,related = correction_retry_anchor(history,payload.get('notes_correction_retry'))
+        gate = get_gate(context['call_id'])
+        if (gate.get('state') != 'unresolved' or gate.get('post_request_id') or gate.get('receipt')
+                or gate.get('request_id') not in {item['id'] for item in related}):
+            raise ValueError('The correction has a changed or uncertain posting outcome. Verify it before retrying; nothing was repeated.')
+        binding = {'request_id':row['id'],'original_workflow_id':chat_continuity.original_workflow(history,row)}
+        if (payload.get('chat_binding') not in (None,binding)
+                or payload.get('notes_chat_context') not in (None,context)):
+            raise ValueError('Retry correction belongs to another saved caller. Nothing was started.')
+        return {**{key:payload[key] for key in ('request_id',) if key in payload},
+            'query':source['query'],'workflow_route':'xa-notes','notes_chat_enabled':True,
+            'notes_chat_context':context,'review_context_id':row['id'],'chat_binding':binding,
+            'notes_correction_retry':copy.deepcopy(payload['notes_correction_retry']),
+            'notes_correction_source':{'request_id':source['id'],'updated_at':source['updatedAt']}}
 
 
 def source_retry_command(query):

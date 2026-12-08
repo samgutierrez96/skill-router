@@ -81,7 +81,7 @@ try {
   assert.equal(await page.locator('#ticket-review-identity').isVisible(),false,'Saved drafts have no redundant ticket-details panel');
   assert.ok(await page.locator('#draft-panel-customer-reply > pre').evaluate(el=>{const r=el.getBoundingClientRect(),reader=document.querySelector('.conversation-body').getBoundingClientRect();return Math.min(r.bottom,reader.bottom)-Math.max(r.top,reader.top)>=60;}),'At least 60px of the draft text is readable above the actual reader fold');
   assert.match(await page.locator('.draft-update-status').textContent(),/Not sent or posted/);
-  assert.ok((await page.locator('.draft-update-status').boundingBox()).height < 40,'Draft-ready cue stays small');
+  assert.ok((await page.locator('[data-ticket-status-summary]').boundingBox()).height < 120,'One compact draft-ready cue replaces the old notice');
   // Same-ticket restoration must not bring the removed panel back.
   await page.evaluate(ticket => TicketReview.instance.showIdentity(ticket),runs[0].data.ticket_review);
   assert.equal(await page.locator('#ticket-review-identity').isVisible(),false);
@@ -135,7 +135,7 @@ try {
   assert.match(cachedSwitch.text,/Synthetic paragraph/);
   assert.equal(cachedSwitch.busy,null);
   assert.equal(await page.locator('#request-time').textContent(),'Processing time: 3.0s','Cached draft restores its original request timing');
-  assert.equal(await page.locator('#request-time').isVisible(),true);
+  assert.equal(await page.locator('#request-time').isVisible(),false,'Timing is folded into the ticket outcome');
   await page.evaluate(() => openTicket('5123457'));
   assert.equal(await page.locator('#request-time').textContent(),'Processing time: 4.0s','Switching drafts must not retain another ticket’s timing');
   await page.evaluate(() => {
