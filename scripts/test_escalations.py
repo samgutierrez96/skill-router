@@ -77,6 +77,8 @@ class EscalationTests(unittest.TestCase):
 
     def test_background_search_failure_stays_blocked_without_magic_prefix(self):
         reports = (
+            'Admin shows the matching duplicate, but the required merge helper could not validate its pane. No merge was submitted. Slack and the OpsHub note remain pending.',
+            'The merge helper needs repair before I can safely finish the authorized flow.',
             'The merge is blocked because Admin search will not submit. The note remains pending.',
             'The retry hit the same blocker: Admin search still won’t accept Enter in the background window. No merge or OpsHub note was posted.',
             'Admin search cannot submit in the background window. Repair the browser connection first.')

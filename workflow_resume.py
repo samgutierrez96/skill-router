@@ -189,19 +189,17 @@ def prepare_preflight_retry(history, workflows, payload):
         return result
 
 
-def prepare(history, payload):
-    binding = payload.get('workflow_resume')
-    correction = payload.get('resume_correction', '')
+def resume_anchor(history, binding):
+    """Rechecked while inserting the claim, so two tabs cannot claim one version."""
     if (not isinstance(binding, dict) or set(binding) != {'request_id', 'updated_at'}
             or not isinstance(binding['request_id'], str)
             or type(binding['updated_at']) not in (int, float)
-            or not isinstance(correction, str) or len(correction) > 4000
-            or set(payload) - {'query', 'request_id', 'workflow_route', 'workflow_resume', 'resume_correction',
-                               'chat_binding', 'task_workflow_id'}):
+            or not math.isfinite(binding['updated_at'])):
         raise ValueError('Reopen the stopped workflow and use its Resume button.')
     with history.lock:
         row = history.items.get(binding['request_id'])
-        if (not row or row.get('state') not in {'cancelled', 'error'}
+        pending = pending_escalation(row)
+        if (not row or (row.get('state') not in {'cancelled', 'error'} and not pending)
                 or row.get('updatedAt') != binding['updated_at'] or row.get('ticketId')):
             raise ValueError('This stopped request changed. Reopen its current saved workflow.')
         data = row.get('data') or {}
@@ -210,12 +208,24 @@ def prepare(history, payload):
                 or (data.get('workflow_checkpoint') or {}).get('state') == 'complete'
                 or (data.get('workflow') or {}).get('stage') == 'complete'):
             raise ValueError('This request cannot resume an operational workflow. Review its saved outcome.')
-        key = history.conversation_key(row)
-        if any(other['id'] != row['id'] and history.conversation_key(other) == key and (
+        key = chat_continuity.original_workflow(history, row)
+        if history.preferences.get(key, {}).get('closed'):
+            raise ValueError('Reopen this saved workflow before continuing.')
+        if any(other['id'] != row['id'] and chat_continuity.original_workflow(history, other) == key and (
                 other.get('state') == 'running' or other.get('createdAt', 0) > row.get('createdAt', 0)
                 or other.get('updatedAt', 0) > row.get('updatedAt', 0)) for other in history.items.values()):
             raise ValueError('This workflow has newer or running work. Open its latest saved request.')
-        row = copy.deepcopy(row)
+        return copy.deepcopy(row), pending
+
+
+def prepare(history, payload):
+    binding = payload.get('workflow_resume')
+    correction = payload.get('resume_correction', '')
+    if (not isinstance(correction, str) or len(correction) > 4000
+            or set(payload) - {'query', 'request_id', 'workflow_route', 'workflow_resume', 'resume_correction',
+                               'chat_binding', 'task_workflow_id'}):
+        raise ValueError('Reopen the stopped workflow and use its Resume button.')
+    row, pending = resume_anchor(history, binding)
     data = row.get('data') or {}
     route = data.get('route') or row.get('route')
     if payload.get('workflow_route', 'auto') not in {'auto', route}:
@@ -239,7 +249,9 @@ def prepare(history, payload):
     else:
         raise ValueError('The original workflow identity is unavailable. Verify its outcome; no new workflow was started.')
     result['query'] = (
-        'Resume the interrupted request in this same retained workflow. '
+        ('Continue the unfinished original request in this same retained workflow. ' if pending else
+         'Resume the interrupted request in this same retained workflow. ')
+        +
         'First reconcile the saved action receipts and current state using read-only checks. '
         'Continue only the remaining previously authorized steps under the owning instructions. '
         'Never restart the whole workflow or repeat a completed action. '
@@ -248,3 +260,30 @@ def prepare(history, payload):
         'A correction below must be resolved before dependent actions; it does not authorize a different target or expanded scope.'
         + ('\n\nOperator correction before continuing:\n'+correction.strip() if correction.strip() else ''))
     return result
+
+
+def pending_escalation(row):
+    """Transport eligibility, never proof that a previous write did not occur."""
+    from escalations import native_question
+    data = (row or {}).get('data') or {}
+    state = data.get('workflow') or {}
+    return bool(row and row.get('route') == 'xa-quick-slack' and data.get('route') in {None, 'xa-quick-slack'}
+        and row.get('state') == 'finished'
+        and not row.get('ticketId') and data.get('workflow_id')
+        and row.get('workflowId') in {None, data['workflow_id']}
+        and data.get('status') in {'finished', 'partial', 'needs_input'}
+        and state.get('stage') in {'uncertain', 'blocked'}
+        and not any(state.get(key) for key in ('posted_note','posted_notes','note_id','slack_url','slack_send_confirmed','draft_id'))
+        and not data.get('post_receipt') and not data.get('note_receipts')
+        and data.get('post_status') not in {'posted','already_posted'}
+        and (data.get('note_status') or {}).get('state') != 'confirmed'
+        and not data.get('needs_input') and not data.get('input_question') and not state.get('question')
+        and not native_question(data.get('result', ''))
+        and not data.get('source_refresh_required') and not data.get('post_recovery_required')
+        and not data.get('blockers') and state.get('blocker_code') in {None, '', 'reported_blocker'}
+        and data.get('request_started') is not False
+        and data.get('response_kind') not in {'maintenance', 'review', 'local_completion'}
+        and data.get('recovery_action') != 'source_save'
+        and (data.get('workflow_checkpoint') or {}).get('state') != 'complete'
+        and (data.get('correction_save') or {}).get('status') not in {'blocked','unverified','pending','cancelled'}
+        and not data.get('continuation_blocked'))

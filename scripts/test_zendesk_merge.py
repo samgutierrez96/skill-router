@@ -252,5 +252,28 @@ class MergeHTTPTests(unittest.TestCase):
             submit.assert_called_once_with('a'*32,selection,True,[7])
             self.assertEqual(self.request({**approved,'target_ticket_id':'5123458'})[0],400)
 
+    def test_v4_requester_review_and_separate_approvals_keep_exact_schema(self):
+        selection={'ticket_id':CURRENT,'source_ticket_id':SOURCE,'target_ticket_id':TARGET,
+                   'internal_note':NOTE,'context_version':VERSION}
+        draft={'customer_reply':'Unsent reply','internal_note':'Unsent note'}
+        with patch.object(merges.MergeActions,'prepare',return_value={'status':'finished'}) as prepare, \
+             patch.object(merges.MergeActions,'submit',return_value={'status':'finished'}) as submit, \
+             patch.object(merges.MergeActions,'reopen_source',return_value={'status':'finished'}) as reopen:
+            payload={'action':'preview',**selection,'flow_version':4,'draft':draft,'prefer_newer':False}
+            self.assertEqual(self.request(payload)[0],200)
+            prepare.assert_called_once_with(CURRENT,SOURCE,TARGET,NOTE,VERSION,draft=draft,
+                followup=True,review_options=True,prefer_newer=False,review_requesters=True)
+            self.assertEqual(self.request({**payload,'prefer_newer':True})[0],400)
+            approved={'action':'submit','ticket_id':CURRENT,'approval_id':'a'*32,'selection':selection,
+                      'confirmed':True,'approved_collaborator_ids':[7],'approved_requester_ids':[41,42]}
+            self.assertEqual(self.request(approved)[0],200)
+            submit.assert_called_once_with('a'*32,selection,True,[7],[41,42])
+            self.assertEqual(self.request({**approved,'public_reply':'Not authorized'})[0],400)
+            reopen_payload={k:v for k,v in approved.items() if k!='approved_collaborator_ids'}
+            reopen_payload['action']='reopen_source'
+            self.assertEqual(self.request(reopen_payload)[0],200)
+            reopen.assert_called_once_with('a'*32,CURRENT,selection,True,[41,42])
+            self.assertEqual(self.request({**reopen_payload,'ticket_id':TARGET})[0],400)
+
 
 if __name__=='__main__':unittest.main()

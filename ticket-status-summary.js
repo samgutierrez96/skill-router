@@ -5,7 +5,7 @@
     const document=output.ownerDocument;
     let summary=null,owner='',historyKey='';
     const sources='[data-ticket-submission-outcome],[data-ticket-current-status],'
-      +'[data-ticket-merge-result],[data-ticket-draft-saved],[data-ticket-generated-draft-status],[data-local-draft-save]';
+      +'[data-ticket-merge-result],[data-ticket-draft-saved],[data-ticket-generated-draft-status],[data-local-draft-save],[data-ticket-reply-checking]';
     const text=node=>node?.textContent.trim()||'';
     const receiptText=node=>[...node.childNodes].map(text).filter(Boolean).join(' ');
     const mark=(node,value)=>{
@@ -33,9 +33,10 @@
       const submission=candidates.find(row=>row.hasAttribute('data-ticket-submission-outcome'));
       const local=candidates.find(row=>row.hasAttribute('data-local-draft-save'));
       const status=candidates.find(row=>row.hasAttribute('data-ticket-current-status'));
+      const checking=candidates.find(row=>row.hasAttribute('data-ticket-reply-checking'));
       const saved=candidates.find(row=>row.hasAttribute('data-ticket-draft-saved')||row.hasAttribute('data-ticket-generated-draft-status'));
       const merge=candidates.find(row=>row.hasAttribute('data-ticket-merge-result'));
-      const lead=submission||local||status||saved||merge;
+      const lead=submission||local||checking||status||saved||merge;
       const heading=lead?.querySelector('strong,h2,h3');
       let title=text(heading)||(lead?text(lead):'Drafts ready');
       if(merge&&lead===merge)title='Merge verified';

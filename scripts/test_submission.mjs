@@ -999,6 +999,8 @@ for (const [question, expected] of [
   ['Which name is correct: Alex Example or Jordan Example?', ['Alex Example','Jordan Example']],
   ['Is this Alex Example or Jordan Example?', ['Alex Example','Jordan Example']],
   ['Which name is correct—Alex Example or Jordan Example?', ['Alex Example','Jordan Example']],
+  ['Which time works: 9:00 or 9:30?', ['9:00','9:30']],
+  ['Was the appraisal appointment December 8, 2026, at 9:00 or 9:30 a.m., and in which time zone?', []],
   ['Which profile belongs to the caller?\n1. Alex Example\n2. Jordan Example', ['Alex Example','Jordan Example']],
   ['Which name is correct?\n- **Alex Example**\n- **Jordan Example**', ['Alex Example','Jordan Example']],
   ['Not posted yet. This number matches Alex Example and Jordan Example, with duplicate Alex profiles. Which person called, and what primary email should I keep?', ['Alex Example','Jordan Example']],
@@ -1051,6 +1053,7 @@ assert.equal(context.workflowForm.hidden, true);
 
 // Exercise the real output renderer: details start closed on every result.
 const renderContext = vm.createContext({document:{createElement:element}, output:element(),
+  restoreCompactReviewOutput() {}, // Reparenting is exercised by isolated browser fixtures.
   rememberDraftView() {}, mountDraftTabs() {}, invalidateProposal() {}, ticketPriority:element(), ticketMergePlacement:null,
   saveStatus:element(), saveTools:element(), correctionProject:element(), activeTicket:null});
 renderContext.output.classList = {add() {}};

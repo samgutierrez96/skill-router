@@ -13,6 +13,7 @@ const fixture=createServer(async(req,res)=>{
     if(payload.action==='preview'){
       const {action,flow_version,draft,prefer_newer,...selection}=payload;
       assert.equal(flow_version,3);assert.deepEqual(draft,{customer_reply:'Unsent reply','internal_note':'Unsent note'});
+      assert.equal(prefer_newer,false,'A review must not reorder the selected pair by ticket creation date');
       row={status:'finished',state:reopened?'ready':'blocked',approval_id:(++serial).toString(16).padStart(32,'0'),selection,
         expires_at:Date.now()/1000+600,follow_up:{state:'waiting_merge',destination_ticket_id:selection.target_ticket_id},
         preview:{source:{id:selection.source_ticket_id,status:reopened?'open':'solved',requester_id:42,subject:'Synthetic older ticket'},
@@ -43,7 +44,7 @@ const fixture=createServer(async(req,res)=>{
       <script src="/ticket-merge.js"></script><script>
       window.owner='${current}';window.version='${'a'.repeat(20)}';window.opened=[];
       TicketMerge.mount(document.querySelector('#card'),{ticketId:'${current}',reviewCandidates:['${current}','${older}'],
-        candidateTickets:[{ticket_id:'${older}',created_at:'2026-12-01T12:00:00Z'},{ticket_id:'${current}',created_at:'2026-12-02T12:00:00Z'}],
+        candidateTickets:[{ticket_id:'${older}',created_at:'2026-12-02T12:00:00Z'},{ticket_id:'${current}',created_at:'2026-12-01T12:00:00Z'}],
         getContext:()=>({ticket_id:window.owner,context_version:window.version}),canUseReview:()=>window.reviewSupported!==false,
         getDraft:()=>({customer_reply:'Unsent reply',internal_note:'Unsent note'}),openTicket:id=>opened.push(id)});
       </script>`);return;
@@ -63,7 +64,7 @@ try{
   const review=async()=>{await dialog.locator('[data-merge-preview-button]').click();};
   await page.goto(origin);await open();
   assert.equal(calls.length,0,'Opening stays inert');
-  assert.equal(await source.inputValue(),older);assert.equal(await target.inputValue(),current);
+  assert.equal(await source.inputValue(),older);assert.equal(await target.inputValue(),current,'Neutral provisional selection is not inferred from creation dates');
   await source.selectOption(current);assert.equal(await target.inputValue(),older,'Choosing one ticket swaps the other without a duplicate pair');
   await target.selectOption(current);assert.equal(await source.inputValue(),older);
   await source.selectOption('manual');await dialog.locator('[data-merge-source-custom]').fill(extra);
@@ -120,5 +121,5 @@ try{
   assert.equal(await dialog.locator('[data-merge-preview-button]').isDisabled(),true);
   assert.equal(calls.length,before,'An older running service gets activation guidance, not a failed operational request');
   assert.deepEqual(errors,[]);
-  console.log('PASS: newer/current defaults, paired selection, manual alternate, separate source reopening, exact collaborator approval, one merge, read-only lost-response recovery and responsive themes.');
+  console.log('PASS: neutral current-ticket fallback without age reordering, paired selection, manual alternate, separate source reopening, exact collaborator approval, one merge, read-only lost-response recovery and responsive themes.');
 }finally{await browser.close();await new Promise(resolve=>fixture.close(resolve));}

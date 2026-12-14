@@ -56,6 +56,7 @@ const server=createServer(async(req,res)=>{
       connection_status:'connected',customer_id:customer,checked_at:Date.now()/1000,messages:[{
         id:'sms-history',source:'opshub',direction:'outbound',body:'Verified earlier OpsHub text',
         created_at:'2026-11-29T15:00:00Z',delivery_status:'delivered',sender_name:'Taylor Example'}]});
+    else if(path==='/api/zendesk-submit'&&payload.action==='receipts')Object.assign(data,{ticket_id:payload.ticket_id,actions:[]});
     else if(path==='/api/zendesk-submit'&&payload.action==='options')Object.assign(data,{ticket_id:payload.ticket_id,values:{},
       system_values:{status:'open'},saved_actions:[],context:{ticket_status:'open',email:{allowed:false,reason:'Synthetic fixture'},schema:{fields:[],conditions:[],statuses:[]}}});
     else if(path==='/api/zendesk-merge'&&payload.action==='gate')data.gate=null;

@@ -204,6 +204,32 @@ class ZendeskContractTests(unittest.TestCase):
         self.assertIn(str(verification),owned)
         self.assertIn('### Assessment-photo disposition checks',owned[str(verification)]['text'])
 
+    def test_rental_scam_disposition_owner_uses_security_branch_for_both_suggestion_paths(self):
+        item=next(x for x in server.load_registry() if x['id']=='zendesk')
+        skill=server.read_skill(item)
+        source=Path(skill['source'])
+        rules=source.parent.parent.parent/'AGENTS.md'
+        owned=server.owning_source_catalog().snapshot('zendesk')
+        selection=owned[str(rules)]['text'].split('## Disposition selection\n',1)[1].split('\n## ',1)[0]
+        rental=selection.split('**Rental-scam disposition:**',1)[1].split('\n**',1)[0]
+        for required in ('suspected or confirmed rental scam', '`Securitas`',
+                         '`Feedback/Issues > Rental Scam`', 'not the sender',
+                         'General/Misc/Other', 'not require the requester to be a security employee',
+                         '`Feedback/Issues > Rental Scam - Move In`', 'already moved into',
+                         'existing tenants or vacancy at closing', 'explicit current-review choices',
+                         'missing live option'):
+            self.assertIn(required,rental)
+        self.assertIn(rental,server.build_handoff(skill,'Synthetic rental-scam disposition review.',[]))
+        self.assertIn('### Rental-scam disposition checks',owned[str(source.with_name('VERIFICATION.md'))]['text'])
+        before=server.disposition_source_revision()
+        original=Path.read_text
+        def changed(path,*args,**kwargs):
+            value=original(path,*args,**kwargs)
+            return value.replace(rental,rental+'\nSynthetic rental-rule revision.\n') if path==rules else value
+        with patch.object(Path,'read_text',changed):
+            self.assertNotEqual(before,server.disposition_source_revision(),
+                'Both stored hints and remembered suggestions must invalidate after an owner correction')
+
     def test_focused_agent_photo_card_is_owned_linked_and_revision_tracked(self):
         item = next(x for x in server.load_registry() if x['id'] == 'zendesk')
         source = Path(item['source'])

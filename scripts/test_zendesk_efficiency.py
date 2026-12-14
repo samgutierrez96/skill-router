@@ -90,6 +90,30 @@ class ZendeskEfficiencyTests(unittest.TestCase):
                 self.assertNotEqual(before, server.workflow_source_revision('zendesk'))
                 self.assertNotEqual(native_before, codex_runner.project_revision(self.project, self.source))
 
+    def test_notice_shortcut_is_delivered_in_the_existing_entry_not_a_new_read(self):
+        # Source delivery only, not a claim about generated-model routing/latency.
+        entry = (self.package / 'FAST-INDEX.md').read_text()
+        route = entry.split('## Automated notice only\n', 1)[1].split('\n## ', 1)[0]
+        self.assertLessEqual(len(route), 2200)
+        self.assertNotRegex(route, r'\]\([^)]*\.md')
+        self.assertLess(entry.index('## Automated notice only'), entry.index('## Always-required gates'))
+        skill = server.read_skill(self.item)
+        handoff = server.build_handoff(skill, 'Review a synthetic automated notice. Draft only.', [])
+        self.assertIn(route, handoff)
+        self.assertNotIn(self.source.read_text(), handoff)
+
+    def test_fast_index_changes_invalidate_both_native_and_router_revisions(self):
+        before = server.workflow_source_revision('zendesk')
+        native_before = codex_runner.project_revision(self.project, self.source)
+        target = self.package / 'FAST-INDEX.md'
+        original = Path.read_text
+        def changed(path, *args, **kwargs):
+            text = original(path, *args, **kwargs)
+            return text + '\nSynthetic notice-only revision.\n' if path == target else text
+        with patch.object(Path, 'read_text', changed):
+            self.assertNotEqual(before, server.workflow_source_revision('zendesk'))
+            self.assertNotEqual(native_before, codex_runner.project_revision(self.project, self.source))
+
     def test_routine_offer_card_fits_one_complete_read_and_keeps_exception_targets(self):
         # Source-delivery checks only: this does not prove generated-model
         # routing, live latency, policy freshness or a customer-action outcome.

@@ -7,6 +7,7 @@ Shares the legacy note journal so uncertain attempts block cross-version replay.
 SMS uses direct Zendesk API transport, never MCP update_ticket.
 """
 import copy
+from concurrent.futures import ThreadPoolExecutor
 import json
 import re
 import threading
@@ -16,13 +17,13 @@ import urllib.request
 import uuid
 from urllib.parse import quote
 
-from zendesk_attachments import AttachmentStore, ids as attachment_ids, metadata as attachment_metadata
+from zendesk_attachments import AttachmentStore, ids as attachment_ids, metadata as attachment_metadata, text_body
 import zendesk_assignment
 import zendesk_sms
 from reply_intent import reply_intent
 from zendesk_transport import open_response, RateLimited, WriteApprovalExpired
 
-from zendesk_notes import NoteAPI, NoteActions, NoteConflict, NoteUnconfirmed, HOST, digest, note_body
+from zendesk_notes import NoteAPI, NoteActions, NoteConflict, NoteUnconfirmed, NoRedirect, HOST, digest, note_body
 from zendesk_review import ticket_id, ReviewUnavailable, ReviewSignInRequired
 
 KINDS = {'internal_note','email_reply','sms_reply','fields_only'}
@@ -80,8 +81,8 @@ def choices(value):
     if result['mode'] not in KINDS or result['status'] not in STATUSES:
         raise ReviewUnavailable('Unsupported submission or status.')
     selected=attachment_ids(result.get('attachment_ids',[]))
-    if selected and result['mode']!='email_reply':
-        raise ReviewUnavailable('Attachments can only accompany the customer email reply. Remove them before choosing another action.')
+    if selected and result['mode'] not in {'email_reply','sms_reply'}:
+        raise ReviewUnavailable('Attachments require a customer email or text reply. Remove them before choosing another action.')
     if result['mode']=='fields_only':
         if result['body']!='':raise ReviewUnavailable('Status/disposition-only submission cannot include a message.')
     else:result['body']=note_body(result['body'])
@@ -262,21 +263,48 @@ class SubmitAPI(NoteAPI):
         except (RateLimited,WriteApprovalExpired):raise
         except (OSError,ValueError):raise ReviewUnavailable('Zendesk disconnected. Verify the saved attempt; do not resend.') from None
 
+    def _catalog_read(self,path):
+        """One independent GET with the same auth snapshot and pacing budget.
+
+        Catalog workers never share an urllib opener or mutable ticket/identity
+        metadata. The narrow path guard cannot be used to preflight a write.
+        """
+        if not re.fullmatch(r'/api/v2/(?:ticket_forms/[1-9][0-9]*\.json|ticket_fields\.json\?per_page=100&page=[1-5]|custom_statuses\.json)',path):
+            raise ReviewUnavailable('Unsupported read-only form preparation.')
+        reader=copy.copy(self)
+        reader.parallel_read=True
+        for name in ('raw_ticket','actor_metadata','requester_metadata','_sms_connection'):
+            reader.__dict__.pop(name,None)
+        if hasattr(self,'headers'):reader.headers=dict(self.headers)
+        if hasattr(self,'opener'):reader.opener=urllib.request.build_opener(NoRedirect())
+        return reader._request('GET',path)
+
+    def _schema_data(self,form_id):
+        # All three roots are known after this ticket's form ID is verified.
+        # Only pagination depends on its preceding response. Join every worker
+        # before returning or raising; no reads outlive this operation.
+        with ThreadPoolExecutor(max_workers=3,thread_name_prefix='zendesk-catalog') as pool:
+            form_read=pool.submit(self._catalog_read,f'/api/v2/ticket_forms/{form_id}.json')
+            fields_read=pool.submit(self._catalog_read,'/api/v2/ticket_fields.json?per_page=100&page=1')
+            statuses_read=pool.submit(self._catalog_read,'/api/v2/custom_statuses.json')
+            form=form_read.result().get('ticket_form',{})
+            if form.get('id')!=form_id or form.get('active') is not True:raise ReviewUnavailable('The active ticket form is unavailable.')
+            fields=[]
+            for page in range(1,6):
+                data=fields_read.result() if page==1 else self._catalog_read(f'/api/v2/ticket_fields.json?per_page=100&page={page}')
+                if not isinstance(data.get('ticket_fields'),list):raise ReviewUnavailable('Field options could not be read.')
+                fields.extend(data['ticket_fields'])
+                if not data.get('next_page'):break
+            else:raise ReviewUnavailable('Field catalog was incomplete. Use Zendesk for this ticket.')
+            return form,fields,statuses_read.result().get('custom_statuses')
+
     def schema(self,form_id,force=False):
         if type(form_id) is not int or form_id<=0:raise ReviewUnavailable('Ticket form could not be verified.')
         key=(self.session_hash,form_id)
         with _schema_lock:
             cached=_schemas.get(key)
             if not force and cached and time.monotonic()-cached[0]<60:return copy.deepcopy(cached[1])
-        form=self._request('GET',f'/api/v2/ticket_forms/{form_id}.json').get('ticket_form',{})
-        if form.get('id')!=form_id or form.get('active') is not True:raise ReviewUnavailable('The active ticket form is unavailable.')
-        fields=[]
-        for page in range(1,6):
-            data=self._request('GET',f'/api/v2/ticket_fields.json?per_page=100&page={page}')
-            if not isinstance(data.get('ticket_fields'),list):raise ReviewUnavailable('Field options could not be read.')
-            fields.extend(data['ticket_fields'])
-            if not data.get('next_page'):break
-        else:raise ReviewUnavailable('Field catalog was incomplete. Use Zendesk for this ticket.')
+        form,fields,raw=self._schema_data(form_id)
         ids=set(form.get('ticket_field_ids',[]));conditions=copy.deepcopy(form.get('agent_conditions',[]))
         if not isinstance(conditions,list):raise ReviewUnavailable('Form conditions are unavailable.')
         catalog={f['id']:f for f in fields}
@@ -299,7 +327,6 @@ class SubmitAPI(NoteAPI):
                 'required':f.get('required') is True,'system':system,'editable':bool(editable),
                 'options':[{'name':o['name'],'value':o['value']} for o in f.get('custom_field_options',[])]})
         if set(f['id'] for f in normalized)!=ids:raise ReviewUnavailable('Some active form fields were unavailable; submission is blocked.')
-        raw=self._request('GET','/api/v2/custom_statuses.json').get('custom_statuses')
         if not isinstance(raw,list):raise ReviewUnavailable('Zendesk status options could not be verified.')
         statuses=[{k:s.get(k) for k in ('id','agent_label','status_category','active')} for s in raw if s.get('active')]
         value={'form_id':form_id,'form_name':form.get('name'),'fields':normalized,'conditions':conditions,'statuses':statuses}
@@ -310,18 +337,34 @@ class SubmitAPI(NoteAPI):
 
     def context(self,number,force_schema=False,include_delivery=True):
         basic=super().context(number);ticket=copy.deepcopy(self.raw_ticket)
-        schema=self.schema(ticket.get('ticket_form_id'),force_schema)
-        email={'allowed':False,'reason':'A current email delivery thread could not be verified. Use an internal note/status-only submission or Zendesk.','to':[],'cc':[],'followers':[]}
         if not include_delivery:
+            schema=self.schema(ticket.get('ticket_form_id'),force_schema)
             # Disposition is independent of outbound provider availability.
             # This context cannot authorize a reply; prepare/send still fetch
             # the full fresh route for either customer-reply mode.
-            email.update(deferred=True,reason='Customer delivery checks are loading separately.')
+            email={'allowed':False,'deferred':True,'reason':'Customer delivery checks are loading separately.','to':[],'cc':[],'followers':[]}
             basic.update(ticket=ticket,schema=schema,email=email,
                 sms={'allowed':False,'applicable':zendesk_sms.is_sms_ticket(ticket),'deferred':True,
                      'reason':'SMS delivery checks are loading separately.'},incoming_id=None)
             basic['fingerprint']=digest({'base':basic['fingerprint'],'ticket':ticket,'schema':schema,'delivery':'not_requested'})
             return basic
+        # Start read-only catalog preparation before checking delivery, instead
+        # of making recipients/SMS wait for the whole catalog. Both branches
+        # use this operation's freshly verified ticket/requester, never a saved
+        # approval. Final submit still forces a fresh schema and compares the
+        # complete context/plan before the existing collision-protected write.
+        with ThreadPoolExecutor(max_workers=1,thread_name_prefix='zendesk-prepare') as pool:
+            schema_read=pool.submit(self.schema,ticket.get('ticket_form_id'),force_schema)
+            email,sms,incoming_id=self._delivery_context(number,basic,ticket)
+            schema=schema_read.result()
+        basic.update(ticket=ticket,schema=schema,email=email,sms=sms,incoming_id=incoming_id)
+        basic['fingerprint']=digest({'base':basic['fingerprint'],'fields':{str(v['id']):v.get('value') for v in ticket.get('custom_fields',[])},
+            'form_id':ticket.get('ticket_form_id'),'custom_status_id':ticket.get('custom_status_id'),
+            'type':ticket.get('type'),'schema':schema,'email':email,'sms':sms,'incoming_id':incoming_id})
+        return basic
+
+    def _delivery_context(self,number,basic,ticket):
+        email={'allowed':False,'reason':'A current email delivery thread could not be verified. Use an internal note/status-only submission or Zendesk.','to':[],'cc':[],'followers':[]}
         incoming_id=None;active_users=set()
         comments=[];native_sms=zendesk_sms.is_sms_ticket(ticket)
         if native_sms:
@@ -352,11 +395,7 @@ class SubmitAPI(NoteAPI):
         # Reuse the bounded comment read; no extra read for email-only tickets.
         sms=zendesk_sms.context(self,ticket,self.requester_metadata,comments)
         if sms.get('allowed'):incoming_id=sms['incoming_id']
-        basic.update(ticket=ticket,schema=schema,email=email,sms=sms,incoming_id=incoming_id)
-        basic['fingerprint']=digest({'base':basic['fingerprint'],'fields':{str(v['id']):v.get('value') for v in ticket.get('custom_fields',[])},
-            'form_id':ticket.get('ticket_form_id'),'custom_status_id':ticket.get('custom_status_id'),
-            'type':ticket.get('type'),'schema':schema,'email':email,'sms':sms,'incoming_id':incoming_id})
-        return basic
+        return email,sms,incoming_id
 
     def upload_attachment(self, item):
         # Binary POST to one fixed host, using the existing non-redirecting session.
@@ -371,7 +410,10 @@ class SubmitAPI(NoteAPI):
                 attachment.get('file_name')!=item['name'] or attachment.get('size')!=item['size'] or
                 attachment.get('malware_scan_result') in {'malware_found','failed_to_scan'}):
                 raise ValueError()
-            return {'token':token,'id':attachment['id'],'name':item['name'],'size':item['size']}
+            result = {'token':token,'id':attachment['id'],'name':item['name'],'size':item['size']}
+            if attachment.get('content_url'):
+                result['content_url'] = attachment['content_url']
+            return result
         except Exception:
             raise ReviewUnavailable('Attachment upload was not confirmed. Check the saved attempt in Zendesk; no automatic resend was made.') from None
 
@@ -379,7 +421,8 @@ class SubmitAPI(NoteAPI):
         selection,plan=row['selection'],row['plan']
         value={'safe_update':True,'updated_stamp':row['context']['stamp'],
             'metadata':{'skill_router_submission_action':row['id']}}
-        if selection['mode']!='fields_only':value['comment']={'body':selection['body'],'public':selection['mode'] in {'email_reply','sms_reply'},'author_id':row['context']['actor']['id']}
+        body = row['body'] if plan.get('text_file_links') else selection['body']
+        if selection['mode']!='fields_only':value['comment']={'body':body,'public':selection['mode'] in {'email_reply','sms_reply'},'author_id':row['context']['actor']['id']}
         if selection['mode']=='sms_reply' and row['context'].get('sms',{}).get('route')=='opendoor_webhook':
             value['tags']=sorted(set(row['context']['ticket']['tags']+[zendesk_sms.action_tag(row)]))
         if row.get('uploads'):value['comment']['uploads']=[v['token'] for v in row['uploads']]
@@ -393,6 +436,20 @@ class SubmitAPI(NoteAPI):
 
 class TicketActions(NoteActions):
     def __init__(self,path,api_factory=SubmitAPI):super().__init__(path,api_factory)
+
+    def attachment_plan(self, api, number, selection, context, plan, action_id=None):
+        records, uploads = [], []
+        body = selection['body']
+        if selection.get('attachment_ids'):
+            store = AttachmentStore(self)
+            with store.connect() as db:
+                records = store.records(db, number, selection['attachment_ids'], api.session_hash, action_id)
+                plan['attachments'] = attachment_metadata(records)
+                if selection['mode'] == 'sms_reply':
+                    uploads = store.text_uploads(db, records, context)
+                    body = text_body(body, uploads)
+                    plan['text_file_links'] = [item['content_url'] for item in uploads]
+        return records, uploads, body
 
     @staticmethod
     def _public(row):
@@ -442,9 +499,7 @@ class TicketActions(NoteActions):
             if pending:raise NoteUnconfirmed('A previous attempt needs verification. No new submission was prepared.')
             return {'status':'finished','state':'resolved','ticket_id':number,'ticket_status':context['ticket_status']}
         plan=submission_plan(context,selection)
-        if selection.get('attachment_ids'):
-            with AttachmentStore(self).connect() as db:
-                plan['attachments']=attachment_metadata(AttachmentStore(self).records(db,number,selection['attachment_ids'],api.session_hash))
+        _, _, body = self.attachment_plan(api, number, selection, context, plan)
         action_hash=digest({'selection':selection,'plan':plan})
         with self._connect() as db:
             db.execute('BEGIN IMMEDIATE')
@@ -457,12 +512,12 @@ class TicketActions(NoteActions):
                 completed=db.execute("SELECT data FROM actions WHERE ticket_id=? AND state='confirmed' ORDER BY created DESC LIMIT 100",(number,)).fetchall()
                 for item in completed:
                     previous=json.loads(item['data']);old_mode=previous.get('selection',{}).get('mode','internal_note')
-                    if (previous['body']==selection['body'] and old_mode==selection['mode']
+                    if (previous.get('selection',{}).get('body',previous['body'])==selection['body'] and old_mode==selection['mode']
                         and (old_mode=='internal_note' or previous['context'].get('incoming_id')==context.get('incoming_id'))):
                         raise ReviewUnavailable('This exact message/note is already confirmed. Choose disposition/status only instead of posting it again.')
             # Persist the selected names in the plan, not the whole staff directory.
             context.pop('assignment',None)
-            row={'id':uuid.uuid4().hex,'kind':'submission-v1','ticket_id':number,'body':selection['body'],'body_hash':action_hash,
+            row={'id':uuid.uuid4().hex,'kind':'submission-v1','ticket_id':number,'body':body,'body_hash':action_hash,
                 'selection':selection,'plan':plan,'context':context,'session_hash':api.session_hash,'state':'ready','created':time.time()}
             db.execute('INSERT INTO actions VALUES (?,?,?,?,?,?)',(row['id'],number,action_hash,'ready',row['created'],json.dumps(row)))
         return self._public(row)
@@ -489,12 +544,8 @@ class TicketActions(NoteActions):
             context=api.context(number,force_schema=True,include_delivery=False) if selection['mode'] in {'fields_only','internal_note'} else api.context(number,force_schema=True)
             if 'assignment' in selection:context['assignment']=zendesk_assignment.catalog(api,selection['assignment'])
             plan=submission_plan(context,selection)
-            records=[]
-            if selection.get('attachment_ids'):
-                with AttachmentStore(self).connect() as db:
-                    records=AttachmentStore(self).records(db,number,selection['attachment_ids'],api.session_hash,ident)
-                    plan['attachments']=attachment_metadata(records)
-            if api.session_hash!=row['session_hash'] or context['fingerprint']!=row['context']['fingerprint'] or plan!=row['plan']:
+            records, text_uploads, body = self.attachment_plan(api, number, selection, context, plan, ident)
+            if api.session_hash!=row['session_hash'] or context['fingerprint']!=row['context']['fingerprint'] or plan!=row['plan'] or body!=row['body']:
                 return self._state(row,'stale')
             if records:
                 with AttachmentStore(self).connect() as db:
@@ -507,12 +558,13 @@ class TicketActions(NoteActions):
         api.write_not_after=row['created']+300
         failed=False
         try:
+            row['uploads']=text_uploads
+            self._state(row,'submitting')
             if selection['mode']=='sms_reply' and row['context'].get('sms',{}).get('route')=='opendoor_webhook':
                 self._state(row,'submitting',sms_rule_state='creating')
                 rule_id=zendesk_sms.create_rule(api,row,on_created=lambda ident:self._state(row,'submitting',sms_trigger_id=ident,sms_rule_state='verifying'))
                 self._state(row,'submitting',sms_trigger_id=rule_id,sms_rule_state='created')
-            row['uploads']=[]
-            for item in records:
+            for item in ([] if selection['mode']=='sms_reply' else records):
                 row['uploads'].append(api.upload_attachment(item))
                 self._state(row,'submitting')  # Save upload identity before the comment write.
             if row.get('sms_trigger_id'):
@@ -535,6 +587,7 @@ class TicketActions(NoteActions):
             if records:
                 with AttachmentStore(self).connect() as db:
                     db.execute('DELETE FROM attachments WHERE action_id=?',(ident,))
+                    db.execute('DELETE FROM text_attachment_uploads WHERE attachment_id NOT IN (SELECT id FROM attachments)')
             if row.get('sms_trigger_id'):
                 try:
                     # Cleanup is not another send and cannot replay the ticket PUT.
@@ -597,6 +650,9 @@ class TicketActions(NoteActions):
                 len(actual)!=len(uploads) or
                 {(v.get('id'),v.get('file_name'),v.get('size')) for v in actual}!={(v['id'],v['name'],v['size']) for v in uploads} or
                 any(v.get('deleted') or v.get('malware_scan_result') in {'malware_found','failed_to_scan'} for v in actual)):
+                return self._state(row,'unconfirmed')
+            if row['plan'].get('text_file_links') and any(
+                v.get('content_url') != next(u['content_url'] for u in uploads if u['id'] == v.get('id')) for v in actual):
                 return self._state(row,'unconfirmed')
         ticket=api._request('GET',f"/api/v2/tickets/{row['ticket_id']}.json").get('ticket',{})
         if str(ticket.get('id'))!=row['ticket_id']:return self._state(row,'unconfirmed')

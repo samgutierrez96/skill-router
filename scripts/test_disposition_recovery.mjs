@@ -34,6 +34,7 @@ const server=createServer(async(req,res)=>{
         email:{allowed:true,to:[],cc:[],followers:[]},sms:{allowed:false}},
       values:{'101':null,'102':null,'103':null},system_values:{status:'open',custom_status_id:600},saved_actions:[]});return;
   }
+  if(body.action==='receipts'){reply({status:'finished',ticket_id:body.ticket_id,actions:[]});return;}
   if(body.action==='recommend_disposition'){
     if(failSuggestion){reply({status:'error',error_kind:'sign_in_required',message:'Synthetic sign-in required.'},400);return;}
     if(alwaysStale||body.stamp!==stamp){reply({status:'error',error_kind:'disposition_context_changed',message:'The ticket changed.'},400);return;}
@@ -123,7 +124,7 @@ try{
   const lateRefresh=page.waitForResponse(response=>response.url()===origin+'/fixture'&&response.request().postDataJSON().action==='options');
   heldOptions=null;release();await lateRefresh;
   assert.equal(count('recommend_disposition'),1,'A late refresh cannot suggest for a newly selected ticket');
-  assert.equal(calls.some(row=>!['options','recommend_disposition'].includes(row.action)),false,'All checks are read-only');
+  assert.equal(calls.some(row=>!['options','recommend_disposition','receipts'].includes(row.action)),false,'All checks are read-only');
   assert.deepEqual(errors,[]);
   console.log('PASS: stale suggestions refresh once; verified merges refresh once; manual selections, mode/status, drafts, caller identity and navigation guards survive; no writes or generation replay.');
 }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}

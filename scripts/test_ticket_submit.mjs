@@ -45,13 +45,19 @@ const server=createServer(async(req,res)=>{
         const attachment={id:(++fileCount).toString(16).padStart(32,'f'),name:body.name,size:Buffer.from(body.data,'base64').length,sha256:'synthetic',content_type:'text/plain'};
         staged.set(attachment.id,attachment);data={...data,ticket_id:body.ticket_id,attachment};
       }else if(body.action==='remove_attachment'){staged.delete(body.attachment_id);data={...data,ticket_id:body.ticket_id};}
+      else if(body.action==='upload_text_attachments'){
+        data={...data,ticket_id:body.ticket_id,attachments:body.attachment_ids.map(id=>{
+          const item={...staged.get(id),content_url:`https://opendoor.zendesk.com/attachments/token/synthetic-${id}/?name=synthetic.txt`};staged.set(id,item);return item;
+        })};
+      }
       else if(body.action==='prepare'){
         if(prepareGate)await prepareGate;
         if(failPrepare){res.writeHead(400,{'Content-Type':'application/json'});res.end(JSON.stringify({status:'error',message:'Zendesk disconnected. Verify the saved attempt; do not resend.'}));return;}
         if(editableFields&&body.selection.status==='solved'&&!(body.selection.fields['102']||dispositionValues?.['102']||prefilled&&'resolved')){res.writeHead(400,{'Content-Type':'application/json'});res.end(JSON.stringify({status:'error',message:'Complete required field: Agent disposition.'}));return;}
         const {schema:ignored,...safeContext}=context();
         last={status:'finished',state:'ready',ticket_id:body.ticket_id,approval_id:(++count).toString(16).padStart(32,'a'),body:body.selection.body,selection:body.selection,mode:body.selection.mode,
-          context:safeContext,expires_at:Date.now()/1000+300,status_change_requested:body.selection.status!=='unchanged',plan:{status:body.selection.status,custom_status_id:body.selection.custom_status_id,fields:Object.entries(body.selection.fields).map(([id,value])=>({id:Number(id),value})),review_fields:[{field:'Disposition contact',value:'Agent'},{field:'Agent disposition',value:'Resolved'}],attachments:(body.selection.attachment_ids||[]).map(id=>staged.get(id))}};data=last;
+          context:safeContext,expires_at:Date.now()/1000+300,status_change_requested:body.selection.status!=='unchanged',plan:{status:body.selection.status,custom_status_id:body.selection.custom_status_id,fields:Object.entries(body.selection.fields).map(([id,value])=>({id:Number(id),value})),review_fields:[{field:'Disposition contact',value:'Agent'},{field:'Agent disposition',value:'Resolved'}],attachments:(body.selection.attachment_ids||[]).map(id=>staged.get(id))}};
+        if(last.mode==='sms_reply'&&last.plan.attachments.length){last.plan.text_file_links=last.plan.attachments.map(item=>item.content_url);last.body+='\n\n'+last.plan.text_file_links.join('\n');}data=last;
       }else if(body.action==='submit'){
         if(submitGate)await submitGate;
         data=setupFailure?savedFailure={...last,state:'unconfirmed',ticket_update_attempted:false,failure_stage:'sms_setup',sms_cleanup_pending:true,
@@ -166,11 +172,15 @@ try{
   assert.match(await page.locator('[data-submit-status]').textContent(),/delivery is not yet verified/);
   assert.equal(requests.filter(r=>r.body.action==='submit')[1].body.selection.body,'Synthetic approved customer reply.');
 
+  // The confirmed send persists like production saved_actions, so the later
+  // status-only solve is a deliberate finish, not an unsent-reply case.
+  extraSaved={...last,state:'confirmed'};
   await render();await load();await disposition();await page.getByLabel('What to submit',{exact:true}).selectOption('fields_only');await page.getByLabel('Ticket status',{exact:true}).selectOption('700');
   await page.locator('[data-submit-prepare]').click();await page.locator('[data-submit-approve]').click();
   await page.waitForFunction(()=>document.querySelector('[data-submit-status]').textContent.includes('No message was posted'));
   assert.equal(requests.filter(r=>r.body.action==='submit')[2].body.selection.body,'');
   assert.equal(requests.filter(r=>r.body.action==='submit')[2].body.selection.mode,'fields_only');
+  extraSaved=null;
 
   emailAllowed=false;await render();await load();
   assert.equal(await page.locator('.ticket-submit-panel').isVisible(),true,'SMS delivery availability never hides disposition/status controls');
@@ -429,6 +439,62 @@ try{
   assert.equal(await page.getByLabel('SMS provider',{exact:true}).isDisabled(),true,'An internal note cannot select an SMS provider');
   assert.equal(await page.getByLabel('SMS provider',{exact:true}).isVisible(),false,'Internal notes have no irrelevant SMS selector');
   await page.getByLabel('What to submit',{exact:true}).selectOption('sms_reply');
+  // Text attachments need an explicit upload and an exact final review.
+  await page.getByRole('button',{name:'Close disposition',exact:true}).click();
+  assert.equal(await page.locator('[data-ticket-attach]').count(),0,'Attachments use the existing Disposition picker, not a duplicate dock button');
+  assert.equal(await page.getByRole('button',{name:'Attach photos or documents',exact:true}).count(),0);
+  const beforeTextFiles=countAction('submit'),beforeTextUploads=countAction('upload_text_attachments');
+  await page.locator('[data-ticket-disposition]').click();
+  assert.equal(await page.locator('.ticket-submit-attachments').evaluate(node=>node.open),false,'Disposition keeps the optional attachment picker collapsed until requested');
+  await page.locator('.ticket-submit-attachments > summary').click();
+  assert.equal(await page.locator('.ticket-submit-attachments').evaluate(node=>node.open),true);
+  assert.equal(await page.getByLabel('Attach files to customer reply',{exact:true}).isVisible(),true);
+  await page.getByLabel('Attach files to customer reply',{exact:true}).setInputFiles([
+    {name:'synthetic.pdf',mimeType:'application/pdf',buffer:Buffer.from('Synthetic document only.')},
+    {name:'synthetic.png',mimeType:'image/png',buffer:Buffer.from('Synthetic image fixture only.')},
+  ]);
+  await page.waitForFunction(()=>document.querySelectorAll('.ticket-submit-attachment-list li').length===2&&!document.querySelector('[data-upload-text-attachments]').disabled);
+  assert.equal(countAction('submit'),beforeTextFiles);
+  assert.equal(countAction('upload_text_attachments'),beforeTextUploads,'Selecting files is local only');
+  await page.getByRole('button',{name:'Close disposition',exact:true}).click();
+  await page.locator('[data-ticket-disposition]').click();
+  assert.equal(await page.locator('.ticket-submit-attachment-list li').count(),2,'Closing Disposition preserves the selected files');
+  assert.equal(await page.getByLabel('Attach files to customer reply',{exact:true}).isVisible(),true);
+  assert.equal(countAction('upload_text_attachments'),beforeTextUploads,'Opening Disposition never uploads selected files');
+  assert.equal(await page.locator('[data-submit-prepare]').isDisabled(),true,'Unprepared text links block review');
+  const beforeLinkReview=countAction('prepare');
+  await page.locator('[data-submit-prepare]').dispatchEvent('click');
+  assert.equal(countAction('prepare'),beforeLinkReview,'A forged review click cannot skip file preparation');
+  await page.getByRole('button',{name:'Upload files for text review',exact:true}).click();
+  await page.waitForFunction(()=>document.querySelectorAll('.ticket-submit-attachment-list a').length===2&&!document.querySelector('[data-submit-prepare]').disabled);
+  assert.equal(countAction('submit'),beforeTextFiles,'Uploading for review never sends');
+  if(process.env.SKILL_ROUTER_TEST_TEXT_ATTACHMENTS_SCREENSHOT){
+    await page.setViewportSize({width:1280,height:900});
+    await page.screenshot({path:process.env.SKILL_ROUTER_TEST_TEXT_ATTACHMENTS_SCREENSHOT,animations:'disabled'});
+    await page.getByRole('button',{name:'Close disposition',exact:true}).click();
+    await page.screenshot({path:process.env.SKILL_ROUTER_TEST_TEXT_ATTACHMENTS_SCREENSHOT.replace('.png','-dock.png'),animations:'disabled'});
+    await page.locator('[data-ticket-disposition]').click();
+  }
+  await page.locator('[data-submit-prepare]').click();await page.locator('[data-submit-approve]').waitFor();
+  const textWithLinks=await page.locator('.ticket-submit-modal-message pre').textContent();
+  assert.match(textWithLinks,/Synthetic SMS reply\.\n\nhttps:\/\/opendoor\.zendesk\.com\/attachments\//);
+  assert.equal((textWithLinks.match(/https:\/\//g)||[]).length,2,'Every file link appears in the exact final text');
+  assert.match(await page.locator('#ticket-submit-review').textContent(),/synthetic.pdf/);
+  assert.match(await page.locator('#ticket-submit-review').textContent(),/synthetic.png/);
+  assert.match(await page.locator('#ticket-submit-review').textContent(),/not MMS/);
+  await page.getByRole('button',{name:'Back to edit',exact:true}).click();
+  await page.getByRole('button',{name:'Remove synthetic.png',exact:true}).click();
+  await page.getByRole('button',{name:'Remove synthetic.png',exact:true}).waitFor({state:'detached'});
+  assert.equal(await page.locator('[data-submit-approve]').count(),0,'Removing a text file invalidates approval');
+  assert.equal(countAction('upload_text_attachments'),beforeTextUploads+1);
+  await page.locator('[data-submit-prepare]').click();await page.locator('[data-submit-approve]').waitFor();
+  assert.equal((await page.locator('.ticket-submit-modal-message pre').textContent()).match(/https:\/\//g).length,1);
+  await page.locator('[data-submit-approve]').click();
+  await page.waitForFunction(()=>!document.querySelector('#ticket-submit-review').open);
+  assert.equal(countAction('submit'),beforeTextFiles+1);
+  assert.equal(countAction('upload_text_attachments'),beforeTextUploads+1,'Sending reuses the reviewed upload');
+  assert.equal(await page.locator('[data-ticket-attach]').count(),0,'No redundant attachment shortcut returns after sending');
+  await render('Synthetic SMS reply.');await load();
   assert.equal(await page.locator('[data-ticket-disposition]').textContent(),'Disposition','Disposition is channel-neutral');
   const beforeAssigneePrepare=countAction('prepare');
   unassigned=true;await render('Synthetic SMS reply.');await load();
@@ -453,7 +519,8 @@ try{
   await assignedSms.fill('unassigned');await page.getByRole('option',{name:/Unassigned/}).click();
   assert.equal(await page.locator('[data-submit-prepare]').isDisabled(),true,'A deliberate null assignee cannot fall back to the current system value');
   await render('Synthetic SMS reply.');await load();
-  assert.equal(await page.locator('[data-submit-attachments]').isVisible(),false);
+  assert.equal(await page.locator('[data-submit-attachments]').isVisible(),true,'Text replies expose the optional attachment controls');
+  assert.match(await page.locator('[data-submit-attachments]').textContent(),/Texts include download links, not MMS/);
   const beforeSms=countAction('submit');
   await page.locator('[data-submit-prepare]').click();
   await page.getByRole('heading',{name:'Review SMS reply',exact:true}).waitFor();

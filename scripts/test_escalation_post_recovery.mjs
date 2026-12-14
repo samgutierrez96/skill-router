@@ -12,15 +12,20 @@ const messages={
   legacy:'The saved note could not be completed directly. No note was posted. Use Verify current state to resolve the missing or changed evidence.',
   stale:'This posting view is stale. Reopen the current saved escalation before posting.',
   current:'The sent Slack message could not be verified. No note was posted. Use Verify current state.',
+  recoverable:'The sent Slack message could not be verified. No note was posted. Use Verify current state.',
+  attempted:'The note-posting outcome is unconfirmed. Use Verify current state before retrying.',
   ordinary:'Blocked: Required property evidence is unavailable.'
 };
 const stamp=Date.now();
 const runs=Object.entries(messages).map(([id,message],i)=>({id,route:'xa-quick-slack',workflowId:'synthetic-'+id,
   state:'finished',createdAt:stamp+i,updatedAt:stamp+i,seenAt:stamp+i,query:'Synthetic caller +1 202-555-0123; escalate to Example Advisor.',
   data:{status:'partial',route:'xa-quick-slack',workflow_id:'synthetic-'+id,result:note+'\n\nBlocked: '+message,
-    ...(id==='current'?{post_recovery_required:true}:{}),
-    workflow:{stage:'blocked',message,draft_id:'synthetic-draft-'+id,draft_url:'https://example.invalid/slack',blocker_code:'reported_blocker'}}}));
+    ...(['current','recoverable','attempted'].includes(id)?{post_recovery_required:true}:{}),
+    ...(['recoverable','attempted'].includes(id)?{post_completion_failure:{phase:'slack_verification',write_attempted:id==='attempted'}}:{}),
+    workflow:{stage:'blocked',message,draft_id:'synthetic-draft-'+id,draft_url:'https://example.invalid/slack',blocker_code:'reported_blocker',
+      ...(['recoverable','attempted'].includes(id)?{post_completion_version:'synthetic-version'}:{})}}}));
 const snapshot=JSON.stringify(runs);
+let finishPost;
 const server=createServer(async(req,res)=>{
   const path=new URL(req.url,'http://localhost').pathname;
   if(path.startsWith('/api/')){
@@ -33,11 +38,22 @@ const server=createServer(async(req,res)=>{
       :path==='/api/zendesk-review'?{tickets:[],saved_tickets:[],has_more:false}
       :path==='/api/call-wording'?{entries:[]}:null;
     if(path==='/api/run'){
-      assert.equal(payload.workflow_id,'synthetic-stale');
-      assert.equal(payload.workflow_action,'verify');
-      assert.equal(payload.query,'Verify current escalation');
-      data={...runs.find(run=>run.id==='stale').data,result:note+'\n\nRead-only verification: evidence is unavailable.',
-        workflow:{stage:'blocked',message:'Read-only verification: evidence is unavailable.'}};
+      if(payload.workflow_id==='synthetic-recoverable'){
+        assert.equal(payload.workflow_action,'post_note');
+        assert.equal(payload.query,'Post OpsHub note');
+        assert.equal(payload.post_completion_version,'synthetic-version');
+        assert.deepEqual(payload.chat_binding,{request_id:'recoverable',original_workflow_id:'workflow:synthetic-recoverable'});
+        data=await new Promise(resolve=>finishPost=()=>resolve({status:'finished',route:'xa-quick-slack',workflow_id:'synthetic-recoverable',
+          result:note.replace('Prepared an escalation.','Escalated to Example Advisor.'),
+          workflow:{stage:'complete',posted_note:{note_id:'synthetic-note'},
+            slack_url:'https://example.slack.com/archives/CFAKE/p1234567890123456',message:'Slack delivery and the OpsHub note are confirmed.'}}));
+      }else{
+        assert.equal(payload.workflow_id,'synthetic-stale');
+        assert.equal(payload.workflow_action,'verify');
+        assert.equal(payload.query,'Verify current escalation');
+        data={...runs.find(run=>run.id==='stale').data,result:note+'\n\nRead-only verification: evidence is unavailable.',
+          workflow:{stage:'blocked',message:'Read-only verification: evidence is unavailable.'}};
+      }
     }
     res.setHeader('Content-Type','application/json');
     if(!data){res.writeHead(500);res.end(JSON.stringify({status:'error',message:'Unexpected fixture request'}));return;}
@@ -60,12 +76,13 @@ try{
   })));
   for(const theme of ['light','dark'])for(const [width,height] of [[1600,772],[1463,697],[900,720],[760,660],[640,500],[390,640],[730,360]]){
     await page.setViewportSize({width,height});await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);
-    for(const id of ['legacy','stale','current','ordinary']){
+    for(const id of ['legacy','stale','current','recoverable','attempted','ordinary']){
       await page.evaluate(id=>showRequest(id),id);await page.locator('#query').fill('Unsent synthetic follow-up');
       await page.locator('#composer-size-reset').click();await settle();
       assert.equal(await page.locator('#workflow-form').isVisible(),false,'No fake answer form for an error with no question');
       assert.equal(await page.getByRole('button',{name:/^Post (?:it|OpsHub note)$/}).count(),0,'Recovery never offers an unchecked post');
-      assert.equal(await page.getByRole('button',{name:'Verify current state',exact:true}).count(),id==='ordinary'?0:1,'Both legacy and current failures have a recovery action');
+      assert.equal(await page.getByRole('button',{name:'Verify current state',exact:true}).count(),['ordinary','recoverable'].includes(id)?0:1,'Unknown or attempted writes retain read-only verification');
+      assert.equal(await page.getByRole('button',{name:'Check and post missing note',exact:true}).count(),id==='recoverable'?1:0,'Only a positively unattempted post offers checked note-only continuation');
       if(id==='ordinary')assert.equal(await page.locator('#workflow-panel').getAttribute('data-layout'),'status');
       const before=await geometry();
       await page.locator('#view-current-thread').click();await settle();
@@ -86,6 +103,10 @@ try{
         'The accepted overview keeps its blocker and links visible instead of hiding them in the dock');
       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
       if(width===1600&&theme==='dark'&&id==='stale')await page.screenshot({path:await artifactPath('escalation-recovery-thread.png')});
+      if(width===1600&&theme==='dark'&&id==='recoverable'){
+        const preview=await artifactPath('unattempted-note-recovery.png');
+        await page.screenshot({path:preview});console.log('Synthetic recovery preview: '+preview);
+      }
     }
   }
   assert.equal(calls.filter(call=>call.path==='/api/run').length,0,'Viewing and sizing never continue a workflow');
@@ -98,8 +119,29 @@ try{
   await page.waitForFunction(()=>!runInFlight&&[...requestRuns().values()].some(run=>run.query==='Verify current escalation'));
   assert.equal(calls.filter(call=>call.path==='/api/run').length,1,'One explicit verify, no post/send or automatic replay');
   assert.equal(await page.locator('#query').inputValue(),'Preserve this unsent work');
+  await page.evaluate(()=>showRequest('recoverable'));
+  const staleRecovery=await page.getByRole('button',{name:'Check and post missing note',exact:true}).elementHandle();
+  await page.evaluate(()=>showRequest('ordinary'));
+  await staleRecovery.evaluate(button=>button.click());
+  assert.equal(calls.filter(call=>call.path==='/api/run').length,1,'Detached recovery control cannot continue a different current case');
+  await page.evaluate(()=>showRequest('recoverable'));
+  await page.locator('#query').fill('Keep my unsent recovery wording');
+  const recovery=page.getByRole('button',{name:'Check and post missing note',exact:true});
+  await recovery.dblclick({delay:100});
+  await page.waitForFunction(()=>runInFlight);
+  assert.equal(calls.filter(call=>call.path==='/api/run').length,2,'One explicit checked post, not a second verify or duplicate request');
+  assert.equal(calls.filter(call=>call.path==='/api/stop').length,0,'Recovery double-click never falls through to Stop');
+  assert.equal(await page.locator('#query').inputValue(),'Keep my unsent recovery wording');
+  await page.evaluate(()=>showRequest('ordinary'));
+  await page.locator('#query').fill('Unrelated unsent input');
+  finishPost();
+  await page.waitForFunction(()=>[...requestRuns().values()].some(run=>run.data?.workflow_id==='synthetic-recoverable'&&run.data?.workflow?.stage==='complete'));
+  assert.equal(await page.evaluate(()=>isCurrentRun(requestRuns().get('ordinary'))),true,'Background completion never changes the viewed case');
+  assert.equal(await page.locator('#query').inputValue(),'Unrelated unsent input');
+  await page.evaluate(()=>showRequest([...requestRuns().values()].find(run=>run.data?.workflow_id==='synthetic-recoverable'&&run.data?.workflow?.stage==='complete').id));
+  assert.equal(await page.getByRole('button',{name:'Check and post missing note',exact:true}).count(),0,'Successful note receipt removes posting controls');
   assert.equal(JSON.stringify(runs),snapshot,'Presentation never rewrites saved fixtures');
   assert.deepEqual(errors,[]);
-  console.log('PASS: legacy/current preflight and stale recovery controls; exact workflow-bound verify only; compact Auto thread reading in two themes/seven viewports; preserved unsent text and manual sizing; no live actions.');
+  console.log('PASS: legacy/uncertain writes verify read-only; positive no-write failures offer one version/caller-bound checked note continuation; double-click, background completion and unsent input guards; two themes/seven viewports; no live actions.');
   console.log('Isolated browser/workflow elapsed ms: '+Math.round(performance.now()-started));
-}finally{await browser.close();server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}
+}finally{finishPost?.();await browser.close();server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}

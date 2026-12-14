@@ -79,7 +79,9 @@ try {
   assert.equal(popup.url(),'https://opendoor.zendesk.com/agent/tickets/5123456');
   await popup.close();
   assert.equal(await page.locator('#ticket-review-identity').isVisible(),false,'Saved drafts have no redundant ticket-details panel');
-  assert.ok(await page.locator('#draft-panel-customer-reply > pre').evaluate(el=>{const r=el.getBoundingClientRect(),reader=document.querySelector('.conversation-body').getBoundingClientRect();return Math.min(r.bottom,reader.bottom)-Math.max(r.top,reader.top)>=60;}),'At least 60px of the draft text is readable above the actual reader fold');
+  // The current record-context card is read before the draft in short windows.
+  await page.locator('#draft-panel-customer-reply > pre').scrollIntoViewIfNeeded();
+  assert.ok(await page.locator('#draft-panel-customer-reply > pre').evaluate(el=>{const r=el.getBoundingClientRect(),reader=document.querySelector('.conversation-body').getBoundingClientRect();return Math.min(r.bottom,reader.bottom)-Math.max(r.top,reader.top)>=60;}),'At least 60px of the draft text is readable in the reader after scrolling past record context');
   assert.match(await page.locator('.draft-update-status').textContent(),/Not sent or posted/);
   assert.ok((await page.locator('[data-ticket-status-summary]').boundingBox()).height < 120,'One compact draft-ready cue replaces the old notice');
   // Same-ticket restoration must not bring the removed panel back.

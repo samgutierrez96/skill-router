@@ -159,7 +159,7 @@ try {
   assert.equal(calls.filter(c => c.path === '/api/run').length,2);
   assert.match(await page.locator('.ticket-incoming-footer').textContent(),/Drafts are below/);
   assert.equal(await page.locator('#workspace-empty').isVisible(),false);
-  assert.deepEqual(calls.filter(c => /submit|zendesk-notes|apply-correction/.test(c.path) && c.payload.action !== 'options'),[]);
+  assert.deepEqual(calls.filter(c => /submit|zendesk-notes|apply-correction/.test(c.path) && !['options','receipts'].includes(c.payload.action)),[]);
   assert.deepEqual(errors,[]);
   console.log('PASS: no centered CTA flash during delayed message reads, stale-read isolation, stable polling, failed-read fallback, truthful empty/loading/error states, guarded Draft reply, preserved drafts and responsive controls; synthetic requests only.');
 } finally {

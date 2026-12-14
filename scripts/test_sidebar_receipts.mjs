@@ -28,6 +28,13 @@ const cases = [
     workflow:{stage:'slack_sent',slack_url:'https://example.slack.com/archives/CTEST/p123'}},[]],
   ['blocked','xa-notes',{status:'needs_input',task_post_requested:true,result:'NOT POSTED. Please confirm identity.'},[]],
   ['source-changed','xa-quick-slack',{source_refresh_required:true,workflow:{stage:'complete',posted_note:{note_id:'old'}}},[]],
+  ['source-after-post','xa-quick-slack',{status:'error',source_refresh_required:true,action_receipts_preserved:true,
+    message:'Requested guidance needs reconciliation. No action was repeated.',
+    workflow:{stage:'blocked',slack_send_confirmed:true,slack_url:'https://example.slack.com/archives/CTEST/p123',
+      posted_note:{...taskReceipt,body:taskBody}}},['slack','note']],
+  ['source-after-send','xa-quick-slack',{status:'error',source_refresh_required:true,action_receipts_preserved:true,
+    message:'Requested guidance needs reconciliation. The note remains unconfirmed.',
+    workflow:{stage:'blocked',slack_send_confirmed:true,slack_url:'https://example.slack.com/archives/CTEST/p123'}},['slack']],
   ['correction','xa-notes',{note_correction:{state:'ready'},post_receipt:{note_id:'earlier'}},[]],
   ['verification-posted','agent-verification',taskPost('verification-posted'),['note']],
   ['verification-question','agent-verification',{...taskPost('verification-question'),status:'needs_input',needs_input:true,
@@ -112,6 +119,19 @@ try {
   assert.equal(await page.locator('#workflow-links').getByText('Open Slack message').count(),0);
   assert.equal(JSON.stringify(pendingRun),pendingSnapshot,'Legacy presentation never mutates saved ticket state');
   assert.match(await slackRow.textContent(),/Posting unconfirmed/,'Slack success must not hide the pending note');
+  const sourceRow = page.locator('[data-conversation-key="workflow:source-after-post"]');
+  assert.match(await sourceRow.textContent(),/Slack sent.*Note posted.*Guidance needs attention/);
+  assert.match(await sourceRow.locator('[data-workflow="notes"]').textContent(),/Posted/);
+  const sourceSnapshot = JSON.stringify(runs.find(run=>run.id==='source-after-post'));
+  const writesBefore = calls.filter(call=>call.path==='/api/run').length;
+  await sourceRow.locator('.conversation-open').click();
+  await page.waitForFunction(()=>isCurrentRun(requestRuns().get('source-after-post')));
+  assert.match(await page.locator('#workflow-heading').textContent(),/Slack sent.*OpsHub note posted.*Guidance needs attention/);
+  assert.equal(JSON.stringify(runs.find(run=>run.id==='source-after-post')),sourceSnapshot);
+  assert.equal(calls.filter(call=>call.path==='/api/run').length,writesBefore,'Opening receipt evidence never continues a customer action');
+  await page.evaluate(()=>showRequest('source-after-send'));
+  assert.equal(await page.locator('#workflow-heading').textContent(),'Slack sent · Guidance needs attention');
+  assert.equal(await page.locator('[data-conversation-key="workflow:source-after-send"] .workflow-confirmation[data-action="note"]').count(),0);
   assert.match(await page.locator('[data-conversation-key="notes:blocked"]').textContent(),/Not posted \(reported\)/);
   assert.equal(await page.locator('[data-conversation-key="notes:correction"] .workflow-confirmation').count(),0);
   assert.match(await page.locator('[data-conversation-key="notes:correction"]').textContent(),/Corrected draft only · Not saved to OpsHub/);

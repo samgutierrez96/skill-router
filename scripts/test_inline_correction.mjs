@@ -157,7 +157,7 @@ try {
   await page.waitForFunction(()=>document.querySelector('#preview-correction').disabled);
   await pendingPreview;
   await page.evaluate(()=>{clearForm();displayRunResult({status:'finished',route:'xa-quick-slack',result:'Another synthetic conversation.'},'1.0');});
-  assert.equal(await action.innerText(),'Suggest a correction','Another unedited workflow must not inherit correction intent');
+  assert.equal(await action.innerText(),'Change future instructions','Another unedited workflow must not inherit correction intent');
   const latePreview=page.waitForResponse(response=>response.url().endsWith('/api/preview-correction'));
   releasePreview();await latePreview;
   await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));

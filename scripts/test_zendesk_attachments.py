@@ -174,6 +174,11 @@ class AttachmentHTTPTests(unittest.TestCase):
             self.assertEqual(request({**body,'url':'https://attacker.invalid'}),400);stage.assert_not_called()
         with patch.object(files.AttachmentStore,'remove',return_value={'status':'finished'}) as remove:
             self.assertEqual(request({'action':'remove_attachment','ticket_id':'5123456','attachment_id':'a'*32}),200);remove.assert_called_once()
+        body={'action':'upload_text_attachments','ticket_id':'5123456','attachment_ids':['a'*32]}
+        with patch.object(files.AttachmentStore,'upload_for_text',return_value={'status':'finished'}) as upload:
+            self.assertEqual(request(body,'https://attacker.invalid'),403);upload.assert_not_called()
+            self.assertEqual(request({**body,'url':'https://attacker.invalid'}),400);upload.assert_not_called()
+            self.assertEqual(request(body),200);upload.assert_called_once_with('5123456',['a'*32])
 
 
 if __name__=='__main__':unittest.main()

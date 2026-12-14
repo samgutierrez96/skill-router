@@ -22,7 +22,7 @@ const runs = [{id:'blocked',route:'xa-notes',state:'finished',query:'Synthetic c
 const unchanged = JSON.stringify(original);
 assert.equal(History.pendingOutcome(original).headline,'OpsHub note not posted (reported)');
 assert.equal(History.status({run:runs[0]}),'Not posted (reported) · Reply needed');
-assert.equal(History.status({run:{route:'xa-notes',data:{status:'finished',result:'Posting pending. Which email should remain primary?'}}}), 'Posting unconfirmed · Reply needed');
+assert.equal(History.status({run:{route:'xa-notes',data:{status:'finished',result:'Posting pending. Which email should remain primary?'}}}), 'Profile review · Reply needed');
 assert.equal(History.status({run:{route:'xa-notes',data:{status:'finished',result:'Which caller is this?'}}}), 'Reply needed');
 assert.match(History.attentionReason({run:runs[0]}),/Customer-detail lookup failed/);
 assert.equal(JSON.stringify(original),unchanged,'Presentation cannot rewrite saved receipts or source data');
@@ -211,6 +211,37 @@ try {
     }
   }
   const emailStatus='Alex Example’s profile and an unnamed phone-only profile match the caller’s number. Which email should be kept as primary? Posting is pending.\n- Alex Example — primary@example.invalid';
+  // Free-text requests must not repeat in the blocker, even when the retained
+  // question also contains the outcome in the same paragraph. Synthetic only.
+  const linkPrompt='Please paste the submitted Showami ticket’s Slack permalink.';
+  for (const text of [
+    linkPrompt+' Contact cleanup and the OpsHub note remain pending.',
+    'Not posted. Customer-detail lookup failed. '+linkPrompt,
+    'Posting remains unconfirmed; nothing was retried.\n\n'+linkPrompt,
+  ]) {
+    for (const extra of [
+      {route:'xa-notes',notes_chat:call,task_post_requested:true},
+      {route:'xa-notes',task_route:'xa-notes',task_workflow_id:'text-entry-notes',task_post_requested:true},
+      {route:'xa-admin-account-merge',task_route:'xa-admin-account-merge',task_workflow_id:'text-entry-task'},
+      {route:'xa-quick-slack',workflow_id:'text-entry-escalation',workflow:{stage:'needs_input',question:text}},
+    ]) {
+      for (const withNote of [false,true]) {
+        const data={status:'partial',needs_input:true,input_question:text,
+          result:(withNote ? note+'\n\n' : '')+text,...extra};
+        const saved=JSON.stringify(data), before=calls.length;
+        await page.evaluate(data=>displayRunResult(data,1),data);
+        assert.equal(await alert.isVisible(),true,'Keep the posting outcome visible');
+        assert.doesNotMatch(await alert.textContent(),/Please paste/,'Text entry belongs only in the reply card');
+        assert.match(await alert.textContent(),/remain pending|Not posted.*Customer-detail lookup failed|Posting remains unconfirmed/s,
+          'Retain concrete blockers and distinguish non-posting from uncertainty');
+        assert.match(await page.locator('#workflow-question').textContent(),/Please paste/);
+        assert.equal(await page.locator(withNote ? 'details.operator-context' : '.original-question-response').getAttribute('open'),null);
+        if (withNote) assert.equal(await page.locator('.copy-card pre').textContent(),note.split('```')[1].trim());
+        assert.equal(JSON.stringify(data),saved,'Presentation cannot rewrite the saved question or receipts');
+        assert.equal(calls.length,before,'Rendering a missing link cannot continue a customer workflow');
+      }
+    }
+  }
   const cleanupQuestion='Which phone type is correct?\n\n- Mobile\n- Home';
   for(const extra of [
     {route:'xa-notes',notes_chat:call,task_post_requested:true},
@@ -381,8 +412,9 @@ try {
     assert.match(answer,/Was Alex the caller/);
     assert.doesNotMatch(answer,/Taylor|incorrectly|merge/);
   }
-  // Source-owned comparison prose must remain visible while the original full
-  // response stays collapsed. These are presentation tests, not a model run or
+  // Source-owned comparison facts remain visible in the blocker or review
+  // cards. Customer URLs belong in labelled links, not a raw UUID text dump.
+  // The original full response stays collapsed. These are presentation tests, not a model run or
   // evidence that a live merge/lookup completed.
   for (const scenario of mergeCases.presentation_cases) {
     for (const mode of ['notes','task','escalation']) {
@@ -407,7 +439,9 @@ try {
         } else await page.evaluate(data=>displayRunResult(data,1),data);
         assert.equal(await alert.isVisible(),true,scenario.id+' '+mode);
         const visible=await alert.textContent();
-        for (const fact of scenario.visible) assert.ok(visible.includes(fact),'Visible comparison: '+fact);
+        const presented=visible+'\n'+(await page.locator('.profile-snapshot').allTextContents()).join('\n')
+          +'\n'+(await page.locator('.profile-snapshot a').evaluateAll(nodes=>nodes.map(node=>node.href))).join('\n');
+        for (const fact of scenario.visible) assert.ok(presented.includes(fact.replace(/:$/,'')),'Visible comparison: '+fact);
         assert.match(visible,/Not posted/,'Keep the actual outcome visible');
         assert.doesNotMatch(visible,/Does this account belong|Which primary email|Which, if any/,'Do not repeat reply questions');
         assert.equal(await page.locator(withNote?'details.operator-context':'.original-question-response').getAttribute('open'),null);

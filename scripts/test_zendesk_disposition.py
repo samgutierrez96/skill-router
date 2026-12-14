@@ -460,6 +460,41 @@ class DispositionTests(unittest.TestCase):
                     self.assertEqual(self.api.ticket,before)
                     self.assertFalse(self.api.writes)
 
+    def test_rental_scam_security_branch_survives_both_paths_without_a_router_classifier(self):
+        # Transport QA only, not semantic-model QA. Values/IDs deliberately
+        # differ from production; selection criteria stay in the source owner.
+        self.api.schema['fields'][1]['options'].append({'value':'synthetic_security','name':'Securitas'})
+        self.api.schema['fields'].append(field(109,'Securitas Disposition',[
+            ('synthetic_scam','Feedback/Issues > Rental Scam'),
+            ('synthetic_move_in','Feedback/Issues > Rental Scam - Move In')]))
+        self.api.schema['conditions'].append({'parent_field_id':101,'value':'synthetic_security',
+            'child_fields':[{'id':109,'is_required':True,'required_on_statuses':{'type':'ALL_STATUSES'}}]})
+        self.payload.update(customer_reply='Synthetic scam-protocol draft.',
+            internal_note='Suspected rental scam reported by a prospective renter.')
+        for option in ('synthetic_scam','synthetic_move_in'):
+            expected={'101':'synthetic_security','109':option}
+            self.proposed=expected
+            for draft_time in (False,True):
+                with self.subTest(option=option,draft_time=draft_time):
+                    disposition.proposals.items={}
+                    before=copy.deepcopy(self.api.ticket)
+                    if draft_time:
+                        self.assertTrue(self.draft_time({'fields':expected,'reason':'Synthetic rental-scam route.'}))
+                        result=disposition.recommend('5123456',self.payload,self.no_model,lambda:self.api)
+                    else:
+                        result=self.recommend()
+                        packet=json.loads(self.prompts[-1].split('Live Zendesk catalog and ticket evidence (JSON):\n')[1])
+                        security=next(row for row in packet['point_of_contact']['options'] if row['value']=='synthetic_security')
+                        self.assertEqual(security['dependent_fields'],[{'field_id':'109','title':'Securitas Disposition'}])
+                        self.assertEqual(packet['internal_note_draft'],self.payload['internal_note'])
+                    self.assertEqual(result['fields'],expected)
+                    self.assertEqual(self.api.ticket,before)
+                    self.assertFalse(self.api.writes)
+        # An explicit incompatible choice is never silently replaced/hidden.
+        disposition.proposals.items={}
+        self.payload['current_fields']={'101':'seller'}
+        with self.assertRaises(ReviewUnavailable):self.recommend()
+
     def test_the_live_prompt_defers_selection_to_the_same_owner_as_draft_time(self):
         self.recommend()
         prompt=self.prompts[0]

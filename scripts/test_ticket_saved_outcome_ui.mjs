@@ -83,6 +83,7 @@ try{
   for(const [id,,,reply,note,label] of cases){
     await page.locator('[data-conversation-key="ticket:'+id+'"] .conversation-open').click();
     await page.locator('[data-ticket-status-summary]').waitFor({state:'visible'});
+    await page.waitForFunction(()=>!document.querySelector('[data-ticket-status-summary]')?.textContent.includes('Checking saved submission'));
     assert.match(await page.locator('[data-ticket-status-summary]').innerText(),new RegExp(label+' · Saved locally · Not posted'));
     assert.equal(await page.locator('[data-draft-processing-time]').isVisible(),false,'Timing is retained in collapsed History & timing');
     assert.equal(await page.locator('[data-draft-processing-time]').textContent(),'Processing time unavailable for this saved draft.','Never borrow timing from a previous failed request');
@@ -122,12 +123,14 @@ try{
         assert.equal(await page.locator('#ticket-draft-context').evaluate(node=>node.open),false);
         assert.equal(await page.locator('[data-ticket-status-details]').evaluate(node=>node.open),false,`${theme}/${width}: timing starts collapsed`);
         assert.equal(await page.locator('#correction-receipt > details').evaluate(node=>node.open),false);
+        // Record context now precedes drafts; use the same unobscured reading scroll.
+        await page.locator('#draft-panel-customer-reply > pre').scrollIntoViewIfNeeded();
         const firstScreen=await page.locator('#draft-panel-customer-reply > pre').evaluate(node=>{
           const text=node.getBoundingClientRect(),reader=document.querySelector('.conversation-body').getBoundingClientRect();
           return {text:text.top,reader:reader.top,visible:Math.min(text.bottom,reader.bottom)-Math.max(text.top,reader.top)};
         });
         if(process.env.DRAFT_FOCUS_SCREENSHOT)await page.screenshot({path:process.env.DRAFT_FOCUS_SCREENSHOT.replace('.png',`-${theme}-${width}.png`)});
-        assert(firstScreen.text-firstScreen.reader<(width===390?220:180)&&firstScreen.visible>=60,`${theme}/${width}: finished reply leads the first screen: ${JSON.stringify(firstScreen)}`);
+        assert(firstScreen.visible>=60,`${theme}/${width}: finished reply remains readable after record context: ${JSON.stringify(firstScreen)}`);
         await page.waitForFunction(()=>document.documentElement.scrollWidth<=innerWidth,{},{timeout:3000});
         assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
       }

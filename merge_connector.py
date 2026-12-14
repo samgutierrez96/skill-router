@@ -19,6 +19,10 @@ class MergeConnectionChanged(ReviewUnavailable):
     code = 'merge_connection_changed'
 
 
+class MergeCapabilityUnavailable(MergeConnectionChanged):
+    code = 'merge_requester_review_unavailable'
+
+
 class MergeConnector:
     def call(self, tool, arguments, expected_connection=None):
         if tool not in TOOLS:
@@ -41,6 +45,8 @@ class MergeConnector:
             if result.returncode:
                 raise ValueError()
             payload = json.loads(result.stdout)
+            if isinstance(payload,dict) and payload.get('bridge_error') == 'requester_review_unsupported':
+                raise MergeCapabilityUnavailable('The configured Zendesk connector needs the reviewed-requester update. No ticket action was started.')
             if isinstance(payload,dict) and payload.get('bridge_error') == 'connection_changed':
                 raise MergeConnectionChanged('The operator connection changed before the merge tool started. Preview again.')
             if not isinstance(payload, dict) or payload.get('bridge_error'):
@@ -51,6 +57,8 @@ class MergeConnector:
             if expected_connection is not None and payload['connection_id'] != expected_connection:
                 raise ValueError()
             return payload
+        except MergeConnectionChanged:
+            raise  # A proven pre-call refusal is not an uncertain write.
         except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
             raise ReviewUnavailable('The merge connector did not return a verified response. '
                 'Use Check result for an accepted attempt; do not resubmit it. '
@@ -70,9 +78,15 @@ async def child(request):
     async with stdio_client(StdioServerParameters(command=command, args=args, env=env)) as (reader, writer):
         async with ClientSession(reader, writer) as session:
             await session.initialize()
-            names = {entry.name for entry in (await session.list_tools()).tools}
+            available = {entry.name:entry for entry in (await session.list_tools()).tools}
+            names = set(available)
             if not {'merge_tickets', 'get_merge_status', tool} <= names:
                 raise ReviewUnavailable('Refresh the Zendesk connector to expose its merge tools.')
+            if arguments.get('review_requesters') is True and not {'review_requesters','approved_requester_ids'} <= set(
+                    available[tool].inputSchema.get('properties',{})):
+                # Exit SDK task groups normally. A proven pre-call refusal must
+                # not be flattened into an uncertain mutation/transport failure.
+                return {'bridge_error':'requester_review_unsupported'}
             response = await session.call_tool(tool, arguments)
             if response.isError:
                 raise ReviewUnavailable('The merge tool did not confirm its result.')

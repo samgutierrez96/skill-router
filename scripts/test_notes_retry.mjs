@@ -10,6 +10,8 @@ const runs=[{id:'running-a',route:'xa-notes',state:'running',createdAt:now-20000
   {id:'failed-b',route:'xa-notes',state:'error',createdAt:now-30000,updatedAt:now-10000,
     query:'+1 202-555-0123 Synthetic caller B. Post it.',data:{status:'error',route:'xa-notes',
       request_started:false,turn_submitted:false,recovery_action:'new_call',message:'Synthetic connection timeout.'}}];
+runs[1].data.response_kind='notes_preflight';
+runs[1].data.setup_error='Synthetic local instruction verification is unavailable.';
 const original=JSON.stringify(runs);
 let finish,supported=true,runtimeGate=null,releaseRuntime,historyMissing=false,historyGate=null,releaseHistory,rejectNext=false;
 const server=createServer(async(req,res)=>{
@@ -53,6 +55,12 @@ try{
   await page.goto(origin);await page.waitForFunction(()=>requestRuns().has('failed-b')&&requestRuns.selectedChatAvailable);
   await page.evaluate(()=>showRequest('failed-b'));
   assert.equal(calls.length,0,'Opening saved work never retries');
+  assert.equal(await page.locator('#retry-request').textContent(),'Try note again');
+  assert.match(await page.locator('#recovery-message').textContent(),/checks the current setup.*original caller and posting intent/);
+  assert.equal(await page.locator('[data-notes-setup-error]').count(),1);
+  assert.equal(await page.locator('[data-notes-setup-error]').evaluate(node=>node.open),false,'Setup diagnostics stay collapsed behind the operator-facing recovery');
+  await page.evaluate(()=>renderRequestRecovery(requestRuns().get('failed-b')));
+  assert.equal(await page.locator('[data-notes-setup-error]').count(),1,'Status renders never duplicate setup details');
   const detached=await page.locator('#retry-request').elementHandle();
   await page.evaluate(()=>showRequest('running-a'));
   await detached.evaluate(button=>button.click());
@@ -197,6 +205,17 @@ try{
   });
   assert.equal(await page.evaluate(()=>notesStartupRetryTarget(requestRuns().get('unsafe-child'))),null,
     'A legacy failure whose original call started still requires verification and cannot replay the note');
+  await page.evaluate(()=>{
+    requestRuns().set('missing-dispatch-evidence',{id:'missing-dispatch-evidence',route:'xa-notes',state:'error',
+      data:{request_started:false,recovery_action:'new_call',message:'Synthetic incomplete crash record'}});
+    requestRuns().set('repeated-preflight',{id:'repeated-preflight',route:'xa-notes',state:'error',
+      payload:{notes_startup_retry:{request_id:'failed-b',updated_at:1}},
+      data:{request_started:false,turn_submitted:false,recovery_action:'new_call',response_kind:'notes_preflight'}});
+  });
+  assert.equal(await page.evaluate(()=>notesStartupRetryTarget(requestRuns().get('missing-dispatch-evidence'))),null,
+    'Incomplete dispatch evidence cannot become a safe retry button');
+  assert.equal(await page.evaluate(()=>notesStartupRetryTarget(requestRuns().get('repeated-preflight'))),'repeated-preflight',
+    'A second server-confirmed preflight failure retries its latest saved version, not its superseded parent');
   assert.equal(JSON.stringify(runs),original,'Fixture source and original outcomes remain unchanged');
   assert.deepEqual(errors,[]);
   console.log('PASS: strict server-bound Retry, finite fallback timestamps, rejected-child recovery, missing versions, stale/duplicate/navigation and background isolation.');

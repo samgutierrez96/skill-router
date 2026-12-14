@@ -6,7 +6,9 @@ import {createRequire} from 'node:module';
 import History from '../history-view.js';
 const reminder = 'Draft in #synthetic-escalations — not sent. The connector blocked sending; the OpsHub note remains unposted. Send the draft, then click Post it.';
 const expanded = 'The pending Slack draft is still blocked from connector sending by the previously confirmed channel restriction. Please send the existing draft in #synthetic-escalations, then say `Post it` so I can locate the sent message and complete the OpsHub note.';
-const handoffs = [reminder, expanded,
+const formatted = 'Profile contact cleanup is verified. The connector rejected sending to #synthetic-escalations. A draft is saved in the existing thread, not sent. Send it, then click **Post it**. The OpsHub note remains unposted.';
+const handoffs = [reminder, expanded, formatted,
+  'Send it, then click __Post it__.', 'Send it, then click **`Post it`**.',
   'Send the saved Slack message in `#synthetic-escalations`, then click “Post it”.',
   'Please send your pending draft manually in Slack, then type Post it.'];
 const note = '```\nProperty Address: 123 Example St, Example, GA 30000\n\nReason for Call: Agent called about an inspection.\n\nCustomer Concerns: Needs an itemized list.\n\nSolution Offered: Prepared an escalation to Alex Example.\n\nFollow Up Link:\n```';
@@ -41,7 +43,8 @@ for (const reminder of handoffs) for (const variant of variants) {
 }
 for (const text of ['Please send the caller customer-page link.',
   'Please send the existing draft after confirming which caller is correct.',
-  'Send the draft, then say Post it?\n- Yes\n- No']) {
+  'Send the draft, then say Post it?\n- Yes\n- No',
+  'Send the draft, then click **Post it**?\n- Yes\n- No']) {
   assert.ok(History.inputQuestion(text), 'Real requests and explicit choices remain questions');
 }
 for (const text of ['```\n'+expanded+'\n```', '> '+expanded,
@@ -84,6 +87,8 @@ try {
   for (const reminder of handoffs) for (const variant of [...variants,
     {route:'xa-quick-slack',workflow_id:'synthetic-escalation',workflow:{...state,draft_id:undefined}},
     {route:'xa-quick-slack',workflow_id:'synthetic-escalation',workflow:{stage:'integration_blocked',blocker_code:state.blocker_code}},
+    {route:'xa-quick-slack',workflow_id:'synthetic-escalation',workflow:{stage:'needs_input',blocker_code:'reported_blocker'}},
+    {route:'xa-quick-slack',workflow_id:'synthetic-escalation',workflow:{stage:'uncertain'}},
   ]) {
     const extra = {...variant, ...(variant.workflow ? {workflow:{...variant.workflow,
       question:variant.workflow.stage === 'needs_input' ? reminder : ''}} : {})};
@@ -121,6 +126,7 @@ try {
       assert.equal(actions.length,before+1);
       assert.equal(actions.at(-1).workflow_id,'synthetic-escalation');
       assert.equal(actions.at(-1).workflow_action,'post_note');
+      assert.equal(actions.at(-1).chat_binding.request_id,'saved-handoff');
       await currentButton.evaluate(button=>button.click());
       assert.equal(actions.length,before+1,'Duplicate click does not replay a request');
       complete(); await page.waitForFunction(()=>!runInFlight);
@@ -129,10 +135,28 @@ try {
       assert.equal(await page.locator('#workflow-form').isVisible(),false,'No fake answer form for Notes or retained tasks');
     }
   }
+  // The operator's typed command also keeps the original saved workflow.
+  runs=[{id:'typed-handoff',route:'xa-quick-slack',state:'finished',createdAt:10,updatedAt:20,
+    query:'Synthetic retained request',data:{status:'finished',route:'xa-quick-slack',
+      workflow_id:'synthetic-escalation',needs_input:true,input_question:formatted,
+      result:note+'\n\n'+formatted,workflow:{stage:'needs_input',question:formatted}}}];
+  await page.goto(origin);await page.waitForFunction(()=>requestRuns().has('typed-handoff'));
+  await page.evaluate(()=>showRequest('typed-handoff'));
+  const beforeTyped=actions.length;
+  await page.locator('#query').fill('post it');await page.locator('#query').press('Enter');
+  await page.waitForFunction(()=>runInFlight);
+  assert.equal(actions.length,beforeTyped+1);
+  assert.equal(actions.at(-1).query,'post it');
+  assert.equal(actions.at(-1).workflow_id,'synthetic-escalation');
+  assert.equal(actions.at(-1).chat_binding.request_id,'typed-handoff');
+  complete();await page.waitForFunction(()=>!runInFlight);
   for (const extra of [
     {needs_input:true,input_question:'Which caller is this?\n- Alex Example\n- Separate customer',
       workflow:{...state,question:'Which caller is this?\n- Alex Example\n- Separate customer'}},
     {source_refresh_required:true}, {recovery_required:true}, {post_recovery_required:true},
+    {blockers:['opshub_auth_expired']},
+    {workflow:{stage:'blocked',blocker_code:'opshub_auth_expired'}},
+    {workflow:{stage:'blocked',blocker_code:'reported_blocker'},result:'Blocked: OpsHub access is unavailable. '+formatted},
     {workflow:{stage:'complete',posted_note:{note_id:'synthetic-existing'}}},
     {result:'```\n'+expanded+'\n```',workflow:{stage:'integration_blocked',blocker_code:state.blocker_code}},
     {result:'> '+expanded,workflow:{stage:'integration_blocked',blocker_code:state.blocker_code}},

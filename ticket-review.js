@@ -22,6 +22,7 @@
     let queuedPage = null, signature = null, hasMore = false;
     const previews = new Map();
     const pendingTicketReads = new Map();
+    const freshConversations = new Map();
     const messageViews = new Map();
     const opshubViews = new Map();
     const relatedIds = new Map(), relatedViews = new Map();
@@ -94,7 +95,11 @@
         // Only a new, exact-ticket connector read can invalidate the status
         // cache. Re-rendering saved previews must never trigger another read.
         if(data.status==='finished'&&data.ticket?.ticket_id===number
-            &&['new','open','pending','hold','solved','closed'].includes(data.ticket.status))onTicketStatus(data.ticket);
+            &&['new','open','pending','hold','solved','closed'].includes(data.ticket.status)){
+          freshConversations.delete(number);freshConversations.set(number,data.ticket);
+          while(freshConversations.size>30)freshConversations.delete(freshConversations.keys().next().value);
+          onTicketStatus(data.ticket);
+        }
         return data;
       }).catch(error=>{
         if (error.errorKind === 'rate_limited') messageReadLimitedUntil = Math.max(messageReadLimitedUntil,
@@ -1068,7 +1073,8 @@
         showIncoming(ticket);
       }, 150);
     });
-    return {clear, showIdentity, refreshRail, setRelatedTickets, restoreIdentity:number => {
+    return {clear, showIdentity, refreshRail, setRelatedTickets,
+      conversationEvidence:number=>freshConversations.get(number)||null, restoreIdentity:number => {
       if (previews.has(number)) showIdentity(previews.get(number));
     }, load, choose, prepareDraft, readTicket, draftOutcome, refreshIfVisible, refreshCurrent, refreshActions};
   }

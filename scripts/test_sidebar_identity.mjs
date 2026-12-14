@@ -57,7 +57,7 @@ try {
     assert.equal(await item.locator('.workflow-icon').getAttribute('aria-hidden'),'true');
     assert.equal(await item.locator('.conversation-title').getAttribute('title'),await item.locator('.conversation-title').textContent());
   }
-  assert.equal(new Set(await Promise.all([ticket,note,escalation].map(item=>item.locator('path').getAttribute('d')))).size,3);
+  assert.equal(new Set(await Promise.all([ticket,note,escalation].map(item=>item.locator('.workflow-icon path').getAttribute('d')))).size,3);
   assert.equal(await note.locator('.conversation-title').evaluate(el=>getComputedStyle(el).webkitLineClamp),'2','Caller identity has two readable lines');
   assert.match(await ticket.locator('.conversation-preview').textContent(),/Seller asks about the final offer/);
   assert.match(await row('ticket:5123457').locator('.conversation-preview').textContent(),/Access instructions/);

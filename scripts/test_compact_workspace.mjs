@@ -24,7 +24,8 @@ const server=createServer(async(req,res)=>{
     else if(path==='/api/macro-library')data={available:true,generated:'2026-11-20',macros};
     else if(path==='/api/zendesk-submit'){
       assert.ok(['options','receipts','note_receipts'].includes(body.action),'Only read-only ticket checks are permitted');
-      Object.assign(data,{ticket_id:body.ticket_id,context:context(body.ticket_id),values:{},system_values:{status:'open'},actions:[]});
+      Object.assign(data,{ticket_id:body.ticket_id,context:context(body.ticket_id),values:{},system_values:{status:'open'},actions:[{ticket_id:body.ticket_id,state:'confirmed',mode:'email_reply',
+        selection:{body:'Synthetic customer reply.'},context:{incoming_id:101},plan:{}}]});
     }else if(path==='/api/zendesk-status')data.tickets=body.ticket_ids.map(ticket_id=>({ticket_id,status:liveStatus,label:liveStatus,available:true}));
     res.setHeader('Content-Type','application/json');res.end(JSON.stringify(data));return;
   }

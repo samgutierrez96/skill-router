@@ -60,6 +60,15 @@ class ConnectorTests(unittest.TestCase):
         with patch.object(zendesk_operator,'connector_launch',return_value=launch), \
                 self.assertRaises(merge_connector.ReviewUnavailable):
             asyncio.run(merge_connector.child({**request,'expected_connection':'b'*64}))
+        with patch.object(zendesk_operator,'connector_launch',return_value=launch):
+            result=asyncio.run(merge_connector.child({**request,'arguments':{**request['arguments'],'review_requesters':True}}))
+            self.assertEqual(result,{'bridge_error':'requester_review_unsupported'})
+
+    def test_old_connector_schema_is_a_proven_pre_action_refusal(self):
+        response=SimpleNamespace(returncode=0,stdout=json.dumps({'bridge_error':'requester_review_unsupported'}))
+        with patch.object(merge_connector.subprocess,'run',return_value=response), \
+                self.assertRaises(merge_connector.MergeCapabilityUnavailable):
+            merge_connector.MergeConnector().call('merge_tickets',{'review_requesters':True})
 
 
 if __name__=='__main__':unittest.main()

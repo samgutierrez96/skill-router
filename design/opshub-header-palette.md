@@ -105,15 +105,31 @@ Read-only primary source review at `opendoor-labs/code` commit
   Sent/Expired/Final Offer Unreleased may show a separate finalization badge;
   Accepted does not require one. The existing header color families remain.
 
-The renderer supports the two verified broad flip labels under `Stage tag scope:
-flip`. For earlier drafts mislabeled `properties` / `DIRECT_OFFER`, display-only
+Update, December 8, 2026: re-reading the same `flipStatusDisplay.ts` at the same
+commit confirmed its label and color maps are side-independent, so the renderer
+now supports the complete flip-header enum under `Stage tag scope: flip`,
+including `Resale In Contract` and `Resale CR` (teal), `In Contract` and
+`Contingencies Released` (blue), `Listed`/`Pre-Listing` (orange), the
+renovation pair (amber), `Early Access`/`Late Checkout` (violet), `Sold` and
+`Sold (Brokerage)` (emerald), `Offered`/`Acq Accepted` (sky), the
+`Expired`/`Withdrawn`/`Denied` reds, the gray request/unqualified/undefined
+states, and the six deprecated third-party/LWOD labels the source keeps. The
+badge CSS gained the matching `teal` tone with the same shade pattern as the
+existing tones (600 light text, 400 dark text, 500 at 10% background; exact
+OKLCH values from the Tailwind v4 default theme, consistent with the deployed
+stylesheet's other tones). A conflicting PE type still fails closed, and the
+acquisition-only legacy mislabel recovery below is unchanged.
+
+For earlier drafts mislabeled `properties` / `DIRECT_OFFER`, display-only
 compatibility requires the exact label/code, Acquisition side, one safe matched
 property link, original check time and retained property-header evidence naming
 that label. Missing/negative/stale evidence, conflicting scope, another PE type,
-Resale and invalid explicit observed tags remain neutral. Raw saved facts and
-check times are never rewritten. Resale Buyer Offer / Contingencies Released
-remains emerald. Unsupported flip labels remain neutral; this is not a claim of
-complete flip-enum coverage. No display fallback infers preliminary/final status.
+Resale and invalid explicit observed tags remain neutral on that legacy path.
+Raw saved facts and check times are never rewritten. Resale Buyer Offer /
+Contingencies Released remains emerald under the Properties scope; the flip
+scope's identically named label is blue per the flip source. Labels outside the
+verified enum remain neutral. No display fallback infers preliminary/final
+status.
 
 No customer lookup, live request, chat turn, redraft, post, tab refresh or service
 restart is required to render this correction. The source-code review used no

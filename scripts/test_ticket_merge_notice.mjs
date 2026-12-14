@@ -113,7 +113,7 @@ try{
   // Future labeled handoffs retain the actual blocker and fit narrow screens.
   await render(drafts+'\n\n### Possible ticket merge\n\nDirection: [#5123457](https://opendoor.zendesk.com/agent/tickets/5123457) → [#5123456](https://opendoor.zendesk.com/agent/tickets/5123456)\nWhy: One continuing conversation.\nStill needed: The latest ask is unanswered.\nNext step: Review the manual guide; no connector merge action is available.');
   assert.equal(await notice.locator('.merge-ticket').count(),2);
-  assert.doesNotMatch(await notice.locator('.merge-summary').innerText(),/^Direction:/);
+  assert.doesNotMatch((await notice.locator('.merge-summary').allTextContents()).join('\n'),/^Direction:/);
   assert.match(await notice.innerText(),/latest ask is unanswered|no connector merge action/);
   await page.setViewportSize({width:390,height:900});
   // Compare the actual workspace, not viewport pixels: classic scrollbars

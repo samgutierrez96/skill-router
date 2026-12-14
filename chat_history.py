@@ -26,8 +26,18 @@ class ChatHistory:
             # Older history cannot establish whether a result was opened.
             item.setdefault('seenAt', item.get('updatedAt') if item['state'] != 'running' else None)
             if item['state'] == 'running':
-                item.update(state='error', data={'status': 'error', 'route': item['route'],
-                    'message': 'The app restarted during this request. Verify existing records before continuing; do not repeat completed actions.'})
+                # Only a server-written, durable pre-dispatch checkpoint proves
+                # a new note never started. Old/started requests stay uncertain.
+                failure = self.notes_startup_failure(item,
+                    'The app restarted before this note started. Try this same note again.')
+                if failure is None:
+                    failure = {**(item.get('data') or {}), 'status':'error', 'route':item['route'],
+                        'message':'The app restarted during this request. Verify existing records before continuing; do not repeat completed actions.'}
+                    if item.get('notesChatId') and item.get('notesCallId'):
+                        failure['notes_chat'] = {**failure.get('notes_chat', {}),
+                            'id':item['notesChatId'], 'call_id':item['notesCallId'],
+                            'running':False, 'ready':False, 'attention':True}
+                item.update(state='error', data=failure)
         if self.path.exists():
             self._save()
 
@@ -50,6 +60,11 @@ class ChatHistory:
             if request_id in self.items:
                 raise ValueError('This request was already submitted. Open its saved conversation.')
             selected = chat_continuity.selected(self, payload['chat_binding']) if payload.get('chat_binding') else None
+            if payload.get('workflow_resume') is not None:
+                anchor, _ = workflow_resume.resume_anchor(self, payload['workflow_resume'])
+                if (not selected or selected['id'] != anchor['id'] or payload.get('new_chat')
+                        or payload.get('workflow_route') != ((anchor.get('data') or {}).get('route') or anchor['route'])):
+                    raise ValueError('The original saved workflow changed. No continuation was started.')
             correction_retry = payload.get('notes_correction_retry')
             if correction_retry is not None:
                 anchor,source,context,_ = workflow_resume.correction_retry_anchor(self,correction_retry)
@@ -103,6 +118,54 @@ class ChatHistory:
                     and (is_notes_correction(query) or is_notes_context_followup(query))):
                 # Display lineage only. Never copy the anchor's execution handles.
                 self.items[request_id]['displayParentKey'] = self.display_key(anchor)
+            self._save()
+
+    @staticmethod
+    def notes_startup_failure(item, message):
+        """Positive pre-dispatch evidence only, never inferred from error prose."""
+        checkpoint = item.get('executionCheckpoint') or {}
+        data = item.get('data') or {}
+        if (checkpoint != {'version':1, 'request_id':item['id'], 'phase':'notes_preflight'}
+                or item.get('route') != 'xa-notes'
+                or any(item.get(key) for key in ('ticketId','workflowId','notesCallId','notesChatId'))
+                or data.get('request_started') is True or data.get('turn_submitted') is True
+                or any(data.get(key) for key in ('notes_chat','workflow','workflow_id','task_workflow_id',
+                    'post_receipt','note_receipts','note_updates','tool_receipts','hqi_receipts','incident_receipts'))
+                or data.get('post_status') in {'posted','already_posted'}):
+            return None
+        return {'status':'error', 'route':'xa-notes', 'response_kind':'notes_preflight',
+            'request_started':False, 'turn_submitted':False, 'recovery_action':'new_call',
+            'message':message}
+
+    def mark_notes_preflight(self, request_id):
+        """Record a new caller's setup before any caller turn can be dispatched."""
+        with self.lock:
+            item = self.items.get(request_id)
+            if not item or item['state'] != 'running':
+                return
+            if (item.get('route') not in {'auto','xa-notes'} or item.get('executionCheckpoint')
+                    or any(item.get(key) for key in ('ticketId','workflowId','notesCallId','notesChatId'))):
+                raise ValueError('This saved request cannot be marked as a new, unstarted note.')
+            item['route'] = 'xa-notes'
+            item['executionCheckpoint'] = {'version':1, 'request_id':request_id, 'phase':'notes_preflight'}
+            self._save()
+
+    def mark_notes_execution(self, request_id, chat_id, call_id):
+        """Durably bind the caller before dispatch; failure here prevents dispatch."""
+        with self.lock:
+            item = self.items.get(request_id)
+            if not item:
+                return  # Non-HTTP execution has its own owning workflow journal.
+            if (item['state'] != 'running' or item.get('route') not in {'auto','xa-notes'}
+                    or not all(isinstance(value,str) and value for value in (chat_id,call_id))
+                    or item.get('ticketId') or item.get('workflowId')
+                    or item.get('notesCallId') not in {None,call_id}
+                    or item.get('notesChatId') not in {None,chat_id}):
+                raise ValueError('The saved note and dispatch caller do not match. Nothing was dispatched.')
+            previous_key = self.display_key(item)
+            item.update(route='xa-notes', notesChatId=chat_id, notesCallId=call_id,
+                executionCheckpoint={'version':1, 'request_id':request_id, 'phase':'notes_executing'})
+            self._carry_star(previous_key,item)
             self._save()
 
     def checkpoint(self, request_id, response):

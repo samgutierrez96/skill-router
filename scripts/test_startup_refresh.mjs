@@ -44,7 +44,7 @@ const server=createServer(async(req,res)=>{
         delivery_deferred:true,saved_actions:[saved],values:{},system_values:{status:'solved'}});
     }else if(path==='/api/zendesk-submit'&&payload.action==='delivery_options'){
       await held(resolve=>{deliveryRelease=resolve;});Object.assign(data,{ticket_id:ticket,form_id:1,context});
-    }
+    }else if(path==='/api/zendesk-submit'&&payload.action==='receipts')data.actions=[saved];
     res.setHeader('Content-Type','application/json');res.end(JSON.stringify(data));return;
   }
   const file=path==='/'?'index.html':path.slice(1);
@@ -62,20 +62,20 @@ try{
   const start=performance.now();await page.goto(origin);
   await page.locator('.ticket-submit-completed').waitFor();
   assert.equal(await page.locator('#output').getAttribute('data-ticket-complete'),'true',
-    'Fresh Solved status completes the ticket without depending on an old draft receipt');
-  assert.deepEqual(await page.evaluate(()=>TicketSubmit.instance.draftDeliveryState().confirmed),[],
-    'Loading saved evidence does not confirm draft delivery');
+    'Fresh Solved status and the matching local receipt restore completion before remote form checks');
+  assert.deepEqual(await page.evaluate(()=>TicketSubmit.instance.draftDeliveryState().confirmed),['customer-reply'],
+    'The exact saved incoming ID and local receipt prove the recorded reply, not handset delivery');
   assert.deepEqual(calls.find(row=>row.path==='/api/zendesk-status').payload.ticket_ids,[ticket],
     'Read the selected ticket before the saved backlog');
   const selectedStatusMs=Math.round(performance.now()-start);
   assert(backgroundRelease,'Selected status must be visible while background history checks are held');
   while(!optionsRelease)await new Promise(resolve=>setImmediate(resolve));optionsRelease();
-  while(!deliveryRelease)await new Promise(resolve=>setImmediate(resolve));
+  await page.waitForFunction(()=>!document.querySelector('[data-submit-load]').disabled);
   assert.equal(await page.locator('.ticket-submit-completed').count(),1,'Deferred delivery evidence does not undo ticket completion');
-  assert.deepEqual(await page.evaluate(()=>TicketSubmit.instance.draftDeliveryState().confirmed),[],
-    'Deferred/unknown incoming context cannot confirm the current reply');
-  deliveryRelease();await page.locator('.ticket-submit-completed').waitFor();
-  await page.waitForFunction(()=>TicketSubmit.instance.draftDeliveryState().confirmed.includes('customer-reply'));
+  assert.deepEqual(await page.evaluate(()=>TicketSubmit.instance.draftDeliveryState().confirmed),['customer-reply'],
+    'Deferred controls do not erase the exact journaled reply');
+  assert.equal(calls.some(row=>row.path==='/api/zendesk-submit'&&row.payload.action==='delivery_options'),false,
+    'A settled reply needs no outbound route lookup merely to display its outcome');
   await page.locator('#query').fill('Preserve this unsent synthetic text.');
   const snapshot=await page.evaluate(()=>({rows:document.querySelectorAll('.conversation-row').length,keys:[...requestRuns().keys()]}));
   assert.equal(snapshot.keys.length,803);

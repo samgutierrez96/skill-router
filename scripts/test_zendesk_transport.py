@@ -69,6 +69,28 @@ class TransportTests(unittest.TestCase):
             self.assertGreaterEqual(transport.account_interval(limit,limit),transport.ACCOUNT_MIN_INTERVAL)
         self.assertLessEqual(transport.account_interval(700,700),transport.ACCOUNT_MAX_INTERVAL)
 
+    def test_parallel_read_hint_changes_only_positive_jitter_not_the_account_gate(self):
+        self.api.parallel_read=True
+        self.outcomes=[Response(headers={'X-Rate-Limit':'700','X-Rate-Limit-Remaining':'690'}),Response()]
+        with patch.object(transport.random,'uniform',return_value=0.01) as jitter:
+            self.call();self.call()
+        jitter.assert_called_with(0.005,0.025)
+        self.assertGreaterEqual(sum(self.sleeps),transport.account_interval(700,690))
+        self.assertEqual(self.budget.snapshot()['calls'],2)
+
+    def test_parallel_hint_does_not_change_write_pacing_or_skip_a_cooldown(self):
+        self.api.parallel_read=True
+        self.outcomes=[Response(),Response()]
+        with patch.object(transport.random,'uniform',return_value=0.1) as jitter:
+            self.call('PUT');self.call('PUT','5123457')
+        jitter.assert_called_with(0.05,0.25)
+        self.assertGreaterEqual(sum(self.sleeps),3)
+        self.now+=61;self.opened=[]
+        self.outcomes=[Response(headers={'X-Rate-Limit-Remaining':'10','ratelimit-reset':'60'})]
+        self.call()
+        with self.assertRaises(transport.RateLimited):self.call()
+        self.assertEqual(len(self.opened),1,'Batching cannot bypass reported account exhaustion')
+
     def test_update_and_same_ticket_budget_survive_new_instances(self):
         self.assertEqual(self.budget.reserve('PUT','/api/v2/tickets/5123456.json'),0)
         new=transport.Budget(self.path,lambda:self.now)

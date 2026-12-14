@@ -28,6 +28,59 @@ def native():
 
 
 class EscalationReceiptTests(unittest.TestCase):
+    def test_source_error_keeps_successful_note_send_and_identity_receipts_on_continuation(self):
+        flows = escalations.Workflows()
+        outcome = native()
+        outcome.update(status='error', source_refresh_required=True,
+            message='The authoritative skill changed during loading.',
+            correction_save={'status':'blocked', 'message':'Source attribution remains unverified.'})
+        original = flows.execute('send and post it. Save this for future use.', lambda *args: outcome,
+            request_id='source-change-original', source_revision='old')
+        workflow = original['workflow_id']
+        self.assertEqual(original['status'], 'error', 'Unverified source save is not success')
+        self.assertEqual(original['workflow']['stage'], 'blocked')
+        self.assertEqual(original['workflow']['posted_note']['note_id'], 'synthetic-note')
+        self.assertTrue(original['workflow']['slack_send_confirmed'])
+        self.assertTrue(original['action_receipts_preserved'])
+        self.assertIn('successful posting receipt', original['workflow']['message'])
+        retained = flows.items[workflow]
+        self.assertEqual(retained['sent_slack_urls'], [URL])
+        self.assertTrue(retained['note_targets'])
+        blocked = flows.execute('resume', lambda *args: self.fail('No action replay'),
+            workflow_id=workflow, request_id='source-change-continue', source_revision='new')
+        self.assertTrue(blocked['source_refresh_required'])
+        self.assertEqual(blocked['workflow']['posted_note'], original['workflow']['posted_note'])
+        self.assertTrue(blocked['workflow']['slack_send_confirmed'])
+        self.assertTrue(blocked['action_receipts_preserved'])
+        self.assertEqual(retained['source_revision'], 'old', 'Never attest changed sources were loaded')
+
+    def test_error_with_prose_or_research_link_never_becomes_a_posting_receipt(self):
+        for evidence in ({}, {'slack_urls':[URL]}):
+            result = escalations.Workflows().execute('send and post it', lambda *args: {
+                'status':'error', 'session_id':'synthetic', 'source_refresh_required':True,
+                'result':'The note was posted.', 'escalation_evidence':evidence}, request_id='no-receipt')
+            self.assertNotEqual(result['workflow']['stage'], 'complete')
+            self.assertNotIn('posted_note', result['workflow'])
+            self.assertFalse(result['workflow'].get('slack_send_confirmed'))
+
+    def test_source_error_preserves_send_without_inventing_a_note_receipt(self):
+        flows = escalations.Workflows()
+        response = native()
+        response['escalation_evidence']['posted_notes'] = []
+        response.update(status='error', source_refresh_required=True,
+            message='The authoritative skill changed during loading.')
+        first = flows.execute('send and post it', lambda *args:response,
+            request_id='source-error-send', source_revision='old')
+        self.assertTrue(first['action_receipts_preserved'])
+        self.assertTrue(first['workflow']['slack_send_confirmed'])
+        self.assertEqual(first['workflow']['slack_url'], URL)
+        self.assertNotIn('posted_note', first['workflow'])
+        blocked = flows.execute('resume', lambda *args:self.fail('No duplicate send'),
+            workflow_id=first['workflow_id'], request_id='continue-send', source_revision='new')
+        self.assertTrue(blocked['action_receipts_preserved'])
+        self.assertEqual(blocked['workflow']['slack_url'], URL)
+        self.assertNotIn('posted_note', blocked['workflow'])
+
     def test_complete_marker_is_not_a_receipt_and_note_only_followup_can_continue(self):
         flows = escalations.Workflows()
         claimed = {'stage':'complete', 'note_id':'invented',

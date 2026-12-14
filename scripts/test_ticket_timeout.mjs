@@ -5,7 +5,7 @@ import {readFile} from 'node:fs/promises';
 import {createRequire} from 'node:module';
 const {chromium}=createRequire(import.meta.url)('playwright');
 const oldDraft='```\nOriginal synthetic reply.\n```\n\n```\nOriginal synthetic note.\n```';
-const message='This run reached its 240-second time limit and was interrupted. Your conversation is retained; external-action outcomes are unconfirmed. Verify existing records in this same conversation before continuing; do not repeat completed actions.';
+const message='This run reached its 600-second time limit and was interrupted. Your conversation is retained; external-action outcomes are unconfirmed. Verify existing records in this same conversation before continuing; do not repeat completed actions.';
 const calls=[],runs=[],chats=['5123456','5123457'].map((ticket_id,index)=>({ticket_id,
   running:false,has_session:false,instruction_mode:'project-native-v1',turns:index?[{
     role:'assistant',status:'finished',text:oldDraft,request_id:'old-draft',incoming_id:100,at:1}]:[]}));
@@ -59,7 +59,7 @@ try{
     assert.match(await page.locator('#output > .history-notice > strong').textContent(),previous
       ? /previous saved draft preserved/ : /timed out — no saved draft available/);
     assert.equal((await page.locator('#output').textContent()).split(message).length-1,1);
-    assert.doesNotMatch(await page.locator('[data-incoming-help]').textContent(),/240-second|external-action/);
+    assert.doesNotMatch(await page.locator('[data-incoming-help]').textContent(),/600-second|external-action/);
     assert.equal(await page.locator('.ticket-incoming-action-title').textContent(),'Draft not ready');
     assert.equal(await page.locator('#ticket-draft-status').isVisible(),false,'Do not repeat the footer/error in a third banner');
     assert.equal(await page.locator('#ticket-reply-needed').isVisible(),false,'The visible failure already explains why no new draft is ready');

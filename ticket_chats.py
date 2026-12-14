@@ -18,6 +18,10 @@ import ticket_note_status
 # Draft-only turns keep every evidence gate without inheriting global high effort.
 # Action-bearing and reusable-correction turns retain their own runtime setting.
 DRAFT_REASONING_EFFORT = 'medium'
+# Multi-record draft research can legitimately exceed the generic four-minute
+# helper limit. Apply this bounded budget only to the isolated draft lanes,
+# never as a retry or an extension of evidence freshness/action authority.
+DRAFT_TIMEOUT_SECONDS = 600
 
 
 # A fresh ticket read does not refresh property/assessment evidence. Bound that

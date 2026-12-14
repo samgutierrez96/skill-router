@@ -644,6 +644,50 @@ class SourceSaveTests(unittest.TestCase):
         self.assertEqual(canonical.read_text(),original,'Do not silently publish another editor\'s changes')
         self.assertIn('Unrelated local correction.',source.read_text(),'Do not discard the other editor\'s work')
 
+    def test_completed_authorized_self_edit_settles_only_after_guarded_reconciliation(self):
+        for route in ('xa-notes', 'xa-quick-slack'):
+            source = self.sources[route]
+            def model(*args, **kwargs):
+                source.write_text(source.read_text().replace('Keep current evidence focused.',
+                    'Preserve separate successful action receipts when saving requested guidance.'))
+                return {'status':'error', 'source_refresh_required':True, 'recovery_required':True,
+                    'turn_submitted':True, 'thread_id':'synthetic-self-edit', 'result':'Synthetic completed response.',
+                    'source_edit_paths':[str(source)], '_completed_source_change':[str(source)],
+                    'note_receipts':[{'note_id':'retained-synthetic-note'}]}
+            with self.subTest(route=route), patch.object(server,'owning_source_catalog',side_effect=self.catalog), \
+                    patch.object(server,'run_project',side_effect=model) as run:
+                result = server.run_owned_project('Save this reusable correction for future calls.',
+                    source.parent, source, owner_route=route)
+            self.assertEqual(run.call_count, 1)
+            self.assertEqual(result['status'], 'finished')
+            self.assertTrue(result['correction_save']['source_verified'])
+            self.assertTrue(result['source_updated_after_completion'])
+            self.assertFalse(result['source_refresh_required'])
+            self.assertFalse(result['recovery_required'])
+            self.assertEqual(result['note_receipts'], [{'note_id':'retained-synthetic-note'}])
+            self.assertNotIn('_completed_source_change', result)
+            self.assertNotIn('source_attachment_sha256', result)
+            self.catalog().snapshot(route)
+
+    def test_completed_turn_does_not_attest_unattributed_or_unowned_source_changes(self):
+        source = self.sources['xa-quick-slack']
+        canonical = self.repository / 'skills/xa-quick-slack/SKILL.md'
+        before, mirror = source.read_text(), canonical.read_text()
+        for observed, changed in (([], [str(source)]), ([str(source)], ['/unowned/shared.md'])):
+            def model(*args, **kwargs):
+                source.write_text(before + '\nPreserve successful receipts.\n')
+                return {'status':'error', 'source_refresh_required':True, 'turn_submitted':True,
+                    'result':'Synthetic completed response.', 'source_edit_paths':observed,
+                    '_completed_source_change':changed}
+            with self.subTest(observed=observed), patch.object(server,'owning_source_catalog',side_effect=self.catalog), \
+                    patch.object(server,'run_project',side_effect=model):
+                result = server.run_owned_project('Save this correction.', source.parent, source,
+                    owner_route='xa-quick-slack')
+            self.assertEqual(result['status'], 'error')
+            self.assertEqual(result['correction_save']['status'], 'blocked')
+            self.assertEqual(canonical.read_text(), mirror)
+            source.write_text(before)
+
     def test_authorized_correction_still_needs_runtime_file_change_evidence(self):
         source = self.sources['xa-notes']
         def unproven(*args, **kwargs):
@@ -671,6 +715,179 @@ class SourceSaveTests(unittest.TestCase):
         self.assertNotIn('correction_save', result)
         self.assertEqual(result['source_observation']['status'], 'reconciled')
         self.assertFalse((server.STATE_ROOT / 'source-integrity.json').exists())
+
+    def test_post_only_independent_source_update_keeps_manual_delivery_and_note_receipts(self):
+        from test_escalation_saved_completion import native
+        source = self.sources['xa-quick-slack']
+        legacy = source.parent / 'skills' / 'SKILL.md'
+        legacy.parent.mkdir()
+        legacy.write_text('Synthetic registered local reference.\n')
+        inventory = json.loads(self.inventory.read_text())
+        inventory['local_files'] = [{'source':str(legacy.relative_to(self.home)),
+            'owner':'xa-quick-slack', 'sha256':hashlib.sha256(legacy.read_bytes()).hexdigest()}]
+        self.inventory.write_text(json.dumps(inventory))
+        def independent(*args, **kwargs):
+            source.write_text(source.read_text() + '\nIndependently reviewed source update.\n')
+            (self.repository / 'skills/xa-quick-slack/SKILL.md').write_text(source.read_text())
+            legacy.write_text(legacy.read_text() + 'Independently reviewed reference update.\n')
+            inventory = json.loads(self.inventory.read_text())
+            next(row for row in inventory['files'] if row['destination'] == 'skills/xa-quick-slack/SKILL.md')['sha256'] = hashlib.sha256(source.read_bytes()).hexdigest()
+            inventory['local_files'][0]['sha256'] = hashlib.sha256(legacy.read_bytes()).hexdigest()
+            self.inventory.write_text(json.dumps(inventory))
+            return {**native(), 'status':'finished'}
+        with patch.object(server, 'owning_source_catalog', side_effect=self.catalog), \
+                patch.object(server, 'run_project', side_effect=independent) as model:
+            result = server.run_owned_project('post it\nHistorical context: save the source correction.',
+                source.parent, source, owner_route='xa-quick-slack', instruction_intent_query='Post OpsHub note')
+        self.assertEqual(model.call_count, 1)
+        self.assertNotIn('instruction_intent_query', model.call_args.kwargs)
+        self.assertNotIn('correction_save', result)
+        self.assertEqual(result['source_observation']['status'], 'reconciled')
+        self.assertEqual(set(result['source_observation']['paths']), {str(source), str(legacy)})
+        self.assertFalse((server.STATE_ROOT / 'source-integrity.json').exists())
+        done = server.escalations.Workflows().execute('Post OpsHub note', lambda *args:result,
+            requested='post_note', request_id='synthetic-post')
+        self.assertEqual(done['workflow']['stage'], 'complete')
+        self.assertTrue(done['workflow']['posted_note'])
+        self.assertTrue(done['workflow']['slack_url'])
+
+    def saved_post_source_warning(self):
+        from test_note_receipts import BODY
+        slack = 'https://example.slack.com/archives/CSYNTHETIC/p1234567890123456'
+        customer = 'https://opshub.apps.opendoor.com/customers/synthetic-caller'
+        body = BODY.replace('Follow Up Link: N/A', 'Follow Up Link: ' + slack)
+        receipt = {'note_id':'synthetic-note', 'customer_url':customer,
+            'body':body, 'body_sha256':server.note_receipts.body_hash(body)}
+        warning = ('Local source changes were observed, but a guarded reusable save was not confirmed: '
+            'Source changes cannot be attributed to this completed, authorized correction. '
+            'They may be concurrent edits; use guarded source review before claiming a save. '
+            'No conflicting copy was overwritten.')
+        state = {'stage':'blocked', 'message':'OpsHub note verified. ' + warning,
+            'draft_id':'consumed-edited-draft', 'draft_url':'https://example.slack.com/archives/CSYNTHETIC',
+            'posted_note':receipt, 'posted_notes':[receipt], 'note_id':receipt['note_id'], 'customer_url':customer}
+        data = {'status':'partial', 'route':'xa-quick-slack', 'workflow_id':'synthetic-flow', 'workflow':state,
+            'result':'```\n' + body + '\n```\n\nPosted to the verified caller with the verified Slack link.',
+            'message':state['message'], 'post_status':'posted', 'post_receipt':receipt,
+            'note_status':{'version':1, 'state':'confirmed', 'source_request_id':'synthetic-post',
+                'pending_reason':'workflow_blocker'},
+            'correction_save':{'status':'blocked', 'source_verified':False,
+                'paths':[str(self.sources['xa-quick-slack'])], 'message':warning}}
+        server._chat_history.start('synthetic-post', 'Post OpsHub note', {'workflow_route':'xa-quick-slack',
+            'workflow_id':'synthetic-flow'})
+        server._chat_history.finish('synthetic-post', data)
+        server._chat_history.start('unrelated', 'Unrelated synthetic caller.', {'workflow_route':'xa-notes'})
+        server._chat_history.finish('unrelated', {'status':'finished', 'result':'Unsent synthetic note.'})
+        server._escalation_workflows.items['synthetic-flow'] = {'running':False, 'mode':'post_note',
+            'state':copy.deepcopy(state), 'note_targets':{customer:receipt['body_sha256']},
+            'case_links':[customer], 'sent_slack_urls':[], 'slack_urls':[slack],
+            'slack_message_keys':['CSYNTHETIC/p1234567890123456']}
+        server._escalation_workflows._save()
+        return next(row for row in server._chat_history.list() if row['id'] == 'synthetic-post')
+
+    def test_saved_post_source_projection_is_read_only_and_uses_exact_retained_receipts(self):
+        row = self.saved_post_source_warning()
+        before, flow = copy.deepcopy(server._chat_history.items), copy.deepcopy(server._escalation_workflows.items)
+        files = {store.path:store.path.read_bytes() for store in (server._chat_history, server._escalation_workflows)}
+        with patch.object(server, 'owning_source_catalog', side_effect=self.catalog), \
+                patch.object(server, 'run_project', side_effect=AssertionError('No model or live action')), \
+                patch.object(server, 'read_last_project_turn', side_effect=AssertionError('No new runtime lookup')), \
+                patch.object(server.note_status.client, 'call', side_effect=AssertionError('No connector lookup')):
+            for _ in range(2):
+                projected = server.history_source_observation(row)
+                self.assertEqual(projected['status'], 'finished')
+                self.assertEqual(projected['workflow']['stage'], 'complete')
+                self.assertEqual(projected['note_status']['pending_reason'], 'complete')
+                self.assertEqual(projected['source_observation']['original_pending_reason'], 'workflow_blocker')
+                self.assertTrue(projected['workflow']['slack_url'])
+                self.assertNotIn('draft_id', projected['workflow'])
+                self.assertNotIn('correction_save', projected)
+                self.assertEqual(projected['source_observation']['original_warning'], row['data']['correction_save'])
+                self.assertEqual(projected['result'], row['data']['result'])
+                self.assertEqual(projected['post_receipt'], row['data']['post_receipt'])
+        self.assertEqual(server._chat_history.items, before)
+        self.assertEqual(server._escalation_workflows.items, flow)
+        self.assertEqual({path:path.read_bytes() for path in files}, files)
+
+    def test_history_endpoint_projects_source_only_post_warning_without_saving_or_running(self):
+        row = self.saved_post_source_warning()
+        history = server._chat_history.path.read_bytes()
+        workflows = server._escalation_workflows.path.read_bytes()
+        httpd = server.ThreadingHTTPServer(('127.0.0.1', 0), server.Handler)
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        self.addCleanup(httpd.server_close); self.addCleanup(httpd.shutdown)
+        with patch.object(server, 'owning_source_catalog', side_effect=self.catalog), \
+                patch.object(server, 'run_project', side_effect=AssertionError('No model or action')), \
+                patch.object(server.note_status.client, 'call', side_effect=AssertionError('No live lookup')):
+            for _ in range(2):
+                connection = HTTPConnection('127.0.0.1', httpd.server_port, timeout=5)
+                connection.request('POST', '/api/chat-history', json.dumps({'action':'list'}),
+                    {'Content-Type':'application/json'})
+                response = connection.getresponse()
+                self.assertEqual(response.status, 200)
+                result = json.loads(response.read()); connection.close()
+                projected = next(item for item in result['runs'] if item['id'] == row['id'])
+                self.assertEqual(projected['data']['workflow']['stage'], 'complete')
+                self.assertNotIn('correction_save', projected['data'])
+                self.assertEqual(projected['updatedAt'], row['updatedAt'])
+                self.assertEqual(projected['query'], row['query'])
+                self.assertFalse(result['preferences'], 'No implicit Mark handled')
+                unrelated = next(item for item in result['runs'] if item['id'] == 'unrelated')
+                self.assertNotIn('source_observation', unrelated['data'])
+        self.assertEqual(server._chat_history.path.read_bytes(), history)
+        self.assertEqual(server._escalation_workflows.path.read_bytes(), workflows)
+
+    def test_saved_post_source_projection_cannot_hide_independent_or_unproven_outcomes(self):
+        original = self.saved_post_source_warning()
+        history, workflows = copy.deepcopy(server._chat_history.items), copy.deepcopy(server._escalation_workflows.items)
+        cases = ('model-edit','source-save','maintenance','source-refresh','question','blocker','cleanup',
+            'missing-note','changed-note','wrong-caller','missing-target','missing-read','other-message',
+            'receipt-mismatch','different-workflow','running','changed-workflow','newer-request','stale-request',
+            'draft-only','reviewed-draft','pending-recovery','unfinished-checkpoint','wrong-readback')
+        for case in cases:
+            with self.subTest(case=case):
+                server._chat_history.items = copy.deepcopy(history)
+                server._escalation_workflows.items = copy.deepcopy(workflows)
+                current = server._chat_history.items['synthetic-post']
+                data = current['data']
+                flow = server._escalation_workflows.items['synthetic-flow']
+                if case == 'model-edit': data['correction_save']['model_edit_observed'] = True
+                elif case == 'source-save': current['query'] = 'Save this correction for future calls.'
+                elif case == 'maintenance': data['response_kind'] = 'maintenance'
+                elif case == 'source-refresh': data['source_refresh_required'] = True
+                elif case == 'question': data.update(needs_input=True, input_question='Which caller?')
+                elif case == 'blocker': data['blockers'] = ['reaction_failed']
+                elif case == 'cleanup': data['result'] += '\nCleanup is blocked.'
+                elif case == 'missing-note': data['workflow'].pop('posted_notes'); data['workflow'].pop('posted_note')
+                elif case == 'changed-note': data['result'] = data['result'].replace('Offer status.', 'Different concern.')
+                elif case == 'wrong-caller': flow['case_links'] = ['https://opshub.apps.opendoor.com/customers/other']
+                elif case == 'missing-target': flow['note_targets'] = {}
+                elif case == 'missing-read': flow['slack_message_keys'] = []
+                elif case == 'other-message': flow['slack_message_keys'] = ['CSYNTHETIC/p9999999999999999']
+                elif case == 'receipt-mismatch': data['post_receipt'] = {**data['post_receipt'], 'note_id':'other-note'}
+                elif case == 'different-workflow': current['workflowId'] = 'other-flow'
+                elif case == 'running': flow['running'] = True
+                elif case == 'draft-only': flow['mode'] = 'draft'
+                elif case == 'reviewed-draft': flow['reviewed_draft'] = 'Pending synthetic revision.'
+                elif case == 'pending-recovery': flow['recovery_pending'] = True
+                elif case == 'unfinished-checkpoint': data['workflow_checkpoint'] = {'state':'partial'}
+                elif case == 'wrong-readback': data['note_status']['source_request_id'] = 'unrelated'
+                if case != 'changed-workflow': flow['state'] = copy.deepcopy(data['workflow'])
+                else: flow['state']['message'] = 'Concurrent synthetic workflow change.'
+                row = copy.deepcopy(current)
+                if case == 'stale-request': current['updatedAt'] += 1
+                if case == 'newer-request':
+                    server._chat_history.items['later'] = {**copy.deepcopy(current), 'id':'later',
+                        'createdAt':current['createdAt'] + 1, 'state':'running'}
+                frozen = copy.deepcopy(server._chat_history.items), copy.deepcopy(server._escalation_workflows.items)
+                with patch.object(server, 'owning_source_catalog', side_effect=self.catalog):
+                    self.assertIs(server.history_source_observation(row), row['data'])
+                self.assertEqual((server._chat_history.items, server._escalation_workflows.items), frozen)
+        server._chat_history.items = history
+        server._escalation_workflows.items = workflows
+        row = copy.deepcopy(original)
+        self.sources['xa-quick-slack'].write_text('Unreconciled synthetic instructions.')
+        with patch.object(server, 'owning_source_catalog', side_effect=self.catalog):
+            self.assertIs(server.history_source_observation(row), row['data'])
 
     def test_correction_redraft_and_coverage_survive_independent_reconciled_maintenance(self):
         ticket, other = '5123456', '5123457'
@@ -768,7 +985,11 @@ class SourceSaveTests(unittest.TestCase):
             result = server.run_owned_project(child, source.parent, source, owner_route='zendesk')
         self.assertEqual(result['correction_save']['status'], 'blocked')
         self.assertFalse(result['correction_save']['source_verified'])
+        self.assertTrue(result['correction_save']['model_edit_observed'])
         self.assertNotIn('source_observation', result, 'Observed model writes cannot be labelled independent, even when mirrors match')
+        with patch.object(server, 'owning_source_catalog', side_effect=self.catalog):
+            self.assertIs(server.source_observation_projection(result, 'Draft only.', 'zendesk'), result,
+                'Reopening cannot relabel an observed model write as independent maintenance')
 
     def test_old_attribution_warning_projects_only_with_current_registered_provenance(self):
         source = self.sources['zendesk']

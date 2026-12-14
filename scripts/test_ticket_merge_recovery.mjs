@@ -106,7 +106,7 @@ try{
   assert.equal(requests.filter(row=>row.body.action==='recommend_disposition').length,1,'Only the fresh post-merge form starts a suggestion');
   assert.equal(await page.locator('[data-ticket-disposition]').evaluate(node=>node===document.activeElement),true,'Keyboard focus returns to the current ticket’s next control');
   assert.equal(await page.locator('[data-ticket-merge-notice]').count(),0,'Verified recommendation retires immediately');
-  assert.match(await page.locator('[data-ticket-merge-result]').innerText(),/Merge verified.*normal reply controls/);
+  assert.match(await page.locator('[data-ticket-merge-result]').innerText(),/Merge verified[\s\S]*Prepare a reply or internal note here/);
   assert.equal(await page.locator('.copy-card[data-deliverable="customer-reply"] pre').textContent(),reply);
   assert.equal(await page.locator('.copy-card[data-deliverable="internal-note"] pre').textContent(),note);
   assert.equal(await page.locator('[data-submit-prepare]').isDisabled(),false,'Destination normal review released without a follow-up choice/model');

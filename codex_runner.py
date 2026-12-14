@@ -558,20 +558,31 @@ def run_project(query, workspace, source, *, post=False, timeout=240, on_progres
                 if len(_instruction_versions) > 2048:
                     del _instruction_versions[next(iter(_instruction_versions))]
         completed = {**common, 'result':parsed['result'], 'usage':parsed['usage'], 'trace':parsed['trace']}
-        if attach_source and hashlib.sha256(Path(source).read_bytes()).hexdigest() != source_digest:
+        changed_sources = set()
+        for path, content in {**dependencies, **refreshed}.items():
+            try:
+                if Path(path).read_text(encoding='utf-8') != content:
+                    changed_sources.add(str(Path(path).resolve()))
+            except OSError:
+                changed_sources.add(str(Path(path).resolve()))
+        owner_changed = False
+        if attach_source:
+            try:
+                owner_changed = hashlib.sha256(Path(source).read_bytes()).hexdigest() != source_digest
+            except OSError:
+                owner_changed = True
+            if owner_changed:
+                changed_sources.add(str(Path(source).resolve()))
+        if changed_sources:
+            # This metadata describes a completed native turn, not a new action
+            # or proof that an edit was authorized. Only the guarded owner-save
+            # adapter may settle an attributed, fully reconciled self-edit.
             return {**completed, 'status':'error', 'source_refresh_required':True, 'recovery_required':True,
-                    'message':'The authoritative skill changed during loading. Prepare the updated instructions before continuing.'}
-        if any(Path(path).read_text(encoding='utf-8') != content for path, content in refreshed.items()):
-            return {**completed, 'status':'error', 'source_refresh_required':True, 'recovery_required':True,
-                    'message':'Project instructions changed during this continuation. Verify existing action outcomes before continuing.'}
-        try:
-            dependency_changed = any(Path(path).read_text(encoding='utf-8') != content
-                                     for path, content in dependencies.items())
-        except OSError:
-            dependency_changed = True  # A removed source cannot erase action evidence.
-        if dependency_changed:
-            return {**completed, 'status':'error', 'source_refresh_required':True, 'recovery_required':True,
-                    'message':'Shared instructions changed during this request. Verify existing action outcomes before continuing.'}
+                    '_completed_source_change':sorted(changed_sources),
+                    'message':('The authoritative skill changed during loading. Prepare the updated instructions before continuing.'
+                        if owner_changed else 'Project instructions changed during this continuation. Verify existing action outcomes before continuing.'
+                        if set(refreshed) & changed_sources else
+                        'Shared instructions changed during this request. Verify existing action outcomes before continuing.')}
         return workflow_checkpoints.apply({**common, "status": "finished", "result": parsed["result"], "usage": parsed["usage"], "trace": parsed["trace"],
                 **({'source_attachment_sha256':source_digest} if attach_source else {})}, outcome.get('workflow_checkpoint'))
     # Standard Codex automatic approval review; never bypass sandbox/approval.

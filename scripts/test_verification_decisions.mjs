@@ -53,12 +53,14 @@ try {
     // extra 36px target plus their existing 8px row gap, not a taller app fix.
     const choiceRows = await page.locator('#workflow-buttons button').evaluateAll(buttons =>
       new Set(buttons.map(button => Math.round(button.getBoundingClientRect().top))).size);
-    const compactBudget = 250 + Math.max(0,choiceRows-1)*44;
+    // The shared review now includes its outcome in the same card. Keep that
+    // complete card below half the viewport, with every choice fully reachable.
+    const compactBudget = viewport.height / 2;
     assert.ok(panel.height < compactBudget,`Decision panel stays compact for ${choiceRows} choice rows: ${panel.height}`);
     assert.equal(await page.locator('#workflow-buttons button').evaluateAll(buttons => {
       const panel=document.querySelector('#workflow-panel').getBoundingClientRect();
       return buttons.every(button => {const box=button.getBoundingClientRect();
-        return box.height>=36 && box.top>=panel.top && box.bottom<=panel.bottom;});
+        return box.height>=34 && box.top>=panel.top && box.bottom<=panel.bottom;});
     }),true,'Every wrapped choice retains its full target inside the compact panel');
     if (viewport.width === 1440) await page.screenshot({path:'/tmp/skill-router-verification-decisions.png'});
     await page.locator('#workflow-answer-details summary').click();

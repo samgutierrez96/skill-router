@@ -158,6 +158,7 @@ try {
   const nextRun=page.waitForRequest(req=>req.url().endsWith('/api/run'));
   await page.locator('[data-incoming-draft]').click();await nextRun;await settled();
   assert.equal(runs().length,3,'Verified unassigned tickets retain their explicit draft action');
+  await page.waitForFunction(()=>!document.querySelector('#output').textContent.includes('Checking saved submission'));
   const savedText=await page.locator('#output').textContent();
   sidebarOwnership='elsewhere';
   await page.evaluate(()=>refreshTicketStatuses(true));

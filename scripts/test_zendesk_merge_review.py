@@ -77,6 +77,11 @@ class ReviewedMergeTests(unittest.TestCase):
         self.assertEqual(self.connector.calls[0][1]['prefer_newer'],True)
         explicit=self.prepare(NEWER,OLDER,prefer_newer=False)
         self.assertEqual(explicit['selection']['source_ticket_id'],NEWER,'Explicit operator direction is not silently reversed')
+        self.assertEqual(explicit['selection']['target_ticket_id'],OLDER)
+        self.assertEqual(explicit['state'],'ready')
+        self.assertEqual(explicit['preview']['target']['status'],'solved','The continuing ticket is not automatically reopened')
+        self.assertFalse(explicit['preview']['source_reopen_available'],'Only source eligibility can offer a source reopen')
+        self.assertEqual(self.connector.writes,[])
 
     def test_end_to_end_separate_reopen_privacy_approval_merge_and_verification(self):
         row=self.prepare();self.assertEqual(row['state'],'blocked')
@@ -121,6 +126,87 @@ class ReviewedMergeTests(unittest.TestCase):
         self.connector.rows[OLDER]['status']='closed';row=self.prepare()
         self.assertEqual(row['state'],'blocked');self.assertFalse(row['preview']['source_reopen_available'])
         with self.assertRaises(ReviewUnavailable):self.reopen(row)
+        self.assertEqual(self.connector.writes,[])
+
+    def requester_prepare(self):
+        original=self.connector.call
+        self.connector.rows[OLDER]['requester_id']=41
+        def call(tool,args,expected_connection=None):
+            if tool=='merge_tickets' and args.get('confirmed'):
+                self.assertIs(args['review_requesters'],True)
+                self.assertEqual(args['approved_requester_ids'],[41,42])
+            result=original(tool,args,expected_connection)
+            if tool=='merge_tickets' and not args.get('confirmed'):
+                result['result']['requester_review']={'requester_ids':[41,42],'ccs_enabled':True,
+                    'source':{'id':41,'name':'Taylor Example','phone':'+1 202-555-0147'},
+                    'target':{'id':42,'name':'Morgan Example','email':'morgan@example.invalid'}}
+            return result
+        self.connector.call=call
+        return self.actions.prepare(NEWER,OLDER,NEWER,NOTE,VERSION,review_options=True,review_requesters=True)
+
+    def test_requester_and_recipient_approvals_are_independent_before_single_merge(self):
+        self.connector.rows[OLDER]['status']='open'
+        row=self.requester_prepare();self.assertEqual(row['state'],'ready')
+        self.assertIs(self.connector.calls[0][1]['review_requesters'],True)
+        for ids in [None,[],[42,41],[41,41],[True,42],'41,42']:
+            with self.subTest(ids=ids),self.assertRaises(ReviewUnavailable):
+                self.actions.submit(row['approval_id'],row['selection'],True,[7],ids)
+        with self.assertRaises(ReviewUnavailable):
+            self.actions.submit(row['approval_id'],row['selection'],True,[],[41,42])
+        self.assertEqual(self.connector.writes,[])
+        sent=self.actions.submit(row['approval_id'],row['selection'],True,[7],[41,42])
+        self.assertEqual(sent['state'],'pending')
+        self.actions.submit(row['approval_id'],row['selection'],True,[7],[41,42])
+        self.assertEqual(len(self.connector.writes),1)
+        self.assertEqual(self.actions.verify(row['approval_id'],NEWER)['state'],'completed')
+
+    def test_reopening_different_requester_source_requires_separate_identity_approval(self):
+        row=self.requester_prepare();self.assertEqual(row['state'],'blocked')
+        with self.assertRaises(ReviewUnavailable):self.reopen(row)
+        reopened=self.actions.reopen_source(row['approval_id'],NEWER,row['selection'],True,[41,42])
+        self.assertEqual(reopened['state'],'stale')
+        self.assertEqual(self.connector.writes[0][1]['approved_requester_ids'],[41,42])
+        self.assertEqual([tool for tool,_ in self.connector.writes],['reopen_merge_source'])
+
+    def test_missing_or_malformed_requester_review_cannot_be_submitted(self):
+        self.connector.rows[OLDER]['status']='open';row=self.requester_prepare()
+        for review in [None,{}, {'requester_ids':[42,41]},
+                {**row['preview']['requester_review'],'ccs_enabled':False},
+                {**row['preview']['requester_review'],'source':{'id':41,'name':'Unknown'}}]:
+            with self.subTest(review=review):
+                changed=copy.deepcopy(row);changed['preview']['requester_review']=review
+                with self.actions._connect() as db:
+                    saved=self.actions._load(db,row['approval_id'],NEWER)
+                    saved['preview']=changed['preview'];self.actions._save(db,saved)
+                with self.assertRaises(ReviewUnavailable):
+                    self.actions.submit(row['approval_id'],row['selection'],True,[7],[41,42])
+        self.assertEqual(self.connector.writes,[])
+
+    def test_changed_requester_blocker_replaces_previously_ready_review(self):
+        self.connector.rows[OLDER]['status']='open';row=self.requester_prepare()
+        original=self.connector.call
+        def call(tool,args,expected_connection=None):
+            if tool=='merge_tickets' and args.get('confirmed'):
+                return {'connection_id':'b'*64,'result':{**row['preview'],'status':'blocked',
+                    'errors':['Ticket CCs are disabled. No account setting was changed.']}}
+            return original(tool,args,expected_connection)
+        self.connector.call=call
+        result=self.actions.submit(row['approval_id'],row['selection'],True,[7],[41,42])
+        self.assertEqual(result['state'],'blocked')
+        self.assertIn('CCs are disabled',result['preview']['errors'][0])
+        self.assertEqual(self.connector.writes,[])
+
+    def test_unsupported_connector_is_stale_not_an_uncertain_merge(self):
+        from merge_connector import MergeCapabilityUnavailable
+        self.connector.rows[OLDER]['status']='open';row=self.requester_prepare()
+        original=self.connector.call
+        def call(tool,args,expected_connection=None):
+            if args.get('confirmed'):raise MergeCapabilityUnavailable('Synthetic connector update required. No action started.')
+            return original(tool,args,expected_connection)
+        self.connector.call=call
+        result=self.actions.submit(row['approval_id'],row['selection'],True,[7],[41,42])
+        self.assertEqual(result['state'],'stale')
+        self.assertIn('No action started',result['preview']['errors'][0])
         self.assertEqual(self.connector.writes,[])
 
 
