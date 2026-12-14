@@ -994,9 +994,13 @@ assert.match(context.status.textContent,/Open the current call/);
 console.log('PASS: Email buttons submit the chosen email once in the same call, disable while running and reject stale caller choices.');
 
 for (const [question, expected] of [
+  ['The current handoff shows December 10, 2026, at 19:00 UTC, but provider confirmation is not established. Is that the appointment you scheduled?\nAnswers:\n- Yes, that slot\n- A different slot\n- Not booked', ['Yes, that slot','A different slot','Not booked']],
+  ['The current records show different slots. Which did you schedule on this call?\nAnswers:\n- December 10, 2026, at 12 p.m. CT\n- December 11, 2026, at 9 a.m. CT\n- A different slot', ['December 10, 2026, at 12 p.m. CT','December 11, 2026, at 9 a.m. CT','A different slot']],
   ['Which name is correct: Alex Example or Jordan Example?', ['Alex Example','Jordan Example']],
   ['Is this Alex Example or Jordan Example?', ['Alex Example','Jordan Example']],
   ['Which name is correct—Alex Example or Jordan Example?', ['Alex Example','Jordan Example']],
+  ['Which time works: 9:00 or 9:30?', ['9:00','9:30']],
+  ['Was the appraisal appointment December 8, 2026, at 9:00 or 9:30 a.m., and in which time zone?', []],
   ['Which profile belongs to the caller?\n1. Alex Example\n2. Jordan Example', ['Alex Example','Jordan Example']],
   ['Which name is correct?\n- **Alex Example**\n- **Jordan Example**', ['Alex Example','Jordan Example']],
   ['Not posted yet. This number matches Alex Example and Jordan Example, with duplicate Alex profiles. Which person called, and what primary email should I keep?', ['Alex Example','Jordan Example']],
@@ -1049,6 +1053,7 @@ assert.equal(context.workflowForm.hidden, true);
 
 // Exercise the real output renderer: details start closed on every result.
 const renderContext = vm.createContext({document:{createElement:element}, output:element(),
+  restoreCompactReviewOutput() {}, // Reparenting is exercised by isolated browser fixtures.
   rememberDraftView() {}, mountDraftTabs() {}, invalidateProposal() {}, ticketPriority:element(), ticketMergePlacement:null,
   saveStatus:element(), saveTools:element(), correctionProject:element(), activeTicket:null});
 renderContext.output.classList = {add() {}};

@@ -4,12 +4,21 @@
 .ticket-submit-completed h3 { color:var(--success-text,#007F5E); }
 /* Completion leads the reading area, not just the footer. Prior drafts remain
    intact and copyable on demand; this never supplies an action receipt. */
-#output[data-ticket-complete="true"]:not([data-show-completed-drafts="true"]) > :is(.ticket-merge-notice,.copy-card,.operator-context,[data-ticket-draft-saved],[data-local-draft-save]) { display:none !important; }
+#output[data-ticket-complete="true"]:not([data-show-completed-drafts="true"]) > :is(.ticket-merge-notice:not([data-ticket-merge-result]),.copy-card,.operator-context,[data-ticket-draft-saved],[data-local-draft-save]) { display:none !important; }
 #output .ticket-completion { grid-column:1 / -1; order:-10; padding:24px; margin-bottom:16px; border:1px solid var(--border-strong,#DEDAD7); border-left:4px solid var(--success-text,#007F5E); border-radius:8px; background:var(--surface,#FFFFFF); }
 #output .ticket-completion h2 { margin:0 0 8px; color:var(--success-text,#007F5E); font-size:24px; font-weight:500; }
 #output .ticket-completion p { margin:0 0 16px; color:var(--text-body,#403E3C); font-size:14px; line-height:1.6; }
 #output .ticket-completion .ticket-completion-history { color:var(--text-muted,#736D68); font-size:13px; }
 #output .ticket-completion button { white-space:normal; text-align:left; }
+/* Solved/closed in Zendesk with the current customer reply never sent: an
+   attention blocker, not a completion. Drafts stay visible and actionable. */
+#output .ticket-completion.ticket-completion-unsent { border-color:var(--attention-border,#E9C2C2); border-left-color:var(--attention-accent,#C34143); background:var(--attention-surface,#FFF5F4); }
+#output .ticket-completion.ticket-completion-unsent h2 { color:var(--attention-heading,#9D3032); font-size:20px; }
+.ticket-submit-modal .ticket-submit-unsent-warning { margin:0 0 16px; padding:12px 16px; border:1px solid var(--attention-border,#E9C2C2); border-left:4px solid var(--attention-accent,#C34143); border-radius:8px; background:var(--attention-surface,#FFF5F4); }
+.ticket-submit-modal .ticket-submit-unsent-warning strong { display:block; margin:0 0 4px; color:var(--attention-heading,#9D3032); }
+.ticket-submit-modal .ticket-submit-unsent-warning p { margin:0 0 8px; color:var(--text-body,#403E3C); font-size:14px; line-height:1.5; }
+.ticket-submit-modal .ticket-submit-unsent-ack { display:flex; gap:8px; align-items:flex-start; margin-top:4px; font-weight:600; color:var(--text-body,#403E3C); }
+.ticket-submit-modal .ticket-submit-unsent-ack input { margin-top:3px; }
 /* The selected tab already names the draft. Retain the heading for assistive
    technology, and keep previous-version warnings visibly distinct. */
 #output .copy-card[role="tabpanel"] .copy-card-header h2:not([data-previous-draft]) { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
@@ -121,6 +130,7 @@
 .ticket-dock-details > summary:focus-visible { outline:2px solid var(--focus-accent,#0040E6); outline-offset:2px; border-radius:4px; }
 .ticket-dock-actions { display:flex; flex:none; align-items:center; flex-wrap:wrap; justify-content:flex-end; gap:6px; }
 .ticket-submit-dock button { margin:0; min-height:34px; padding:6px 11px; font-size:12px; }
+.ticket-submit-dock [data-ticket-attach] { max-width:100%; white-space:normal; overflow-wrap:anywhere; }
 .ticket-submit-dock .ticket-submit-review-action { display:flex; flex-wrap:wrap; gap:4px 8px; padding:0; }
 .ticket-submit-dock .ticket-dock-actions .ticket-submit-review-action { display:contents; }
 .ticket-submit-dock .ticket-dock-actions [data-submit-prepare] { width:auto; }

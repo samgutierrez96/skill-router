@@ -3,7 +3,7 @@
 ## Ownership
 
 Canonical application repository: https://github.com/samgutierrez96/skill-router
-(private). The active authoring and deployed workspace is
+(public, explicitly confirmed by Sam on December 14, 2026). The active authoring and deployed workspace is
 `/Users/sam.gutierrez@opendoor.com/Documents/ChatGPT Work/Skill Router`.
 The application source is at the repository root. The skill packages loaded by
 registry.json remain owned by their active projects and the separate agent-skills

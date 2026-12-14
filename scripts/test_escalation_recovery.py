@@ -583,6 +583,100 @@ class RecoveryTests(unittest.TestCase):
             'result':'Verified.'}, workflow_id=first['workflow_id'], action='verify', request_id='no-evidence')
         self.assertEqual(unverified['workflow']['stage'], 'uncertain')
 
+    def test_read_only_recheck_reconciles_exact_note_and_prior_slack_read_without_reposting(self):
+        flows = escalations.Workflows()
+        prepared = native()
+        receipt = prepared['escalation_evidence']['posted_notes'][0]
+        prepared['result'] = '```\n' + receipt['body'] + '\n```\n\nPosting outcome unconfirmed.'
+        prepared['escalation_evidence'] = {
+            'note_targets':[{'customer_url':receipt['customer_url'], 'body_sha256':receipt['body_sha256']}],
+            'case_links':[receipt['customer_url']],
+            'slack_message_keys':['CTEST/p1234567890123456']}
+        first = flows.execute('send and post it', lambda *args:prepared, request_id='original')
+        handle = first['workflow_id']
+        read = live_note(receipt)
+        row = json.loads(read['result']['content'][0]['text'])
+        row['notes']['searchNotes']['notes'][0]['createdAt'] = datetime.fromtimestamp(
+            flows.items[handle]['created'], timezone.utc).isoformat()
+        read['result']['content'][0]['text'] = json.dumps(row)
+        evidence = codex_runner.parse_events(json.dumps({'type':'item.completed', 'item':read}))['escalation_evidence']
+        calls = []
+        checked = flows.execute('check again', lambda *args:calls.append(args) or {
+            'status':'finished', 'session_id':'synthetic',
+            'result':'The original CONTACT note is present and matches this request. No actions repeated.',
+            'escalation_evidence':evidence}, workflow_id=handle, action='recheck', request_id='checked')
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][1], 'recheck')
+        self.assertIn('This turn is read-only', calls[0][0])
+        self.assertEqual(checked['workflow']['stage'], 'complete')
+        self.assertEqual(checked['workflow']['posted_note']['note_id'], receipt['note_id'])
+        self.assertEqual(checked['workflow']['slack_url'], URL)
+        self.assertFalse(flows.items[handle].get('sent_slack_urls'), 'A read is not an automatic send')
+
+    def test_source_change_auth_failure_and_recheck_keep_independent_receipts_across_restart(self):
+        path = server.STATE_ROOT / 'synthetic-recheck.json'
+        flows = escalations.Workflows(path)
+        original = native()
+        original.update(status='error', source_refresh_required=True,
+            message='The authoritative skill changed during loading.')
+        first = flows.execute('send and post it', lambda *args:original,
+            request_id='original', source_revision='old')
+        handle = first['workflow_id']
+        receipt = first['workflow']['posted_note']
+        flows = escalations.Workflows(path)
+        failed = flows.execute('check again', lambda *args:{'status':'finished', 'session_id':'synthetic',
+            'loaded_instruction_revision':'new', 'blockers':['opshub_auth_expired'],
+            'result':'OpsHub authentication expired. Current note verification is unavailable.'},
+            workflow_id=handle, action='recheck', request_id='auth-failed', source_revision='new')
+        self.assertNotEqual(failed['workflow']['stage'], 'complete', 'A failed read must keep its real blocker')
+        self.assertEqual(failed['workflow']['blocker_code'], 'opshub_auth_expired')
+        self.assertEqual(failed['workflow']['posted_note'], receipt)
+        self.assertTrue(failed['workflow']['slack_send_confirmed'])
+        self.assertEqual(failed['workflow']['slack_url'], URL)
+        flows = escalations.Workflows(path)
+        evidence = codex_runner.parse_events(json.dumps({'type':'item.completed', 'item':live_note(receipt)}))['escalation_evidence']
+        checked = flows.execute('check again', lambda *args:{'status':'finished', 'session_id':'synthetic',
+            'result':'Authentication refreshed. The original CONTACT note is present and matches this request.',
+            'escalation_evidence':evidence}, workflow_id=handle,
+            action='recheck', request_id='auth-restored', source_revision='new')
+        self.assertEqual(checked['workflow']['stage'], 'complete')
+        self.assertEqual({key:checked['workflow']['posted_note'][key] for key in receipt}, receipt)
+        self.assertTrue(checked['workflow']['slack_send_confirmed'])
+        self.assertEqual(checked['workflow']['slack_url'], URL)
+        self.assertNotIn('blocker_code', checked['workflow'])
+        self.assertEqual(flows.items[handle]['sent_slack_urls'], [URL])
+
+    def test_read_only_recheck_never_promotes_prose_or_another_callers_note(self):
+        pending = {'question', 'auth', 'source', 'correction', 'input'}
+        for variant in ('prose', 'wrong-caller', 'wrong-body', 'old-note', *sorted(pending)):
+            with self.subTest(variant=variant):
+                flows = escalations.Workflows()
+                response = native()
+                receipt = response['escalation_evidence']['posted_notes'][0]
+                first = flows.execute('send and post it', lambda *args:{'status':'finished',
+                    'session_id':'synthetic', 'result':'```\n'+receipt['body']+'\n```',
+                    'escalation_evidence':{'case_links':[receipt['customer_url']],
+                        'note_targets':[{'customer_url':receipt['customer_url'], 'body_sha256':receipt['body_sha256']}],
+                        'slack_message_keys':['CTEST/p1234567890123456']}}, request_id='original')
+                observed = {**receipt, 'created_at':datetime.now(timezone.utc).isoformat()}
+                if variant == 'wrong-caller': observed['customer_url'] += '-other'
+                elif variant == 'wrong-body':
+                    observed['body'] += '\nChanged'
+                    observed['body_sha256'] = escalations.note_receipts.body_hash(observed['body'])
+                elif variant == 'old-note': observed['created_at'] = '2000-01-01T00:00:00Z'
+                result = {'status':'finished', 'session_id':'synthetic',
+                    'result':'The note is present and Slack was sent.',
+                    'escalation_evidence':{'observed_notes':[] if variant == 'prose' else [observed]}}
+                if variant == 'question': result['result'] += '\n\nWhich email should be kept?\n- One\n- Two'
+                elif variant == 'auth': result['blockers'] = ['opshub_auth_expired']
+                elif variant == 'source': result['source_refresh_required'] = True
+                elif variant == 'correction': result['correction_save'] = {'status':'blocked'}
+                elif variant == 'input': result['needs_input'] = True
+                checked = flows.execute('check again', lambda *args:result,
+                    workflow_id=first['workflow_id'], action='recheck', request_id='checked')
+                self.assertNotEqual(checked['workflow']['stage'], 'complete')
+                if variant not in pending: self.assertNotIn('posted_note', checked['workflow'])
+
     def test_unrelated_or_failed_contact_reads_are_not_live_receipts(self):
         receipt = native()['escalation_evidence']['posted_notes'][0]
         value = live_note(receipt)

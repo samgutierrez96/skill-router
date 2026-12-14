@@ -844,6 +844,38 @@ class NotesChatTests(unittest.TestCase):
         self.assertEqual(response['notes_chat']['call_id'], original['call_id'])
         self.assertEqual(self.chat.state['loaded_instruction_revision'], 'revision-two')
 
+    def test_duplicate_correction_refresh_keeps_original_call_and_posting_pending(self):
+        self.submit_note(post=True, result={'status':'partial',
+            'result':NOTE + '\n\nNot posted. The second profile has no removable phone.'})
+        original = self.chat.public()
+        requests = list(self.chat.state['requests'])
+        correction = ('These two retained profiles are duplicates for Alex Example. '
+                      'Merge into the selected alex@example.invalid profile; retain the original caller number.')
+        result = {'status':'finished', 'thread_id':'native-one',
+                  'source_attachment_sha256':'checked-current-merge-source',
+                  'result':NOTE + '\n\nNot posted. Admin merge verified; survivor contact cleanup remains blocked.'}
+        payload = {'notes_chat_id':original['id'], 'notes_call_id':original['call_id'],
+                   'notes_action':'follow_up', 'request_id':'bound-duplicate-correction'}
+        with patch.object(server, '_notes_chat', self.chat), \
+             patch.object(server, 'notes_revision', return_value='corrected-merge-revision'), \
+             patch.object(server, 'run_owned_project', return_value=result) as native:
+            response = server.execute_notes_chat(correction, payload)
+            repeated = server.execute_notes_chat(correction, payload)
+        self.assertEqual(native.call_count, 1, 'A duplicate continuation cannot replay the action')
+        self.assertEqual(native.call_args.args[0], correction, 'Forward the exact operator correction')
+        self.assertEqual(native.call_args.kwargs['resume_thread'], 'native-one')
+        merge = next(row for row in server.load_registry() if row['id'] == 'xa-admin-account-merge')
+        self.assertIn(server.resolve_source(merge['source']), native.call_args.kwargs['native_refresh_sources'])
+        self.assertTrue(native.call_args.kwargs['attach_source'])
+        self.assertEqual(response['notes_chat']['id'], original['id'])
+        self.assertEqual(response['notes_chat']['call_id'], original['call_id'])
+        self.assertEqual(self.chat.state['requests'], requests + ['bound-duplicate-correction'])
+        self.assertTrue(response['task_post_requested'])
+        self.assertTrue(response['notes_chat']['attention'])
+        self.assertEqual(response['status'], 'partial', 'A merge alone is not a note-post receipt')
+        self.assertNotIn('post_receipt', response)
+        self.assertEqual(response, repeated)
+
     def test_new_call_rotates_settled_stale_session_without_replaying(self):
         self.submit_note(request='completed-request')
         original = self.chat.public()

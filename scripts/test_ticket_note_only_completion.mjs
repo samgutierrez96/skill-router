@@ -67,27 +67,27 @@ try{
   await page.evaluate(ticket=>openTicket(ticket),ticket);
   const completion=page.locator('[data-ticket-completion]'),notePanel=page.locator('#ticket-note-status');
   const row=page.locator(`[data-conversation-key="ticket:${ticket}"]`);
-  await page.locator('.ticket-submit-completed').waitFor();
+  const unsent=page.locator('[data-ticket-reply-unsent]');
+  await unsent.waitFor();
   await page.waitForFunction(()=>document.querySelector('#ticket-note-status')?.dataset.state==='confirmed');
-  assert.match(await completion.innerText(),/✓ Ticket complete.*Solved in Zendesk/s);
+  assert.equal(await page.locator('.ticket-submit-completed').count(),0,'A solved ticket with the saved reply unsent is not complete');
+  assert.match(await unsent.innerText(),/Solved in Zendesk · customer reply not verified/);
   assert.match(await notePanel.innerText(),/✓ OpsHub note verified/);
   assert.match(await row.innerText(),/OpsHub note.*Verified in OpsHub/s);
   assert.equal(await row.locator('[data-workflow="escalations"]').count(),0);
   assert.equal(await page.locator('#escalation-controls').isVisible(),false);
   assert.equal(await page.locator('#ticket-escalate').isVisible(),false);
-  assert.equal(await page.locator('[data-next-open]').isVisible(),true);
-  assert.equal(await page.locator('#output .copy-card:visible').count(),0,'Old drafts do not obscure the finished ticket');
+  assert.equal(await page.locator('[data-next-open]').isVisible(),false,'The unsent reply stays the open action, not another ticket');
+  assert.ok(await page.locator('#output .copy-card:visible').count()>=1,'The unsent draft stays visible');
   assert.deepEqual(await page.evaluate(()=>TicketSubmit.instance.draftDeliveryState().confirmed),[],
     'A posted OpsHub note and Solved status never invent a customer-send or internal-note receipt');
   await page.locator('#query').fill('Preserve my unsent follow-up.');
-  await completion.getByRole('button',{name:'View previous drafts & context',exact:true}).click();
   assert.equal(await page.locator('#output .copy-card pre').first().textContent(),reply);
-  assert.match(await page.locator('.ticket-completion-history').innerText(),/Sending of the saved reply draft is not verified/);
+  assert.match(await unsent.innerText(),/missing receipt does not prove the reply was not sent/);
   assert.equal(await page.locator('#query').inputValue(),'Preserve my unsent follow-up.');
-  await completion.getByRole('button',{name:'Hide previous drafts',exact:true}).click();
   const refresh=()=>page.evaluate(()=>refreshTicketStatuses(true));
   ticketStatus='closed';await refresh();
-  assert.match(await completion.innerText(),/Closed in Zendesk/);
+  assert.match(await unsent.innerText(),/Closed in Zendesk · customer reply not verified/);
   assert.equal(await page.locator('#escalation-controls').isVisible(),false);
   await page.evaluate(()=>{selectedXaRoute='xa-quick-slack';syncWorkspace();});
   assert.equal(await page.locator('#escalation-controls').isVisible(),true,
@@ -97,7 +97,7 @@ try{
   for(const theme of ['light','dark'])for(const width of [1440,390]){
     await page.setViewportSize({width,height:900});await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);
     await page.locator('.conversation-body').evaluate(node=>{node.scrollTop=0;});
-    assert.equal(await completion.isVisible(),true);assert.equal(await notePanel.isVisible(),true);
+    assert.equal(await unsent.isVisible(),true);assert.equal(await notePanel.isVisible(),true);
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
     if(process.env.NOTE_ONLY_COMPLETION_SCREENSHOTS)await page.screenshot({path:await artifactPath(`note-only-${theme}-${width}.png`),animations:'disabled'});
   }
@@ -105,16 +105,17 @@ try{
   assert.equal(await page.evaluate(()=>activeTicket),ticket);
   assert.equal(await page.locator('#query').inputValue(),'Preserve my unsent follow-up.');
   ticketStatus='open';await refresh();
-  await page.waitForFunction(()=>!document.querySelector('[data-ticket-completion]'));
+  await page.waitForFunction(()=>!document.querySelector('[data-ticket-completion]')&&!document.querySelector('[data-ticket-reply-unsent]'));
   assert.equal(await page.locator('#escalation-controls').isVisible(),true,'Real action controls return for an open ticket');
   assert.equal(await page.locator('#ticket-escalate').isVisible(),true);
   assert.equal(await page.locator('#output .copy-card pre').first().textContent(),reply);
   assert.equal(await notePanel.getAttribute('data-state'),'confirmed','Reopening cannot erase the independent verified note');
-  ticketStatus='solved';await refresh();await page.locator('.ticket-submit-completed').waitFor();
+  ticketStatus='solved';await refresh();await unsent.waitFor();
   unavailable=true;await refresh();
   assert.equal(await completion.count(),0,'Unavailable live status does not establish ticket completion');
+  assert.equal(await unsent.count(),0,'Unavailable live status cannot keep the unsent blocker either');
   assert.equal(calls.filter(call=>call.path==='/api/run'||/correction|stop|resume/.test(call.path)).length,0);
   assert.ok(calls.filter(call=>call.path==='/api/zendesk-submit').every(call=>['options','receipts'].includes(call.payload.action)));
   assert.deepEqual(errors,[]);
-  console.log('PASS: note-only Solved/Closed completion, no false escalation, independent note/send evidence, preserved drafts/composer, reopen/unavailable status, two themes/widths and zero actions.');
+  console.log('PASS: note-only Solved/Closed unsent-reply blocker, no false escalation, independent note/send evidence, preserved drafts/composer, reopen/unavailable status, two themes/widths and zero actions.');
 }finally{await browser.close();server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}

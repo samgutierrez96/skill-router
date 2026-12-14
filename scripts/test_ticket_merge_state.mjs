@@ -14,6 +14,15 @@ const row=(id,state='ready',extra={})=>({approval_id:id.repeat(32),state,
   follow_up:{state:state==='completed'?'decision':'waiting_merge'},...extra});
 
 {
+  const merge=client(),before=row('f','completed',{revision:2,result:{source_ticket_id:source,target_ticket_id:target,
+    source_status:'closed',private_reciprocal_notes_verified:true}});
+  merge.remember(before);merge.remember({...before,revision:4,follow_up:{state:'done'}});
+  merge.remember({...before,revision:3,follow_up:{state:'ready'}});
+  assert.equal(merge.currentFor(target).follow_up.state,'done','A late saved-history read cannot downgrade submission confirmation');
+  assert.equal(merge.pendingFor(target),null);
+}
+
+{
   const merge=client(),old=row('a'),current=row('b');
   merge.remember(old);merge.remember(current);merge.remember({...current,state:'completed',follow_up:{state:'decision'}});
   assert.equal(merge.gateFor(target),null,'Superseded previews must not block a verified destination');

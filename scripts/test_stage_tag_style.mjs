@@ -119,4 +119,20 @@ assert.equal(preliminary.label,'Estimated');assert.equal(preliminary.color,'viol
 assert.equal(stageTagDescriptor(recordContext(acquisitionBase.replace(/\/acquisition\)/g,')').replace('Current stage: Sold','Current stage: Sent, Estimated')))?.color,'violet','Exact comma-separated legacy pairs work with generic property links too');
 assert.equal(stageTagDescriptor(propertyContext('RESALE_BUYER_OFFER','Contingencies Released'))?.color,'emerald','Resale keeps its own palette');
 assert.equal(stageTagDescriptor(recordContext(acquisitionBase.replace('Current stage: Sold','Current stage: Accepted')+'\nStage tag scope: acquisition-header'))?.transport,undefined,'Accepted is its own state, not an invented Sent/Final pair');
-console.log('Stage tag styling: 61 typed status combinations, 14 acquisition header states, exact preliminary pair and source-bound legacy flip headers passed with source isolation and unchanged saved facts.');
+// Full verified flip-header palette (flipStatusDisplay.ts @7990932d, re-checked
+// December 8, 2026): the source label/color map is side-independent, so a
+// Resale-side flip label uses the same palette as Acquisition under `scope: flip`.
+for(const [stage,color]of [['Offer Requested','gray'],['Offered','sky'],['Acq Accepted','sky'],['In Contract','blue'],['Contingencies Released','blue'],['Early Access','violet'],['Late Checkout','violet'],['Pre-Renovation','amber'],['In Renovation','amber'],['Pre-Listing','orange'],['Listed','orange'],['Resale In Contract','teal'],['Resale CR','teal'],['Sold','emerald'],['Sold (Brokerage)','emerald'],['Expired','red'],['Withdrawn','red'],['Denied','red'],['Unqualified','gray'],['Undefined','gray'],['Acq Accepted (LWOD)','sky'],['Referred to Marketplace','gray'],['3P Resale In Contract','teal'],['3P Resale CR','teal'],['3P Sold','emerald'],['3P Sold (Backed)','emerald']]){
+  const current=recordContext(base.replace('Current stage: Sold','Current stage: '+stage)+'\nStage tag scope: flip');
+  const before=JSON.stringify(current);
+  const descriptor=stageTagDescriptor(current);
+  assert.equal(descriptor?.color,color,'Flip header: '+stage);
+  assert.equal(descriptor?.scope,'flip');
+  assert.equal(descriptor?.profile,'FLIP');
+  assert.equal(JSON.stringify(current),before,'Flip color matching is non-mutating');
+}
+assert.equal(stageTagDescriptor(recordContext(base.replace('Current stage: Sold','Current stage: Resale In Contract')+'\nStage tag scope: flip'))?.key,'resale-in-contract');
+assert.equal(stageTagDescriptor(recordContext(base.replace('Current stage: Sold','Current stage: Resale In Contract')+'\nStage tag scope: flip\nStage PE type: INVENTORY')),null,'A conflicting process type still fails closed');
+assert.equal(stageTagDescriptor(recordContext(base.replace('Current stage: Sold','Current stage: Resale In Contract')+'\nStage tag scope: flip\nStage PE type: DIRECT_OFFER')),null,'A resale flip stage cannot claim the acquisition mislabel recovery');
+assert.equal(stageTagDescriptor(recordContext(base.replace('Current stage: Sold','Current stage: Under contract')+'\nStage tag scope: flip')),null,'Unverified flip labels stay neutral');
+console.log('Stage tag styling: 61 typed status combinations, 14 acquisition header states, 26 verified flip header states, exact preliminary pair and source-bound legacy flip headers passed with source isolation and unchanged saved facts.');

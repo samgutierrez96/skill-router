@@ -93,6 +93,20 @@ class EscalationNoteStatusTests(unittest.TestCase):
         self.assertEqual([args.get('operation_name',name) for name,args in self.calls],
             ['list_customers','GetRespondToSmsCustomer','SearchAcqNotes'])
 
+    def test_current_receipt_can_be_checked_with_archived_prior_version(self):
+        current={'note_id':'observed-note','customer_url':CUSTOMER_URL,
+            'body':NOTE_BODY,'body_sha256':note_receipts.body_hash(NOTE_BODY)}
+        self.flow.update(prior_outcome={'stage':'complete','posted_note':{
+            **current,'note_id':'earlier-note','body':NOTE_BODY.replace('Answered the question.', 'Earlier wording.'),
+            'body_sha256':note_receipts.body_hash(NOTE_BODY.replace('Answered the question.', 'Earlier wording.'))}},
+            state={'stage':'prepared','posted_note':current})
+        server._chat_history.items['saved-request']['data'].update(result=NOTE,
+            workflow=copy.deepcopy(self.flow['state']))
+        result=self.check()
+        self.assertEqual(result['state'],'confirmed')
+        self.assertEqual(result['run']['data']['workflow']['posted_note']['note_id'],'observed-note')
+        self.assertTrue(self.flow['prior_outcome'],'Keep the original audit receipts')
+
     def test_saved_preview_with_unfilled_link_confirms_the_formatter_filled_post(self):
         # The retained preview left Follow Up Link unfilled; the posted note on
         # OpsHub carries the evidenced Slack link the owner's formatter wrote.

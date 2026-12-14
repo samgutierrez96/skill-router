@@ -1,5 +1,69 @@
 # Related-ticket merge-review discovery
 
+## Reviewed different-requester completion, December 8, 2026
+
+Router protocol 4 opts into the configured connector's requester review without
+changing the preserved source/destination direction. A read-only preview verifies
+the actual `settings.active_features.allow_ccs` setting and reads the two exact
+user identities. Both names and an email or phone are required. It shows those
+contacts and the exact people who would be added as CCs, including the source
+requester when not already on the continuing ticket. Same-property or same-message
+matching is not an inferred operator approval and does not rewrite profiles.
+
+The shared merge dialog keeps separate requester-identity, added-recipient and
+irreversible-closure approvals. The server binds the ordered requester pair to
+the saved chat/version, selected direction, private reason and connection;
+confirmation revalidates current identities, CC availability, approved IDs and
+both ticket timestamps. Fresh/changed reviews reset consent. Existing brand,
+organization, closed/unsupported-ticket and durable no-replay gates remain.
+Private reciprocal comments and source-closure verification remain mandatory.
+The destination status/assignment stays unchanged, with no extra public response.
+
+A solved source may be reopened only through the separate explicit control,
+after requester review where needed. A solved destination is eligible and stays
+solved. Reopening neither approves nor submits the merge. Lost responses keep
+their existing bound read-only recovery. A missing connector schema is rejected
+before tool execution; current rejection details remain visible in the dialog.
+
+The new health capability is `zendesk_merge_requesters:1`; legacy review protocol
+3 is retained. Updated controls choose protocol 4 only when the running service
+advertises it. Backend activation needs an authorized idle restart, followed by
+an operator-safe refresh. No live request is replayed by activation or opening.
+The connector source remains owned by superdojo, not duplicated in Router.
+
+Regression: `test_zendesk_merge_review.py`, `test_zendesk_merge.py`,
+`test_merge_connector.py`, `test_ticket_merge_requesters.mjs` and the existing
+direction/default/verification suites. Tests use synthetic people, fixture-only
+transports and isolated headless browsers. The connector's own `tests/test_merge.py`
+covers actual merge request construction, wrappers, CCs, identity/read failures,
+separate reopening, private receipts and no replay. No live merge was performed.
+
+## Retain the latest-reply destination, December 8, 2026
+
+The Suggested ticket merge card's exact source and destination now prefill the
+dialog unchanged, whether the current ticket is the source or the destination.
+Conflicting or missing creation dates cannot flip that selection. Every dialog
+preview sends `prefer_newer:false`, including the initial review, refreshes and
+operator changes. Existing source eligibility, separate reopening, privacy
+approval, exact-pair confirmation and uncertain-action recovery guards remain.
+Opening the card still performs no action, and no destination is reopened by a
+merge. Labels describe source/destination rather than asserting relative age.
+
+The inventory-owned Zendesk merge recipe and desktop merge skill define the
+continuing ticket as the eligible conversation with the latest verified public
+reply, from the customer or Support. Creation time, IDs, internal notes and
+assignment updates are not reply chronology. Missing or tied chronology remains
+an owning-workflow direction question. Router preserves that recommendation;
+it does not create a second matching-policy implementation.
+
+This supersedes the creation-date default and first-review reordering below.
+The neutral related-ticket picker retains provisional current-ticket selections
+for operator review, not a verified latest-reply recommendation. Protocol 3 and
+the backend remain compatible; this client correction needs only an operator-safe
+page refresh. No live ticket operation, working-browser refresh or service
+restart is part of this maintenance. Regression:
+`node scripts/test_ticket_merge_direction.mjs` with Playwright on `NODE_PATH`.
+
 ## Newer-ticket default and complete reviewed action — December 4, 2026
 
 Opening the merge dialog remains inert, but known two-ticket selections now

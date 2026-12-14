@@ -191,6 +191,32 @@
       #workflow-panel .reply-decision legend { font-weight:500; }
       #workflow-panel .reply-decision button { font-weight:400; white-space:normal; word-break:normal; transform:none; transition:background-color .15s,border-color .15s; }
       .reply-decision-help { flex-basis:100%; margin:0; font-size:14px; color:var(--text-muted,#736D68); }
+      /* Snapshot of the matched/duplicate profiles already named in the pending workflow. */
+      .profile-snapshot { flex:1 1 100%; min-width:0; margin:0; white-space:normal; }
+      .profile-snapshot-header { display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:6px 12px; }
+      .profile-snapshot h3 { margin:0; font-size:13px; font-weight:500; color:var(--text-strong,#21201F); }
+      .profile-snapshot-count { padding:2px 7px; border:1px solid var(--line); border-radius:99px; color:var(--text-muted,#736D68); font-size:10px; }
+      .profile-snapshot-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr)); gap:10px; margin-top:8px; }
+      .profile-snapshot-grid[data-profile-count="4"] { grid-template-columns:repeat(2,minmax(0,1fr)); }
+      @media (max-width:700px) { .profile-snapshot-grid[data-profile-count="4"] { grid-template-columns:minmax(0,1fr); } }
+      .profile-snapshot-row { display:flex; flex-direction:column; min-width:0; padding:12px 14px; border:1px solid var(--border-strong,#DEDAD7); border-radius:8px; background:var(--surface-warm,#FAF8F7); }
+      .profile-snapshot-record-header { display:flex; align-items:center; gap:7px; margin-bottom:8px; }
+      .profile-snapshot-badge { display:grid; place-items:center; flex:none; width:23px; height:23px; border:1px solid var(--action-border,var(--line)); border-radius:7px; background:var(--action-surface,var(--surface)); color:var(--channel-ink,var(--text-accent,#002F93)); font-size:10px; font-weight:500; font-variant-numeric:tabular-nums; }
+      .profile-snapshot-row strong { display:block; margin-bottom:8px; color:var(--text-strong,#21201F); font-size:14px; font-weight:500; overflow-wrap:anywhere; }
+      .profile-snapshot-role,.profile-snapshot-index { min-width:0; color:var(--text-muted,#736D68); font-size:10px; line-height:1.5; }
+      .profile-snapshot-row dl { display:grid; gap:7px; margin:0; }
+      .profile-snapshot-row dl > div { display:grid; grid-template-columns:42px minmax(0,1fr); align-items:baseline; gap:8px; }
+      .profile-snapshot-row dl > div + div { padding-top:7px; border-top:1px solid var(--line); }
+      .profile-snapshot-row dt { margin:0; color:var(--text-muted,#736D68); font-size:11px; }
+      .profile-snapshot-row dd { margin:0; color:var(--text-strong,#21201F); font-size:13px; line-height:1.5; overflow-wrap:anywhere; white-space:pre-line; font-variant-numeric:tabular-nums; }
+      .profile-snapshot-row [data-contact="email"] dd:not([data-missing="true"]) { color:var(--text-accent,#002F93); font-weight:500; }
+      .profile-snapshot-row dd[data-missing="true"] { color:var(--text-muted,#736D68); }
+      #workflow-panel .profile-snapshot-note { margin:7px 0 0; color:var(--text-muted,#736D68); font-size:11px; overflow-wrap:anywhere; }
+      .profile-snapshot-row a { flex:none; margin-left:auto; color:var(--text-accent,#002F93); font-size:11px; text-decoration:none; }
+      .profile-snapshot-row a:hover { text-decoration:underline; }
+      .profile-snapshot-row a:focus-visible { outline:2px solid var(--focus-accent,#0040E6); outline-offset:3px; }
+      [data-workflow-blocker] .review-profile-link { color:var(--text-accent,#002F93); text-decoration:underline; text-underline-offset:2px; }
+      [data-workflow-blocker] .review-profile-link:focus-visible { outline:2px solid var(--focus-accent,#0040E6); outline-offset:3px; }
       .original-question-response summary { cursor:pointer; color:var(--text-muted,#736D68); font-size:13px; }
       .original-question-response[open] summary { margin-bottom:12px; }
       .workflow-panel label { display:block; font-size:14px; margin-top:16px; }
@@ -445,7 +471,7 @@
       .previous-ticket-response { margin:10px 0; font-size:12px; color:var(--text-muted,#736D68); }
       .previous-ticket-response>summary { cursor:pointer; }
       #output[data-stale-ticket-draft="true"] .copy-card,
-      #output[data-stale-ticket-draft="true"] > .ticket-merge-notice,
+      #output[data-stale-ticket-draft="true"] > .ticket-merge-notice:not([data-ticket-merge-result]),
       #output[data-stale-ticket-draft="true"] > .operator-context { display:none !important; }
       .ticket-priority { min-width:0; }
       .ticket-priority[hidden] { display:none; }
@@ -702,7 +728,6 @@
       .reply-name-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; margin-top:12px; }
       .ticket-record-context { grid-column:1 / -1; margin:0 0 16px; padding:16px 18px; border:1px solid var(--line); border-radius:12px; background:var(--surface); font-size:13px; line-height:1.5; overflow-wrap:anywhere; }
       .ticket-record-context p { margin:0; }
-      .ticket-record-context-empty { padding:0; border:0; background:transparent; margin-bottom:10px; }
       .ticket-record-caption, .ticket-record-missing { color:var(--muted); font-size:12px; }
       .ticket-record-heading { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px 16px; margin-bottom:14px; }
       .ticket-record-brand { display:flex; align-items:center; gap:8px; font-size:12px; font-weight:500; color:var(--muted); }
@@ -717,6 +742,7 @@
       .ticket-record-stage [data-stage-color="sky"] { --opshub-tag-ink:oklch(58.8% .158 241.966); --opshub-tag-dark-ink:oklch(74.6% .16 232.661); --opshub-tag-fill:oklch(68.5% .169 237.323); }
       .ticket-record-stage [data-stage-color="blue"] { --opshub-tag-ink:oklch(54.6% .245 262.881); --opshub-tag-dark-ink:oklch(70.7% .165 254.624); --opshub-tag-fill:oklch(62.3% .214 259.815); }
       .ticket-record-stage [data-stage-color="orange"] { --opshub-tag-ink:oklch(64.6% .222 41.116); --opshub-tag-dark-ink:oklch(75% .183 55.934); --opshub-tag-fill:oklch(70.5% .213 47.604); }
+      .ticket-record-stage [data-stage-color="teal"] { --opshub-tag-ink:oklch(60% .118 184.704); --opshub-tag-dark-ink:oklch(77.7% .152 181.912); --opshub-tag-fill:oklch(70.4% .14 182.503); }
       .ticket-record-stage [data-stage-color="red"] { --opshub-tag-ink:oklch(57.7% .245 27.325); --opshub-tag-dark-ink:oklch(70.4% .191 22.216); --opshub-tag-fill:oklch(63.7% .237 25.331); }
       .ticket-record-stage [data-stage-color="gray"] { --opshub-tag-ink:oklch(55.1% .027 264.364); --opshub-tag-dark-ink:oklch(70.7% .022 261.325); --opshub-tag-fill:oklch(55.1% .027 264.364); }
       .ticket-record-stage [data-stage-color] { color:var(--opshub-tag-ink); background:color-mix(in oklab,var(--opshub-tag-fill) 10%,transparent); border-radius:999px; }
@@ -833,6 +859,7 @@
         <small id="ticket-inbox-sync-status" role="status" hidden></small>
         <div class="history-search"><label class="visually-hidden" for="history-search">Search all conversations and workflows (⌘K)</label><input type="search" id="history-search" placeholder="Search chats & workflows…" autocomplete="off" aria-controls="request-list"><button id="history-search-clear" type="button" aria-label="Clear history search" hidden>×</button></div>
         <label class="visually-hidden" for="history-filters">Filter saved conversations</label><select class="history-filter-select" id="history-filters" aria-label="Filter saved conversations" title="Counts are matching conversations, not completed actions. A conversation can involve several workflows; text-only mentions are not confirmation."><option value="all">All conversations</option></select>
+        <p id="history-star-status" role="status" aria-live="polite"></p>
         <section class="request-activity" id="request-activity" aria-label="Conversations">
           <h2 id="request-activity-title">Conversations</h2>
           <div class="history-list-tools"><p id="history-search-status" role="status" aria-live="polite"></p><span id="history-pull-status" role="status" aria-live="polite" hidden></span><button type="button" id="history-refresh" aria-label="Refresh inbox and replies" title="Refresh inbox and replies. At the top of the list, pull down or keep scrolling up and hold to refresh." aria-controls="request-list"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5M6 7a7 7 0 0 1 12-1l2 6M4 12l2 6a7 7 0 0 0 12-1"/></svg><span>Refresh</span></button></div>
@@ -1037,6 +1064,7 @@
       <section class="workflow-panel" id="workflow-panel" hidden aria-label="Current workflow actions">
         <h2 id="workflow-heading">Escalation</h2>
         <p id="workflow-reply-status" role="status" aria-live="polite" hidden></p>
+        <div id="workflow-review-outcome"></div>
         <div class="workflow-panel-body" id="workflow-panel-body" tabindex="0" role="region" aria-label="Workflow questions and reply options">
         <details id="workflow-context" open>
         <summary>Status & links</summary>
@@ -1150,6 +1178,8 @@
     <script src="/ticket-note-submit.js"></script>
     <script src="/ticket-submit.js"></script>
     <script src="/ticket-merge.js"></script>
+    <script src="/ticket-status-summary.js"></script>
+    <link rel="stylesheet" href="/ticket-status-summary.css">
     <link rel="stylesheet" href="/escalation-destination.css" />
     <script src="/escalation-destination.js"></script>
     <script src="/ticket-note-status.js"></script>
@@ -1175,6 +1205,7 @@
       let nativeProjectAvailable = typeof window === 'undefined';
       let mergeFollowupAvailable = false;
       let mergeReviewAvailable = false;
+      let mergeRequesterReviewAvailable = false;
       let automaticMessageDraftsAvailable = false;
       let ticketEscalationAvailable = typeof window === 'undefined';
       let ticketThreadUpdatesAvailable = typeof window === 'undefined';
@@ -1892,7 +1923,9 @@
           const row = conversationRows().find(item=>item.ticketId === chat.ticket_id);
           const historyRuns = row?.threadRuns || [...requestRuns().values()]
             .filter(run => String(run.ticketId) === String(chat.ticket_id));
-          ConversationView.renderHistory(turns, chat, historyRuns.map(run=>({...run,ticketThreadId:chat.ticket_id})), copyText);
+          const merged_chats=(row?.mergedTicketIds||[]).filter(id=>id!==chat.ticket_id)
+            .map(id=>ticketChatFor({ticket_id:id})).filter(Boolean);
+          ConversationView.renderHistory(turns, {...chat,merged_chats}, historyRuns.map(run=>({...run,ticketThreadId:chat.ticket_id})), copyText);
           ConversationView.renderSnapshot(document.querySelector('#conversation-snapshot'), chat.conversation_snapshot, chat.ticket_id);
         }
         if (!sameTicket) document.querySelector('#ticket-history').open = false;
@@ -1939,7 +1972,7 @@
                 renderCorrectionSave(last.correction_save);
                 offerSourceCorrection({route:'zendesk', ticket_id:data.ticket_chat.ticket_id, result:last.text,
                   correction_save:last.correction_save, draft_edit:last.draft_edit, draft_edit_draft:last.draft_edit_draft});
-              }
+              } else renderMergeOnlyConversation(data.ticket_chat);
               restoreLatestTicketAnswer(data.ticket_chat, last);
               restoreTicketDraftTime(data.ticket_chat, last);
             }
@@ -1981,7 +2014,7 @@
             renderCorrectionSave(last.correction_save);
             offerSourceCorrection({route:'zendesk', ticket_id:number, result:last.text,
               correction_save:last.correction_save, draft_edit:last.draft_edit, draft_edit_draft:last.draft_edit_draft});
-          }
+          } else renderMergeOnlyConversation(cached);
           restoreLatestTicketAnswer(cached, last);
           restoreTicketDraftTime(cached, last);
           renderNotesChat(); renderRequestActivity();
@@ -2148,7 +2181,7 @@
             : [`Ticket #${activeTicket} opened.`, 'No draft is displayed. Choose Draft reply to prepare a customer reply and internal note; nothing will be sent or posted.']
           : welcome[route] || ['Let’s take care of it.', 'Add the details below to get started.'];
         const loadState = document.querySelector('#ticket-load-state');
-        loadState.hidden = !load;
+        loadState.hidden = !load?.loading && !load?.error;
         document.querySelector('#ticket-load-message').textContent = load?.error
           ? `Could not load ticket #${activeTicket}: ${load.error} Existing work is preserved. Nothing was sent or posted.`
           : load?.loading ? `Loading saved conversation for ticket #${activeTicket}…` : '';
@@ -2334,6 +2367,9 @@
         if (panel.hidden) return;
         const check = requestRuns.noteChecks?.get(run.id);
         const own = check?.version === run.updatedAt ? check : null;
+        // No note was composed yet. The workflow already displays the actual
+        // prerequisite blocker; an automatic no-op check is not another error.
+        if (own?.state === 'not_prepared' && !own.pending) {panel.hidden = true; return;}
         panel.dataset.state = own?.pending ? 'checking' : own?.state || 'waiting';
         document.querySelector('#note-status-message').textContent = own?.message
           || 'Checking OpsHub note status automatically…';
@@ -3151,7 +3187,8 @@
         if (!workState.hidden) statuses.unshift('Request in progress — result not final.');
         if (statuses.length) sections.push('Current status / questions:\n' + [...new Set(statuses)].join('\n'));
         if (output.classList.contains('visible')) {
-          const outcomes = [...output.querySelectorAll('[data-workflow-blocker], [data-context-answer], [data-incomplete-answer], [data-ticket-draft-saved]')]
+          const outcomes = [...output.querySelectorAll('[data-workflow-blocker], [data-context-answer], [data-incomplete-answer], [data-ticket-draft-saved], [data-ticket-status-summary] > [role="status"]'),
+            ...document.querySelectorAll('#workflow-review-outcome [data-workflow-blocker]')]
             .filter(visible).map(node => node.innerText.trim()).filter(Boolean);
           if (outcomes.length) sections.push('Result status / blocker:\n' + [...new Set(outcomes)].join('\n'));
           // Include every current deliverable, even an inactive draft tab, in
@@ -3255,9 +3292,12 @@
       async function openMergeFollowupDraft(data,kind) {
         const owner=activeTicket,target=String(data.selection.target_ticket_id);
         if(!['ready','submission_unconfirmed','done'].includes(data.follow_up?.state))return;
+        if(outputHasEdits||output.querySelector('[data-unsaved-draft="true"]'))
+          throw Error('The reply is saved on the continuing ticket. Finish or save your current draft edits before opening it. Nothing was sent.');
+        const version=outputVersion;
         const loaded=data.followup_ticket_chat?{ticket_chat:data.followup_ticket_chat}
           :await saveRequest('ticket-chats',{ticket_id:target});
-        if(activeTicket!==owner)return;
+        if(activeTicket!==owner||outputVersion!==version)return;
         const chat=loaded.ticket_chat,draft=savedTicketDraft(chat);
         if(!chat||String(chat.ticket_id)!==target)throw Error('The continuing ticket did not match this handoff. Nothing was sent.');
         if(data.follow_up.state==='ready'&&draft?.request_id!==data.follow_up.request_id)
@@ -3270,13 +3310,14 @@
       }
 
       function showMergeFollowup(data) {
-        output.querySelector('[data-destination-merge-followup]')?.remove();
-        if(!data||String(data.selection?.target_ticket_id)!==activeTicket)return;
-        if(['decision','ready','done','done_no_response'].includes(data.follow_up?.state))return;
-        const host=document.createElement('section');host.className='ticket-merge-notice';host.dataset.destinationMergeFollowup='true';
-        output.prepend(host);window.TicketMerge?.remember(data);
-        window.TicketMerge?.followup(host,data,{apiBase:API_BASE,getCurrentTicket:()=>activeTicket,
-          onState:()=>TicketSubmit.instance?.refreshActions?.(),onDraftReady:openMergeFollowupDraft});
+        if(data)showTicketMergeOutcome(data);
+      }
+
+      function renderMergeOnlyConversation(chat) {
+        const merge=window.TicketMerge?.currentFor(chat.ticket_id);
+        if(!merge||activeTicket!==chat.ticket_id||runInFlight||outputHasEdits)return;
+        renderedTicket=chat.ticket_id;output.className='output visible';output.replaceChildren();
+        showTicketMergeOutcome(merge);
       }
 
       function renderTicketMergeNotice(recommendation, ticketId, review = null) {
@@ -3343,8 +3384,43 @@
         } else notice.append(make('p','The direction needs review. Do not merge until the exact source and destination are clear.','merge-summary'));
         let detail = plain.replace(/^\s*(?:#{1,6}\s*)?(?:Possible ticket merge|Operator appendix)\s*:?\s*$/gim,'')
           .replace(/^\s*Possible ticket merge\s*:\s*/i,'').trim();
-        if (direction) detail = detail.replace(direction[0],'').replace(/^\s*(?:Direction:)?\s*[:.;—-]?\s*/i,'');
-        notice.append(make('p',detail,'merge-summary'));
+        if (direction) {
+          const escapeRegExp = value => value.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+          // Remove the direction plus a label left orphaned in front of it, so
+          // "Suggested #1 → #2, which contains ..." does not leave "Suggested ,".
+          detail = detail.replace(new RegExp('(?:\\b(?:Direction|Suggested|Suggestion|Recommendation|Recommended|Destination|Source|Merge|Retain|Keep)\\s*:?\\s*)?' + escapeRegExp(direction[0])), '')
+            .replace(/^\s*[:.;,—-]+\s*/,'').trim();
+        }
+        // The record banner already displays the retained case fields; collapse
+        // them here instead of repeating a text wall. Display cleanup is
+        // text-only: markdown links become their labels and raw enum
+        // parentheticals drop out. Recommendation markup never becomes HTML.
+        const cleanLine = value => value
+          .replace(/\[([^\]]+)\]\((?:https?:)?[^)\s]+\)/g,'$1')
+          .replace(/\s*\([a-z][a-z0-9_]*_[a-z0-9_]+\)/g,'')
+          .trim();
+        const fieldLine = /^(?:OpsHub (?:customer|property)|Contact role|Caller role|Caller type|Customer role|Transaction side|Current stage|Stage checked|Stage evidence|Stage tag scope|Stage tag|Stage PE type|Record lookup checked)\s*:/i;
+        const contextLines = [], summaryLines = [];
+        for (const rawLine of detail.split(/\r?\n/)) {
+          const line = cleanLine(rawLine);
+          if (!line) continue;
+          (fieldLine.test(line) ? contextLines : summaryLines).push(line);
+        }
+        for (const line of summaryLines) {
+          const reason = line.match(/^(Why|Still needed|Next step|Disposition)\s*:\s*(.+)$/i);
+          if (reason) {
+            const row = make('p',null,'merge-summary merge-reason');
+            row.append(make('strong',reason[1] + ':'),document.createTextNode(' ' + reason[2]));
+            notice.append(row);
+          } else notice.append(make('p',line,'merge-summary'));
+        }
+        if (contextLines.length) {
+          const context = make('details',null,'merge-context');
+          context.append(make('summary','Saved case context'));
+          const contextBody = make('div',null,'merge-context-body');
+          for (const line of contextLines) contextBody.append(make('p',line));
+          context.append(contextBody); notice.append(context);
+        }
         notice.append(make('p','A ticket merge closes the source and cannot be undone. Opening this card changes nothing; preview and confirmation are required.'));
         const guide = make('details'); guide.dataset.ticketMergeGuide = 'true';
         guide.append(make('summary','How to merge in Zendesk'));
@@ -3410,14 +3486,25 @@
           getCurrentTicket:()=>activeTicket,onDraftReady:openMergeFollowupDraft,
           canUseFollowup:()=>mergeFollowupAvailable,
           canUseReview:()=>mergeReviewAvailable,
+          canUseRequesterReview:()=>mergeRequesterReviewAvailable,
           onState:data=>{
             if (related && data.selection?.ticket_id===ticketId) {
               notice.dataset.mergeSource=data.selection.source_ticket_id;
               notice.dataset.mergeTarget=data.selection.target_ticket_id;
             }
-            syncTicketMergeState(data);TicketSubmit.instance?.refreshActions?.();renderRequestActivity();
+            syncTicketMergeState(data);
+            if(data.state==='completed')TicketSubmit.instance?.mergeCompleted?.(data);
+            else TicketSubmit.instance?.refreshActions?.();
+            renderRequestActivity();
           },
-          openTicket:ticket=>openTicket(ticket),onComplete:()=>{void refreshTicketStatuses(true);},
+          openTicket:ticket=>openTicket(ticket),onComplete:data=>{
+            TicketSubmit.instance?.mergeCompleted?.(data);void refreshTicketStatuses(true);
+            if(activeTicket===ticketId&&renderedTicket===ticketId){
+              const next=activeTicket===data.selection.target_ticket_id
+                ?document.querySelector('[data-ticket-disposition]'):output.querySelector('[data-merge-destination]');
+              next?.focus({preventScroll:true});
+            }
+          },
         });
         return notice;
       }
@@ -3456,20 +3543,32 @@
         if(data?.state!=='completed'||![data.selection?.source_ticket_id,data.selection?.target_ticket_id].includes(activeTicket)
           ||renderedTicket!==activeTicket)return;
         output.querySelector('[data-ticket-merge-result]')?.remove();
-        const result=document.createElement('p');result.className='ticket-merge-outcome';result.dataset.ticketMergeResult='true';
+        const result=document.createElement('section');result.className='ticket-merge-notice';result.dataset.ticketMergeResult='true';
         result.setAttribute('role','status');
-        result.textContent=`Merge verified · #${data.selection.source_ticket_id} closed → #${data.selection.target_ticket_id}. `;
-        if(activeTicket===data.selection.target_ticket_id)result.append('Continue with the normal reply controls below. Nothing additional was sent.');
-        else{
-          const button=document.createElement('button');button.type='button';button.textContent='Open continuing ticket';
-          button.addEventListener('click',()=>openTicket(data.selection.target_ticket_id));result.append(button);
-        }
+        const heading=document.createElement('strong');heading.textContent=`Merge verified · #${data.selection.source_ticket_id} → #${data.selection.target_ticket_id}`;
+        result.append(heading);
+        const detail=document.createElement('p');detail.textContent='Source closed. Both ticket histories stay in this conversation.';
+        result.append(detail);
+        const link=document.createElement('a');link.href='https://opendoor.zendesk.com/agent/tickets/'+data.selection.target_ticket_id;
+        link.target='_blank';link.rel='noopener noreferrer';link.textContent='View continuing ticket in Zendesk';result.append(link);
+        if(!['done','done_no_response','cancelled'].includes(data.follow_up?.state)){
+          const host=document.createElement('div');result.append(host);
+          window.TicketMerge?.followup(host,data,{apiBase:API_BASE,getCurrentTicket:()=>activeTicket,
+            onState:next=>{window.TicketMerge.remember(next);TicketSubmit.instance?.refreshActions?.();renderRequestActivity();},
+            onChange:showTicketMergeOutcome,onDraftReady:openMergeFollowupDraft});
+          if(data.result?.target_status==='solved'){
+            const warning=document.createElement('p');warning.className='ticket-merge-warning';
+            warning.textContent='The continuing ticket was already Solved. Your reply task is still pending. Nothing has been sent or reopened.';result.append(warning);
+          }
+        }else detail.textContent+=data.follow_up?.state==='done'?' Submission confirmed.':' No further response selected.';
         output.prepend(result);
       }
 
       function syncTicketMergeState(data) {
         if(!data)return;
-        window.TicketMerge?.remember(data);syncTicketMergePresentation();showTicketMergeOutcome(data);
+        window.TicketMerge?.remember(data);syncTicketMergePresentation();
+        const current=window.TicketMerge?.currentFor(activeTicket);
+        showTicketMergeOutcome(current?.approval_id===data.approval_id?current:data);
       }
 
       function mountTicketMergeNotice(context, ticket, draft = context) {
@@ -3494,11 +3593,13 @@
         for (const card of output.querySelectorAll('.copy-card')) card.syncDraftEditor?.();
       }
 
-      function renderOutput(text, route, hasNote = true, pending = null) {
+      function renderOutput(text, route, hasNote = true, pending = null, collapseOriginal = false) {
+        restoreCompactReviewOutput();
         rememberDraftView(true);
         ticketMergePlacement = null;
         ticketPriority.replaceChildren(); ticketPriority.hidden = true;
         const draftSource = text;
+        output.reviewSource = text;
         document.querySelector?.('#workflow-ticket-dialog')?.remove();
         document.querySelector?.('#ticket-merge-dialog')?.remove();
         output.dataset.draftPair = 'false';
@@ -3536,7 +3637,7 @@
           copy.textContent = 'Copy'; copy.setAttribute('aria-label','Copy response');
           copy.addEventListener('click', () => copyText(pre.textContent,copy));
           tools.append(copy);
-          if (pending || listedReplyDecisions(text).length > 1) {
+          if (pending || collapseOriginal || listedReplyDecisions(text).length > 1) {
             const original = document.createElement('details');
             original.className = 'original-question-response';
             const summary = document.createElement('summary');
@@ -3818,7 +3919,7 @@
             detail = detail.split(/\r?\n/).filter(line => {
               const plain = line.replace(/\*\*|`/g,'').trim().replace(/:$/,'');
               return !/^---\s+WORKFLOW TICKET\s+---$/.test(plain)
-                && !labels.has(plain) && line.trim() !== ticketDestination.trim();
+                && !labels.has(plain) && plain !== ticketDestination.replace(/\*\*|`/g,'').trim().replace(/:$/,'');
             }).join('\n').replace(/\n\s*\n+/g,'\n\n').trim()
               || 'Ticket fields are ready to copy. Sending and posting are not confirmed; verify the current state before retrying.';
           }
@@ -3851,6 +3952,7 @@
             fetchImpl: (url, options) => fetch(API_BASE + url, options)});
         }
         if (output.dataset.draftPair === 'true') mountDraftTabs(draftSource);
+        if(route==='zendesk')showTicketMergeOutcome(window.TicketMerge?.currentFor(draftOwner));
         if (typeof syncTicketReplyPresentation === 'function') syncTicketReplyPresentation();
       }
 
@@ -3912,9 +4014,14 @@
       workflowPanelBody.addEventListener('scroll', updateWorkflowScrollHint, {passive:true});
       new ResizeObserver(updateWorkflowScrollHint).observe(workflowPanelBody);
       function renderWorkflow(data) {
+        restoreCompactReviewOutput();
         data = restoreEscalationQuestion(data);
+        workflowPanel.reviewSource = data.result;
         renderWorkflowContent(data);
         const structuredFields = workflowForm.dataset.structuredFields === 'true';
+        const profileReview = Boolean(workflowButtons.querySelector('.profile-snapshot'));
+        workflowPanel.dataset.profileReview = String(profileReview);
+        if (profileReview && workflowHeading.textContent === 'Your input is needed') workflowHeading.textContent = 'Review profiles';
         // Saved escalation status is part of the case, not the writing panel.
         // Move the original guarded controls; never clone an action or turn a
         // presentation change into another workflow request.
@@ -3933,13 +4040,19 @@
           && /^Workflow ticket prepared\. After submitting it, click Post OpsHub note\.$/.test((data.workflow.message || '').trim());
         // The receipt-derived heading already states these two outcomes. Omit
         // only an empty/generic confirmation, never a case-specific blocker.
-        workflowMessage.hidden = Boolean(repeatedTicketHelp || overview && overviewReceipts.sent && overviewReceipts.posted
+        workflowMessage.hidden = Boolean(HistoryView.settledEscalationSourceSave(data) || repeatedTicketHelp || overview && overviewReceipts.sent && overviewReceipts.posted
           && !HistoryView.pendingOutcome(data)
           && /^(?:Slack delivery and the OpsHub note are confirmed[.!]?)?$/i.test((data.workflow?.message || data.message || '').trim()));
         // A short review belongs beside its outcome, not across an empty reader
         // from it. Deliverables keep the dock so long notes never bury actions.
         const inlineReview = Boolean(!structuredFields && workflowForm.replyGuard && !workflowPanel.hidden
-          && !/```|^---[ \t]+SLACK[ \t]+---/m.test(data.result || ''));
+          && (profileReview || !/```|^---[ \t]+SLACK[ \t]+---/m.test(data.result || '')));
+        // The compact review is shared by pending decisions, not conditional on
+        // recognizing a profile comparison. Never invent records from prose or
+        // alter the original question, answer controls, receipts or reply guard.
+        workflowPanel.dataset.compactReview = String(profileReview || Boolean(!workflowPanel.hidden
+          && workflowForm.replyGuard && (inlineReview || structuredFields
+            && !/```|^---[ \t]+SLACK[ \t]+---/m.test(data.result || ''))));
         workflowPanel.dataset.placement = overview ? 'overview' : inlineReview ? 'inline' : structuredFields ? 'form' : 'dock';
         const panelHome = document.querySelector(overview || structuredFields || inlineReview ? '.conversation-body' : '.composer-area');
         if (workflowPanel.parentElement !== panelHome || overview || workflowPanel.dataset.previousPlacement === 'overview') {
@@ -3986,6 +4099,7 @@
         workflowPanel.dataset.quietContext = String(!workflowLinks.children.length
           && ['', 'Reply here if the workflow asks for information. Your reply keeps the same verified context.',
             'Posting pending. Answer below to continue the original request.',
+            'Choose an answer to continue the original request.',
             'Your reply stays in the notes chat with this caller.'].includes((workflowMessage.textContent || '').trim()));
         context.open = overview || layout === 'reply';
         const summary = context.querySelector('summary');
@@ -4010,6 +4124,37 @@
               reader.scrollTop += card.top - bounds.top;
           });
         }
+        syncCompactReviewOutput();
+      }
+
+      function restoreCompactReviewOutput() {
+        const placement = workflowPanel.compactReviewPlacement;
+        if (!placement) return;
+        // A replacement output invalidates its old projection. Never restore
+        // a previous caller's notice into a newly selected response.
+        if (placement.slot.parentNode === output) placement.slot.replaceWith(placement.notice);
+        else placement.notice.remove();
+        for (const [original, hidden] of placement.originals) original.hidden = hidden;
+        workflowPanel.compactReviewPlacement = null;
+      }
+
+      function syncCompactReviewOutput() {
+        restoreCompactReviewOutput();
+        if (workflowPanel.hidden || workflowPanel.dataset.compactReview !== 'true'
+            || !workflowPanel.reviewSource || workflowPanel.reviewSource !== output.reviewSource) return;
+        const notice = output.querySelector('[data-workflow-blocker]');
+        if (!notice) return;
+        const host = document.querySelector('#workflow-review-outcome');
+        const slot = document.createComment('pending outcome original position');
+        notice.before(slot);
+        host.append(notice);
+        const selected = [...requestRuns().values()].find(isCurrentRun);
+        // Saved non-ticket threads already expose the exact response through
+        // View thread. Keep a disclosure for unsaved/direct display fallbacks.
+        const originals = selected && !selected.ticketId && selected.data?.result === output.reviewSource
+          ? [...output.querySelectorAll('.original-question-response, .operator-context')].map(original => [original, original.hidden]) : [];
+        for (const [original] of originals) original.hidden = true;
+        workflowPanel.compactReviewPlacement = {slot, notice, originals};
       }
 
       function displayedConversationType(data) {
@@ -4060,7 +4205,7 @@
           if (data.needs_input) {
             notesAction = 'follow_up';
             const profileLabel = HistoryView.contactWorkflowLabel(data);
-            workflowHeading.textContent = (profileLabel || 'Current XA call') + ' — reply needed';
+            workflowHeading.textContent = (profileLabel || 'Current XA call') + ' · Reply needed';
             const verifiedNote = data.note_status?.version === 1 && data.note_status.state === 'confirmed'
               && typeof data.post_receipt?.note_id === 'string' && data.post_receipt.note_id;
             workflowMessage.textContent = verifiedNote
@@ -4103,8 +4248,9 @@
         workflowReply.placeholder = noteOnly ? 'Answer a question or add details for this call note…' : 'Answer a question or add details for this escalation…';
         workflowContinue.textContent = 'Submit answer';
         workflowHelp.textContent = noteOnly ? 'Replies and corrections stay with this caller and the original workflow history. Use New chat for a different caller.' : 'Replies and corrections in either message box stay with this escalation. Use New chat for a different caller. Required public channels can be joined automatically; connector restrictions still apply.';
-        const state = data.source_refresh_required && data.workflow
+        const state = data.source_refresh_required && data.workflow && !data.action_receipts_preserved
           ? {stage:'blocked', message:data.message || data.workflow.message} : data.workflow ? HistoryView.escalationState(data) : null;
+        const settledSourceSave = HistoryView.settledEscalationSourceSave(data);
         workflowPanel.hidden = !state;
         activeWorkflow = data.workflow_id || null;
         if (!state) return;
@@ -4120,7 +4266,7 @@
           blocked:'Escalation needs attention', uncertain:'Verify before retrying', prepared:'Escalation prepared'};
         const profileLabel = state.stage === 'needs_input' && HistoryView.contactWorkflowLabel(data);
         workflowHeading.textContent = profileLabel && profileLabel !== 'Customer profile review'
-          ? profileLabel + ' — reply needed' : labels[state.stage] || 'Escalation';
+          ? profileLabel + ' · Reply needed' : labels[state.stage] || 'Escalation';
         const receipts = HistoryView.escalationReceipts(state);
         const settledNoteOnly = noteOnly && receipts.posted && !pending && !needsReply
           && !data.recovery_required && !data.blockers?.length && !state.blocker_code
@@ -4129,14 +4275,17 @@
           && !['blocked','unverified','pending','cancelled'].includes(data.correction_save?.status);
         if (noteOnly) workflowHeading.textContent = receipts.posted ? 'OpsHub note posted'
           : pending ? 'Call note needs attention' : 'Call note prepared';
-        const postedAfterSlack = state.stage === 'slack_sent' && receipts.posted
+        const postedAfterSlack = ['slack_sent','prepared'].includes(state.stage) && receipts.sent && receipts.posted
           && !data.needs_input && !state.question && !state.blocker_code && !data.recovery_required;
-        if (receipts.posted && ['complete','slack_sent'].includes(state.stage)) workflowHeading.textContent = receipts.heading;
+        if (receipts.posted && ['complete','slack_sent','prepared'].includes(state.stage)) workflowHeading.textContent = receipts.heading;
         if (state.blocker_code === 'opshub_auth_expired') workflowHeading.textContent = 'Blocked — OpsHub connection expired';
-        if (data.source_refresh_required) workflowHeading.textContent = 'Request blocked · No new post';
+        if (data.source_refresh_required) workflowHeading.textContent = data.action_receipts_preserved && receipts.posted
+          ? receipts.heading + ' · Guidance needs attention'
+          : data.action_receipts_preserved && receipts.sent ? 'Slack sent · Guidance needs attention' : 'Request blocked · No new post';
+        if (settledSourceSave) workflowHeading.textContent = receipts.heading;
         const draftRevisionOnly = data.response_kind === 'maintenance' && data.draft_edit_draft;
         const postedAwaitingSlack = receipts.posted && !receipts.sent && !draftRevisionOnly
-          && ['integration_blocked','approval_blocked','uncertain'].includes(state.stage)
+          && ['integration_blocked','approval_blocked','uncertain','prepared'].includes(state.stage)
           && (!state.blocker_code || ['mcp_externally_shared_channel_restricted','approval_rejected'].includes(state.blocker_code))
           && !state.question && !data.needs_input && !data.input_question && !data.source_refresh_required
           && !data.recovery_required && !HistoryView.reportedBlocker(data);
@@ -4147,6 +4296,10 @@
         if (settledNoteOnly) workflowHeading.textContent = 'OpsHub note posted';
         workflowMessage.replaceChildren();
         workflowMessage.textContent = state.message || data.message || '';
+        if (receipts.posted && !draftRevisionOnly && workflowMessage.textContent ===
+            'Project response received. Review the output; external action completion was not independently confirmed.')
+          workflowMessage.textContent = receipts.sent ? 'Slack delivery and the OpsHub note have confirmed receipts.'
+            : 'The OpsHub note has a confirmed posting receipt. Slack delivery is still unconfirmed.';
         if (state.blocker_code === 'reported_blocker') workflowMessage.textContent = 'Resolve the blocker shown above before continuing this escalation. No action is retried automatically.';
         if (draftRevisionOnly) workflowMessage.textContent = 'This revision is draft-only and has not been posted. Earlier action receipts remain unchanged.';
         if (settledNoteOnly) workflowMessage.textContent = 'The OpsHub note has a confirmed posting receipt. This call is note-only.';
@@ -4168,7 +4321,7 @@
           workflowLinks.append(link);
         }
         workflowButtons.replaceChildren();
-        function addAction(label, action, query = '', disabledReason = '') {
+        function addAction(label, action, query = '', disabledReason = '', onSelect = null) {
           const workflowId = activeWorkflow, version = outputVersion;
           const button = document.createElement('button');
           button.dataset.workflowAction = action;
@@ -4178,7 +4331,7 @@
           button.addEventListener('click', () => {
             if (button.disabled || runInFlight || activeWorkflow !== workflowId || outputVersion !== version
                 || !Array.from(workflowButtons.children).includes(button)) return;
-            return runRequest(query, action);
+            return onSelect ? onSelect() : runRequest(query, action);
           });
           workflowButtons.append(button);
         }
@@ -4225,8 +4378,28 @@
             workflowButtons.append(button);
           }
         }
-        if (activeWorkflow && data.source_refresh_required) addAction('Recheck saved request', 'recheck');
-        else if (activeWorkflow && (state.stage === 'uncertain' || data.post_recovery_required
+        const recoveryRuns = [...requestRuns().values()];
+        const recoveryRun = recoveryRuns.find(isCurrentRun);
+        const unfinished = activeWorkflow && !noteOnly && recoveryRun
+          && (recoveryRun.data?.workflow_id || recoveryRun.workflowId) === activeWorkflow
+          && HistoryView.pendingEscalationResume(recoveryRun, recoveryRuns, historyPreferences);
+        if (unfinished) {
+          const expectedAt = recoveryRun.updatedAt;
+          workflowHeading.textContent = 'Unfinished escalation';
+          workflowMessage.textContent = 'Continue the original saved request with its retained caller, answers and action limits. Completed actions are kept; uncertain outcomes are checked before further work.';
+          addAction('Continue unfinished work', 'resume', '', '', () =>
+            recoveryRun.updatedAt === expectedAt && resumeWorkflow(recoveryRun));
+        }
+        const unattemptedPost = activeWorkflow && !receipts.posted && !needsReply && recoveryRun
+          && recoveryRun.data?.workflow_id === activeWorkflow
+          && HistoryView.unattemptedEscalationPost(recoveryRun, recoveryRuns);
+        if (unattemptedPost) {
+          workflowHeading.textContent = 'OpsHub note pending';
+          workflowMessage.textContent = 'The quick Slack check stopped before any note post. Check current records and post only the missing note for this escalation. Slack will not be resent.';
+          addAction('Check and post missing note', 'post_note');
+        }
+        if (activeWorkflow && data.source_refresh_required && !settledSourceSave) addAction('Recheck saved request', 'recheck');
+        else if (activeWorkflow && !unfinished && !settledSourceSave && !unattemptedPost && (state.stage === 'uncertain' || data.post_recovery_required
             || state.stage === 'blocked' && /(?:This posting view is stale|The saved note could not be completed directly)/i.test(state.message || data.result || '')))
           addAction('Verify current state', 'verify');
         // Native handoffs can refer to an existing Slack draft without exposing
@@ -4236,14 +4409,16 @@
           [data.input_question, state.question, data.result].filter(Boolean).join('\n\n'));
         const draftPost = activeWorkflow && !receipts.posted && !needsReply
           && !data.source_refresh_required && !data.recovery_required && !data.post_recovery_required
-          && ['integration_blocked','approval_blocked','drafted'].includes(state.stage)
+          && (!data.blockers?.length || data.blockers.every(code => ['slack_channel_restricted','approval_rejected'].includes(code)))
+          && (['integration_blocked','approval_blocked','drafted'].includes(state.stage)
+            || manualPostHandoff && ['prepared','uncertain','blocked'].includes(state.stage)
+              && (!state.blocker_code || state.blocker_code === 'reported_blocker')
+              && !HistoryView.reportedBlocker(data))
           && (state.draft_id || manualPostHandoff);
         if (activeWorkflow && !receipts.posted && ['integration_blocked', 'approval_blocked'].includes(state.stage) && !state.draft_id && !manualPostHandoff) addAction('Create Slack draft', 'draft');
-        if (draftPost) addAction('Post it', 'post_note');
+        if (draftPost && !workflowTicketPost) addAction('Post it', 'post_note');
         if (activeWorkflow && !receipts.posted && state.stage === 'slack_sent') addAction('Post OpsHub note', 'post_note');
-        const recoveryRuns = [...requestRuns().values()];
-        const recoveryRun = recoveryRuns.find(isCurrentRun);
-        if (activeWorkflow && !receipts.posted && !needsReply && !draftPost
+        if (activeWorkflow && !receipts.posted && !needsReply && !draftPost && !unattemptedPost
             && recoveryRun && (recoveryRun.data?.workflow_id || recoveryRun.workflowId) === activeWorkflow
             && HistoryView.interruptedEscalationPost(recoveryRun, recoveryRuns)) {
           // Explicit same-case continuation, never an automatic retry or a
@@ -4256,10 +4431,11 @@
           ? 'Create a Slack draft below, then send it manually in Slack.'
           : noteOnly ? 'Continue this call note' : 'Continue this escalation');
         if (settledNoteOnly) workflowQuestion.textContent = '';
-        if (draftPost) workflowQuestion.textContent = 'After sending the existing draft in Slack, click Post it. This continues the saved escalation, checks for the sent message and completes only the missing OpsHub note.';
+        if (draftPost) workflowQuestion.textContent = 'Already sent the existing draft in Slack? Click Post it to check the sent message and complete only the missing OpsHub note. Slack will not be resent.';
         if (postedAwaitingSlack) workflowQuestion.textContent = 'The OpsHub note is already posted. Check saved Slack receipts; do not send or post again.';
-        if (workflowTicketPost) workflowQuestion.textContent = 'After submitting the ticket in Slack, click Post it. Unsure whether the note was posted? Verify current state first.';
+        if (workflowTicketPost && !draftPost) workflowQuestion.textContent = 'After submitting the ticket in Slack, click Post it. Unsure whether the note was posted? Verify current state first.';
         if (data.source_refresh_required) workflowQuestion.textContent = 'Recheck the current records here. Nothing will be sent or posted; your remaining choices will appear afterward.';
+        if (settledSourceSave) workflowQuestion.textContent = '';
         if (activeWorkflow && needsReply) renderReplyChoices(inputQuestion, activeWorkflow, null, data.result || '', data.display_reply_choices);
         if (ticketQuestion && !HistoryView.explicitChoiceHeading(inputQuestion.split('\n')[0])) {
           // Choice rendering replaces the button row; keep posting discoverable
@@ -4267,7 +4443,7 @@
           addAction('Post it', 'post_note', '', 'Answer the required question first; do not post to an unverified record.');
           workflowMessage.append(document.createTextNode(' Answer the required question below to continue posting this same escalation.'));
         }
-        workflowForm.hidden = !activeWorkflow || settledNoteOnly || (!needsReply && (state.stage === 'complete' || postedAfterSlack
+        workflowForm.hidden = !activeWorkflow || settledNoteOnly || settledSourceSave || (!needsReply && (state.stage === 'complete' || postedAfterSlack
           || state.stage === 'blocked'));
         if (workflowForm.hidden && !state.question && workflowQuestion.textContent === 'Continue this escalation')
           workflowQuestion.textContent = '';
@@ -4394,11 +4570,21 @@
           if (unique(emails).length >= 2) return unique(emails);
           const orAt = segment.search(/\s+or\s+/i);
           if (orAt < 0) continue;
-          const punctuation = Math.max(segment.lastIndexOf(':', orAt), segment.lastIndexOf(',', orAt), segment.lastIndexOf('—', orAt));
+          // A colon inside a clock time (9:00) is not a label separator; only a
+          // colon without digits on both sides can open the offered choices.
+          let labelColon = -1;
+          for (let at = segment.indexOf(':'); at >= 0 && at < orAt; at = segment.indexOf(':', at + 1)) {
+            if (!/\d/.test(segment[at - 1] || '') || !/\d/.test(segment[at + 1] || '')) labelColon = at;
+          }
+          const punctuation = Math.max(labelColon, segment.lastIndexOf(',', orAt), segment.lastIndexOf('—', orAt));
           const offer = punctuation >= 0 ? segment.slice(punctuation + 1)
             : segment.match(/\b(?:is it|is (?:the )?caller|is this|between|choose|select|use|keep)\s+(.+)$/i)?.[1];
           if (!offer) continue;
           const choices = unique(offer.split(/\s+or\s+/i));
+          // A trailing ", and which/what/when...?" is a second, open-ended ask
+          // glued to the finite offer. Buttons cannot answer it; leave the whole
+          // question to text entry rather than answering only its first half.
+          if (choices.some(value => /,\s*(?:and\s+)?(?:in\s+)?(?:which|what|whom?|when|where|how)\b/i.test(value))) continue;
           if (choices.length >= 2 && choices.length <= 6 && choices.every(value => value.length <= 120 && !/[\r\n?!]/.test(value))) return choices;
         }
         return [];
@@ -4708,17 +4894,305 @@
         return {question:prompt, options:labels.map(label=>({label,answer:label})), source:group[0].trim()};
       }
 
+      function profileComparisonBlock(response, decisions = [], question = '') {
+        // One complete record projection for explicit comparisons and current
+        // profile decisions. Partial/quoted/unrelated evidence stays intact.
+        const plain = String(response || '').replace(/```[\s\S]*?(?:```|$)/g, '\n\u0000\n')
+          .replace(/^[ \t]*>[^\n]*/gm, '\u0000').replace(/\*\*|`/g, '');
+        const lines = plain.split('\n');
+        // Native saved responses also introduce an explicit candidate list in
+        // prose. Keep this scoped to a caller-number match, not arbitrary links
+        // elsewhere in the response. Its declared count must match in full.
+        const counts = {two:2, three:3, four:4, five:5, six:6};
+        const proseHeading = line => line.trim().match(/^[^\n?!:]{1,160}\bhas\s+(two|three|four|five|six|[2-6])\s+(?:named\s+)?(?:customer\s+)?profiles\s+matching\s+(?:the\s+)?caller(?:[’']s)?\s+(?:phone(?:\s+number)?|number)\s*:\s*$/i)
+          || line.trim().match(/^(?:the\s+)?(?:caller(?:[’']s)?\s+)?(?:phone(?:\s+number)?|number)(?:\s+ending\s+\d{4})?\s+matches\s+(two|three|four|five|six|[2-6])\s+(?:named\s+)?(?:customer\s+)?(?:profiles|records)\s*:\s*$/i);
+        const returnedHeading = line => line.trim().match(/^(?:current\s+)?reads\s+(?:still\s+)?return\s+(two|three|four|five|six|[2-6])\s+(?:separate\s+)?(?:customer\s+)?profiles\s*:\s*$/i);
+        const headingAt = lines.findIndex(line => /^\s*(?:#{1,6}\s+)?(?:profile comparison|matching profiles|matched profiles)\s*:?\s*$/i.test(line) || proseHeading(line) || returnedHeading(line));
+        // Role-labelled records are themselves explicit comparison boundaries.
+        // They need no stock heading, but every record must retain a role and
+        // pass the same full-group/customer-URL checks as headed comparisons.
+        const roleAt = headingAt < 0 ? lines.findIndex(line => /^\s*(?:[-*•]\s*)?(?:caller|keeping) profile:\s*\[/i.test(line)) : -1;
+        // A record is one bounded customer reference plus its supplied facts.
+        // URL position and Markdown are presentation, not different schemas.
+        const outcomeProse = line => /^\s*(?:Why this surfaced|Current blocker|Posting status|Action required):/i.test(line)
+          || !/^\s*(?:(?:[-*•]|\d+[.)])\s+)?(?:[^:,;\n]{1,120}\bprofile|caller|keeping|other|matched|seller|co-seller):/i.test(line)
+            && !/^\s*(?:[-*•]|\d+[.)])\s+/.test(line)
+            && /\b(?:note|posting|posted|sent|pending|blocked|receipt|verified|because|unable|cannot)\b/i.test(line.split(/https?:\/\/|\[[^\]]+\]\(/)[0]);
+        const recordStart = (line, at) => {
+          if (outcomeProse(line)) return null;
+          const body = line.replace(/^\s*(?:(?:[-*•]|\d+[.)])\s+)?/, '');
+          const references = [...body.matchAll(/\[([^\]\n]{1,200})\]\(([^\s)]+)\)|<?((?:https?:\/\/|javascript:)[^\s<>)\]]+)>?/g)];
+          let content = body, link = '', last = at;
+          if (references.length) {
+            if (references.length !== 1) return {invalid:true};
+            const ref = references[0]; link = (ref[2] || ref[3]).replace(/[.,;]+$/, '');
+            content = body.slice(0,ref.index) + (ref[1] || '') + body.slice(ref.index + ref[0].length);
+          } else {
+            // A named/contact row may put its sole URL on the next line.
+            // Do not consume a prose explanation or an unverified-link label.
+            if (/^(?:no\s+)?(?:primary\s+)?(?:emails?|phones?)(?:\s+(?:address|number))?\s*:/i.test(body)
+                || !/^[^@\n]{1,160}[:,;]\s*\S/.test(body)) return null;
+            let next = at + 1;
+            while (next < lines.length && !lines[next].trim()) next++;
+            const ownLine = (lines[next] || '').trim().match(/^<?((?:https?:\/\/|javascript:)[^\s<>]+)>?$/);
+            if (!ownLine) return /\bprofile\s*:/i.test(body) || /^\s*(?:[-*•]|\d+[.)])\s+/.test(line)
+              && /@|\b(?:no email|no phone)\b|\d{3}[.-]\d{3}[.-]\d{4}/i.test(body) ? {invalid:true} : null;
+            link = ownLine[1].replace(/[.,;]+$/, ''); last = next;
+          }
+          if (!/^https:\/\/opshub\.(?:apps\.opendoor\.com|example\.invalid)\/customers\/[A-Za-z0-9-]{1,200}\/?$/.test(link)) return {invalid:true};
+          content = content.trim().replace(/^[\s,;:—–-]+|[\s,;:.]+$/g, '');
+          let label = '';
+          const role = content.match(/^([^:,;\n]{1,120}):\s*/);
+          if (role && (/\bprofile$/i.test(role[1]) || /^(?:caller|keeping|other|matched|seller|co-seller)$/i.test(role[1]))) {
+            label = role[1].trim(); content = content.slice(role[0].length).replace(/^[\s,;:—–-]+/, '');
+          }
+          // Source names and contact fields can precede or follow the URL.
+          // Classify only the leading field as a name, keeping absent contacts
+          // and qualifiers verbatim in the remaining record evidence.
+          const leading = content.split(/[,;\n:]|\s+[—–]\s+/)[0].trim();
+          const contactFirst = /@|(?:\+1[\s.-]?)?\(?\d{3}\)?[\s.-]\d{3}[\s.-]\d{4}|^(?:no\s+)?(?:primary\s+)?(?:emails?|phones?)\b/i.test(leading);
+          const name = !contactFirst && leading.length <= 120 ? leading : '';
+          const details = (name ? content.slice(leading.length) : content).replace(/^[\s,;:—–-]+/, '');
+          return {name,link,label,details,last};
+        };
+        const looksLikeRecord = line => {
+          if (outcomeProse(line)) return false;
+          if (/\[[^\]\n]+\]\(|https?:\/\/|javascript:/i.test(line)) return true;
+          const first = line.replace(/^\s*(?:(?:[-*•]|\d+[.)])\s+)?/, '').split(/[,;]/)[0];
+          if (/@|\d{3}\)?[ .-]\d{3}[.-]\d{4}|^(?:no\s+)?(?:primary\s+)?(?:email|phone)\b/i.test(first)) return false;
+          return /^\s*(?:(?:[-*•]|\d+[.)])\s+)?(?:[^:,@\n]{1,40}:\s*)?[^,;@\n]{1,120}[,;]\s*(?:[^\n]*@|no (?:email|phone)\b|\+?\d[\d ().-]{6,})/i.test(line);
+        };
+        const contactLine = line => !/[?]|\b(?:sent|posted|pending|blocked|receipt|which|confirm|matches|ownership)\b/i.test(line)
+          && (/[A-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Z0-9.-]+\.[A-Z]{2,63}|(?:\+1[\s.-]?)?\(?\d{3}\)?[\s.-]\d{3}[\s.-]\d{4}\b/i.test(line)
+            || /^\s*(?:[-*•]\s*)?(?:no\s+)?(?:primary\s+)?(?:email|phone)(?:\s+number)?\b/i.test(line));
+        const readGroup = (first, sourceStart = first, expected = 0, roleOnly = false) => {
+        const entries = [];
+        let end = first;
+        for (let at = first; at < lines.length; at++) {
+          if (!lines[at].trim()) continue;
+          const entry = recordStart(lines[at], at);
+          if (!entry) {
+            if (looksLikeRecord(lines[at]) || /^\s*[-*•]\s+|\bprofile\s*:/i.test(lines[at])) return null;
+            break;
+          }
+          if (entry.invalid || entries.length >= 50 || roleOnly && !entry.label) return null;
+          // A linked email is a contact field, not a person's name.
+          const emailLabel = /^[A-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Z0-9](?:[A-Z0-9.-]*[A-Z0-9])?\.[A-Z]{2,63}$/i.test(entry.name);
+          const contacts = [emailLabel ? entry.name + '\n' + entry.details : entry.details];
+          let last = entry.last ?? at;
+          while (last + 1 < lines.length) {
+            let next = last + 1;
+            while (next < lines.length && !lines[next].trim()) next++;
+            if (next >= lines.length || recordStart(lines[next], next) || looksLikeRecord(lines[next]) || !contactLine(lines[next])) break;
+            contacts.push(lines[next].trim().replace(/^[-*•]\s+/, '')); last = next;
+          }
+          const details = contacts.join('\n');
+          if (details.length > 3000 || /https?:\/\//i.test(details)) return null;
+          const emailPattern = /[A-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Z0-9](?:[A-Z0-9.-]*[A-Z0-9])?\.[A-Z]{2,63}/gi;
+          const phonePattern = /(?:\+1[\s.-]?)?\(?\d{3}\)?[\s.-]\d{3}[\s.-]\d{4}\b/g;
+          const emails = [...new Map((details.match(emailPattern) || []).map(value => [value.toLowerCase(),value])).values()];
+          const phoneKey = value => value.replace(/\D/g,'').replace(/^1(?=\d{10}$)/,'');
+          const phones = [...new Map((details.match(phonePattern) || []).map(value => [phoneKey(value),value])).values()];
+          // Contact labels belong to the rendered fields, not the leftover
+          // note. Preserve qualifiers, missing-value text and distinct numbers.
+          const summary = details.replace(/(^|[\n;,])[ \t]*(?:email(?:[ \t]+address)?|phone(?:[ \t]+number)?)[ \t]*:[ \t]*/gi, '$1')
+            .replace(new RegExp('\\bphones?(?:[ \\t]+numbers?)?[ \\t]*:?[ \\t]*(?=' + phonePattern.source + ')', 'gi'), '')
+            .replace(new RegExp('\\bemails?(?:[ \\t]+addresses?)?[ \\t]*:?[ \\t]*(?=' + emailPattern.source + ')', 'gi'), '')
+            .replace(emailPattern, '').replace(phonePattern, '')
+            .replace(/\band\b/gi, '').replace(/^[\s,;:.]+|[\s,;:.]+$/g, '').trim();
+          entries.push({name:emailLabel ? '' : entry.name, link:entry.link, label:entry.label,
+            email:emails[0] || '', phone:phones[0] || '', emails, phones, summary});
+          end = last; at = last;
+        }
+        return entries.length >= 2 && new Set(entries.map(entry=>entry.link)).size === entries.length && (!expected || entries.length === expected)
+          ? {entries, source:lines.slice(sourceStart, end + 1).join('\n')} : null;
+        };
+        // Current decisions can scope a complete record group without stock
+        // headings. An ownership review may include a phone-only caller and
+        // more candidates than a later email question offers. Email-only asks
+        // still require exact candidate coverage. This grants no action authority.
+        const emailPattern = /[A-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Z0-9](?:[A-Z0-9.-]*[A-Z0-9])?\.[A-Z]{2,63}/gi;
+        const offered = new Set(decisions.flatMap(decision => (decision.options || [])
+          .flatMap(option => String(option.label || '').match(emailPattern) || [])).map(email => email.toLowerCase()));
+        const profileQuestion = /\b(?:profiles?|accounts?|contacts?)\b/i.test(question + '\n' + decisions.map(decision=>decision.question || '').join('\n'));
+        if (offered.size || profileQuestion) {
+          const roots = [];
+          let inGroup = false;
+          for (let at = 0; at < lines.length; at++) {
+            if (recordStart(lines[at],at) || looksLikeRecord(lines[at])) {
+              if (!inGroup) roots.push(at);
+              inGroup = true;
+            } else if (lines[at].trim() && !contactLine(lines[at])) inGroup = false;
+          }
+          const matches = [];
+          for (const first of roots) {
+            let introAt = first - 1;
+            while (introAt >= 0 && !lines[introAt].trim()) introAt--;
+            const intro = lines[introAt] || '';
+            const declared = intro.match(/\b(one|two|three|four|five|six|seven|eight|nine|\d+)\s+(?:[^:\n]{0,120}?\s+)?(?:profiles|records)\b/i)?.[1]?.toLowerCase();
+            const expected = ({one:1,...counts,seven:7,eight:8,nine:9})[declared] || Number(declared) || 0;
+            const block = readGroup(first,introAt >= 0 && introAt === headingAt ? introAt : first,expected);
+            if (!block || new Set(block.entries.map(entry=>entry.link)).size !== block.entries.length
+                || offered.size && !profileQuestion && block.entries.some(entry=>!entry.emails.some(email=>offered.has(email.toLowerCase())))
+                || [...offered].some(email=>!block.entries.some(entry=>entry.emails.some(value=>value.toLowerCase()===email)))) continue;
+            // Optional metadata must be explicitly scoped to this whole group.
+            // A caller-number mention alone never supplies a record's phone.
+            const sharedPhone = !/\b(?:not|if|unless|maybe|possibly|might|may|could)\b/i.test(intro)
+              && intro.match(/\b(?:all|each)\s+(?:(?:profiles?|records?)\s+)?(?:with|have|has|share|use)\s+((?:\+1[\s.-]?)?\(?\d{3}\)?[\s.-]\d{3}[\s.-]\d{4})\s*[:.]?\s*$/i)?.[1];
+            const sharedName = expected === block.entries.length
+              ? intro.match(/\b(?:two|three|four|five|six|[2-6])\s+((?:\p{Lu}[\p{L}'’.-]*[ \t]+){1,5}\p{Lu}[\p{L}'’.-]*)[ \t]+profiles\b/u)?.[1] : '';
+            for (const entry of block.entries) {
+              if (!entry.name && sharedName) entry.name = sharedName;
+              if (!entry.phones.length && sharedPhone) { entry.phone = sharedPhone; entry.phones = [sharedPhone]; }
+            }
+            matches.push(block);
+          }
+          // Multiple matching groups are ambiguous. Never silently choose one.
+          if (matches.length) return matches.length === 1 ? matches[0] : null;
+        }
+        // Compatibility for explicit role/comparison sections when the owning
+        // question offers names/relationships instead of email alternatives.
+        if (headingAt < 0 && roleAt < 0) return null;
+        const declared = (proseHeading(lines[headingAt] || '') || returnedHeading(lines[headingAt] || ''))?.[1]?.toLowerCase();
+        return readGroup(headingAt >= 0 ? headingAt + 1 : roleAt,
+          headingAt >= 0 ? headingAt : roleAt, counts[declared] || Number(declared) || 0, headingAt < 0);
+      }
+
+      function profileReviewProjection(question, response, decisions) {
+        // Shared presentation-only records plus their exact represented source.
+        // Rendering and blocker subtraction must never disagree about which
+        // facts were represented. Offer-only snapshots remain available only
+        // when there is no linked record evidence to lose or contradict.
+        const plain = value => String(value || '').replace(/```[\s\S]*?(?:```|$)/g, '')
+          .replace(/^[ \t]*>[^\n]*/gm, '').replace(/\*\*|`/g, '');
+        const context = plain(question) + '\n' + plain(response);
+        const block = profileComparisonBlock(response, decisions, question);
+        if (block) return block;
+        // Never manufacture thinner cards from answer labels or role lines
+        // when linked record evidence failed its whole-group checks. That old
+        // fallback dropped names/phones and could not remove its duplicate prose.
+        if (/https?:\/\/|javascript:/i.test(plain(response))) return null;
+        const matched = /\bprofiles?\b[^\n?]{0,120}\bmatch(?:es)?\b|\bmatch(?:es)?\b[^\n?]{0,120}\b(?:profiles?|customer\s+records)\b|\bduplicate\s+(?:customer\s+)?profiles?\b|\bcustomer\s+records\b[^\n?]{0,120}\bmatch/i.test(context);
+        const identityDecision = decisions.some(decision => /\bprofiles?\b[^\n?]*\bbelong\b/i.test(decision.question));
+        if (!matched && !identityDecision) return null;
+        // Offers without any linked record evidence can still supply their
+        // exact Name: email facts. No phone is invented for those older offers.
+        const seen = new Set();
+        const labeled = [];
+        for (const decision of decisions) {
+          for (const option of decision.options) {
+            const match = option.label.trim().match(/^(.{2,120}?)\s*(?:[—–:]|\()\s*([A-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Z0-9](?:[A-Z0-9.-]*[A-Z0-9])?\.[A-Z]{2,63})\)?\s*$/i);
+            if (!match) continue;
+            const name = match[1].trim(), email = match[2].toLowerCase();
+            if (!name || /[@?]/.test(name) || /\b(?:enter|different|another|other)\b/i.test(name) || seen.has(email)) continue;
+            seen.add(email);
+            labeled.push({label: '', name, email: match[2], phone: '', link: ''});
+          }
+        }
+        return labeled.length >= 2 ? {entries:labeled,source:''} : null;
+      }
+
+      function profileSnapshotEntries(question, response, decisions) {
+        return profileReviewProjection(question,response,decisions)?.entries || null;
+      }
+
+      function renderProfileSnapshot(entries) {
+        const card = document.createElement('section');
+        card.className = 'profile-snapshot';
+        card.setAttribute('aria-label', 'Matched profiles');
+        const header = document.createElement('div');
+        header.className = 'profile-snapshot-header';
+        const title = document.createElement('h3');
+        title.textContent = 'Compare the details';
+        const count = document.createElement('span'); count.className = 'profile-snapshot-count';
+        count.textContent = entries.length + ' profiles';
+        header.append(title, count);
+        const grid = document.createElement('div'); grid.className = 'profile-snapshot-grid';
+        grid.dataset.profileCount = String(entries.length);
+        card.append(header, grid);
+        for (const [index, entry] of entries.entries()) {
+          const row = document.createElement('article');
+          row.className = 'profile-snapshot-row';
+          row.setAttribute('aria-label', 'Record ' + (index + 1) + ': ' + (entry.name || 'Name not supplied'));
+          const recordHeader = document.createElement('div'); recordHeader.className = 'profile-snapshot-record-header';
+          const badge = document.createElement('span'); badge.className = 'profile-snapshot-badge';
+          badge.textContent = String(index + 1).padStart(2, '0'); badge.setAttribute('aria-hidden','true');
+          const role = document.createElement('span');
+          role.className = entry.label ? 'profile-snapshot-role' : 'profile-snapshot-index';
+          role.textContent = entry.label || 'Profile';
+          recordHeader.append(badge, role);
+          if (/^https:\/\/opshub\.(?:apps\.opendoor\.com|example\.invalid)\/customers\/[A-Za-z0-9-]+\/?$/.test(entry.link || '')) {
+            const link = document.createElement('a');
+            link.href = entry.link;
+            link.target = '_blank';
+            link.rel = 'noopener noreferrer';
+            link.textContent = 'View ↗';
+            link.setAttribute('aria-label', 'Open record ' + (index + 1) + ' for ' + (entry.name || 'this profile'));
+            recordHeader.append(link);
+          }
+          const name = document.createElement('strong'); name.textContent = entry.name || 'Name not supplied';
+          const facts = document.createElement('dl');
+          for (const [label, values] of [['Email', entry.emails || [entry.email].filter(Boolean)],
+            ['Phone', entry.phones || [entry.phone].filter(Boolean)]]) {
+            const field = document.createElement('div'), key = document.createElement('dt'), value = document.createElement('dd');
+            field.dataset.contact = label.toLowerCase();
+            key.textContent = label;
+            value.textContent = values.length ? values.join('\n') : 'Not supplied';
+            value.dataset.missing = String(!values.length);
+            field.append(key, value); facts.append(field);
+          }
+          row.append(recordHeader, name, facts);
+          if (entry.summary) {
+            const note = document.createElement('p'); note.className = 'profile-snapshot-note'; note.textContent = entry.summary;
+            row.append(note);
+          }
+          grid.append(row);
+        }
+        workflowButtons.append(card);
+      }
+
+      function responseReplyDecisions(question, response) {
+        if (!question.trim()) return [];
+        const outside = response.replace(/```[\s\S]*?(?:```|$)/g, '').replace(/^[ \t]*>[^\n]*/gm, '');
+        const at = outside.indexOf(question);
+        return at < 0 ? [] : listedReplyDecisions(outside.slice(at))
+          .filter(decision => question.replace(/\*\*|`/g, '').includes(decision.question));
+      }
+
       function pendingDisplayDetail(pending) {
         const fields = requestedReplyDecisions(pending.question || '');
-        const listed = listedReplyDecisions(pending.question || '');
+        let listed = listedReplyDecisions(pending.question || '');
+        if (!listed.length) listed = responseReplyDecisions(pending.question || '', pending.detail || '');
         const profiles = !fields.length && !listed.length && profileEmailDecision(pending.question || '', pending.detail || '');
         const decisions = fields.length ? fields : listed.length ? listed : profiles ? [profiles] : confirmationDecisions(pending.question || '');
-        if (!decisions.length) return pending.detail;
         const escape = value => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
         // Match the same inline-markup normalization as the choice parser.
         // This display-only summary must not repeat an inline-code/bold prompt
         // just because its original response retained Markdown punctuation.
         let detail = pending.detail.replace(/\*\*|`/g, '');
+        // Move only a fully rendered comparison out of the visible blocker.
+        // The immutable original remains in the saved thread or fallback disclosure.
+        const comparison = pending.question && profileReviewProjection(pending.question, pending.detail, decisions);
+        if (comparison?.source) {
+          detail = detail.replace(comparison.source, '');
+          // Omit only a complete restatement of facts already visible in every
+          // card. Ownership uncertainty, access failures and other reasons stay.
+          const entries = comparison.entries;
+          const phoneKey = value=>value.replace(/\D/g,'').replace(/^1(?=\d{10}$)/,'');
+          const sharedPhone = entries[0].phones?.some(phone=>entries.every(entry=>(entry.phones || []).some(value=>phoneKey(value)===phoneKey(phone))));
+          const distinctEmails = entries.every(entry=>entry.email) && new Set(entries.map(entry=>entry.email.toLowerCase())).size > 1;
+          if (sharedPhone && distinctEmails) detail = detail.replace(/(?:^|\n[ \t]*\n)(?:Why this surfaced:\s*)?(?:Both|All) profiles (?:have|share) (?:the )?same caller (?:phone )?number and (?:have )?different emails[.!]?(?=\s*(?:\n[ \t]*\n|$))/gi, '');
+        }
+        if (!decisions.length) {
+          // Text-entry prompts use the same reply card as finite choices.
+          // A retained question can include status in the same paragraph, so
+          // remove only its answerable sentences, not the whole paragraph.
+          const sentences = (pending.question || '').replace(/\*\*|`/g, '')
+            .split(/\r?\n|(?<=[.!?])[ \t]+/).map(value => value.trim()).filter(Boolean);
+          for (const sentence of sentences) {
+            if (HistoryView.inputQuestion(sentence) === sentence || /^(?:please\s+)?merge\b/i.test(sentence)) detail = detail.replaceAll(sentence, '');
+          }
+        }
         for (const group of HistoryView.requestedFields(pending.question || '')) detail = detail.replace(group.source, '');
         for (const decision of decisions) {
           if (decision.source) {
@@ -5031,10 +5505,7 @@
         // Older snapshots can retain only the prompt in workflow state. Recover
         // its explicit list from that exact prompt onward, including one answer.
         if (!listedDecisions.length && question.trim()) {
-          const outside = response.replace(/```[\s\S]*?(?:```|$)/g, '').replace(/^[ \t]*>[^\n]*/gm, '');
-          const at = outside.indexOf(question);
-          if (at >= 0) listedDecisions = listedReplyDecisions(outside.slice(at))
-            .filter(decision => question.replace(/\*\*|`/g, '').includes(decision.question));
+          listedDecisions = responseReplyDecisions(question, response);
         }
         if (!listedDecisions.length) {
           const profiles = profileEmailDecision(question, response);
@@ -5058,6 +5529,10 @@
         workflowForm.replyGuard = currentQuestion;
         workflowForm.choiceDraft = '';
         const decisions = listedDecisions.length ? listedDecisions : confirmationDecisions(question);
+        // Show the already-identified profile candidates above the questions.
+        // Display only; answering and all continuation guards are unchanged.
+        const profileProjection = profileReviewProjection(question, response, decisions);
+        if (profileProjection) renderProfileSnapshot(profileProjection.entries);
         // A legacy single-email shortcut must not hide a second explicit
         // confirmation merely because both clauses share one question mark.
         if (decisions.length > 1 || decisions.some(decision => decision.ask
@@ -5348,8 +5823,28 @@
       function offerSourceCorrection(data) {
         if (data.result != null) renderedCorrectionContext = data;
         else if (renderedCorrectionContext?.route === data.route) data = renderedCorrectionContext;
-        if (!['xa-notes','xa-quick-slack','zendesk','xa-admin-account-merge','agent-verification'].includes(data.route)
-            || hasVerifiedSourceSave(data.correction_save)) return;
+        if (!['xa-notes','xa-quick-slack','zendesk','xa-admin-account-merge','agent-verification'].includes(data.route)) return;
+        if (data.route === 'xa-quick-slack' && data.workflow_id && data.workflow?.stage !== 'complete'
+            && !output.querySelector('[data-current-draft-action]')) {
+          const revise = document.createElement('button');
+          revise.type = 'button'; revise.className = 'secondary source-correction-action';
+          revise.dataset.currentDraftAction = '';
+          revise.textContent = 'Revise this note and Slack draft';
+          const version = outputVersion;
+          const selected = [...requestRuns().values()].find(isCurrentRun);
+          revise.onclick = () => {
+            if (runInFlight || outputVersion !== version || !selected || !isCurrentRun(selected)) return;
+            if (!input.value.trim()) {
+              input.value = 'Revise this note and Slack draft. ';
+              saveComposerDraft(); resizeInput(false);
+            }
+            status.className = 'status outcome';
+            status.textContent = 'Describe this case’s changes below, then press Enter. Draft edits do not send Slack or post a note. Future instructions are separate.';
+            input.focus();
+          };
+          output.append(revise);
+        }
+        if (hasVerifiedSourceSave(data.correction_save)) return;
         let button = output.querySelectorAll('[data-source-correction-action]')[0];
         // Edit/Done refreshes the action without discarding its generated-turn context.
         if (data.result == null && button?.correctionContext?.route === data.route) data = button.correctionContext;
@@ -5363,7 +5858,8 @@
         button.hidden = false;
         button.textContent = automaticCorrectionSavesAvailable && hasDirectDraftCorrection()
           ? 'Review or retry future-use correction' : hasDirectDraftCorrection() || (data.draft_edit === true && data.draft_edit_draft === true)
-          ? 'Use this correction going forward' : 'Suggest a correction';
+          ? 'Use this correction going forward' : data.route === 'xa-quick-slack'
+          ? 'Change future instructions' : 'Suggest a correction';
         button.onclick = () => beginSourceCorrection(data);
       }
 
@@ -5371,7 +5867,9 @@
         return info?.status === 'saved' && info.source_verified === true;
       }
 
-      function renderCorrectionSave(info) {
+      function renderCorrectionSave(info, settledCase = false, observation = null) {
+        if (!info && observation?.status === 'reconciled' && observation.kind === 'independent_update')
+          info = {...observation, status:'independent_update'};
         if (hasVerifiedSourceSave(info)) {
           output.querySelectorAll('[data-source-correction-action]').forEach(button => { button.hidden = true; });
         }
@@ -5383,7 +5881,9 @@
         const titles = {saved:info.source_verified ? 'Saved locally and verified' : 'Source change observed', already_covered:info.evidence_verified ? 'Already covered by existing source — verified' : 'Existing source coverage unverified', case_only:'Current case only — no reusable rule saved', ticket_only:'Ticket drafts corrected', blocked:'Correction save blocked', unverified:'Correction save needs verification'};
         titles.pending = 'Draft ready · Future-use save pending';
         titles.cancelled = 'Future-use save stopped';
+        titles.independent_update = 'Instruction changes reconciled separately';
         title.textContent = titles[info.status] || 'Correction status';
+        if (settledCase) title.textContent = 'Future-use guidance save not verified';
         const message = document.createElement('p'); message.textContent = info.message || '';
         const outcome = document.createElement('strong'); outcome.className = 'save-outcome';
         outcome.textContent = hasVerifiedSourceSave(info) ? 'Saved for future use · Verified locally'
@@ -5393,6 +5893,7 @@
         help.textContent = hasVerifiedSourceSave(info) ? 'Saved in the owning source and checked against its registered local copies. GitHub sync is separate.'
           : info.status === 'already_covered' && info.evidence_verified ? 'The existing source already contains this instruction. This does not confirm an OpsHub post.'
           : '';
+        if (settledCase) help.textContent = 'This is separate from the confirmed Slack delivery and OpsHub post. No case recheck is needed.';
         const disclosure = document.createElement('details');
         const summary = document.createElement('summary'); summary.append(title);
         disclosure.append(summary, message);
@@ -5401,6 +5902,11 @@
         disclosure.open = false;
         disclosure.insertBefore(outcome, message);
         panel.append(disclosure);
+        if (info.original_warning?.message) {
+          const audit = document.createElement('p');
+          audit.textContent = 'Original source warning (audit only): ' + info.original_warning.message;
+          disclosure.append(audit);
+        }
         if (help.textContent) disclosure.append(help);
         for (const path of info.paths || []) {
           const line = document.createElement('p'); const code = document.createElement('code');
@@ -5425,6 +5931,7 @@
 
       function unstartedNotesCall(run) {
         return run?.route === 'xa-notes' && run.data?.request_started === false
+          && run.data?.turn_submitted === false
           && run.data?.recovery_action === 'new_call';
       }
 
@@ -5432,8 +5939,8 @@
         const visited = new Set();
         while (run?.route === 'xa-notes' && !visited.has(run.id)) {
           visited.add(run.id);
-          if (run.payload?.notes_startup_retry?.request_id) return run.payload.notes_startup_retry.request_id;
           if (unstartedNotesCall(run)) return run.id;
+          if (run.payload?.notes_startup_retry?.request_id) return run.payload.notes_startup_retry.request_id;
           // Older Verify failures were client-only and carried no startup
           // marker. Follow their explicit same-workflow parent, not a contact
           // search, latest caller, display grouping or missing server child.
@@ -5460,6 +5967,62 @@
 
       function sourceRetryCommand(query) {
         return /^\s*(?:please\s+)?(?:try\s+(?:(?:it|this|the original request)\s+)?again|retry(?:\s+(?:it|this|the original request))?|continue|proceed|resume)(?:\s+please)?[.!\s]*$/i.test(String(query || ''));
+      }
+
+      function escalationAccessRetryCommand(query) {
+        // An explicit retry may include a completed access prerequisite. Keep
+        // the full wording for the owner; the fact is not an access receipt or
+        // authority for another caller, destination or action. Bare facts,
+        // conditional/future requests and changed targets stay ordinary input.
+        const command = '(?:please\\s+|(?:can|could|would) you\\s+(?:please\\s+)?)?'
+          + '(?:try\\s+(?:(?:it|this|the original request)\\s+)?again|'
+          + 'retry(?:\\s+(?:it|this|the original request))?|continue|proceed|resume)'
+          + '(?:\\s+now)?(?:\\s+please)?';
+        const fact = 'i(?:[\'’]ve)?\\s+(?:(?:have|just|already|now|successfully)\\s+)*'
+          + '(?:(?:joined|rejoined)\\s+(?:(?:the|required|slack)\\s+){0,2}channel|'
+          + '(?:reconnected|refreshed|restored|fixed)\\s+(?:(?:the|my)\\s+)?'
+          + '(?:(?:slack|opshub)\\s+)?(?:connection|access|authentication|session)|'
+          + '(?:logged|signed)\\s+(?:back\\s+)?in(?:\\s+to\\s+(?:slack|opshub))?)'
+          + '(?:\\s+(?:now|successfully))?';
+        const separator = '(?:[,.!;:\\s]+(?:so\\s+|and\\s+|then\\s+)?)';
+        return new RegExp('^\\s*(?:' + command + separator + fact + '|'
+          + fact + separator + command + ')[.!?\\s]*$', 'i').test(String(query || ''));
+      }
+
+      function canRetryNoteCorrection(run) {
+        const data=run?.data || {}, call=data.notes_chat;
+        return Boolean(run?.route === 'xa-notes' && ['finished','error'].includes(run.state)
+          && Number.isFinite(run.updatedAt) && call?.id && call.call_id
+          && data.note_correction?.state === 'unresolved' && !data.needs_input && !call.needs_input
+          && !run.ticketId && !run.workflowId && !data.task_workflow_id
+          && !data.post_receipt && !['posted','already_posted'].includes(data.post_status)
+          && !historyPreferences[HistoryView.originalWorkflowId(run)]?.closed
+          && ![...requestRuns().values()].some(other => other.id !== run.id
+            && HistoryView.originalWorkflowId(other) === HistoryView.originalWorkflowId(run)
+            && (other.state === 'running' || other.createdAt > run.createdAt || other.updatedAt > run.updatedAt)));
+      }
+
+      async function retryNoteCorrection(run, command = null) {
+        if (runInFlight || run.recovering || !isCurrentRun(run) || !canRetryNoteCorrection(run)) return;
+        const view=outputVersion, updated=run.updatedAt;
+        const current=() => view === outputVersion && isCurrentRun(run) && run.updatedAt === updated
+          && !runInFlight && canRetryNoteCorrection(run);
+        run.recovering=true;
+        const button=document.querySelector('#retry-request');button.disabled=true;
+        try {
+          if (requestRuns.notesCorrectionRetryAvailable !== true) await refreshRuntimeCapabilities();
+          if (!current()) return;
+          if (requestRuns.notesCorrectionRetryAvailable !== true) {
+            document.querySelector('#recovery-message').textContent='Retry correction needs the updated local service. Your saved call and text are unchanged.';
+            return;
+          }
+          const call=run.data.notes_chat;
+          await runRequest('Retry correction',null,{query:'retry',workflow_route:'xa-notes',
+            notes_correction_retry:{request_id:run.id,updated_at:updated},
+            notes_chat_context:{id:call.id,call_id:call.call_id,action:'follow_up'},
+            chat_binding:{request_id:run.id,original_workflow_id:HistoryView.originalWorkflowId(run)}},command,
+            {preserveComposer:command == null,continuationGuard:current});
+        } finally {run.recovering=false;if (view === outputVersion) button.disabled=false;}
       }
 
       async function retrySourcePreflight(run, command = null) {
@@ -5509,6 +6072,7 @@
 
       let workflowResumeAvailable = false;
       function canResumeWorkflow(run) {
+        if (HistoryView.pendingEscalationResume(run, [...requestRuns().values()], historyPreferences)) return true;
         const data = run?.data || {};
         if (!run || !['cancelled','error'].includes(run.state) || run.ticketId
             || !Number.isFinite(run.updatedAt) || data.request_started === false
@@ -5528,6 +6092,18 @@
 
       async function resumeWorkflow(run, correction = '', composerCommand = null) {
         if (runInFlight || run.recovering || !isCurrentRun(run) || !canResumeWorkflow(run)) return;
+        const expectedAt = run.updatedAt, view = outputVersion;
+        const current = () => outputVersion === view && run.updatedAt === expectedAt
+          && isCurrentRun(run) && canResumeWorkflow(run);
+        const pending = HistoryView.pendingEscalationResume(run, [...requestRuns().values()], historyPreferences);
+        if (pending && requestRuns.pendingEscalationResumeAvailable !== true) {
+          await refreshRuntimeCapabilities();
+          if (runInFlight || !current()) return;
+          if (requestRuns.pendingEscalationResumeAvailable !== true) {
+            status.textContent = 'Continue unfinished work needs the updated local service. This conversation and your text are unchanged; nothing was run.';
+            return;
+          }
+        }
         if (!workflowResumeAvailable) {
           status.textContent = 'Resume needs the updated local service and a page refresh. Nothing was resumed.';
           return;
@@ -5536,10 +6112,10 @@
         const button = document.querySelector('#resume-request');
         button.disabled = true;
         try {
-          const query = 'Resume interrupted workflow.' + (correction.trim() ? '\n\nCorrection: '+correction.trim() : '');
+          const query = (pending ? 'Continue unfinished work.' : 'Resume interrupted workflow.') + (correction.trim() ? '\n\nCorrection: '+correction.trim() : '');
           await runRequest(query, null, {query, workflow_route:run.route,
-            workflow_resume:{request_id:run.id,updated_at:run.updatedAt}, resume_correction:correction},
-            composerCommand, {preserveComposer:composerCommand == null});
+            workflow_resume:{request_id:run.id,updated_at:expectedAt}, resume_correction:correction},
+            composerCommand, {preserveComposer:composerCommand == null, continuationGuard:current});
         } finally {run.recovering = false;button.disabled = false;}
       }
 
@@ -5548,9 +6124,10 @@
         const chat = run?.ticketId && ticketChatFor({...run.data,ticket_id:run.ticketId});
         const sourceEdit = run?.data?.recovery_action === 'source_save';
         const resumable = canResumeWorkflow(run);
+        const noteCorrectionRetry = canRetryNoteCorrection(run);
         panel.dataset.priorRequestNotice = String(run?.state === 'cancelled' && !sourceEdit && !run?.data?.recovery_required);
         // Escalations already expose a receipt-aware Verify action in their workflow panel.
-        panel.hidden = !run || sourcePreflightBlock(run.data, run.route) || !['error','cancelled'].includes(run.state) || (!sourceEdit && !resumable && Boolean(run.data?.workflow_id));
+        panel.hidden = !run || sourcePreflightBlock(run.data, run.route) || (!noteCorrectionRetry && !['error','cancelled'].includes(run.state)) || (!sourceEdit && !resumable && Boolean(run.data?.workflow_id));
         if (run?.ticketId && (HistoryView.ticketDraftSupersedes?.(chat,run)
             || HistoryView.ticketDraftFailure?.(run,chat))) panel.hidden = true;
         if (panel.hidden) return;
@@ -5577,12 +6154,16 @@
         document.querySelector('#request-recovery-summary').textContent = 'Ticket finished · Previous request details (optional)';
         document.querySelector('#request-recovery-summary').hidden = !resolved;
         const button = document.querySelector('#retry-request');
-        button.textContent = sourceEdit ? 'Retry instruction edit' : notesStartupRetryTarget(run) ? 'Try note again' : run.ticketId ? 'Check previous request' : 'Verify outcome';
+        button.textContent = noteCorrectionRetry ? 'Retry correction' : sourceEdit ? 'Retry instruction edit' : notesStartupRetryTarget(run) ? 'Try note again' : run.ticketId ? 'Check previous request' : 'Verify outcome';
         button.disabled = Boolean(runInFlight || run.recovering || requestRuns.notesRetryPending?.has(notesStartupRetryTarget(run)));
-        button.onclick = () => retryRequest(run);
-        document.querySelector('#recovery-message').textContent = sourceEdit
+        const retryVersion=run.updatedAt;
+        button.onclick = noteCorrectionRetry
+          ? () => view === outputVersion && run.updatedAt === retryVersion && isCurrentRun(run) && retryNoteCorrection(run)
+          : () => retryRequest(run);
+        document.querySelector('#recovery-message').textContent = noteCorrectionRetry
+          ? 'Retry the saved correction for this caller. This rebuilds the draft and continues only its original authorized edit; completed or uncertain actions are not replayed.' : sourceEdit
           ? 'Retry the instruction edit using the owning-source checks. This will not send Slack, post an OpsHub note, or replay the escalation.' : unstartedNotesCall(run)
-          ? 'This request did not start. Try it again with the current instructions.' : notesStartupRetryTarget(run)
+          ? 'This note did not start. Try note again checks the current setup and retries this saved request once, keeping its original caller and posting intent.' : notesStartupRetryTarget(run)
           ? 'Check the original saved note and retry only if it still has no started attempt. A rejected retry is not a new caller.' : run.ticketId
           ? 'Check the previous request in this saved ticket conversation. A new action is not automatically replayed.'
           : resumable ? 'Resume this same workflow, checking completed and uncertain actions first. Add a correction below if needed. Nothing resumes until you click Resume.'
@@ -5590,10 +6171,17 @@
         const feedback = requestRuns.notesRetryFeedback?.get(run.id);
         if (notesStartupRetryTarget(run) && feedback && feedback.version === run.updatedAt)
           document.querySelector('#recovery-message').textContent = feedback.message;
+        if (unstartedNotesCall(run) && typeof run.data.setup_error === 'string' && run.data.setup_error) {
+          const detail=document.createElement('details'), summary=document.createElement('summary'), text=document.createElement('pre');
+          detail.dataset.notesSetupError='';summary.textContent='Setup details';text.textContent=run.data.setup_error;
+          detail.append(summary,text);panel.querySelector('[data-notes-setup-error]')?.remove();
+          document.querySelector('#recovery-message').after(detail);
+        } else panel.querySelector('[data-notes-setup-error]')?.remove();
         syncTicketReplyPresentation();
       }
 
       async function retryRequest(run, composerCommand = null) {
+        if (canRetryNoteCorrection(run)) return retryNoteCorrection(run,composerCommand);
         if (runInFlight || run.recovering || !['error','cancelled'].includes(run.state)) return;
         if (sourcePreflightBlock(run.data, run.route)) {
           return retrySourcePreflight(run, composerCommand);
@@ -5862,7 +6450,8 @@
           const heading = generated.querySelector('strong');
           const state = delivery.unconfirmed.length ? 'Submission outcome unconfirmed'
             : delivery.confirmed.includes('customer-reply') ? 'Reply recorded in Zendesk'
-              : delivery.confirmed.includes('internal-note') ? 'Internal note posted · Reply not sent' : 'Not sent or posted';
+              : delivery.confirmed.includes('internal-note') ? 'Internal note posted · Reply not sent'
+                : delivery.loading ? 'Checking saved submission' : 'Not sent or posted';
           const value = 'Drafts ready · ' + state;
           if (heading && heading.textContent !== value) heading.textContent = value;
         }
@@ -5870,7 +6459,7 @@
         if (!banner || delivery?.ticket !== activeTicket || renderedTicket !== activeTicket) return;
         const fields = JSON.parse(banner.dataset.savedFields), heading = banner.querySelector('strong');
         const confirmed = fields.filter(field=>delivery.confirmed.includes(field));
-        let state = 'Not posted';
+        let state = delivery.loading ? 'Checking saved submission' : 'Not posted';
         if (fields.some(field=>delivery.unconfirmed.includes(field))) state = 'Posting outcome unconfirmed';
         else if (confirmed.length === fields.length) state = fields.length === 2 ? 'Sent / posted'
           : fields[0] === 'customer-reply' ? 'Sent' : 'Posted';
@@ -5890,13 +6479,93 @@
         }
       }
 
+      function profileContactSummary(text) {
+        // Presentation only. Recognize an explicit single-profile statement,
+        // not a search hit, quoted example, or inferred caller identity.
+        const mask = part => part.replace(/[^\r\n]/g, ' ');
+        const outside = text.replace(/```[\s\S]*?(?:```|$)/g, mask)
+          .replace(/^[ \t]*>[^\n]*/gm, mask);
+        const email = /[A-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Z0-9](?:[A-Z0-9.-]*[A-Z0-9])?\.[A-Z]{2,63}/i.source;
+        const phone = /(?:\+1[ \t.-]?)?\(?\d{3}\)?[ \t.-]\d{3}[ \t.-]\d{4}\b/.source;
+        const statement = new RegExp('^[ \\t]*([\\p{L}][\\p{L}\\p{M} .’\'-]{0,119})[’\']s profile has (' + email
+          + ') and (?:(one|two|three|four|five|six|[1-6]) )?phone numbers?:[ \\t]*('
+          + phone + '(?:[ \\t]*(?:,|;|and|&|/)[ \\t]*(?:and[ \\t]+)?' + phone + '){0,5})(?:[.](?=[ \\t]*(?:$|[A-Z]))|(?=[ \\t]*(?:$|\\r?\\n)))', 'gimu');
+        const matches = [...outside.matchAll(statement)];
+        if (matches.length !== 1) return null;
+        const match = matches[0], phones = match[4].match(new RegExp(phone, 'g')) || [];
+        const count = {one:1,two:2,three:3,four:4,five:5,six:6}[match[3]?.toLowerCase()] || Number(match[3]);
+        if (count && count !== phones.length) return null;
+        return {name:match[1].trim(), email:match[2], phones,
+          start:match.index, end:match.index + match[0].length};
+      }
+
+      function renderContactFacts(contact) {
+        const facts = document.createElement('dl'); facts.className = 'contact-facts';
+        facts.setAttribute('aria-label', 'Profile details');
+        for (const [key, label, values] of [['name','Name',[contact.name]],
+          ['email','Email',[contact.email]], ['phones','Phone numbers',contact.phones]]) {
+          const field = document.createElement('div'); field.dataset.contactField = key;
+          const term = document.createElement('dt'); term.textContent = label;
+          const definition = document.createElement('dd');
+          for (const value of values) {
+            const item = document.createElement('span'); item.textContent = value;
+            definition.append(item);
+          }
+          field.append(term, definition); facts.append(field);
+        }
+        return facts;
+      }
+
+      function appendWorkflowDetailText(parent, value) {
+        // Safe fallback for evidence that cannot become complete profile cards.
+        // This is not an HTML/Markdown interpreter: only bounded customer links
+        // become anchors. Everything else remains literal, including unsafe URLs.
+        const text = String(value), pattern = /\[([^\]\r\n]{1,200})\]\((https:\/\/opshub\.(?:apps\.opendoor\.com|example\.invalid)\/customers\/[A-Za-z0-9-]{1,200}\/?)\)|(https:\/\/opshub\.(?:apps\.opendoor\.com|example\.invalid)\/customers\/[A-Za-z0-9-]{1,200}\/?)(?=$|[\s,.;<>)\]])/g;
+        const appendLiteral = value => {
+          if (!value) return;
+          const span = document.createElement('span'); span.textContent = value;
+          highlightChannelNames(span); parent.append(span);
+        };
+        let cursor = 0;
+        for (const match of text.matchAll(pattern)) {
+          appendLiteral(text.slice(cursor,match.index));
+          const link = document.createElement('a'); link.className = 'review-profile-link'; link.href = match[2] || match[3];
+          link.textContent = match[1] || 'View profile ↗'; link.target = '_blank'; link.rel = 'noopener noreferrer';
+          parent.append(link); cursor = match.index + match[0].length;
+        }
+        appendLiteral(text.slice(cursor));
+      }
+
       function appendCurrentAnswer(text, title, attribute = 'contextAnswer') {
         const answer = document.createElement('section'); answer.className = 'draft-context-details';
         answer.dataset[attribute] = 'true';
         const heading = document.createElement('strong'); heading.textContent = title;
         const body = document.createElement('pre'); body.textContent = text;
-        if (attribute === 'workflowBlocker') highlightChannelNames(body);
-        answer.append(heading, body);
+        const contact = attribute === 'workflowBlocker' && profileContactSummary(text);
+        if (attribute === 'workflowBlocker') {
+          // Retain exact status text, including paragraph separators, while the
+          // compact review can space paragraphs without a large preformatted
+          // warning. Untrusted content remains text, apart from bounded links.
+          body.replaceChildren();
+          const detail = contact ? (text.slice(0, contact.start) + text.slice(contact.end)).trim()
+            .replace(/(?<=[.!?])[ \t]+(?=(?:The note|Posting)\b)/g, '\n\n') : text;
+          for (const [index, part] of detail.split(/(\r?\n[ \t]*\r?\n(?:[ \t]*\r?\n)*)/).entries()) {
+            if (index % 2) { body.append(document.createTextNode(part)); continue; }
+            const paragraph = document.createElement('span');
+            paragraph.className = 'workflow-detail-paragraph';
+            const reason = part.match(/^(\s*Why this surfaced:)([\s\S]*)$/i);
+            if (reason) {
+              paragraph.classList.add('workflow-detail-reason');
+              const label = document.createElement('span'); label.className = 'workflow-detail-label';
+              label.textContent = reason[1];
+              paragraph.append(label); appendWorkflowDetailText(paragraph,reason[2]);
+            } else appendWorkflowDetailText(paragraph,part);
+            body.append(paragraph);
+          }
+        }
+        answer.append(heading);
+        if (contact) answer.append(renderContactFacts(contact));
+        answer.append(body);
         if (typeof ConversationView !== 'undefined') for (const url of ConversationView.links(text)) {
           const link = document.createElement('a'); link.href = url; link.textContent = `Open Zendesk #${url.split('/').pop()}`;
           link.target = '_blank'; link.rel = 'noopener noreferrer'; answer.append(link);
@@ -6043,6 +6712,7 @@
             if (pendingSave) data = {...data, correction_save:pendingSave};
           }
           const sourceSave = HistoryView.sourceSavePresentation(data);
+          const settledSourceSave = HistoryView.settledEscalationSourceSave(data);
           // Legacy native save prose is not a receipt and is not a draft error.
           // This is display-only: preserve stored outcomes and all action guards.
           if (sourceSave?.sourceOnly) data = {...data,response_kind:'maintenance'};
@@ -6061,7 +6731,7 @@
           // questions were recognized by the backend; never infer a post.
           showElapsedTime(elapsed ?? (data.timing?.total_ms != null ? data.timing.total_ms / 1000 : null));
           status.className = 'status';
-          renderCorrectionSave(data.correction_save);
+          renderCorrectionSave(data.correction_save, settledSourceSave, data.source_observation);
           showRunDetails(data);
           if (data.workflow_label) {
             routeStatus.textContent = `Workflow: ${data.workflow_label}`;
@@ -6247,7 +6917,7 @@
           }
           if (data.workflow?.stage === 'uncertain' && !data.result) { output.className='output'; output.replaceChildren(); submittedRequest.open=false; return; }
           if (data.status === 'configuration_error') throw new Error(data.message);
-          if (data.status === 'error' || data.status === 'timeout' || data.status === 'contract_error') {
+          if (!settledSourceSave && (data.status === 'error' || data.status === 'timeout' || data.status === 'contract_error')) {
             const selected = [...requestRuns().values()].find(isCurrentRun);
             const prior = selected && HistoryView.priorNotePost(selected, [...requestRuns().values()]);
             if (data.route === 'xa-notes' && prior) {
@@ -6295,7 +6965,7 @@
           }
           output.className = 'output visible';
           const pending = HistoryView.pendingOutcome(data);
-          renderOutput(data.result || data.message || 'No output returned.', data.route, data.has_note !== false, pending);
+          renderOutput(data.result || data.message || 'No output returned.', data.route, data.has_note !== false, pending, settledSourceSave);
           if (data.route === 'xa-quick-slack' && displayedConversationType(data) === 'notes') {
             for (const summary of output.querySelectorAll('.operator-context > summary'))
               if (summary.textContent === 'Escalation details') summary.textContent = 'Call note details';
@@ -6347,6 +7017,7 @@
             if (displayedConversationType(data) === 'notes' && !HistoryView.pendingOutcome(data)
                 && data.response_kind !== 'maintenance' && !data.note_correction)
               status.textContent = `${HistoryView.escalationReceipts(data.workflow, data).posted ? 'OpsHub note posted' : 'Call note prepared; posting not confirmed'} · ${elapsed}s.`;
+            if (settledSourceSave) status.textContent = `${HistoryView.escalationReceipts(data.workflow, data).heading} · ${elapsed}s.`;
           }
           if (data.post_status) {
             status.className = 'status outcome';
@@ -6403,6 +7074,7 @@
           }
           if (typeof renderNoteStatus === 'function') renderNoteStatus();
           if (typeof renderTicketNoteStatus === 'function') renderTicketNoteStatus();
+          syncCompactReviewOutput();
         }
       }
 
@@ -6421,6 +7093,7 @@
             return;
           }
           historyPreferences = data.preferences || {};
+          for(const receipt of data.ticket_merges||[])window.TicketMerge?.remember(receipt);
           requestRuns.ticketHistory = data.ticket_history || [];
           let changedCurrent = null;
           let confirmedCurrent = null;
@@ -6763,6 +7436,7 @@
       let historyScope = 'all';
       let historyQuery = '';
       let historyPreferences = {};
+      const historyStarsPending = new Set();
       let historySelectionVersion = 0;
       let historyListSignature = null;
       let historyPointerActive = false;
@@ -6798,7 +7472,8 @@
       const sidebarLayout = HistoryView.createSidebarLayout();
       function conversationRows() {
         return sidebarLayout(HistoryView.build([...requestRuns().values()], requestRuns.tickets || [], historyPreferences,
-          requestRuns.ticketHistory || [], ticketStatusTracker.snapshot(), requestRuns.ticketActivity || {}));
+          requestRuns.ticketHistory || [], ticketStatusTracker.snapshot(), requestRuns.ticketActivity || {},
+          typeof window==='undefined'?[]:window.TicketMerge?.receipts()||[]));
       }
       function refreshTicketStatuses(force = false, rows = null) {
         if (document.hidden) return;
@@ -6829,6 +7504,37 @@
         renderRequestActivity(true);
         const current = [...requestRuns().values()].find(isCurrentRun);
         if (!Object.hasOwn(changes,'handled_reply') && current && row.runs.some(run => run.id === current.id) && !runInFlight && !outputHasEdits) showRequest(current.id);
+      }
+      async function toggleHistoryStar(row) {
+        // Bind to the clicked saved row, not the currently open caller/ticket.
+        const keys = row.starred ? [...row.starredKeys] : [row.key];
+        if (keys.some(key=>historyStarsPending.has(key))) return;
+        const starred = !row.starred;
+        const focusedStar = document.activeElement?.closest?.('.conversation-star');
+        const restoreStarFocus = focusedStar?.closest('.conversation-row')?.historyRow?.key === row.key;
+        const notice = document.querySelector('#history-star-status');
+        notice.textContent = 'Saving star…';
+        keys.forEach(key=>historyStarsPending.add(key));
+        historyMutationVersion += 1;
+        renderRequestActivity(true);
+        try {
+          const result = await saveRequest('chat-history', {action:'set_starred', keys, starred});
+          if (!keys.every(key=>result.preferences?.[key]?.starred === starred))
+            throw Error('The star was not confirmed saved. Reopen saved conversations and try again.');
+          // Apply only this bookmark. Concurrent display saves for other chats
+          // must not be replaced by the snapshot returned for this request.
+          for (const key of keys) historyPreferences[key] = {...historyPreferences[key], starred};
+          notice.textContent = starred ? 'Conversation starred.' : 'Star removed.';
+        } catch (error) {
+          notice.textContent = 'Could not confirm the star change. ' + error.message;
+        } finally {
+          keys.forEach(key=>historyStarsPending.delete(key));
+          historyMutationVersion += 1; // Discard polls begun before this save settled.
+          renderRequestActivity(true);
+          if (restoreStarFocus && document.activeElement === document.body)
+            (focusedStar.isConnected ? focusedStar : document.querySelector('#history-filters')).focus({preventScroll:true});
+        }
+        // No navigation, read receipt, composer update or workflow continuation.
       }
       function chatBinding(run) {
         return {request_id:run.id,original_workflow_id:HistoryView.originalWorkflowId(run)};
@@ -6961,7 +7667,8 @@
           return; // Never fall through to an unrelated active workflow.
         }
         const selection = ++historySelectionVersion;
-        if (row.subworkflows?.length && !row.match && row.latestThreadRun) showRequest(row.latestThreadRun.id);
+        if (row.mergedTicketIds?.length && !row.match) await openTicket(row.ticketId);
+        else if (row.subworkflows?.length && !row.match && row.latestThreadRun) showRequest(row.latestThreadRun.id);
         else if (row.ticketId && row.currentDraft && !row.match) await openTicket(row.ticketId);
         else if (row.match?.runId && requestRuns().has(row.match.runId)) showRequest(row.match.runId);
         else if (row.run && row.match?.ticketTurn == null) showRequest(row.run.id);
@@ -6990,7 +7697,8 @@
       function revealTicketConversation(number) {
         // Only explicit navigation clears filters and reveals a ticket.
         const mergeMatch = historyScope === 'ticket-merges' && HistoryView.filter(conversationRows(),'ticket-merges').some(row=>row.ticketId===number);
-        historyScope = ['all','attention','zendesk'].includes(historyScope) || mergeMatch ? historyScope : 'all';
+        const starMatch = historyScope === 'starred' && HistoryView.filter(conversationRows(),'starred').some(row=>row.ticketId===number);
+        historyScope = ['all','attention','zendesk'].includes(historyScope) || mergeMatch || starMatch ? historyScope : 'all';
         sidebarTicketToReveal = {ticket:number, version:outputVersion, scope:historyScope, until:Date.now() + 15000};
         historyQuery = '';
         document.querySelector('#history-search').value = '';
@@ -7081,7 +7789,7 @@
         document.querySelector('#history-search-clear').hidden = !historyQuery;
         list.dataset.searching = String(Boolean(historyQuery));
         const rowSignatures = rows.map(row => JSON.stringify([historyQuery, row.key, row.title, row.preview, row.inboxSummary?.subject, row.category, row.updated, HistoryView.activityTime(row),
-            row.status, row.workflows, row.relatedWorkflows, HistoryView.workflowChecks(row), row.ticketStatus?.checking, row.state, row.unread, HistoryView.activity(row), HistoryView.attentionReason(row), HistoryView.ticketTone(row), HistoryView.ticketTooltip(row), row.pinned, row.sidebarGroup, HistoryView.needsResponse(row), HistoryView.replyTime(row), HistoryView.replyDraftReady(row), row.handledReplyId, row.run?.id, row.match,
+            row.status, row.workflows, row.relatedWorkflows, HistoryView.workflowChecks(row), row.ticketStatus?.checking, row.state, row.unread, HistoryView.activity(row), HistoryView.attentionReason(row), HistoryView.ticketTone(row), HistoryView.ticketTooltip(row), row.pinned, row.starred, row.starredKeys, [row.key,...row.starredKeys].some(key=>historyStarsPending.has(key)), row.sidebarGroup, HistoryView.needsResponse(row), HistoryView.replyTime(row), HistoryView.replyDraftReady(row), row.handledReplyId, row.run?.id, row.match,
             row.runs.some(run => run.state === 'running'),
             (requestRuns.tickets || []).some(ticket => ticket.ticket_id === row.ticketId && ticket.running)]));
         const signature = JSON.stringify([historyScope, historyQuery, all.length, rowSignatures]);
@@ -7108,8 +7816,8 @@
         const ordered = [];
         if (!rows.length) {
           const hint = document.createElement('p'); hint.className = 'empty-conversations';
-          hint.textContent = historyQuery ? 'No matching conversations. Try a workflow, name, address or ticket number.' : historyScope === 'attention' ? 'No conversations need attention.' : historyScope === 'all' ? 'Your chats will appear here.' : 'No saved conversations involving this workflow yet.'; ordered.push(hint);
-          if (historyScope !== 'all') { const reset = document.createElement('button'); reset.type='button'; reset.textContent=historyScope === 'attention' ? 'Show all conversations' : 'Search all workflows'; reset.addEventListener('click', () => {historyScope='all';renderRequestActivity(true);}); ordered.push(reset); }
+          hint.textContent = historyQuery ? 'No matching conversations. Try a workflow, name, address or ticket number.' : historyScope === 'starred' ? 'No starred conversations yet. Use the star beside a conversation to save unusual calls for later.' : historyScope === 'attention' ? 'No conversations need attention.' : historyScope === 'all' ? 'Your chats will appear here.' : 'No saved conversations involving this workflow yet.'; ordered.push(hint);
+          if (historyScope !== 'all') { const reset = document.createElement('button'); reset.type='button'; reset.textContent=['attention','starred'].includes(historyScope) ? 'Show all conversations' : 'Search all workflows'; reset.addEventListener('click', () => {historyScope='all';renderRequestActivity(true);}); ordered.push(reset); }
         }
         let group = '';
         for (const [index,row] of rows.entries()) {
@@ -7228,6 +7936,18 @@
             button.addEventListener('click', () => openHistoryRow(wrapper.historyRow));
             wrapper.append(button);
           }
+          let star = wrapper.querySelector('.conversation-star');
+          if (!star) {
+            star = document.createElement('button'); star.type='button'; star.className='conversation-star';
+            star.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9Z"></path></svg>';
+            star.addEventListener('click', () => void toggleHistoryStar(wrapper.historyRow));
+            wrapper.append(star);
+          }
+          star.setAttribute('aria-pressed', String(row.starred));
+          star.setAttribute('aria-label', (row.starred ? 'Unstar conversation: ' : 'Star conversation: ') + row.title);
+          star.title = row.starred ? 'Remove from Starred' : 'Star this conversation to find it later';
+          star.disabled = [row.key,...row.starredKeys].some(key=>historyStarsPending.has(key));
+          star.setAttribute('aria-busy', String(star.disabled));
           const actions = document.createElement('details');actions.className='history-actions';
           const summary = document.createElement('summary');summary.textContent='⋯';summary.setAttribute('aria-label','Options for '+row.title);actions.append(summary);
           const menu = document.createElement('div');menu.className='history-action-panel';
@@ -7347,6 +8067,7 @@
           if (data.private_macro_learning === true) initializeMacroLearning();
           mergeFollowupAvailable = data.zendesk_merge_followup === true;
           mergeReviewAvailable = data.zendesk_merge_review === 3;
+          mergeRequesterReviewAvailable = data.zendesk_merge_requesters === 1;
           automaticMessageDraftsAvailable = data.ticket_automatic_message_drafts === true;
           requestRuns.parallelNotesAvailable = data.parallel_notes_sessions === true;
           ticketEscalationAvailable = data.ticket_escalation_request_boundary_v2 === true;
@@ -7360,8 +8081,10 @@
           automaticCorrectionSavesAvailable = data.automatic_draft_correction_saves === true;
           inlineExistingRuleDraftsAvailable = data.inline_existing_rule_draft_updates === true;
           workflowResumeAvailable = data.bound_workflow_resume === true;
+          requestRuns.pendingEscalationResumeAvailable = data.bound_pending_escalation_resume === 1;
           requestRuns.sourceRetryAvailable = data.bound_source_preflight_retry === true;
           requestRuns.notesRetryAvailable = data.bound_notes_startup_retry === true;
+          requestRuns.notesCorrectionRetryAvailable = data.bound_notes_correction_retry === true;
           requestRuns.sourceRecheckAvailable = data.escalation_read_only_recheck === true;
           requestRuns.noteStatusAvailable = data.xa_automatic_note_status === true;
           requestRuns.escalationNoteStatusAvailable = data.xa_escalation_note_status === true;
@@ -7510,6 +8233,11 @@
           .replace(/^(?:(?:lol|haha|hey|sorry)[,.!\s]+)+/i, '')
           .replace(/^(?:please\s+|(?:can|could|would) you\s+(?:please\s+)?)/i, '');
         const correctionText = text.replace(/^(?:(?:actually|ok(?:ay)?|thanks|thank you|please)[,.!\s]+|(?:can|could|would) you\s+(?:please\s+)?)+/i, '');
+        const artifactEdit = correctionText.replace(/^(?:(?:we|i)\s+(?:need|want|wanted)\s+(?:you\s+)?to\s+)/i, '');
+        // Explicit edits own their following call facts. Slack-message edits
+        // must not become a new caller just because the correction says called.
+        if (!/\b(?:new|another|different)\s+(?:call(?:er)?|customer|property|address)\b/i.test(text)
+            && /^(?:fix|correct|update|edit|revise|rewrite|redraft|reword|change)\s+(?:(?:the|this|that|my)\s+)?(?:(?:current|saved|original|previous|posted|opshub|slack)\s+)*(?:call\s+)?(?:note|draft|message)\b/i.test(artifactEdit)) return true;
         // A save can follow an explanation or a pasted output excerpt. Keep
         // the selected caller; source review still decides permission/meaning.
         // A new caller's narration never inherits the displayed caller.
@@ -7544,10 +8272,18 @@
 
       async function runRequest(query, action = null, retryPayload = null, originalQuery = null, {preserveComposer = false, sourceReceipt = null, continuationGuard = null, ticketEntry = null} = {}) {
         if (runInFlight || (continuationGuard && !continuationGuard())) return;
-        if (!retryPayload && !action && !newChatPending && sourceRetryCommand(query)) {
+        if (!retryPayload && (!action || action === 'reply') && !newChatPending && sourceRetryCommand(query)) {
           const selected=[...requestRuns().values()].find(isCurrentRun);
-          if (selected && sourcePreflightBlock(selected.data, selected.route)) return retrySourcePreflight(selected, query);
-          if (selected && notesStartupRetryTarget(selected)) return retryRequest(selected, query);
+          if (!action && selected && sourcePreflightBlock(selected.data, selected.route)) return retrySourcePreflight(selected, query);
+          if (!action && selected && canRetryNoteCorrection(selected)) return retryNoteCorrection(selected, query);
+          if (!action && selected && notesStartupRetryTarget(selected)) return retryRequest(selected, query);
+          if (selected && HistoryView.pendingEscalationResume(selected, [...requestRuns().values()], historyPreferences))
+            return resumeWorkflow(selected, '', query);
+        }
+        if (!retryPayload && (!action || action === 'reply') && !newChatPending && escalationAccessRetryCommand(query)) {
+          const selected = [...requestRuns().values()].find(isCurrentRun);
+          if (selected && HistoryView.pendingEscalationResume(selected, [...requestRuns().values()], historyPreferences))
+            return resumeWorkflow(selected, query, query);
         }
         if (!retryPayload && !action && completionOnlyCommand(query)) {
           const selected=[...requestRuns().values()].find(isCurrentRun);
@@ -7618,6 +8354,7 @@
         if (selectedReply && !retryPayload && !action && !ticketContext.ticket_id
             && ['xa-notes','xa-quick-slack'].includes(viewedRun.route)
             && isNewEscalationCaller(query) && !isNotesFollowupQuery(query)) {
+          status.className = 'status outcome';
           status.textContent='Use New chat or Next caller for another caller. This selected chat and your text are unchanged.';return;
         }
         if (selectedReply && requestRuns.selectedChatAvailable === false) {
@@ -7991,6 +8728,11 @@
           workState.hidden = true;
           showElapsedTime(run.elapsed);
           runInFlight = false;
+          // The first result render still saw this run as running, which
+          // suppresses version-bound continuation controls. Reproject only
+          // eligible idle escalations now, without reopening or replaying work.
+          if (HistoryView.pendingEscalationResume(run, [...requestRuns().values()], historyPreferences))
+            renderWorkflow(run.data);
           syncTicketDraftEditors();
           if (typeof TicketSubmit !== 'undefined') TicketSubmit.instance?.refreshActions?.();
           // Notices were rendered while this request was still busy. Settle
@@ -8112,6 +8854,7 @@
           // never reuse an old completion badge or refresh an unrelated case.
           if(previous?.status&&previous.status!==ticket.status)
             void ticketStatusTracker.refresh([ticket.ticket_id],true,ticket.ticket_id);
+          if(activeTicket===ticket.ticket_id)window.TicketSubmit?.instance?.refreshStatus();
         },
         onFreshMessage:ticket => requestRuns.autoDrafts?.observe([{ticket_id:ticket.ticket_id,
           available:true,draft_incoming_id:ticket.incoming_id}]),
@@ -8341,7 +9084,11 @@
       if (typeof TicketSubmit !== 'undefined') TicketSubmit.instance = TicketSubmit.create({
         document,
         request:async payload => {
-          try { return await saveRequest('zendesk-submit',payload); }
+          try {
+            const result=await saveRequest('zendesk-submit',payload);
+            if(result.merge_state)syncTicketMergeState(result.merge_state);
+            return result;
+          }
           finally {
             if (['submit','verify'].includes(payload.action)) void refreshTicketStatuses(true);
           }
@@ -8352,6 +9099,10 @@
           const run=[...requestRuns().values()].find(item=>item.state==='running'&&isCurrentRun(item)&&item.ticketId===activeTicket);
           const draftReady=Boolean(run?.earlyDraft || (run?.data?.draft_first&&run.data.reply_check_draft&&run.data.correction_save?.status==='pending'));
           return {ticket:activeTicket, renderedTicket, version:outputVersion, route:selectedXaRoute || workflowMode.value,
+            draftRequestId:savedTicketDraft(ticketChatFor({ticket_id:activeTicket}))?.request_id,
+            draftIncomingId:savedTicketDraftIncomingId(ticketChatFor({ticket_id:activeTicket})),
+            conversationEvidence:window.TicketReview?.instance?.conversationEvidence?.(activeTicket),
+            draftVersion:ticketChatFor({ticket_id:activeTicket})?.draft_binding?.draft_version,draftHasEdits:outputHasEdits,
             busy:runInFlight&&!draftReady,staleDraft:ticketReplyNeedsDraft(),sourceSaving:Boolean(run&&draftReady),ticketStatus:ticketStatusTracker.snapshot()[activeTicket],
             mergeHold:window.TicketMerge?.gateFor(activeTicket)};
         },
@@ -8365,6 +9116,12 @@
         document,
         request:payload => saveRequest('zendesk-notes',payload),
         current:() => ({ticket:activeTicket, renderedTicket, version:outputVersion, route:selectedXaRoute || workflowMode.value, busy:runInFlight,staleDraft:ticketReplyNeedsDraft()}),
+      });
+      if (typeof window !== 'undefined' && window.TicketStatusSummary) window.ticketStatusSummary = TicketStatusSummary.create({
+        output,dock:document.querySelector('.composer-area'),timer:document.querySelector('#request-time'),
+        loadState:document.querySelector('#ticket-load-state'),
+        current:()=>({ticket:activeTicket,renderedTicket,version:outputVersion,route:selectedXaRoute||workflowMode.value,
+          loading:ticketLoadStates.get(activeTicket)?.loading,loadError:ticketLoadStates.get(activeTicket)?.error}),
       });
       if (typeof window !== 'undefined' && window.RequestMacros) window.requestMacroComposer = RequestMacros.create({
         input, panel:document.querySelector('#request-macros'),status:document.querySelector('#request-macro-status'),

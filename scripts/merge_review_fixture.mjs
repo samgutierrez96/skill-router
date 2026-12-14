@@ -42,6 +42,7 @@ export async function createMergeReviewFixture(){
       else if(path==='/api/zendesk-review'&&payload.action==='read')data.ticket={ticket_id:payload.ticket_id,status:'open',channel:'email',
         requester_id:42,requester_name:'Alex Example',ownership:'yours',draft_allowed:true,checked_at:Date.now(),
         latest_customer_message:{id:101,author_id:42,body:'Synthetic customer message: could you explain the offer decision?',created_at:new Date().toISOString()}};
+      else if(path==='/api/zendesk-submit'&&payload.action==='receipts')Object.assign(data,{ticket_id:payload.ticket_id,actions:[]});
       else if(path==='/api/zendesk-submit'&&payload.action==='options')Object.assign(data,{ticket_id:payload.ticket_id,values:{},system_values:{status:'open'},saved_actions:[],context:{ticket_status:'open',email:{allowed:false,reason:'Isolated demo: live submissions are disabled.'},schema:{fields:[],conditions:[],statuses:[]}}});
       else if(path==='/api/zendesk-merge'&&payload.action==='preview'){
         const {action,flow_version,draft,prefer_newer,...selection}=payload;

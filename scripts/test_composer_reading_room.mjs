@@ -73,11 +73,11 @@ try{
     },{extra,question,theme});
     await settle();
     assert.equal(await page.locator('#workflow-form').getAttribute('data-structured-fields'),'true');
-    if(!await visible('#workflow-continue')){
-      const path=await artifactPath('reading-room-failure.png');await page.screenshot({path});console.log('Failure preview: '+path);
-    }
-    assert.equal(await visible('#workflow-continue'),true,`${extra.route} ${theme} ${width}×${height}: Submit answer needs no search or scroll `
-      +JSON.stringify(await page.evaluate(()=>Object.fromEntries(['.conversation-body','.composer-area','#workflow-panel','#workflow-form','#workflow-continue'].map(s=>[s,document.querySelector(s).getBoundingClientRect().toJSON()])))));
+    // Current compact reviews deliberately use one reading scroll, with the
+    // submit row after the answers rather than a sticky row covering choices.
+    assert.equal(await page.locator('#workflow-form').evaluate(el=>getComputedStyle(el).position),'static');
+    await page.locator('#workflow-continue').scrollIntoViewIfNeeded();
+    assert.equal(await visible('#workflow-continue'),true,`${extra.route} ${theme} ${width}×${height}: Submit is reachable and unobscured`);
     const footer=await page.locator('.composer-area').boundingBox();
     assert(footer.height<(width<540?190:170),'Empty follow-up input stays compact');
     assert((await page.locator('.conversation-body').boundingBox()).height>height*.4,'Most workspace remains available to read and answer');
@@ -85,6 +85,7 @@ try{
     await page.getByRole('button',{name:'Yes—same person',exact:true}).click();
     await page.getByRole('button',{name:'alex@example.invalid',exact:true}).click();
     assert.equal(calls.some(c=>c.path==='/api/run'),false,'Selections in the structured form never continue implicitly');
+    await page.locator('#workflow-continue').scrollIntoViewIfNeeded();
     assert.equal(await visible('#workflow-continue'),true,'Submit stays reachable after answering both questions');
     await page.locator('.conversation-body').evaluate(el=>el.scrollTop=el.scrollHeight);
     assert.equal(await visible('#workflow-continue'),true,'Submit stays reachable at the end of the review');

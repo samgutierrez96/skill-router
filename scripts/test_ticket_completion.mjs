@@ -173,21 +173,21 @@ try{
   states.set(ids[0],'closed');await refresh();
   assert.match(await currentStatus.innerText(),/Ticket marked Closed/);
   offline=true;await refresh();assert.equal(await currentStatus.count(),0,'Unavailable status cannot claim solved beside an uncertain write');
-  assert.equal(await outcome.isVisible(),true);
+  assert.equal(await page.locator('[data-ticket-status-summary]').isVisible(),true);
+  assert.match(await page.locator('[data-ticket-status-summary]').innerText(),/submission unconfirmed/);
   offline=false;states.set(ids[0],'open');await refresh();
   assert.equal(await currentStatus.count(),0,'Reopening removes only the resolved status notice');
-  assert.equal(await outcome.isVisible(),true);
+  assert.match(await page.locator('[data-ticket-status-summary]').innerText(),/submission unconfirmed/);
   states.set(ids[0],'solved');await refresh();
   await page.reload();await row(ids[0]).getByText('Solved',{exact:true}).waitFor();await open(ids[0]);
   await watchHandoffs();
-  await currentStatus.waitFor();
-  assert.equal(await outcome.isVisible(),true,'Reopened history preserves the unresolved submission alongside solved status');
+  await currentStatus.waitFor({state:'attached'});
+  assert.match(await page.locator('[data-ticket-status-summary]').innerText(),/Ticket marked Solved.*submission unconfirmed/s,'Reopened history preserves both outcomes in one banner');
   assert.equal(await page.locator('.ticket-submit-completed').count(),0);
   for(const theme of ['light','dark'])for(const width of [1280,390]){
     await page.setViewportSize({width,height:900});
     await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);
-    assert.equal(await currentStatus.isVisible(),true);
-    assert.equal(await outcome.isVisible(),true);
+    assert.match(await page.locator('[data-ticket-status-summary]').innerText(),/Ticket marked Solved.*submission unconfirmed/s);
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
   }
   await page.setViewportSize({width:1280,height:900});
@@ -246,32 +246,36 @@ try{
   assert.equal(await completion.evaluate(node=>node.scrollWidth<=node.clientWidth),true,'Completion card fits mobile width');
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
   if(process.env.COMPLETION_SCREENSHOT)await page.locator('.ticket-submit-panel').screenshot({path:`${process.env.COMPLETION_SCREENSHOT}-mobile.png`});
-  // A status-only solve is not a receipt for a newer, sendable customer draft.
+  // A status-only solve is not a receipt for a newer, sendable customer draft:
+  // the unsent reply replaces the completion state with a visible blocker.
   const beforeUnsent=requests.length,submissionsBeforeUnsent=count('submit');
   await page.locator('.copy-card pre').first().evaluate(node=>{node.textContent='Synthetic intake reply that has not been submitted.';});
-  await page.locator('.ticket-submit-completed').waitFor();
-  assert.equal(await page.locator('#output').getAttribute('data-ticket-complete'),'true');
-  assert.match(await completion.innerText(),/Ticket complete/);
-  assert.equal(await page.locator('[data-next-open]').isVisible(),true);
+  const unsent=page.locator('[data-ticket-reply-unsent]');
+  await unsent.waitFor();
+  assert.equal(await page.locator('.ticket-submit-completed').count(),0,'A solved ticket with an unsent sendable reply is not complete');
+  assert.notEqual(await page.locator('#output').getAttribute('data-ticket-complete'),'true');
+  assert.match(await unsent.innerText(),/Solved in Zendesk · customer reply not verified/);
+  assert.match(await unsent.innerText(),/missing receipt does not prove the reply was not sent/);
+  assert.equal(await page.locator('[data-next-open]').isVisible(),false);
   assert.deepEqual(await page.evaluate(()=>TicketSubmit.instance.draftDeliveryState().confirmed),[],
     'A finished ticket does not establish delivery of an old saved draft');
-  await completion.getByRole('button',{name:'View previous drafts & context',exact:true}).click();
-  assert.match(await page.locator('.ticket-completion-history').innerText(),/Sending of the saved reply draft is not verified/);
   const replyTab=page.locator('#draft-tab-customer-reply');if(await replyTab.isVisible())await replyTab.click();
+  assert.equal(await page.locator('.copy-card pre').first().isVisible(),true,'The unsent reply stays visible and copyable');
   await page.locator('#query').fill('Keep this unsent operator request.');
   for(const theme of ['light','dark'])for(const width of [1280,390]){
     await page.setViewportSize({width,height:900});
     await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);
-    assert.equal(await completion.isVisible(),true);
-    assert.equal(await page.locator('.copy-card pre').first().isVisible(),true,'Historical drafts stay copyable on demand');
+    assert.equal(await unsent.isVisible(),true);
+    assert.equal(await page.locator('.copy-card pre').first().isVisible(),true,'The unsent reply stays visible and copyable');
     assert.equal(await page.locator('#query').inputValue(),'Keep this unsent operator request.');
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
     if(process.env.COMPLETION_SCREENSHOT)await page.screenshot({path:`${process.env.COMPLETION_SCREENSHOT}-unsent-${theme}-${width}.png`});
   }
-  assert.equal(count('submit'),submissionsBeforeUnsent,'Displaying the finished ticket and draft history never submits or reopens');
+  assert.equal(count('submit'),submissionsBeforeUnsent,'Displaying the blocker and drafts never submits or reopens');
   assert.equal(requests.slice(beforeUnsent).filter(r=>r.path==='/api/run').length,0);
   offline=true;await refresh();assert.equal(await page.locator('.ticket-submit-completed').count(),0,'Unavailable status must not claim done');
   assert.equal(await completion.count(),0);
+  assert.equal(await unsent.count(),0,'An unavailable status cannot keep the unsent blocker either');
   assert.equal(requests.filter(r=>r.path==='/api/run').length,0);assert.deepEqual(errors,[]);
   console.log('PASS: completion stays selected until explicit next-open navigation, completion cue and crossfade, typing/manual-selection cancellation, reduced-motion and browser fallback, persisted done state, pending/uncertain/reopen/offline guards and mobile layout; synthetic actions only.');
 }finally{await browser?.close();await new Promise(resolve=>server.close(resolve));}

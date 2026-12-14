@@ -13,8 +13,9 @@ from codex_runner import request_context
 
 class CompletionBlocked(Exception):
     """Safe phase metadata, never connector payloads or customer content."""
-    def __init__(self, phase):
+    def __init__(self, phase, *, checked_fallback=False):
         self.phase = phase
+        self.checked_fallback = checked_fallback
         super().__init__('Saved note completion stopped at ' + phase)
 
 
@@ -78,7 +79,12 @@ class Completion:
                         return call(server, tool, arguments)
                     response = self.owner.complete(item['post_completion'], invoke, before_write, confirmed)
         except Exception:
-            raise CompletionBlocked(phase) from None
+            # Only pre-write evidence failures may use the normal checked
+            # workflow within this explicit request. Never continue after Stop,
+            # an access failure or a possibly submitted note.
+            raise CompletionBlocked(phase, checked_fallback=(
+                phase in {'saved_note_check', 'slack_verification'}
+                and not (cancel is not None and cancel.is_set()))) from None
         response['durationMs'] = round((time.perf_counter() - started) * 1000)
         response['runtime_timing'] = {'completed_ms':response['durationMs'], 'model_turns':0}
         return response

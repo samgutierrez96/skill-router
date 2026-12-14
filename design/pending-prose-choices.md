@@ -1,5 +1,54 @@
 # Saved prose offers — November 24, 2026
 
+December 10 contact-cleanup layout: an explicitly supplied single-profile
+name/email/phone statement now renders as labeled Name, Email, and Phone numbers
+fields. Each number has its own chip with tabular numerals. Desktop fields use
+three columns; narrow layouts stack them. The original search finding and
+posting blocker remain visible below the facts on separate lines. No number is
+inferred to be primary, incorrect, shared, or safe to remove. Quoted, fenced,
+partial, count-mismatched, and multiple-profile statements retain their prose.
+All fields are literal text, not links or workflow controls. The shared compact
+review also hides its already-classified generic reply instructions in form
+placement, without hiding concrete status or links.
+
+`scripts/test_contact_facts.mjs` passed the pure fallbacks and isolated Notes,
+Account merge, and Escalations checks in both themes at three widths, preserving
+choices, saved source, and unsent input without workflow submissions. Measured
+headless fixture time was 1,625 ms, monotonic, not a live-workflow benchmark.
+Existing compact-review/profile-layout/parser tests, submission, all 17 routing
+and nine fast-path cases, whitespace, and the existing-index publication guard
+passed. Existing brand colors, typography, and muted field labels were retained.
+The full isolated Python rerun completed 1,611 tests with one skip and the same
+three unrelated wording-bundle/macro-source failures documented below. Shared
+pending-outcome and composer-choice browser regressions also passed.
+Saved in the owning Router source on `codex/work`, not in any business skill;
+GitHub publication remains deferred to the scheduled evening synchronization.
+No live app, customer record, working browser tab, or service was operated.
+
+December 10 follow-up: role-first comparison paragraphs with name, contacts,
+and a separate customer URL now populate the existing profile cards. The raw
+comparison is no longer repeated above those cards, and the cards retain each
+supplied role, name, email, phone, and safe customer link. The compact posting
+outcome and concrete blocker remain visible. Original responses stay unchanged
+in saved history; unsupported or incomplete comparisons remain visible rather
+than being silently discarded. Existing styling and independent answer guards
+are unchanged. This is an application display fix, not a merge-skill change.
+
+The pure parser covers 40 format combinations and rejects missing/unsupported
+role-first links. The isolated layout fixture covers the reported shape in
+Notes, retained Account merge tasks, and Escalations in both themes, without
+submitting a workflow. Its measured headless-browser run was 7,107 ms using a
+monotonic clock, not a live-browser or customer-workflow benchmark. Existing
+compact-review, profile-snapshot, and profile-choice checks also passed.
+Submission, all 17 routing cases, all nine fast paths, whitespace, and the
+existing-index publication guard passed. Full isolated Python discovery ran
+1,611 tests with one skip and three unrelated saved-source failures: the call
+wording bundle and Escalations macro evidence for runtime-topics/runtime-drafts
+do not match their owning sources. No wording bundle, macro evidence, or owning
+skill was changed for this UI request; those checks remain unresolved.
+Saved locally on `codex/work`; publication awaits the scheduled evening sync.
+No live customer conversation, browser tab, service, or action was operated.
+
 November 30 follow-up: saved phone-match profile lists immediately before an
 email question now supply the actual profile/email buttons. Recovery is bounded
 to that explicit adjacent customer-record list outside quotes and copy boxes;

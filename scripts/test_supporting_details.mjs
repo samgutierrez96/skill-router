@@ -1,6 +1,6 @@
 // Presentation-only fixture: fresh headless browser, synthetic records, no live services.
 import assert from 'node:assert/strict';
-import {createServer} from 'node:http';
+import {createServer} from './browser_fixture.mjs';
 import {readFile} from 'node:fs/promises';
 import {createRequire} from 'node:module';
 const {chromium}=createRequire(import.meta.url)('playwright');
@@ -109,8 +109,8 @@ try{
   await open(ids[1]);
   assert.equal(await page.locator('#ticket-draft-context').evaluate(node=>node.open),false,'Another ticket starts compact');
   assert.equal(await page.locator('#details-tab-message').getAttribute('aria-selected'),'true','No cross-ticket request selection');
-  // Regular first drafts have no saved-revision banner. Their shared timer
-  // must still be visible, including the no-reply placeholder screenshot case.
+  // Both revised and first drafts retain exact timing in the compact outcome,
+  // including the no-reply placeholder case. Non-ticket timing is unchanged.
   for(const theme of ['light','dark'])for(const width of [1463,390])for(const noReply of [false,true]){
     await page.setViewportSize({width,height:900});
     await page.locator('#query').fill('Unsent fictional follow-up.');
@@ -123,20 +123,20 @@ try{
       document.querySelector('#ticket-draft-context').open=false;
       draftReader.scrollTop=0;
     },{theme,noReply,id:ids[1]});
-    await page.waitForFunction(()=>!document.querySelector('#request-time').closest('details'));
+    await page.waitForFunction(()=>document.querySelector('[data-ticket-status-summary]')?.textContent.includes('Processing time: 65.4s'));
     assert.equal(await page.locator('[data-ticket-draft-saved]').count(),0,'Exercise the ordinary first-draft path');
-    assert.equal(await page.locator('#request-time').innerText(),'Processing time: 65.4s');
-    assert.equal(await page.locator('#request-time').isVisible(),true,`${theme}/${width}/${noReply}: timing stays outside collapsed Details`);
-    const timingLayout=await page.evaluate(()=>({timer:document.querySelector('#request-time').getBoundingClientRect().toJSON(),draft:document.querySelector('.copy-card:not([hidden])').getBoundingClientRect().toJSON(),scroll:draftReader.scrollTop}));
-    assert.equal(await page.locator('#request-time').evaluate(node=>{
-      const timer=node.getBoundingClientRect(),draft=document.querySelector('.copy-card:not([hidden])').getBoundingClientRect();
-      return timer.bottom<=draft.top;
-    }),true,'Processing time stays above the completed draft: '+JSON.stringify(timingLayout));
+    assert.equal(await page.locator('#request-time').textContent(),'Processing time: 65.4s');
+    assert.equal(await page.locator('#request-time').isVisible(),false,`${theme}/${width}/${noReply}: timing no longer occupies a separate row`);
+    assert.equal(await page.locator('[data-ticket-status-details]').evaluate(node=>node.open),false);
+    await page.locator('[data-ticket-status-details] > summary').click();
+    assert.match(await page.locator('[data-ticket-status-details]').innerText(),/Processing time: 65.4s/);
+    await page.locator('[data-ticket-status-details] > summary').click();
     assert.equal(await page.locator('#query').inputValue(),'Unsent fictional follow-up.');
   }
   await open(ids[0]);
   assert.equal(await page.locator('#request-time').innerText(),'Processing time unavailable for this saved draft.','Switching cannot retain the preceding ticket’s time');
-  assert.equal(await page.locator('#request-time').isVisible(),true);
+  assert.equal(await page.locator('#request-time').isVisible(),false);
+  assert.match(await page.locator('[data-ticket-status-summary]').textContent(),/Processing time unavailable for this saved draft/);
   await page.evaluate(()=>{chooseWorkspace('xa-notes');renderOutput('```\nFictional note.\n```','xa-notes');});
   await page.waitForFunction(()=>submittedRequest.parentNode.className==='conversation-body');
   assert.equal(await page.locator('#ticket-draft-context').isVisible(),false,'Other workflows restore their own request controls');

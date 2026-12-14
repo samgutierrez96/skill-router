@@ -13,6 +13,7 @@ const fixture=createServer(async(req,res)=>{
     if(payload.action==='preview'){
       const {action,flow_version,draft,prefer_newer,...selection}=payload;
       assert.equal(flow_version,3);assert.deepEqual(draft,{customer_reply:'Unsent reply','internal_note':'Unsent note'});
+      assert.equal(prefer_newer,false,'A review must not reorder the selected pair by ticket creation date');
       row={status:'finished',state:reopened?'ready':'blocked',approval_id:(++serial).toString(16).padStart(32,'0'),selection,
         expires_at:Date.now()/1000+600,follow_up:{state:'waiting_merge',destination_ticket_id:selection.target_ticket_id},
         preview:{source:{id:selection.source_ticket_id,status:reopened?'open':'solved',requester_id:42,subject:'Synthetic older ticket'},
@@ -43,7 +44,7 @@ const fixture=createServer(async(req,res)=>{
       <script src="/ticket-merge.js"></script><script>
       window.owner='${current}';window.version='${'a'.repeat(20)}';window.opened=[];
       TicketMerge.mount(document.querySelector('#card'),{ticketId:'${current}',reviewCandidates:['${current}','${older}'],
-        candidateTickets:[{ticket_id:'${older}',created_at:'2026-12-01T12:00:00Z'},{ticket_id:'${current}',created_at:'2026-12-02T12:00:00Z'}],
+        candidateTickets:[{ticket_id:'${older}',created_at:'2026-12-02T12:00:00Z'},{ticket_id:'${current}',created_at:'2026-12-01T12:00:00Z'}],
         getContext:()=>({ticket_id:window.owner,context_version:window.version}),canUseReview:()=>window.reviewSupported!==false,
         getDraft:()=>({customer_reply:'Unsent reply',internal_note:'Unsent note'}),openTicket:id=>opened.push(id)});
       </script>`);return;
@@ -63,7 +64,7 @@ try{
   const review=async()=>{await dialog.locator('[data-merge-preview-button]').click();};
   await page.goto(origin);await open();
   assert.equal(calls.length,0,'Opening stays inert');
-  assert.equal(await source.inputValue(),older);assert.equal(await target.inputValue(),current);
+  assert.equal(await source.inputValue(),older);assert.equal(await target.inputValue(),current,'Neutral provisional selection is not inferred from creation dates');
   await source.selectOption(current);assert.equal(await target.inputValue(),older,'Choosing one ticket swaps the other without a duplicate pair');
   await target.selectOption(current);assert.equal(await source.inputValue(),older);
   await source.selectOption('manual');await dialog.locator('[data-merge-source-custom]').fill(extra);
@@ -88,15 +89,21 @@ try{
   await dialog.locator('[data-merge-privacy-ack]').check();
   for(const width of [1280,390])for(const theme of ['light','dark']){
     await page.setViewportSize({width,height:900});await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);
+    await dialog.evaluate(el=>{el.scrollTop=el.scrollHeight;});
+    await dialog.locator('[data-merge-ack]').uncheck();await dialog.locator('[data-merge-ack]').check();
+    await dialog.locator('[data-merge-privacy-ack]').uncheck();await dialog.locator('[data-merge-privacy-ack]').check();
+    await dialog.evaluate(el=>{el.scrollTop=el.scrollHeight;});
+    assert.equal(await dialog.locator('.ticket-merge-ack').evaluateAll(labels=>labels.filter(el=>!el.hidden)
+      .every(el=>el.getBoundingClientRect().bottom<=el.closest('form').querySelector('.ticket-merge-actions').getBoundingClientRect().top+1)),true,
+      'Both consent statements can be read above the sticky actions at the end of review');
     assert.equal(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth+1),true);
     await dialog.screenshot({path:`/tmp/router-merge-newer-${width}-${theme}.png`});
   }
   await dialog.locator('[data-merge-confirm]').evaluate(el=>{el.click();el.click();});
-  await dialog.locator('[data-merge-verify]').click();await dialog.locator('[data-merge-destination]').waitFor();
+  await dialog.waitFor({state:'detached'});
   assert.deepEqual(writes.map(call=>call.action),['reopen_source','submit']);
   assert.equal(writes[1].selection.source_ticket_id,older);assert.equal(writes[1].selection.target_ticket_id,current);
-  await dialog.getByRole('button',{name:'No further response needed',exact:true}).click();
-  await page.waitForFunction(()=>document.querySelector('[data-merge-followup]')?.textContent.includes('Nothing additional'));
+  assert.equal(calls.some(row=>row.action==='followup'),false,'Verified completion needs no extra decision or generation');
   assert.equal(await page.locator('#unsent').inputValue(),'Unrelated unsaved work');
   assert.deepEqual(await page.evaluate(()=>opened),[],'Merge completion does not hijack navigation');
   assert.equal(writes.length,2,'No-response does not send, solve, reassign or write another note');
@@ -104,8 +111,8 @@ try{
   // Lost source-reopen response: only read-only status recovery, never a second reopen.
   row=null;calls=[];writes=[];reopened=false;merged=false;lostReopen=true;
   await page.goto(origin);await open();await review();await dialog.locator('[data-merge-reopen]').click();
-  await dialog.locator('[data-merge-verify]').waitFor();assert.equal(await source.isDisabled(),true);
-  await dialog.locator('[data-merge-verify]').click();
+  await page.waitForFunction(()=>document.querySelector('.ticket-merge-message')?.textContent.includes('closes automatically'));
+  assert.equal(await source.isDisabled(),true);
   await page.waitForFunction(()=>document.querySelector('.ticket-merge-message').textContent.includes('now Open'));
   assert.equal(writes.length,1);assert.equal(await dialog.locator('[data-merge-confirm]').isHidden(),true);
   assert.equal(await dialog.locator('[data-merge-preview-button]').isEnabled(),true);
@@ -114,5 +121,5 @@ try{
   assert.equal(await dialog.locator('[data-merge-preview-button]').isDisabled(),true);
   assert.equal(calls.length,before,'An older running service gets activation guidance, not a failed operational request');
   assert.deepEqual(errors,[]);
-  console.log('PASS: newer/current defaults, paired selection, manual alternate, separate source reopening, exact collaborator approval, one merge, read-only lost-response recovery and responsive themes.');
+  console.log('PASS: neutral current-ticket fallback without age reordering, paired selection, manual alternate, separate source reopening, exact collaborator approval, one merge, read-only lost-response recovery and responsive themes.');
 }finally{await browser.close();await new Promise(resolve=>fixture.close(resolve));}

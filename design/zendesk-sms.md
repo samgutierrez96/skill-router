@@ -1,5 +1,30 @@
 # Reviewed Zendesk SMS transport
 
+## Text file links, December 10, 2026
+
+Verified text conversations can use the shared reply attachment picker. SMS
+delivery carries the exact reviewed Zendesk attachment links in its message
+body, not outbound MMS or speculative provider media fields. Explicit file
+upload is separate from final message approval and never creates a ticket
+comment or SMS send rule. Uncertain uploads cannot be automatically retried.
+No file/access setting, webhook definition or shared trigger is changed.
+
+The private local journal records upload identity and the fresh conversation
+fingerprint before review. Final approval preserves the original draft selection
+but displays the complete outgoing body and links, within 1,600 characters.
+Final sending rechecks route/session/files, claims the files, reuses the exact
+upload tokens in the ticket comment, and sends that reviewed body through the
+existing provider. Comment attachment readback must also match each texted URL;
+a saved comment does not replace the independent webhook handoff receipt.
+Recipient access is controlled by Zendesk and may require sign-in. No public
+hosting or handset-download/delivery guarantee is introduced.
+
+Synthetic coverage: `scripts/test_text_attachments.py`, the attachment HTTP
+contract tests and the extended `scripts/test_ticket_submit.mjs`. Activation
+requires an explicitly approved idle service restart. No live upload or send
+is used for validation. The `ticket_text_file_links` runtime capability identifies
+the new backend. Daytime changes remain local until the scheduled GitHub sync.
+
 ## Verified Access Requests SMS replies — November 23, 2026
 
 The Opendoor provider supports both known Support and Access Requests forms
@@ -301,7 +326,7 @@ Native `sms_reply` uses the existing exact-payload review and durable action jou
 This provider is disabled until a Zendesk administrator verifies the Text route. Nothing is
 sent by drafting, opening options, preparing a review, loading saved work or
 checking an outcome. Approval applies to one exact ticket, message, requester,
-phone, sender, trigger revision, agent, form and ticket timestamp. SMS attachments,
+phone, sender, trigger revision, agent, form and ticket timestamp. Native MMS,
 new recipients, proactive/non-SMS tickets, arbitrary trigger conditions, profile
 edits, tag writes and automatic escalation writes are not supported.
 

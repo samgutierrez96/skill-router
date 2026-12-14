@@ -267,7 +267,14 @@ def open_response(api, request, *, timeout=20, limit=5_000_000):
             wait = budget.reserve(method, path)
             if wait <= 0:
                 break
-            delay = wait+random.uniform(0.05, 0.25)
+            # A bounded catalog batch already queues its independent GETs at
+            # the shared atomic reservation gate. Large random wake-up jitter
+            # just leaves the available slot idle, then makes sibling readers
+            # collide and wait again. Keep a small positive spread for these
+            # GETs only; every wake still rechecks the unchanged persisted
+            # account/cooldown limits. Writes retain their original backoff.
+            spread = (0.005, 0.025) if method == 'GET' and getattr(api, 'parallel_read', False) else (0.05, 0.25)
+            delay = wait+random.uniform(*spread)
             if slept+delay > 35:
                 raise RateLimited(wait)
             time.sleep(delay)

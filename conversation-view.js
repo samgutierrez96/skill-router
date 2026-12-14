@@ -121,11 +121,38 @@
     ["FINAL_OFFER_UNRELEASED","Final Offer Unreleased","gray"],
   ].map(([code, label, color]) => Object.freeze({code, label, color})));
   // These broad flip-header labels are NOT Direct Offer engagement states or
-  // acquisition offer progress. Verified against OpsHub flipStatusDisplay.ts
-  // at 7990932d7ba72c459a46b8cbc424823f87477c15 (December 2, 2026).
+  // acquisition offer progress. Full enum (including deprecated states) verified
+  // against OpsHub flipStatusDisplay.ts at 7990932d7ba72c459a46b8cbc424823f87477c15,
+  // re-checked December 8, 2026: its label and color maps are side-independent,
+  // so a Resale-side flip label uses the same source palette as Acquisition.
   const FLIP_HEADER_STATES = Object.freeze([
+    ['OFFER_REQUESTED', 'Offer Requested', 'gray'],
     ['OFFERED', 'Offered', 'sky'],
+    ['ACQ_ACCEPTED', 'Acq Accepted', 'sky'],
+    ['IN_CONTRACT', 'In Contract', 'blue'],
     ['CONTINGENCIES_RELEASED', 'Contingencies Released', 'blue'],
+    ['EARLY_ACCESS', 'Early Access', 'violet'],
+    ['LATE_CHECKOUT', 'Late Checkout', 'violet'],
+    ['PRE_RENOVATION', 'Pre-Renovation', 'amber'],
+    ['IN_RENOVATION', 'In Renovation', 'amber'],
+    ['PRE_LISTING', 'Pre-Listing', 'orange'],
+    ['LISTED', 'Listed', 'orange'],
+    ['RESALE_IN_CONTRACT', 'Resale In Contract', 'teal'],
+    ['RESALE_CONTINGENCIES_RELEASED', 'Resale CR', 'teal'],
+    ['SOLD', 'Sold', 'emerald'],
+    ['RESALE_SOLD_BROKERAGE', 'Sold (Brokerage)', 'emerald'],
+    ['EXPIRED', 'Expired', 'red'],
+    ['WITHDRAWN', 'Withdrawn', 'red'],
+    ['DENIED', 'Denied', 'red'],
+    ['UNQUALIFIED', 'Unqualified', 'gray'],
+    ['UNDEFINED', 'Undefined', 'gray'],
+    // Deprecated states the source keeps for backward compatibility.
+    ['ACQ_ACCEPTED_LWOD', 'Acq Accepted (LWOD)', 'sky'],
+    ['REFERRED_TO_MARKETPLACE', 'Referred to Marketplace', 'gray'],
+    ['THIRD_PARTY_RESALE_IN_CONTRACT', '3P Resale In Contract', 'teal'],
+    ['THIRD_PARTY_RESALE_CONTINGENCIES_RELEASED', '3P Resale CR', 'teal'],
+    ['THIRD_PARTY_SOLD', '3P Sold', 'emerald'],
+    ['THIRD_PARTY_SOLD_BACKED_OFFER', '3P Sold (Backed)', 'emerald'],
   ].map(([code, label, color]) => Object.freeze({code, label, color})));
   const paletteKey = value => typeof value === 'string' ? value.trim().toUpperCase().replace(/[\s_-]+/g, '_') : '';
   function propertyRecordURL(value) {
@@ -299,7 +326,10 @@
       || paletteKey(state.label) === paletteKey(label)
       || state.legacy && paletteKey(state.label + ' (legacy)') === paletteKey(label));
     if (scope === 'FLIP') {
-      if (!acquisition || peType && !(peType === 'DIRECT_OFFER' && recordedFlipHeader)) return null;
+      // The verified flip palette is side-independent (Resale In Contract is
+      // teal for any transaction side). Only a conflicting PE type fails closed;
+      // the legacy DIRECT_OFFER mislabel recovery above stays acquisition-bound.
+      if (peType && !(peType === 'DIRECT_OFFER' && recordedFlipHeader)) return null;
       const state = find(FLIP_HEADER_STATES, stage);
       return state ? {...state, key:state.code.toLowerCase().replace(/_/g,'-'), scope:'flip', profile:'FLIP'} : null;
     }
@@ -336,11 +366,9 @@
   }
   function paintRecordContext(section, {records, facts}) {
     section.replaceChildren();
-    section.classList.toggle('ticket-record-context-empty', !records.length && !Object.keys(facts).length);
-    if (!records.length && !Object.keys(facts).length) {
-      section.append(node('p', 'OpsHub contact/property links and stage not provided in this saved draft.', 'ticket-record-caption'));
-      return;
-    }
+    // The banner always renders, even with no retained records or facts, so an
+    // unretained draft ("Link not provided") is visibly distinct from a draft
+    // whose lookup was skipped ("Link not checked") or failed verification.
     const header = node('div', null, 'ticket-record-heading');
     header.append(node('span', 'OpsHub', 'ticket-record-brand'));
     const status = node('div', null, 'ticket-record-stage');
@@ -384,12 +412,9 @@
       const group = node('div', null, 'ticket-record-link');
       group.dataset.recordKind = kind;
       const label = kind === 'customer' ? recordContactLabel({records, facts}) : 'Property';
-      // The requested contact headings are exactly Seller / Agent / Vendor.
-      // Missing/unsupported roles retain the name/link without a generic label
-      // or a fabricated classification. Raw saved facts remain unchanged.
-      if (kind === 'property' || ['Seller','Agent','Vendor'].includes(label)) {
-        group.append(node('span', label, 'ticket-record-label'));
-      }
+      // A missing role is a visible evidence gap, never a guessed Seller/Agent.
+      // Buyer is a supported business role too; property stage remains separate.
+      group.append(node('span', kind==='customer'&&label==='Contact'?'Role not confirmed':label, 'ticket-record-label'));
       const rows = records.filter(row => row.kind === kind);
       if (rows.length) for (const row of rows) {
         if (row.url) group.append(sourceLink(row.url, row.label + ' ↗'));
@@ -436,8 +461,7 @@
     paintRecordContext(section, context);
     // Displayed facts are retained draft context, never a fresh verification or
     // authority to send/post. Links open only when the operator chooses them.
-    if (section.classList.contains('ticket-record-context-empty')) container.append(section);
-    else container.prepend(section);
+    container.prepend(section);
     return section;
   }
   function linkedText(element, value) {
@@ -451,6 +475,8 @@
   }
   function historyTurns(chat, runs = []) {
     const turns = (chat.turns || []).map((turn, index) => ({...turn, index}));
+    for(const merged of chat.merged_chats||[])for(const [index,turn] of (merged.turns||[]).entries())
+      turns.push({...turn,index:`merged-${merged.ticket_id}-${index}`,origin_ticket_id:merged.ticket_id});
     for (const run of runs.filter(run => String(run.ticketId) === String(chat.ticket_id)
         || String(run.ticketThreadId) === String(chat.ticket_id))) {
       const represented = turns.some(turn => turn.request_id === run.id) || turns.some(turn => turn.role === 'user'
@@ -476,7 +502,8 @@
       const isUser = turn.role === 'user';
       const draft = !isUser && (String(turn.text || '').match(/```[^\n]*\n[\s\S]*?```/g) || []).length >= 2;
       const baseTitle = isUser ? 'You' : draft ? `Draft revision ${++revision}` : turn.context_only ? 'Context answer' : 'Response';
-      const title = baseTitle + (turn.workflow_route === 'xa-quick-slack' ? ' · Escalation' : '');
+      const title = baseTitle + (turn.workflow_route === 'xa-quick-slack' ? ' · Escalation' : '')
+        +(turn.origin_ticket_id?' · Merged ticket #'+turn.origin_ticket_id:'');
       const heading = node('div', null, 'ticket-turn-heading');
       heading.append(node('strong', title), node('time', stamp(turn.at)));
       article.append(heading);

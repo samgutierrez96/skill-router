@@ -111,6 +111,8 @@ class CompletionTests(unittest.TestCase):
                 with self.assertRaises(escalation_completion.CompletionBlocked) as raised:
                     self.adapter.post(item, lambda *args:None, lambda *args:None)
                 self.assertEqual(raised.exception.phase, phase)
+                self.assertEqual(raised.exception.checked_fallback,
+                                 phase in {'saved_note_check', 'slack_verification'})
                 self.assertNotIn('PRIVATE-PAYLOAD', str(raised.exception))
 
     def test_draft_or_preview_alone_never_establishes_post_readiness(self):
@@ -213,18 +215,158 @@ class CompletionTests(unittest.TestCase):
             with self.assertRaises(ValueError):self.owner.complete(snapshot,self.call,lambda *a:None,lambda *a:None)
         self.assertFalse(self.calls)
 
-    def prepared_workflow(self, path=None):
+    def prepared_workflow(self, path=None, *, origin='prepare'):
         flows = escalations.Workflows(path)
         prepared = response(); prepared['_post_completion'] = self.snapshot
-        first = flows.execute('draft it', lambda *args:prepared, request_id='prepare', source_revision='synthetic-revision')
+        first = flows.execute('draft it', lambda *args:prepared, request_id=origin, source_revision='synthetic-revision')
         return flows, first
 
-    def finish(self, flows, first, *, adapter=None, version=True, request='post', query=''):
+    def finish(self, flows, first, *, adapter=None, version=True, request='post', query='', runner=None):
         adapter = adapter or self.adapter
         with patch.object(app_server,'permission_settings',return_value={'approvalPolicy':'never'}):
-            return flows.execute(query,lambda *args:self.fail('Completion must not call a model'),
+            return flows.execute(query,runner or (lambda *args:self.fail('Completion must not call a model')),
                 request_id=request,workflow_id=first['workflow_id'],action='post_note',source_revision='synthetic-revision',
                 completion=adapter,completion_version=first['workflow'].get('post_completion_version') if version else 'stale')
+
+    def test_unmatched_fast_lookup_finishes_the_same_authorized_note_request(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'workflows.json'
+            flows, first = self.prepared_workflow(path)
+            checked = []
+            def runner(query, mode, session, context):
+                checked.append((query, mode, session, context))
+                pending = json.loads(path.read_text())['items'][first['workflow_id']]
+                self.assertTrue(pending['running'])
+                self.assertNotIn('post_completion', pending)
+                self.assertNotIn('post_completion_attempt', pending)
+                self.assertIn(CUSTOMER, query)
+                self.assertIn(PROPERTY, query)
+                self.assertIn(BODY, query.replace('\\n', '\n'))
+                self.assertIn('Post only the missing matching note', query)
+                self.assertIn('do not send Slack', query)
+                self.assertEqual(mode, 'post_note')
+                self.assertIsNone(session)
+                return {**self.owner.complete(self.snapshot, self.call, lambda *a:None, lambda *a:None),
+                        'session_id':'checked-thread'}
+            with patch.object(escalation_completion.shutil, 'which', return_value='/fixture/codex'), \
+                    patch.object(app_server, 'client_lease') as lease:
+                invoke = lease.return_value.__enter__.return_value.direct_tools.return_value.__enter__.return_value
+                invoke.return_value = content({'results':'No results found.'})
+                done = self.finish(flows, first, runner=runner)
+                self.assertEqual(done['workflow']['stage'], 'complete')
+                self.assertNotIn('post_recovery_required', done)
+                self.assertNotIn('saved note could not be completed directly', done['result'])
+                self.assertEqual(len(checked), 1)
+                self.assertEqual(invoke.call_count, 1, 'No direct post after the unmatched search')
+                self.assertEqual(sum(call[0]=='opshub' for call in self.calls), 1)
+                self.assertEqual(self.finish(flows, first, runner=runner), done, 'Same request is idempotent')
+                reopened = escalations.Workflows(path)
+                self.assertEqual(self.finish(reopened, first, request='stale')['status'], 'needs_input')
+                current = {'workflow_id':first['workflow_id'], 'workflow':{}}
+                self.assertEqual(self.finish(reopened, current, request='again')['status'], 'error')
+                self.assertEqual(len(checked), 1, 'No duplicate fallback after reopening')
+
+    def test_stale_shortcut_snapshot_uses_checked_path_not_stale_payload(self):
+        flows, first = self.prepared_workflow()
+        snapshot = flows.items[first['workflow_id']]['post_completion']
+        snapshot['created'] = time.time() - 1801
+        snapshot['snapshot_sha256'] = self.owner.fingerprint(snapshot)
+        calls = []
+        def runner(*args):
+            calls.append(args)
+            return {**response(), 'result':'Which contact should receive this note?\n- Synthetic Caller\n- Other Caller'}
+        with patch.object(escalation_completion.shutil, 'which', return_value='/fixture/codex'), \
+                patch.object(app_server, 'client_lease') as lease:
+            blocked = self.finish(flows, first, runner=runner)
+            lease.return_value.__enter__.return_value.direct_tools.return_value.__enter__.return_value.assert_not_called()
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][1], 'post_note')
+        self.assertEqual(blocked['workflow']['stage'], 'needs_input')
+        self.assertIn('Which contact', blocked['workflow']['question'])
+        self.assertNotIn('posted_note', blocked['workflow'])
+        self.assertNotIn('post_recovery_required', blocked)
+
+    def test_checked_lookup_reports_the_actual_blocker_without_another_verify_step(self):
+        flows, first = self.prepared_workflow()
+        calls = []
+        def runner(*args):
+            calls.append(args)
+            return {**response(), 'result':'```\n' + BODY + '\n```\n\nBlocked: No matching sent message exists in the original channel.'}
+        with patch.object(escalation_completion.shutil, 'which', return_value='/fixture/codex'), \
+                patch.object(app_server, 'client_lease') as lease:
+            lease.return_value.__enter__.return_value.direct_tools.return_value.__enter__.return_value.return_value = content({'results':'No results found.'})
+            blocked = self.finish(flows, first, runner=runner)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(blocked['workflow']['stage'], 'blocked')
+        self.assertIn('No matching sent message exists', blocked['workflow']['message'])
+        self.assertNotIn('post_recovery_required', blocked)
+        self.assertNotIn('posted_note', blocked['workflow'])
+        self.assertNotIn('post_completion_failure', flows.items[first['workflow_id']])
+
+    def test_cancelled_lookup_never_starts_checked_continuation(self):
+        flows, first = self.prepared_workflow()
+        from threading import Event
+        cancel = Event()
+        def stopped(*args):
+            cancel.set()
+            raise ValueError('Synthetic cancelled lookup')
+        with patch.object(escalation_completion.shutil, 'which', return_value='/fixture/codex'), \
+                patch.object(escalation_completion.request_context, 'cancel_event', cancel, create=True), \
+                patch.object(app_server, 'client_lease') as lease:
+            lease.return_value.__enter__.return_value.direct_tools.return_value.__enter__.return_value.side_effect = stopped
+            blocked = self.finish(flows, first)
+        self.assertTrue(blocked['post_recovery_required'])
+        self.assertNotIn('post_completion_attempt', flows.items[first['workflow_id']])
+
+    def test_failed_write_never_starts_checked_continuation(self):
+        flows, first = self.prepared_workflow()
+        with patch.object(escalation_completion.shutil, 'which', return_value='/fixture/codex'), \
+                patch.object(app_server, 'client_lease') as lease:
+            invoke = lease.return_value.__enter__.return_value.direct_tools.return_value.__enter__.return_value
+            invoke.side_effect = [self.search(), TimeoutError('Synthetic lost write response')]
+            blocked = self.finish(flows, first)
+        self.assertTrue(blocked['post_recovery_required'])
+        self.assertEqual(invoke.call_count, 2)
+        self.assertEqual(flows.items[first['workflow_id']]['post_completion_attempt']['state'], 'submitting')
+
+    def test_button_and_typed_post_keep_original_case_through_server_fallback(self):
+        for action in ('post_note', 'reply'):
+            with self.subTest(action=action):
+                origin = 'prepare-' + action
+                unrelated_id = 'unrelated-' + action
+                flows, first = self.prepared_workflow(origin=origin)
+                flow = flows.items[first['workflow_id']]
+                flow['provider_id'] = 'codex-' + server.PROJECT_NATIVE_MODE
+                original = '+1 202-555-0142\n' + ADDRESS + '\nEscalate to Synthetic Advisor. Draft only.'
+                server._chat_history.start(origin, original, {'workflow_route':'xa-quick-slack'})
+                server._chat_history.finish(origin, first)
+                server._chat_history.start(unrelated_id, '+1 202-555-0199 Other caller.', {'workflow_route':'xa-quick-slack'})
+                server._chat_history.finish(unrelated_id, {'status':'finished', 'workflow_id':'other-workflow',
+                                                        'result':'Unrelated unsent work.'})
+                unrelated = copy.deepcopy(server._chat_history.items[unrelated_id])
+                completed = {**self.owner.complete(self.snapshot, self.call, lambda *a:None, lambda *a:None),
+                             'thread_id':'checked-thread'}
+                with patch.object(server, '_escalation_workflows', flows), \
+                        patch.object(server, 'workflow_source_revision', return_value='synthetic-revision'), \
+                        patch.object(server, 'run_owned_project', return_value=completed) as run, \
+                        patch.object(app_server, 'permission_settings', return_value={'approvalPolicy':'never'}), \
+                        patch.object(escalation_completion.shutil, 'which', return_value='/fixture/codex'), \
+                        patch.object(app_server, 'client_lease') as lease:
+                    lease.return_value.__enter__.return_value.direct_tools.return_value.__enter__.return_value.return_value = content({'results':'No results found.'})
+                    done = server.execute_with_codex('post it', 'xa-quick-slack', query='post it',
+                        workflow_id=first['workflow_id'], workflow_action=action, request_id='post-'+action,
+                        completion_version=first['workflow']['post_completion_version'])
+                self.assertEqual(run.call_count, 1, 'One checked turn in the same explicit request')
+                prompt = run.call_args.args[0]
+                self.assertIn(original.replace('\n', '\\n'), prompt)
+                self.assertIn(CUSTOMER, prompt)
+                self.assertIn(PROPERTY, prompt)
+                self.assertNotIn('Other caller', prompt)
+                self.assertIsNone(run.call_args.kwargs['resume_thread'])
+                self.assertTrue(run.call_args.kwargs['attach_source'])
+                self.assertEqual(done['workflow']['stage'], 'complete')
+                self.assertEqual(done['workflow_id'], first['workflow_id'])
+                self.assertEqual(server._chat_history.items[unrelated_id], unrelated)
 
     def test_workflow_completion_journals_before_write_and_preserves_receipt(self):
         with tempfile.TemporaryDirectory() as directory:

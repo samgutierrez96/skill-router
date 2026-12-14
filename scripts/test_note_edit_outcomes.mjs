@@ -81,6 +81,23 @@ try{
       assert.equal(await page.evaluate(()=>notesChat.call_id),'unrelated-call','A display refresh cannot restore another action session');
     }
   }
+  const question='The appointment lookup is unavailable. What date and time was confirmed for the in-home walkthrough?';
+  const pending={...data,status:'partial',draft_edit_draft:false,needs_input:true,input_question:question,
+    result:question,correction_response:question,previous_draft_text:original.data.result,
+    notes_chat:{...call,needs_input:true,attention:true},
+    correction_save:{status:'blocked',message:'Required details are still needed; no edit was submitted.'},
+    note_correction:{state:'unresolved',posted:false,message:'Required details are still needed. The previous note is unchanged; no edit was submitted.'}};
+  await page.evaluate(value=>{requestRuns().get('edit').data=value;renderNotesChat();displayRunResult(value);},pending);
+  assert.equal(await page.locator('#workflow-panel').isVisible(),true,'A correction question is answerable, not a discarded format failure');
+  assert.equal(await page.locator('#workflow-question').textContent(),question);
+  assert.match(await page.locator('#output .copy-card pre').innerText(),/Agent requested access/,'Keep the old note unchanged until required details resolve');
+  assert.match(await page.locator('#output .draft-update-status').innerText(),/Previous draft preserved/);
+  assert.equal(await page.locator('[data-source-review-response]').evaluate(node=>node.open),false,'The raw response stays collapsed');
+  assert.equal(await page.locator('#query').inputValue(),'Keep this unrelated unsent text.');
+  assert.equal(await page.evaluate(()=>notesChat.call_id),'unrelated-call');
+  const slots='Which displayed appointment belongs to this call?\n- December 9 at 10:30 AM MST\n- December 10 at 2 PM MST';
+  await page.evaluate(value=>displayRunResult(value),{...pending,result:slots,input_question:slots});
+  assert.deepEqual(await page.locator('#workflow-buttons button').allTextContents(),['December 9 at 10:30 AM MST','December 10 at 2 PM MST']);
   await page.evaluate(value=>{requestRuns().get('edit').data=value;renderNotesChat();renderRequestActivity();displayRunResult(value);},data);
   await page.setViewportSize({width:390,height:844});
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);

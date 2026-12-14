@@ -18,6 +18,11 @@ from zendesk_submit import SubmitAPI, effective_fields
 # question itself. Router owns the tag, so it is stripped from every stored and
 # displayed draft and never becomes a third copy box.
 BLOCK_TAG = 'zendesk-disposition'
+
+
+class DispositionContextChanged(ReviewUnavailable):
+    """Read-only recovery may reload options once; never retry a submission."""
+    code = 'disposition_context_changed'
 # Anchored to its own line so a fence glued to the end of a deliverable line can
 # never be mistaken for this block and corrupt a copy box.
 _OPENING = re.compile(r'^[ \t]*```[ \t]*' + BLOCK_TAG + r'[ \t]*\r?\n', re.IGNORECASE | re.MULTILINE)
@@ -123,6 +128,46 @@ class Proposals:
 
 
 proposals = Proposals()
+
+
+class CatalogContexts:
+    """Reuse only a complete live catalog delivered to this exact native thread.
+
+    Volatile transport bookkeeping, never a taxonomy or saved customer state.
+    Every handoff still follows a fresh prepare(); any schema change sends all
+    choices again. Current ticket values are never cached away.
+    """
+    def __init__(self, limit=256):
+        self.lock = threading.Lock()
+        self.limit = limit
+        self.items = {}
+
+    @staticmethod
+    def fingerprint(prepared):
+        catalog = {key:value for key,value in prepared.items() if key != 'current_values'}
+        return hashlib.sha256(json.dumps(catalog, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+
+    def handoff(self, number, session, revision, prepared):
+        digest = self.fingerprint(prepared)
+        with self.lock:
+            reused = bool(session and revision and
+                self.items.get((str(number), session, revision)) == digest)
+        if reused:
+            return {'form_id':prepared['form_id'], 'catalog_sha256':digest,
+                'catalog_reused':True, 'current_values':copy.deepcopy(prepared.get('current_values', {}))}
+        return {**copy.deepcopy(prepared), 'catalog_sha256':digest, 'catalog_reused':False}
+
+    def remember(self, number, session, revision, prepared):
+        if not session or not revision:
+            return
+        with self.lock:
+            self.items[(str(number), session, revision)] = self.fingerprint(prepared)
+            while len(self.items) > self.limit:
+                del self.items[next(iter(self.items))]
+
+
+catalog_contexts = CatalogContexts()
+
 
 def operator_choices(context, current):
     """Reject operator selections that are no longer live Zendesk choices."""
@@ -313,7 +358,7 @@ def recommend(number, payload, run, api_factory=SubmitAPI, *, source_revision=''
     context = api.context(number, include_delivery=False)
     if (context['schema']['form_id'] != payload.get('form_id') or context['stamp'] != payload.get('stamp')
             or context['ticket_status'] in {'solved', 'closed'}):
-        raise ReviewUnavailable('The ticket changed. Refresh details before requesting a disposition.')
+        raise DispositionContextChanged('The ticket changed. Refresh details before requesting a disposition.')
     if not operator_choices(context, current):
         raise ReviewUnavailable('The selected disposition is no longer a live Zendesk choice. Refresh details.')
     # Saved ticket values are evidence, not current operator decisions. A new

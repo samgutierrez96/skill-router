@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run provider-free checks with isolation established BEFORE application imports.
 
-Usage: python3 scripts/safe_checks.py [unittest|regression|benchmark|draft-benchmark|reuse-benchmark] [arguments]
+Usage: python3 scripts/safe_checks.py [unittest|regression|benchmark|draft-benchmark|reuse-benchmark|submit-benchmark] [arguments]
 Not an OS sandbox: these are fail-closed safeguards for this trusted test suite.
 Browser fixture tests must use their own headless browser, never attach to Chrome.
 """
@@ -97,8 +97,8 @@ def install_guards(temporary):
 def main():
     mode = sys.argv[1] if len(sys.argv) > 1 else 'unittest'
     rest = sys.argv[2:]
-    if mode not in {'unittest','regression','benchmark','draft-benchmark','reuse-benchmark'}:
-        raise SystemExit('Choose unittest, regression, benchmark, draft-benchmark or reuse-benchmark.')
+    if mode not in {'unittest','regression','benchmark','draft-benchmark','reuse-benchmark','submit-benchmark'}:
+        raise SystemExit('Choose unittest, regression, benchmark, draft-benchmark, reuse-benchmark or submit-benchmark.')
     sys.path[:0] = [str(ROOT), str(SCRIPTS)]
     with tempfile.TemporaryDirectory(prefix='router-safe-checks-', dir='/tmp') as folder:
         install_guards(folder)
@@ -108,7 +108,8 @@ def main():
         else:
             script = SCRIPTS / {'regression':'run_regression.py','benchmark':'benchmark_zendesk.py',
                                 'draft-benchmark':'benchmark_direct_edits.py',
-                                'reuse-benchmark':'benchmark_ticket_reuse.py'}[mode]
+                                'reuse-benchmark':'benchmark_ticket_reuse.py',
+                                'submit-benchmark':'benchmark_submission_reads.py'}[mode]
             sys.argv = [str(script), *rest]
             runpy.run_path(str(script), run_name='__main__')
 

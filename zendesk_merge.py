@@ -54,6 +54,8 @@ class MergeActions:
 
     @staticmethod
     def _save(db, row):
+        prior=db.execute('SELECT data FROM merges WHERE id=?',(row['id'],)).fetchone()
+        row['revision']=max(row.get('revision',0),json.loads(prior[0]).get('revision',0) if prior else 0)+1
         db.execute('INSERT OR REPLACE INTO merges (id,ticket,source,state,data,target) VALUES (?, ?, ?, ?, ?, ?)',
                    (row['id'], row['selection']['ticket_id'], row['selection']['source_ticket_id'],
                     row['state'], json.dumps(row),row['selection']['target_ticket_id']))
@@ -70,6 +72,7 @@ class MergeActions:
     @staticmethod
     def _public(row):
         return {'status':'finished', 'approval_id':row['id'], 'state':row['state'],
+                'revision':row.get('revision',0),
                 'selection':row['selection'], 'preview':row.get('preview'),
                 'result':row.get('result'), 'expires_at':row['created']+600,
                 **({'source_reopen_result':row['source_reopen_result']} if row.get('source_reopen_result') else {}),
@@ -93,8 +96,26 @@ class MergeActions:
                 'target_ticket_id':int(selected['target_ticket_id']),
                 'internal_note':selected['internal_note']}
 
+    @staticmethod
+    def _requester_ids(preview):
+        source, target = preview.get('source') or {}, preview.get('target') or {}
+        ids = [source.get('requester_id'), target.get('requester_id')]
+        review = preview.get('requester_review')
+        if not review:
+            if ids[0] != ids[1]:
+                raise ReviewUnavailable('Different requesters need a fresh identity and recipient review. Nothing was submitted.')
+            return None
+        if (not isinstance(review,dict) or any(type(i) is not int or i <= 0 for i in ids) or ids[0] == ids[1]
+                or review.get('requester_ids') != ids or review.get('ccs_enabled') is not True
+                or any(not isinstance(review.get(key), dict)
+                    or review[key].get('id') != ident or not review[key].get('name')
+                    or not (review[key].get('email') or review[key].get('phone'))
+                    for key, ident in zip(('source','target'), ids))):
+            raise ReviewUnavailable('The requester review is incomplete or does not match the exact tickets.')
+        return ids
+
     def prepare(self, current, source, target, note, version, *, draft=None, followup=False,
-                review_options=False, prefer_newer=False):
+                review_options=False, prefer_newer=False, review_requesters=False):
         selected = choice(current, source, target, note, version)
         self.validate_context(selected['ticket_id'], version)
         retained = None
@@ -123,6 +144,7 @@ class MergeActions:
             return self._public(row)
         connector = self.connector_factory()
         response = connector.call('merge_tickets', {**self._tool_args(selected),'include_conversation':True,
+            **({'review_requesters':True} if review_requesters else {}),
             **({'review_collaborators':True,'prefer_newer':prefer_newer} if review_options else {})})
         preview = response['result']
         if review_options and prefer_newer and preview.get('status')=='previous_attempt':
@@ -145,6 +167,8 @@ class MergeActions:
                'selection':selected, 'preview':preview, 'created':time.time(),
                'connection_id':response['connection_id']}
         if review_options:row['review_options']=True
+        if review_requesters:row['review_requesters']=True
+        if row['state']=='ready':self._requester_ids(preview)
         if followup:
             row['follow_up']={'state':'waiting_merge','retained_draft':retained,
                              'destination_ticket_id':selected['target_ticket_id']}
@@ -168,7 +192,7 @@ class MergeActions:
             self._save(db, row)
         return self.verify(row['id'], selected['ticket_id']) if row['state'] == 'unconfirmed' else self._public(row)
 
-    def submit(self, ident, selected, confirmed, approved_collaborator_ids=None):
+    def submit(self, ident, selected, confirmed, approved_collaborator_ids=None, approved_requester_ids=None):
         if not isinstance(selected,dict) or set(selected) != {
                 'ticket_id','source_ticket_id','target_ticket_id','internal_note','context_version'}:
             raise ReviewUnavailable('Review only the exact ticket direction and private note.')
@@ -184,6 +208,11 @@ class MergeActions:
                 raise ReviewUnavailable('The direction, note or saved conversation changed. Preview again.')
             if row['state'] != 'ready':
                 return self._public(row)
+            requester_ids = self._requester_ids(row['preview'])
+            if (approved_requester_ids != requester_ids
+                    or approved_requester_ids is not None and any(type(i) is not int for i in approved_requester_ids)
+                    or requester_ids and not row.get('review_requesters')):
+                raise ReviewUnavailable('Separately approve the exact source and destination requesters shown in this review.')
             expected = (row.get('preview',{}).get('privacy_review') or {}).get('additional_collaborator_ids',[])
             if (approved_collaborator_ids is not None and (not isinstance(approved_collaborator_ids,list)
                     or any(type(i) is not int or i <= 0 for i in approved_collaborator_ids))
@@ -207,17 +236,19 @@ class MergeActions:
                 'expected_source_updated_at':row['preview']['expected_source_updated_at'],
                 'expected_target_updated_at':row['preview']['expected_target_updated_at'],
                 **({'review_collaborators':True,'approved_collaborator_ids':expected} if row.get('review_options') else {}),
+                **({'review_requesters':True,'approved_requester_ids':requester_ids} if row.get('review_requesters') else {}),
             }, row['connection_id'])
             self._apply(row, response['result'])
-        except MergeConnectionChanged:
+        except MergeConnectionChanged as exc:
             # The bridge proves this rejection happened before tool startup,
             # unlike a timeout where a live merge may already have happened.
             row['state'] = 'stale'
+            if exc.code=='merge_requester_review_unavailable':row['preview']['errors']=[str(exc)]
         except ReviewUnavailable:
             row['state'] = 'unconfirmed'
         return self._persist_result(row)
 
-    def reopen_source(self, ident, current, selected, confirmed):
+    def reopen_source(self, ident, current, selected, confirmed, approved_requester_ids=None):
         """Separate approval, not merge consent. Persist before the single status write."""
         current=ticket_id(current)
         if confirmed is not True:raise ReviewUnavailable('Explicitly approve reopening the reviewed older ticket.')
@@ -227,7 +258,12 @@ class MergeActions:
             if (selected != row['selection'] or row['state']!='blocked' or not row.get('review_options')
                     or row.get('preview',{}).get('source_reopen_available') is not True
                     or time.time()>row['created']+600):
-                raise ReviewUnavailable('Review this exact solved source and active destination again before reopening.')
+                raise ReviewUnavailable('Review this exact solved source and eligible destination again before reopening.')
+            requester_ids=self._requester_ids(row['preview'])
+            if (approved_requester_ids != requester_ids
+                    or approved_requester_ids is not None and any(type(i) is not int for i in approved_requester_ids)
+                    or requester_ids and not row.get('review_requesters')):
+                raise ReviewUnavailable('Review and approve both requester identities before reopening this source.')
             self.validate_context(current,row['selection']['context_version'])
             other=db.execute("SELECT id FROM merges WHERE source=? AND id!=? AND state IN "
                 "('submitting','pending','unconfirmed','completed','reopening','reopen_unconfirmed') LIMIT 1",
@@ -239,10 +275,12 @@ class MergeActions:
                 'source_ticket_id':int(row['selection']['source_ticket_id']),
                 'target_ticket_id':int(row['selection']['target_ticket_id']),'confirmed':True,
                 'expected_source_updated_at':row['preview']['expected_source_updated_at'],
-                'expected_target_updated_at':row['preview']['expected_target_updated_at']},row['connection_id'])['result']
+                'expected_target_updated_at':row['preview']['expected_target_updated_at'],
+                **({'review_requesters':True,'approved_requester_ids':requester_ids} if row.get('review_requesters') else {})},row['connection_id'])['result']
             self._apply_reopen(row,result)
-        except MergeConnectionChanged:
+        except MergeConnectionChanged as exc:
             row['state']='stale'
+            if exc.code=='merge_requester_review_unavailable':row['preview']['errors']=[str(exc)]
         except ReviewUnavailable:
             row['state']='reopen_unconfirmed'
         return self._persist_result(row)
@@ -287,6 +325,10 @@ class MergeActions:
                 and result.get('private_reciprocal_notes_verified') is True):
             row['state'] = 'unconfirmed'
             return
+        if (result.get('status') in {'blocked','stale_or_missing_preview'}
+                and str((result.get('source') or {}).get('id')) == row['selection']['source_ticket_id']
+                and str((result.get('target') or {}).get('id')) == row['selection']['target_ticket_id']):
+            row['preview']=result  # Show the actual current blocker, not the previously ready review.
         row['state'] = {'submitted':'pending', 'pending':'pending', 'completed':'completed',
             'not_applied':'not_applied', 'stale_or_missing_preview':'stale',
             'blocked':'blocked', 'dry_run':'blocked'}.get(result.get('status'), 'unconfirmed')
@@ -347,9 +389,12 @@ class MergeActions:
             return {'approval_id':row['id'],'ticket_id':number,'destination_ticket_id':target,'message':message}
         return None
 
-    def assert_can_submit(self, number, submission_id=None):
+    def assert_can_submit(self, number, submission_id=None, *, selection=None):
         held=self.gate(number,submission_id)
         if held:raise ReviewUnavailable(held['message'])
+        if (isinstance(selection,dict) and selection.get('mode')=='fields_only'
+                and selection.get('status') in {'solved','closed'} and self.latest_followup(number)):
+            raise ReviewUnavailable('The merged conversation still needs its reply or internal note. Submit that message before solving, or explicitly choose no further response.')
 
     def latest_followup(self, number):
         if not self.path.exists():return None
@@ -360,6 +405,25 @@ class MergeActions:
             if row.get('follow_up',{}).get('state') not in {None,'done','done_no_response','cancelled'}:
                 return self._public(row)
         return None
+
+    def thread_receipts(self):
+        """Read-only display links, never infer a merge from closure or prose.
+
+        Use a read-only connection so history polling cannot migrate/create the
+        action journal. Original chats, approvals and sessions remain intact.
+        """
+        if not self.path.exists():return []
+        with sqlite3.connect(self.path.resolve().as_uri()+'?mode=ro',uri=True) as db:
+            records=db.execute("SELECT data FROM merges WHERE state='completed' ORDER BY rowid").fetchall()
+        receipts=[]
+        for raw in records:
+            row=json.loads(raw[0]);result=row.get('result') or {};selection=row.get('selection') or {}
+            if (result.get('status')=='completed' and result.get('source_status')=='closed'
+                    and result.get('private_reciprocal_notes_verified') is True
+                    and str(result.get('source_ticket_id'))==selection.get('source_ticket_id')
+                    and str(result.get('target_ticket_id'))==selection.get('target_ticket_id')):
+                receipts.append(self._public(row))
+        return receipts
 
     def current(self, number):
         """Restore/reconcile one retained attempt, never submit or draft."""

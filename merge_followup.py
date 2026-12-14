@@ -3,6 +3,7 @@
 No send/post implementation lives here: destination submissions still use the
 existing reviewed TicketActions transport and its independent durable receipts.
 """
+import hashlib
 import json
 import re
 import uuid
@@ -72,6 +73,7 @@ class Followup:
         if valid:
             boxes=re.findall(r'^```[^\n]*\n([\s\S]*?)\n```\s*$',outcome['result'],re.M)
             follow.update(state='ready',no_reply_recommended=bool(NO_REPLY.match(boxes[0])),
+                draft_version=hashlib.sha256((follow['request_id']+'\0'+outcome['result']).encode()).hexdigest(),
                 message='Destination drafts refreshed. Review the exact reply/note, recipients and status before approving a submission.')
         elif isinstance(outcome,dict) and outcome.get('status') in {'blocked','needs_input','cancelled'}:
             follow.update(state='blocked',message=outcome.get('message') or 'The destination draft needs attention. Nothing was sent.')
@@ -113,6 +115,9 @@ class Followup:
         if not self.merges.path.exists() or not isinstance(receipt,dict):return
         number=ticket_id(number)
         if str(receipt.get('ticket_id'))!=number or not receipt.get('approval_id'):return
+        # Disposition/assignment updates never prove that the chosen message
+        # was sent. They must not finish a retained merge reply task.
+        if receipt.get('mode') not in {'email_reply','sms_reply','internal_note'}:return
         with self.merges._connect() as db:
             db.execute('BEGIN IMMEDIATE')
             records=db.execute("SELECT data FROM merges WHERE target=? AND state='completed'",(number,)).fetchall()

@@ -224,7 +224,7 @@ html[data-theme="dark"] {
 #output .copy-card[data-card-type="slack-message"] h2 {
   color:var(--channel-ink);
 }
-#output [data-workflow-blocker] {
+:is(#output, #workflow-review-outcome) [data-workflow-blocker] {
   background:var(--attention-surface);
   border:1px solid var(--attention-border);
   border-left:3px solid var(--attention-accent);
@@ -232,7 +232,7 @@ html[data-theme="dark"] {
   padding:14px 16px;
   margin-bottom:16px;
 }
-#output [data-workflow-blocker] > strong {
+:is(#output, #workflow-review-outcome) [data-workflow-blocker] > strong {
   display:flex;
   align-items:center;
   gap:8px;
@@ -240,7 +240,7 @@ html[data-theme="dark"] {
   font-size:13px;
   font-weight:500;
 }
-#output [data-workflow-blocker] > strong::before {
+:is(#output, #workflow-review-outcome) [data-workflow-blocker] > strong::before {
   content:'!';
   display:inline-grid;
   place-items:center;
@@ -252,7 +252,7 @@ html[data-theme="dark"] {
   font-size:11px;
   font-weight:600;
 }
-#output [data-workflow-blocker] pre {
+:is(#output, #workflow-review-outcome) [data-workflow-blocker] pre {
   margin:8px 0 0;
   color:var(--text-body,#403E3C);
   font-size:14px;
@@ -302,15 +302,83 @@ html[data-theme="dark"] {
   border-left:3px solid var(--focus-accent,#0040E6);
   box-shadow:0 2px 8px #00000006;
 }
-/* The original guarded form stays reachable while structured merge/name/email
-   questions scroll in the reader. The separate new-request field stays small. */
+/* Keep submission after the actual questions. A sticky footer can cover the
+   entire review when the composer also contains a macro reminder. This guard
+   applies even when a comparison format cannot be turned into profile cards. */
 .conversation-body > #workflow-panel[data-placement="form"] > #workflow-form {
-  position:sticky; bottom:0; z-index:2; padding:10px 0 0;
-  background:var(--action-surface,var(--panel));
-  box-shadow:0 -8px 0 var(--action-surface,var(--panel));
+  position:static; padding:10px 0 0;
+  background:transparent;
+  box-shadow:none;
+}
+/* All short pending reviews share the comparison-first reading surface, even
+   when the response has no parseable profiles. Existing controls stay intact. */
+.conversation-body > #workflow-panel[data-compact-review="true"] {
+  background:var(--surface,#fff);
+  border-color:var(--border-strong,#DEDAD7);
+  border-left:2px solid var(--focus-accent,#0040E6);
+  padding:16px;
+  gap:12px;
+  border-radius:12px;
+  box-shadow:0 3px 16px #00000005;
+}
+.conversation-body > #workflow-panel[data-compact-review="true"] h2 { font-size:14px; }
+#workflow-panel[data-profile-review="true"] > h2::before { content:'Profile review'; margin-bottom:4px; font-size:9px; letter-spacing:.1em; }
+.conversation-body > #workflow-panel[data-compact-review="true"] .workflow-buttons { gap:10px; }
+.conversation-body > #workflow-panel[data-compact-review="true"] .reply-decision { display:flow-root; padding:10px 0 0; border:0; border-top:1px solid var(--line); border-radius:0; background:transparent; }
+.conversation-body > #workflow-panel[data-compact-review="true"] .reply-decision legend { float:left; width:100%; margin:0 0 5px; padding:0; font-size:12px; }
+.conversation-body > #workflow-panel[data-compact-review="true"] .reply-decision button,
+.conversation-body > #workflow-panel[data-compact-review="true"] .workflow-buttons > button { min-height:34px; margin:3px 5px 3px 0; padding:6px 10px; border-radius:7px; font-size:12px; }
+.conversation-body > #workflow-panel[data-compact-review="true"] .reply-decision legend::before { display:inline-block; margin-right:6px; color:var(--text-muted,#736D68); font-size:11px; }
+.conversation-body > #workflow-panel[data-compact-review="true"] > #workflow-form {
+  position:static;
+  box-shadow:none;
+  background:transparent;
+}
+#workflow-panel[data-compact-review="true"] .workflow-panel-body { overflow:visible; }
+#workflow-review-outcome:empty { display:none; }
+/* Pending reviews have one reading card. Their exact unresolved outcome stays
+   above the comparison/note, without another warning box or response row. */
+#workflow-panel[data-compact-review="true"] #workflow-review-outcome [data-workflow-blocker] {
+  margin:0; padding:0 0 10px; border:0; border-bottom:1px solid var(--line);
+  border-radius:0; background:transparent;
+}
+#workflow-panel[data-compact-review="true"] #workflow-review-outcome strong {
+  color:var(--text-muted,#736D68); font-size:12px;
+}
+#workflow-panel[data-compact-review="true"] #workflow-review-outcome strong::before { display:none; }
+#workflow-panel[data-compact-review="true"] #workflow-review-outcome pre {
+  margin:4px 0 0; white-space:normal; font-size:13px; line-height:1.55;
+}
+#workflow-review-outcome .workflow-detail-paragraph { display:block; white-space:pre-wrap; }
+#workflow-review-outcome .workflow-detail-paragraph ~ .workflow-detail-paragraph { margin-top:8px; }
+/* Separate the unresolved status, supplied context and record fields without
+   expanding another warning box or changing any question/answer controls. */
+#workflow-panel[data-profile-review="true"] #workflow-review-outcome [data-workflow-blocker] > strong {
+  display:inline-flex; padding:3px 8px; border:1px solid var(--attention-border);
+  border-radius:6px; color:var(--attention-heading); font-size:11px;
+}
+#workflow-panel[data-profile-review="true"] #workflow-review-outcome .workflow-detail-reason {
+  padding:8px 11px; border-left:2px solid var(--border-strong,#DEDAD7);
+  border-radius:0 6px 6px 0; background:var(--surface-warm,#FAF8F7);
+}
+#workflow-panel[data-profile-review="true"] .workflow-detail-label {
+  display:block; margin-bottom:2px; color:var(--text-strong,#21201F); font-size:11px; font-weight:500;
+}
+/* Supplied contact facts are scan-friendly fields, not a prose identity claim. */
+.contact-facts { display:grid; grid-template-columns:minmax(100px,.8fr) minmax(160px,1.2fr) minmax(160px,1fr); gap:14px 20px; margin:14px 0; padding:0; white-space:normal; }
+.contact-facts > div { min-width:0; }
+.contact-facts dt { margin:0 0 5px; color:var(--text-muted,#736D68); font-size:11px; font-weight:400; }
+.contact-facts dd { display:flex; flex-direction:column; align-items:flex-start; gap:5px; margin:0; color:var(--text-strong,#21201F); font-size:13px; line-height:1.5; overflow-wrap:anywhere; }
+.contact-facts [data-contact-field="name"] dd { font-size:16px; font-weight:500; }
+.contact-facts [data-contact-field="phones"] dd span { padding:3px 8px; border:1px solid var(--line); border-radius:6px; background:var(--surface-warm,#FAF8F7); font-variant-numeric:tabular-nums; white-space:nowrap; }
+#workflow-panel[data-compact-review="true"] #workflow-review-outcome [data-workflow-blocker]:has(.contact-facts) { padding-bottom:0; border-bottom:0; }
+@media (max-width:700px) { .contact-facts { grid-template-columns:minmax(0,1fr); gap:12px; } .contact-facts [data-contact-field="phones"] dd { flex-direction:row; flex-wrap:wrap; } }
+@media (pointer:coarse) {
+  .conversation-body > #workflow-panel[data-compact-review="true"] .reply-decision button,
+  .conversation-body > #workflow-panel[data-compact-review="true"] .workflow-buttons > button { min-height:40px; }
 }
 #workflow-panel[data-placement="inline"] > h2 { font-size:14px; color:var(--channel-ink); }
-#workflow-panel[data-placement="inline"][data-quiet-context="true"] #workflow-context { display:none; }
+#workflow-panel:is([data-placement="inline"],[data-compact-review="true"])[data-quiet-context="true"] #workflow-context { display:none; }
 .conversation-body > #workflow-panel[data-placement="inline"] .workflow-buttons { display:grid; grid-template-columns:minmax(0,1fr); gap:8px; }
 #workflow-panel[data-placement="inline"] .workflow-buttons > button { min-width:0; text-align:left; overflow-wrap:anywhere; }
 #workflow-panel[data-placement="inline"] #workflow-question { line-height:1.55; }
@@ -332,6 +400,17 @@ html[data-theme="dark"] {
 #output:has(+ #workflow-panel:is([data-placement="inline"],[data-placement="form"]):not([hidden])) .original-question-response { flex:1; margin:0; }
 #output:has(+ #workflow-panel:is([data-placement="inline"],[data-placement="form"]):not([hidden])) .original-question-response[open] { flex-basis:100%; }
 #output:has(+ #workflow-panel:is([data-placement="inline"],[data-placement="form"]):not([hidden])) > button.secondary { min-height:32px; padding:5px 10px; background:transparent; font-size:12px; }
+/* A pending decision is a quiet review, not a full red error surface. Keep its
+   alert role, warning accent, concrete blocker and unresolved outcome visible.
+   Failures without answer controls retain the original warning treatment. */
+#output:has(+ #workflow-panel[data-compact-review="true"]:not([hidden])) [data-workflow-blocker] {
+  background:var(--surface,#fff);
+  border-color:var(--border-strong,#DEDAD7);
+  border-left:2px solid var(--attention-accent);
+}
+#output:has(+ #workflow-panel[data-compact-review="true"]:not([hidden])) [data-workflow-blocker] pre { white-space:normal; font-size:13px; line-height:1.55; }
+#output:has(+ #workflow-panel[data-compact-review="true"]:not([hidden])) .workflow-detail-paragraph { display:block; white-space:pre-wrap; }
+#output:has(+ #workflow-panel[data-compact-review="true"]:not([hidden])) .workflow-detail-paragraph ~ .workflow-detail-paragraph { margin-top:8px; }
 @media (prefers-reduced-motion:no-preference) {
   #workflow-panel[data-placement="inline"] { animation:review-reveal 160ms ease-out; }
   #workflow-panel button.secondary { transition:background-color 140ms ease,border-color 140ms ease; }

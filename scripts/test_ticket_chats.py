@@ -544,7 +544,7 @@ class TicketChatTests(unittest.TestCase):
              patch.object(server, 'run_project', return_value=failure) as native:
             result = server.execute_ticket_chat(query, '5123456', 'deadline')
             self.assertEqual(native.call_count, 1)
-            self.assertEqual(native.call_args.kwargs.get('timeout', 240), 240)
+            self.assertEqual(native.call_args.kwargs['timeout'], 600)
             self.assertEqual(native.call_args.kwargs['runtime_scope'], 'zendesk:5123456:reply-check')
             self.assertEqual(native.call_args.kwargs['reasoning_effort'], 'medium')
             self.assertEqual(result['status'], 'timeout')
@@ -559,7 +559,7 @@ class TicketChatTests(unittest.TestCase):
             self.assertNotIn('reasoning_effort', native.call_args.kwargs,
                 'Do not lower unrelated/action-capable native runs')
             self.assertEqual(native.call_args.kwargs.get('timeout', 240), 240,
-                'The standalone native entry must use the same bounded budget')
+                'The standalone/action-capable entry retains its generic budget')
 
     def test_running_session_cannot_be_cleaned(self):
         self.submit()
@@ -590,7 +590,7 @@ class TicketChatTests(unittest.TestCase):
             self.assertIsNone(native.call_args.kwargs['resume_thread'])
             self.assertEqual(native.call_args.kwargs['runtime_scope'], 'zendesk:5123456:reply-check')
             self.assertTrue(native.call_args.kwargs['project_native'])
-            self.assertEqual(native.call_args.kwargs.get('timeout', 240), 240)
+            self.assertEqual(native.call_args.kwargs['timeout'], 600)
             server.execute_ticket_chat(query, '5123456', 'read-one')
             self.assertEqual(native.call_count, 1, 'Duplicate check requests must not spend another turn')
             self.chats = TicketChats(self.path)
@@ -599,7 +599,7 @@ class TicketChatTests(unittest.TestCase):
             self.assertEqual(native.call_args.kwargs['resume_thread'], 'check-thread')
             self.assertEqual(native.call_args.kwargs['reasoning_effort'], 'medium',
                 'Retained draft-only threads must not revert to the global high default')
-            self.assertEqual(native.call_args.kwargs.get('timeout', 240), 240)
+            self.assertEqual(native.call_args.kwargs['timeout'], 600)
             with patch.object(server, 'project_revision', return_value='newer-revision'):
                 server.execute_ticket_chat(query, '5123456', 'read-three')
             self.assertIsNone(native.call_args.kwargs['resume_thread'])
@@ -652,6 +652,7 @@ class TicketChatTests(unittest.TestCase):
             self.assertIsNone(native.call_args.kwargs['resume_thread'])
             self.assertEqual(native.call_args.kwargs['runtime_scope'], 'zendesk:5123456:draft-edit')
             self.assertEqual(native.call_args.kwargs['reasoning_effort'], 'medium')
+            self.assertEqual(native.call_args.kwargs['timeout'], 600)
             server.execute_ticket_chat(query, '5123456', 'edit-one')
             self.assertEqual(native.call_count, 1)
             restored = TicketChats(self.path)

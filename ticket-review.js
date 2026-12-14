@@ -22,6 +22,7 @@
     let queuedPage = null, signature = null, hasMore = false;
     const previews = new Map();
     const pendingTicketReads = new Map();
+    const freshConversations = new Map();
     const messageViews = new Map();
     const opshubViews = new Map();
     const relatedIds = new Map(), relatedViews = new Map();
@@ -94,7 +95,11 @@
         // Only a new, exact-ticket connector read can invalidate the status
         // cache. Re-rendering saved previews must never trigger another read.
         if(data.status==='finished'&&data.ticket?.ticket_id===number
-            &&['new','open','pending','hold','solved','closed'].includes(data.ticket.status))onTicketStatus(data.ticket);
+            &&['new','open','pending','hold','solved','closed'].includes(data.ticket.status)){
+          freshConversations.delete(number);freshConversations.set(number,data.ticket);
+          while(freshConversations.size>30)freshConversations.delete(freshConversations.keys().next().value);
+          onTicketStatus(data.ticket);
+        }
         return data;
       }).catch(error=>{
         if (error.errorKind === 'rate_limited') messageReadLimitedUntil = Math.max(messageReadLimitedUntil,
@@ -199,11 +204,14 @@
     }
     async function loadOpshub(ticket, force = false) {
       const key = opshubKey(ticket), previous = opshubViews.get(key), view = current();
-      if (previous?.status === 'loading' || !sameView(view) || view.ticket !== ticket.ticket_id
+      if (document.hidden || previous?.status === 'loading' || !sameView(view) || view.ticket !== ticket.ticket_id
           || opshubKey(previews.get(ticket.ticket_id) || ticket) !== key) return;
-      // Successful history follows active-ticket refreshes at most once a minute.
-      // Unresolved identity/failed recovery is not autonomously polled again.
-      if (!force && previous && (previous.status !== 'connected' || Date.now() - previous.at < 60000)) return;
+      // Recover temporary connector failures through this ticket's existing
+      // refreshes, not a new timer or workflow turn. Identity/auth blockers never
+      // retry, and two backed-off retries cannot become an endless read loop.
+      if (!force && previous && (previous.status === 'connected'
+          ? Date.now() - previous.at < 60000
+          : !previous.retryAt || Date.now() < previous.retryAt)) return;
       const pending = {...previous,status:'loading',message:'Reading OpsHub texts… No messages will be sent.'};
       opshubViews.set(key,pending); showIncoming(previews.get(ticket.ticket_id) || ticket);
       try {
@@ -226,8 +234,15 @@
         opshubViews.set(key,{status:connected?'connected':'unavailable',at:Date.now(),data:connected?data:null,
           message:typeof data.message === 'string' ? data.message : 'OpsHub texts could not be connected.'});
       } catch (error) {
-        if (sameView(view) && opshubViews.get(key) === pending) opshubViews.set(key,
-          {status:'unavailable',at:Date.now(),message:'OpsHub history unavailable. ' + (error.message || 'Zendesk messages and drafts are unchanged.')});
+        if (sameView(view) && opshubViews.get(key) === pending) {
+          const failures = force ? 1 : (previous?.failures || 0) + 1;
+          const retryable = ['unavailable','rate_limited'].includes(error.errorKind) || error.name === 'TypeError';
+          const delay = [15000,60000][failures - 1];
+          const retryAt = retryable && delay ? Date.now() + Math.max(delay,(Number(error.retryAfter) || 0) * 1000) : null;
+          opshubViews.set(key,{status:'unavailable',at:Date.now(),failures,retryAt,
+            message:'OpsHub history unavailable. ' + (error.message || 'Zendesk messages and drafts are unchanged.')
+              + (retryAt ? ' Retrying automatically while this ticket is open.' : '')});
+        }
       } finally {
         if (opshubViews.get(key) === pending) opshubViews.delete(key);
         while (opshubViews.size > 30) opshubViews.delete(opshubViews.keys().next().value);
@@ -1058,7 +1073,8 @@
         showIncoming(ticket);
       }, 150);
     });
-    return {clear, showIdentity, refreshRail, setRelatedTickets, restoreIdentity:number => {
+    return {clear, showIdentity, refreshRail, setRelatedTickets,
+      conversationEvidence:number=>freshConversations.get(number)||null, restoreIdentity:number => {
       if (previews.has(number)) showIdentity(previews.get(number));
     }, load, choose, prepareDraft, readTicket, draftOutcome, refreshIfVisible, refreshCurrent, refreshActions};
   }

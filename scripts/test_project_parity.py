@@ -1,5 +1,6 @@
 """Check authoritative context and prevent local-parser drift in app requests."""
 import json
+import re
 import sys
 import threading
 import unittest
@@ -80,6 +81,23 @@ class ProjectParityTests(unittest.TestCase):
         for skill_id in ('xa-notes', 'xa-quick-slack'):
             skill = server.read_skill(next(x for x in server.load_registry() if x['id'] == skill_id))
             self.assertEqual(server.build_handoff(skill, '  caller explanation\n', []), '  caller explanation\n')
+
+    def test_filed_showami_lookup_metadata_reaches_the_registered_runtime(self):
+        # The maintainer source used to carry the channel ID while the actual
+        # attached runtime omitted it. Compare inventoried sources, not a new
+        # Router-owned directory or live Slack lookup.
+        sources = server.owning_source_catalog().snapshot('xa-quick-slack')
+        source = server.resolve_source(next(row['source'] for row in server.load_registry()
+                                            if row['id'] == 'xa-quick-slack'))
+        runtime = sources[str(source)]['text']
+        maintainer = next(item['text'] for item in sources.values()
+                          if item.get('local_only') and '/skills/xa-quick-slack/SKILL.md' in item['relative'])
+        channel_id = re.search(r"including Showami's\s+`([A-Z0-9]+)`", maintainer)[1]
+        channel = re.search(r'^- `#ext-showami-opendoor-support`([^\n]*)', runtime, re.M)
+        self.assertIsNotNone(channel)
+        self.assertIn(channel_id, channel[1])
+        skill = server.read_skill(next(row for row in server.load_registry() if row['id'] == 'xa-quick-slack'))
+        self.assertEqual(skill['hash'], server.hashlib.sha256(runtime.encode()).hexdigest()[:12])
 
     def test_saved_slack_draft_does_not_require_paste_block(self):
         note = "```\nProperty Address: N/A\n\nReason for Call: Agent called.\n\nCustomer Concerns: Needs help.\n\nSolution Offered: Escalated.\n\nFollow Up Link: N/A\n```"

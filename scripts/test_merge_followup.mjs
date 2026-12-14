@@ -64,7 +64,7 @@ const fixture=createServer(async(req,res)=>{
       <link rel="stylesheet" href="/theme.css"><link rel="stylesheet" href="/ticket-submit.css"><link rel="stylesheet" href="/ticket-merge.css">
       <style>body{font:15px sans-serif;margin:30px}#output pre{white-space:pre-wrap}.copy-card{padding:12px;border:1px solid #DEDAD7;margin:10px}</style>
       <section id="merge-card"><h2>Suggested merge</h2><details data-ticket-merge-guide><summary>Manual guide</summary></details></section>
-      <section id="output"></section><div class="composer-area"></div>
+      <section id="output"></section><section id="legacy-followup"></section><div class="composer-area"></div>
       <script src="/ticket-merge.js"></script><script src="/ticket-submit.js"></script><script>
       window.ticket='5123456';window.version=1;window.changes=[];
       function render(reply,note){document.querySelector('#output').replaceChildren();
@@ -78,11 +78,13 @@ const fixture=createServer(async(req,res)=>{
         candidateTickets:[{ticket_id:'5123456',created_at:'2026-12-01T12:00:00Z'},{ticket_id:'5123457',created_at:'2026-12-02T12:00:00Z'}],
         getContext:()=>({ticket_id:ticket,context_version:'${'a'.repeat(20)}'}),getCurrentTicket:()=>ticket,
         getDraft:()=>({customer_reply:'Original unsent reply.',internal_note:'Original unsent note.'}),
-        onState:()=>TicketSubmit.instance.refreshActions(),onDraftReady:async(data,kind)=>{
+        onComplete:data=>TicketMerge.followup(document.querySelector('#legacy-followup'),data,{getCurrentTicket:()=>ticket,onDraftReady:openLegacyDraft}),
+        onState:()=>TicketSubmit.instance.refreshActions(),onDraftReady:openLegacyDraft});
+        async function openLegacyDraft(data,kind){
           ticket='5123457';version++;const text=data.followup_ticket_chat.turns[0].text;
           const segments=text.split(String.fromCharCode(96).repeat(3));
           const unwrap=value=>value.slice(value.indexOf(String.fromCharCode(10))+1).trim();
-          render(unwrap(segments[1]),unwrap(segments[3]));TicketSubmit.instance.attach();TicketSubmit.instance.reviewHandoff(kind);changes.push(ticket);}});
+          render(unwrap(segments[1]),unwrap(segments[3]));TicketSubmit.instance.attach();TicketSubmit.instance.reviewHandoff(kind);changes.push(ticket);}
       </script>`);return;
   }
   if(!['/ticket-merge.js','/ticket-merge.css','/ticket-submit.js','/ticket-submit.css','/theme.css'].includes(path)){res.writeHead(404);res.end();return;}
@@ -99,12 +101,12 @@ try{
     await page.locator('[data-merge-open]').click();await page.locator('[data-merge-preview-button]').click();
     await page.locator('[data-merge-ack]').check();
     assert.equal(await page.locator('[data-submit-prepare]').isDisabled(),true,'Original draft held before merge');
-    await page.locator('[data-merge-confirm]').click();await page.locator('[data-merge-verify]').click();
+    await page.locator('[data-merge-confirm]').click();await page.locator('#ticket-merge-dialog').waitFor({state:'detached'});
     await page.getByRole('button',{name:'No further response needed',exact:true}).waitFor();
     assert.equal(submissions,0);assert.equal(draftBuilds,0);
   };
   await reset();await merge();
-  await page.locator('#ticket-merge-dialog').screenshot({path:'/tmp/skill-router-post-merge-choices.png'});
+  await page.locator('#legacy-followup').screenshot({path:'/tmp/skill-router-post-merge-choices.png'});
   await page.getByRole('button',{name:'No further response needed',exact:true}).click();
   await page.waitForFunction(()=>document.querySelector('[data-merge-followup]')?.textContent.includes('Nothing additional'));
   assert.equal(mergeWrites,1);assert.equal(draftBuilds,0);assert.equal(submissions,0);assert.equal(await page.evaluate(()=>ticket),'5123456');

@@ -17,6 +17,39 @@ import run_metrics
 
 
 class PersistentTransportTests(unittest.TestCase):
+    def test_draft_budget_allows_research_past_helper_limit_without_retry(self):
+        # Advance a synthetic clock, not wall time. No real model, connector
+        # or browser is started, including for an actual draft-budget expiry.
+        for budget, elapsed, expected_status in ((600, 300, None),
+                (240, 300, 'timeout'), (600, 601, 'timeout')):
+            with self.subTest(budget=budget, elapsed=elapsed):
+                client = app_server.AppServer('/fixture/codex', self.workspace)
+                self.addCleanup(client.close)
+                client.ensure_started()
+                clock = [1000.0]
+                actual_get = client._events.get
+                def research_elapsed(*args, **kwargs):
+                    event = actual_get(*args, **kwargs)
+                    if event.get('params', {}).get('item', {}).get('id') == 'tool' and event.get('method') == 'item/completed':
+                        clock[0] += elapsed
+                    return event
+                with patch.object(app_server.time, 'perf_counter', side_effect=lambda:clock[0]), \
+                     patch.object(app_server.time, 'monotonic', side_effect=lambda:clock[0]), \
+                     patch.object(client._events, 'get', side_effect=research_elapsed), \
+                     patch.object(client, 'call', wraps=client.call) as calls:
+                    result = client.run('Synthetic multi-record draft', retain_session=True, timeout=budget)
+                self.assertEqual(result.get('status'), expected_status)
+                self.assertTrue(result['turn_submitted'])
+                methods = [call.args[0] for call in calls.call_args_list]
+                self.assertEqual(methods.count('thread/start'), 1)
+                self.assertEqual(methods.count('turn/start'), 1)
+                self.assertEqual(methods.count('turn/interrupt'), int(expected_status == 'timeout'))
+                if expected_status is None:
+                    self.assertEqual(result['runtime_timing']['completed_ms'], 300000)
+                    self.assertTrue(codex_runner.parse_events(result['stdout'])['finished'])
+                else:
+                    self.assertTrue(result['recovery_required'])
+
     def test_explicit_effort_applies_to_new_and_loaded_turns_only(self):
         client = app_server.AppServer('/fixture/codex', self.workspace)
         self.addCleanup(client.close)
@@ -435,6 +468,7 @@ class PersistentTransportTests(unittest.TestCase):
                 self.assertEqual(response['status'], 'error')
                 self.assertTrue(response['source_refresh_required'])
                 self.assertTrue(response['recovery_required'])
+                self.assertEqual(response['_completed_source_change'], [str((self.source if change_owner else merge).resolve())])
                 self.assertEqual(response['result'], note)
                 self.assertEqual(response['note_receipts'][0]['note_id'], 'synthetic-note')
                 self.assertNotIn('source_attachment_sha256', response, 'Do not attest the changed source was loaded')

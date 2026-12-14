@@ -60,7 +60,7 @@ try {
     for(const receipt of [{status:'saved',source_verified:false},{status:'unverified'}, {status:'blocked'}, {status:'case_only'}]) {
       await page.evaluate(({route,receipt})=>displayRunResult({status:'finished',route,result:'Correction pending.',correction_save:receipt},'2.0'),{route:selected,receipt});
       assert.equal(await saveButton.isVisible(),true,'Unverified or unsaved results retain the save action');
-      assert.equal(await saveButton.innerText(),'Suggest a correction','An unsaved result alone is not an operator correction');
+      assert.equal(await saveButton.innerText(),selected==='xa-quick-slack'?'Change future instructions':'Suggest a correction','An unsaved result alone is not an operator correction');
     }
     await page.evaluate(route=>displayRunResult({status:'finished',route,response_kind:'review',result:'Proposed reusable improvement.'},'2.0'),selected);
     await saveButton.click();

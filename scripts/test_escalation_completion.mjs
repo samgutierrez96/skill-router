@@ -19,6 +19,11 @@ const runs=[make('old-draft',at-2000,{status:'partial',result:'Draft saved; OpsH
   workflow:{stage:'integration_blocked',draft_id:'synthetic-draft',blocker_code:'mcp_externally_shared_channel_restricted'}}),
   make('posted',at-1000,{status:'finished',result:'```\n'+notes[0].body+'\n```\n\nPosted to both customer records.',workflow:completed}),
   make('ack',at,{status:'finished',result:'All set.',response_kind:'acknowledgement',execution_mode:'local',workflow:completed})];
+const rechecked={...make('rechecked',at+1,{status:'finished',
+  result:'Authentication refreshed. The original CONTACT note is present and matches this request. No actions were repeated.',
+  workflow:completed}),workflowId:'synthetic-rechecked'};
+rechecked.data.workflow_id='synthetic-rechecked';
+runs.push(rechecked);
 const manual = {...make('manual-posted',at+10,{status:'finished',
   result:'```\n'+notes[0].body+'\n```\n\nPosted with the verified Slack link.',
   workflow:{...completed,stage:'integration_blocked',slack_url:'',draft_id:'synthetic-manual-draft',
@@ -79,14 +84,14 @@ try {
   await page.waitForFunction(()=>requestRuns().has('ack'));
   for(const theme of ['light','dark']) {
     if(await page.locator('html').getAttribute('data-theme')!==theme)await page.locator('#theme-toggle').click();
-    for(const id of ['posted','ack']) {
+    for(const id of ['posted','ack','rechecked']) {
       await page.evaluate(id=>showRequest(id),id);
       assert.equal(await page.locator('[data-workflow-blocker]').count(),0,`${id}: no current action-required card`);
       assert.equal(await page.locator('#workflow-buttons button').count(),0,`${id}: no obsolete posting button`);
       assert.equal(await page.locator('#workflow-form').isVisible(),false);
       assert.match(await page.locator('#workflow-heading').textContent(),/Slack sent.*OpsHub note posted/);
       assert.doesNotMatch(await page.locator('#workflow-panel').innerText(),/Left in Slack drafts|After sending Slack manually|Post it/);
-      const sidebar=page.locator('.conversation-row[data-conversation-key="workflow:synthetic-multi"]');
+      const sidebar=page.locator(`.conversation-row[data-conversation-key="workflow:${id==='rechecked'?'synthetic-rechecked':'synthetic-multi'}"]`);
       assert.equal(await sidebar.getAttribute('data-activity'),'');
       assert.doesNotMatch(await sidebar.innerText(),/Needs attention/);
       assert.equal(await sidebar.locator('.workflow-confirmation').count(),2);

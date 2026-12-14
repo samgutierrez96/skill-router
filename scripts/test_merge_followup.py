@@ -55,6 +55,51 @@ class FollowupTests(unittest.TestCase):
         self.assertEqual(len(self.connector.calls),before);self.assertEqual(len(self.connector.writes),1)
         self.build.assert_not_called()
 
+    def test_thread_receipts_are_read_only_verified_links_and_keep_followup_pending(self):
+        ready=self.merged();before=self.path.read_bytes();calls=len(self.connector.calls)
+        with patch.object(self.merges,'_connect',side_effect=AssertionError('No journal migrations during a display read')):
+            receipts=self.merges.thread_receipts()
+        self.assertEqual(len(receipts),1)
+        self.assertEqual(receipts[0]['selection'],ready['selection'])
+        self.assertEqual(receipts[0]['follow_up']['state'],'decision')
+        self.assertNotIn('retained_draft',receipts[0]['follow_up'])
+        self.assertEqual(self.path.read_bytes(),before);self.assertEqual(len(self.connector.calls),calls)
+        self.build.assert_not_called()
+
+    def test_closure_or_incomplete_receipt_cannot_combine_chats(self):
+        ready=self.merged()
+        with self.merges._connect() as db:
+            row=self.merges._load(db,ready['approval_id'],CURRENT)
+            row['result']['private_reciprocal_notes_verified']=False;self.merges._save(db,row)
+        self.assertEqual(self.merges.thread_receipts(),[])
+
+    def test_followup_revision_prevents_late_history_from_restoring_a_pending_reply(self):
+        merged=self.merged();ready=self.flow.choose(merged['approval_id'],CURRENT,'internal_note')
+        self.assertGreater(ready['revision'],merged['revision'])
+        receipt={'ticket_id':TARGET,'approval_id':'d'*32,'state':'ready','mode':'internal_note'}
+        self.flow.record_submission(TARGET,receipt,register=True)
+        self.flow.record_submission(TARGET,{**receipt,'state':'confirmed','current_ticket_status':'solved'})
+        finished=self.merges.thread_receipts()[0]
+        self.assertGreater(finished['revision'],ready['revision'])
+        self.assertEqual(finished['follow_up']['state'],'done')
+
+    def test_missing_journal_display_read_creates_no_files(self):
+        missing=self.path.parent/'missing.sqlite3'
+        self.assertEqual(zendesk_merge.MergeActions(missing).thread_receipts(),[])
+        self.assertFalse(missing.exists())
+
+    def test_status_only_solve_cannot_finish_the_merge_reply_task(self):
+        ready=self.merged()
+        with self.assertRaisesRegex(zendesk_merge.ReviewUnavailable,'reply or internal note'):
+            self.merges.assert_can_submit(TARGET,selection={'mode':'fields_only','status':'solved'})
+        self.merges.assert_can_submit(TARGET,selection={'mode':'internal_note','status':'solved'})
+        self.merges.assert_can_submit(TARGET,selection={'mode':'email_reply','status':'solved'})
+        receipt={'ticket_id':TARGET,'approval_id':'d'*32,'state':'confirmed','mode':'fields_only'}
+        self.flow.record_submission(TARGET,receipt,register=True)
+        self.assertEqual(self.flow.status(ready['approval_id'],CURRENT)['follow_up']['state'],'decision')
+        self.flow.choose(ready['approval_id'],CURRENT,'no_response')
+        self.merges.assert_can_submit(TARGET,selection={'mode':'fields_only','status':'solved'})
+
     def test_normal_destination_review_after_merge_keeps_independent_submission_guard(self):
         ready=self.merged()
         self.assertIsNone(self.merges.gate(TARGET))

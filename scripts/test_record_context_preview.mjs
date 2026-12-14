@@ -77,7 +77,7 @@ try{
   assert.equal(await page.locator('#output .copy-card').count(),0,'Context is not a completed/copyable draft');
   assert.equal(await panel.getByRole('link',{name:'Alex Example ↗'}).getAttribute('href'),customer);
   assert.match(await panel.textContent(),/Stage not provided/,'Unknown stage is not guessed');
-  assert.equal(await panel.locator('[data-record-kind="customer"] > .ticket-record-label').count(),0,'No generic Contact heading while role is unavailable');
+  assert.equal(await panel.locator('[data-record-kind="customer"] > .ticket-record-label').textContent(),'Role not confirmed','Missing role is an explicit evidence gap');
   assert.match(await panel.textContent(),/Drafting continues/);
   emit(context);
   await page.waitForFunction(()=>document.querySelector('.ticket-record-stage-value')?.textContent==='Finalizing');

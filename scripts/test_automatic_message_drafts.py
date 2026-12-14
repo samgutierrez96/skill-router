@@ -88,7 +88,7 @@ class AutomaticMessageDraftTests(unittest.TestCase):
                 self.assertEqual(len(self.calls),call_count)
 
     def test_failed_stopped_and_interrupted_attempts_are_not_automatically_replayed(self):
-        for status in ('error','cancelled','needs_input','contract_error'):
+        for status in ('error','timeout','cancelled','needs_input','contract_error'):
             with self.subTest(status=status):
                 self.store = TicketChats(self.path.with_name(status + '.json'))
                 with patch.object(self,'model',return_value={'status':status,'message':'Synthetic failure'}):
@@ -220,6 +220,7 @@ class AutomaticMessageHTTPTests(unittest.TestCase):
             self.assertTrue(result['reply_check_draft'])
             self.assertEqual(model.call_count,1)
             self.assertIn('Draft only',model.call_args.args[0])
+            self.assertEqual(model.call_args.kwargs['timeout'],600)
             code,result = self.request(self.payload(zendesk_review_id=handle,request_id='other-tab'))
             self.assertEqual(code,200)
             self.assertTrue(result['automatic_draft_skipped'])
