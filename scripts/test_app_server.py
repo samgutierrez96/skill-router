@@ -17,6 +17,31 @@ import run_metrics
 
 
 class PersistentTransportTests(unittest.TestCase):
+    def test_native_default_applies_to_new_and_resumed_work_without_fallback(self):
+        import server
+        self.assertEqual(server.DEFAULT_CODEX_MODEL, 'opendoor/gpt-6.3-astra')
+        with patch.dict(os.environ, {'SKILL_ROUTER_CODEX_MODEL':server.DEFAULT_CODEX_MODEL}):
+            client = app_server.AppServer('/fixture/codex', self.workspace)
+            self.addCleanup(client.close)
+            with patch.object(client, 'call', wraps=client.call) as calls:
+                first = client.run('Synthetic initial', retain_session=True, reasoning_effort='low')
+                client.close()
+                resumed = client.run('Synthetic continuation', retain_session=True,
+                    resume_thread=first['thread_id'], reasoning_effort='high')
+            requests = [c.args[1] for c in calls.call_args_list if c.args[0] in ('thread/start','thread/resume')]
+            self.assertEqual([r['model'] for r in requests], [server.DEFAULT_CODEX_MODEL]*2)
+            self.assertFalse(requests[0]['allowProviderModelFallback'])
+            self.assertEqual(requests[1]['threadId'], first['thread_id'])
+            for response, effort in ((first,'low'), (resumed,'high')):
+                self.assertEqual(response['runtime_details']['model'], server.DEFAULT_CODEX_MODEL)
+                self.assertEqual(response['runtime_details']['reasoning_effort'], effort)
+            # A loaded session reporting the previous model cannot take another turn.
+            with patch.dict(os.environ, {'SKILL_ROUTER_CODEX_MODEL':'different-model'}), \
+                    patch.object(client, 'call', wraps=client.call) as calls:
+                mismatch = client.run('Synthetic mismatch', resume_thread=first['thread_id'], retain_session=True)
+                self.assertEqual(mismatch['status'], 'error')
+                self.assertNotIn('turn/start', [c.args[0] for c in calls.call_args_list])
+
     def test_draft_budget_allows_research_past_helper_limit_without_retry(self):
         # Advance a synthetic clock, not wall time. No real model, connector
         # or browser is started, including for an actual draft-budget expiry.

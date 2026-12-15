@@ -1,5 +1,18 @@
 # Context-aware OpsHub status palettes
 
+## Expired acquisition badge, December 14, 2026
+
+Router deliberately uses the existing red badge for Expired in both themes
+across acquisition, flip and Direct Offer. OpsHub's acquisition header uses
+gray, which blends into Router's dark mode. This display preference overrides
+saved colors for an exact Expired tag without editing the underlying data.
+Separate progress badges keep their own colors. A checked Acquisition Expired
+label can use red with a generic property link or a single unlinked address.
+For an unlinked address, do not infer a profile, observed tag or link.
+Keep the original label, check time and any lookup warning visible.
+Explicit conflicting scopes, stale checks and ambiguous addresses do not get
+this fallback. Use the existing light and dark palette, not sampled pixels.
+
 ## Contact labels — December 3, 2026
 
 The OpsHub summary's displayed contact headings are exactly Seller, Agent or
@@ -187,7 +200,8 @@ Examples that must remain distinct:
 - Properties Direct Offer / Entered Contract: blue.
 - Properties Resale Buyer Offer / In Contract and Contingencies Released: emerald.
 - Properties Inventory / On the Market: orange; Selling: amber; Sold: emerald.
-- Acquisition header / Expired: gray; Properties Direct Offer / Expired: red.
+- Acquisition header / Expired: gray in OpsHub, red in Router. Properties
+  Direct Offer / Expired: red in both.
 
 The badge shows the known process type when using a Properties profile. Raw enum
 values may use their exact catalog display labels, but the saved stage/source,
@@ -198,7 +212,9 @@ stage nor authorizes a send/post; a previous flip or stale search match is not a
 current-stage receipt. Shared context checks now explicitly inspect actual MCP
 coverage because get_property can supply physical characteristics only.
 
-Router requires one safe property link and retained check evidence.
-Explicit property/stage/time-bound observed metadata retains precedence.
+Router requires one safe property link and retained check evidence for a
+matched stage profile or observed tag.
+Explicit property/stage/time-bound observed metadata retains precedence
+except for the Expired color preference above.
 No customer identifiers, page content, screenshots, full application bundles,
 tokens or private browser data belong in this provenance note or its fixtures.

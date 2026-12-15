@@ -195,6 +195,9 @@ try{
     ['Sent, Estimated','estimated','violet'],
     ['Finalizing','finalizing','amber'],
     ['Accepted','accepted','amber'],
+    ['EXPIRED','expired','red'],
+    ['Expired Final','final','emerald'],
+    ['Withdrawn','withdrawn','gray'],
     ['Sent Final','final','emerald'],
   ]){
     await page.setViewportSize({width,height:1000});
@@ -204,10 +207,11 @@ try{
     assert.equal(await badge.getAttribute('data-stage-tone'),tone);
     assert.equal(await badge.getAttribute('data-tag-matched'),null,'A source-defined palette is not a fresh property verification receipt');
     assert.deepEqual(await badge.evaluate(el=>{const css=getComputedStyle(el);return [css.color,css.backgroundColor];}),await expectedHeaderColors(headerTokens[palette],theme));
-    if(/^Sent[ ,]/.test(label)){
-      assert.equal(await panel.locator('.ticket-record-transport').textContent(),'Sent');
-      assert.equal(await badge.textContent(),label.replace(/^Sent[, ]+/,''));
-      assert.deepEqual(await panel.locator('.ticket-record-transport').evaluate(el=>{const css=getComputedStyle(el);return [css.color,css.backgroundColor];}),await expectedHeaderColors(headerTokens.sky,theme));
+    if(/^(Sent|Expired)[ ,]/.test(label)){
+      const [state,progress]=label.split(/[, ]+/);
+      assert.equal(await panel.locator('.ticket-record-transport').textContent(),state);
+      assert.equal(await badge.textContent(),progress);
+      assert.deepEqual(await panel.locator('.ticket-record-transport').evaluate(el=>{const css=getComputedStyle(el);return [css.color,css.backgroundColor];}),await expectedHeaderColors(state==='Expired'?headerTokens.red:headerTokens.sky,theme));
     }
     if(process.env.OPSHUB_CONTEXT_SCREENSHOT)await panel.screenshot({path:process.env.OPSHUB_CONTEXT_SCREENSHOT.replace('.png','-'+tone+'-'+theme+'-'+width+'.png')});
     assert.match(await panel.getAttribute('data-record-context'),new RegExp('"current stage":"'+label+'"'),'Splitting header tags does not rewrite the retained stage');
@@ -317,6 +321,31 @@ try{
   assert.match(await panel.textContent(),/9 Nowhere Rd, Testville, CA 90000/);
   assert.equal(await panel.getByText('OpsHub link could not be verified',{exact:true}).count(),2);
   assert.match(await panel.textContent(),/No exact OpsHub property matched this address/,'Actual lookup gaps are visible separately from missing draft fields');
+  const unlinkedExpired=pair+'\nOpsHub customer: [Alex Example]('+customer+')\nOpsHub property: 9 Nowhere Rd, Testville, CA 90000\nTransaction side: Acquisition\nCurrent stage: EXPIRED\nStage checked: December 1, 2026, 11:00 AM EST';
+  for(const theme of ['light','dark']){
+    const text=unlinkedExpired+(theme==='light'?'\nStage tag scope: acquisition-header':'');
+    await page.evaluate(({text,theme})=>{document.documentElement.dataset.theme=theme;renderOutput(text,'zendesk');},{text,theme});
+    await panel.getByText('No exact OpsHub property matched this address.',{exact:true}).waitFor();
+    const badge=panel.locator('.ticket-record-stage-value');
+    assert.equal(await badge.textContent(),'EXPIRED');
+    const red=await expectedHeaderColors(headerTokens.red,theme);
+    assert.deepEqual(await badge.evaluate(el=>{const css=getComputedStyle(el);return [css.color,css.backgroundColor];}),red);
+    assert.equal(await badge.getAttribute('data-stage-profile'),null);
+    assert.equal(await badge.getAttribute('data-tag-matched'),null);
+    assert.equal(await panel.locator('[data-record-kind="property"] a').count(),0);
+    assert.match(await panel.textContent(),/OpsHub link could not be verified/);
+    const grayTag={...observedTag,label:'Expired',background:'#FFFFFF',foreground:'#444444',border:'#777777'};
+    const saved=pair+buyerContext.replace('Buyer, confirmed by operator.','Acquisition').replace('Current stage: Sold','Current stage: Expired')+'\nStage tag: '+JSON.stringify(grayTag);
+    await page.evaluate(text=>renderOutput(text,'zendesk'),saved);
+    assert.deepEqual(await badge.evaluate(el=>{const css=getComputedStyle(el);return [css.color,css.backgroundColor];}),red,'Saved gray tag does not override Expired');
+    assert.equal(JSON.parse(await panel.getAttribute('data-record-context')).facts['stage tag'],JSON.stringify(grayTag));
+  }
+  for(const text of [unlinkedExpired.replace('EXPIRED','Not expired'),unlinkedExpired.replace('Acquisition','Resale'),
+      unlinkedExpired.replace(/Stage checked:.*/,'Stage checked: not rechecked'),unlinkedExpired+'\nStage tag: {invalid}',
+      unlinkedExpired+'\nStage tag scope: flip',unlinkedExpired+'\nOpsHub property: 2 Other St, Testville, CA 90000']){
+    await page.evaluate(text=>renderOutput(text,'zendesk'),text);
+    assert.equal(await panel.locator('.ticket-record-stage-value').getAttribute('data-stage-color'),null,'No unlinked red fallback for ambiguous or conflicting evidence');
+  }
   const stoppedPair='```\n[No reply recommended. Close ticket.]\n```\n\n```\nAlex Example requested no further contact.\n```';
   await page.evaluate(text=>renderOutput(text,'zendesk'),stoppedPair);
   await page.waitForFunction(()=>document.querySelector('.ticket-record-context')?.querySelectorAll('a').length===2);

@@ -131,6 +131,24 @@ class Gate:
             self._write(state)
             return dict(row)
 
+    def confirm_observed_repost(self, call_id, expected, request_id, receipt):
+        """Record an exact current read, never submit or retry a note operation."""
+        with LOCK:
+            state = self._read()
+            row = state.get(call_id, {})
+            if (row != expected or row.get('post_request_id') != request_id
+                    or row.get('state') not in {'unconfirmed','not_submitted','posted'}
+                    or not re.fullmatch(r'[a-f0-9]{64}', str(row.get('body_sha256','')))
+                    or receipt.get('body_sha256') != row.get('body_sha256')
+                    or not re.fullmatch(r'[A-Za-z0-9_-]{1,200}', str(receipt.get('note_id','')))
+                    or not re.fullmatch(r'https://opshub\.apps\.opendoor\.com/customers/[A-Za-z0-9-]{1,200}',
+                                        str(receipt.get('customer_url','')))):
+                raise ValueError('The corrected repost changed during verification. No status was changed.')
+            row.update(state='posted', receipt=receipt, verified_by='opshub_read_back')
+            row.pop('preflight_error', None)
+            self._write(state)
+            return dict(row)
+
     def recover_preflight(self, call_id, request_id, digest):
         """Used only after the server verifies a known legacy pre-submit rejection."""
         with LOCK:

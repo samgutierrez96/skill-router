@@ -35,11 +35,17 @@ def normalize_escalation_words(query):
     return re.sub(r'\b[a-z]+\b', replace, str(query).lower())
 
 
+def normalize_note_post_words(text):
+    """Exact split-word typo only, not authorization or a request rewrite."""
+    return re.sub(r'\bpost([ \t]+)i[ \t]+t\b', r'post\1it', text)
+
+
 def operator_text(query):
     text = str(query).lower().replace('’', "'")
     text = re.sub(r'```.*?(?:```|\Z)', ' ', text, flags=re.S)
     text = re.sub(r'(?m)^\s*>[^\n]*', ' ', text)
     text = re.sub(r'"[^"\n]*"|“[^”\n]*”|(?<!\w)\x27[^\x27\n]+\x27(?!\w)|`[^`\n]+`', ' ', text)
+    text = normalize_note_post_words(text)
     text = normalize_escalation_words(text)
     text = re.sub(r"\b(?:do not|don't|dont|never|did not|didn't|not)\s+(?:want to\s+)?escalat(?:e|ed|ing|ions?)\b(?:\s+to\s+[^.;]+)?", '', text)
     text = re.sub(r'\bno\s+escalations?\b', '', text)

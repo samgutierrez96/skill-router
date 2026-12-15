@@ -21,6 +21,8 @@
   function sourceLink(url, label) {
     const link = node('a', label); link.href = url; link.target = '_blank'; link.rel = 'noopener noreferrer'; return link;
   }
+  // Router highlights Expired consistently, including OpsHub's gray acquisition state.
+  const EXPIRED_COLOR = 'red';
   // Presentation-only vocabulary verified from PropertiesPage-IfXZPR4u.js.
   // No customer cases or status inference: keys select an exact source/type.
   const PROPERTY_STAGE_PROFILES = Object.freeze(Object.fromEntries([
@@ -30,7 +32,7 @@
       ["ENTERED_CONTRACT","Entered Contract","blue",false],
       ["LATE_CHECKOUT","Late Checkout","amber",false],
       ["CLOSED","Closed","emerald",false],
-      ["EXPIRED","Expired","red",false],
+      ["EXPIRED","Expired",EXPIRED_COLOR,false],
       ["CUSTOMER_WITHDRAWN","Customer Withdrawn","red",false],
       ["OPENDOOR_WITHDRAWN","Opendoor Withdrawn","red",false],
       ["CREATED","Created","sky",true],
@@ -106,7 +108,7 @@
   })])));
   const ACQUISITION_HEADER_STATES = Object.freeze([
     ["SENT","Sent","sky"],
-    ["EXPIRED","Expired","gray"],
+    ["EXPIRED","Expired",EXPIRED_COLOR],
     ["WITHDRAWN","Withdrawn","gray"],
     ["IN_CONTRACT","In Contract","emerald"],
     ["CONTINGENCY_RELEASED","Contingency Released","emerald"],
@@ -141,7 +143,7 @@
     ['RESALE_CONTINGENCIES_RELEASED', 'Resale CR', 'teal'],
     ['SOLD', 'Sold', 'emerald'],
     ['RESALE_SOLD_BROKERAGE', 'Sold (Brokerage)', 'emerald'],
-    ['EXPIRED', 'Expired', 'red'],
+    ['EXPIRED', 'Expired', EXPIRED_COLOR],
     ['WITHDRAWN', 'Withdrawn', 'red'],
     ['DENIED', 'Denied', 'red'],
     ['UNQUALIFIED', 'Unqualified', 'gray'],
@@ -263,10 +265,13 @@
     }
     return {records, facts};
   }
-  function checkedStageProperty({records = [], facts = {}} = {}) {
+  function hasStageCheck(facts) {
     const stage = facts['current stage'], checked = facts['stage checked'];
-    if (typeof stage !== 'string' || typeof checked !== 'string' || !stage.trim() || !checked.trim()
-        || facts['stage palette conflict'] || /not (?:re)?checked|unverified|unknown|previously|unavailable|not provided|not verified|conflict|historical|stale/i.test(stage + ' ' + checked)) return null;
+    return typeof stage === 'string' && typeof checked === 'string' && Boolean(stage.trim() && checked.trim())
+      && !facts['stage palette conflict'] && !/not (?:re)?checked|unverified|unknown|previously|unavailable|not provided|not verified|conflict|historical|stale/i.test(stage + ' ' + checked);
+  }
+  function checkedStageProperty({records = [], facts = {}} = {}) {
+    if (!hasStageCheck(facts)) return null;
     const properties = records.filter(row => row.kind === 'property');
     return properties.length === 1 && propertyRecordURL(properties[0].url) ? properties[0] : null;
   }
@@ -319,8 +324,7 @@
     if (!scope) {
       if (peType) scope = 'PROPERTIES';
       else if (/\/acquisition$/.test(property.url)) scope = 'ACQUISITION_HEADER';
-      else if (/^(?:Seller\s*\/\s*)?Acquisition$/i.test(facts['transaction side'] || '')
-          && !/\/resale$/.test(property.url) && /^(?:Sent[\s·,/—-]+)?(?:Estimated|Finalizing|Final|Accepted)$/i.test(stage.trim())) scope = 'ACQUISITION_HEADER';
+      else if (acquisition && /^(?:Expired|(?:Sent[\s·,/—-]+)?(?:Estimated|Finalizing|Final|Accepted))$/i.test(stage.trim())) scope = 'ACQUISITION_HEADER';
     }
     const find = (states, label) => states.find(state => paletteKey(state.code) === paletteKey(label)
       || paletteKey(state.label) === paletteKey(label)
@@ -378,9 +382,12 @@
     const stage = facts['current stage'] || 'Stage not provided';
     if (side) status.append(node('span', side, 'ticket-record-role'));
     const badge = node('span', stage, 'ticket-record-stage-value');
-    badge.dataset.recorded = String(Boolean(facts['stage checked']) && !/not (?:re)?checked|unverified|unknown|previously|unavailable|not provided/i.test(stage + ' ' + facts['stage checked']));
+    badge.dataset.recorded = String(hasStageCheck(facts));
     const tag = stageTagStyle({records, facts});
-    if (tag) {
+    if (tag && /^expired$/i.test(stage.trim())) {
+      // Validate the bound tag as usual, but don't let saved gray inline colors win.
+      badge.dataset.stageColor = EXPIRED_COLOR;
+    } else if (tag) {
       badge.style.backgroundColor = tag.background;
       badge.style.color = tag.foreground;
       if (tag.border) badge.style.boxShadow = 'inset 0 0 0 1px ' + tag.border;
@@ -401,7 +408,17 @@
         if (!preset.transport && stage.trim() === preset.code) badge.textContent = preset.label;
         badge.title = preset.scope === 'properties' ? 'OpsHub Properties · ' + preset.process
           : preset.scope === 'flip' ? 'OpsHub property flip status. Offer progress is not supplied by this label.'
-          : 'Matches the OpsHub acquisition header palette.';
+          : 'OpsHub acquisition offer status.';
+      } else if (/^expired$/i.test(stage.trim()) && /^(?:Seller\s*\/\s*)?Acquisition$/i.test(side)
+          && hasStageCheck(facts) && facts['stage tag'] === undefined && facts['stage pe type'] === undefined
+          && (facts['stage tag scope'] === undefined || paletteKey(facts['stage tag scope']) === 'ACQUISITION_HEADER')) {
+        // A retained label can keep its Expired chip without claiming a
+        // matched property, a verified palette profile or an observed tag.
+        const properties = records.filter(row => row.kind === 'property');
+        if (properties.length === 1 && !properties[0].url && properties[0].label) {
+          badge.dataset.stageColor = EXPIRED_COLOR;
+          badge.title = 'Recorded acquisition status. Property link not verified.';
+        }
       }
     }
     status.append(badge);

@@ -612,7 +612,14 @@ class Workflows:
             state = item.get('state', {})
             posted = posted_receipts(state)
             evidence = saved.get('escalation_evidence') or {}
-            observed = posted_receipts({'posted_notes':evidence.get('posted_notes', [])})
+            # A latest read-only verification turn has current note reads, not
+            # CreateCustomerNote receipts. They can settle only the exact same
+            # retained customer/note/body set under the guards below.
+            retained_ids = {(row['customer_url'], row['note_id']) for row in posted}
+            reads = [row for row in evidence.get('observed_notes', []) if isinstance(row, dict)
+                and (row.get('customer_url'), row.get('note_id')) in retained_ids]
+            observed = posted_receipts({'posted_notes':evidence.get('posted_notes', [])
+                + reads})
             identity = lambda rows: {(r['customer_url'], r['note_id'], r['body_sha256']) for r in rows}
             if (state.get('stage') not in {'integration_blocked','approval_blocked','uncertain','complete'}
                     or state.get('question') or state.get('blocker_code') not in {

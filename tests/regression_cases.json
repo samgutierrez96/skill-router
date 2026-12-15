@@ -30,6 +30,16 @@
     "expected_route": "zendesk"
   },
   {
+    "id": "route-xa-filed-incident-not-technical",
+    "query": "Police officer called about unauthorized occupancy. Filed an incident report.",
+    "expected_route": "xa-notes"
+  },
+  {
+    "id": "route-xa-filed-incident-split-post-command",
+    "query": "+1 202-555-0176 123 Example St, Example City, NY 10001. Police officer called about unauthorized occupancy. Filed an incident report. post i t",
+    "expected_route": "xa-notes"
+  },
+  {
     "id": "route-escalation-api",
     "query": "API error affecting three customers",
     "expected_route": "escalation"

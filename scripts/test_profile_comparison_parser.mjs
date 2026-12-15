@@ -42,6 +42,17 @@ for(const length of [2,3])for(const [index,format] of forms.entries())for(const 
   count++;
 }
 const complete='Profile comparison:\n'+people.slice(0,2).map(forms[2]).join('\n');
+const paired='Profile comparison:\n- [Additional Alex Example]('+people[1].url+'): taylor@example.invalid, 202-555-0110.\n'
+  +'- [Confirmed Alex Example]('+people[0].url+'): alex@example.invalid, 202-555-0111.';
+for(const marker of ['-','*','•','3.']){
+  const result=parse(paired+'\n'+marker+' **Why this surfaced:** Another record contains 202-555-0120.');
+  assert.equal(result.source,paired,'Explanation is not a third record or an extra phone');
+  assert.deepEqual(result.entries.map(e=>[e.label,e.name,e.phones]),[
+    ['Additional','Alex Example',['202-555-0110']],['Confirmed','Alex Example',['202-555-0111']]]);
+}
+assert.equal(parse(paired.replace('Confirmed Alex','Alex')).entries[0].name,'Additional Alex Example',
+  'A lone name prefix does not establish paired roles');
+assert.equal(parse(paired+'\n- Another record: unknown@example.invalid'),null,'Unknown bullets retain the full evidence');
 for(const text of ['```\n'+complete+'\n```',complete.split('\n').map(line=>'> '+line).join('\n'),
   complete.replace('Profile comparison:','Earlier contacts:'),
   complete+'\n- Other Example: https://example.invalid/property/other\n other@example.invalid',

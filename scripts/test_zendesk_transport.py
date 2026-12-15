@@ -1,9 +1,11 @@
 """Synthetic transport only: no external requests, real credentials or sleeps."""
 import base64
 from email.utils import formatdate
+import http.client
 import io
 import json
 import os
+import ssl
 from pathlib import Path
 from types import SimpleNamespace
 import tempfile
@@ -151,6 +153,60 @@ class TransportTests(unittest.TestCase):
             with self.subTest(outcome=type(outcome).__name__),self.assertRaises((OSError,ValueError)):
                 self.call('PUT')
             self.assertEqual(len(self.opened),1)
+
+    def test_draft_read_recovers_only_the_failed_get_once_with_pacing(self):
+        self.api.draft_read = True
+        for outcome in (ConnectionResetError(), urllib.error.URLError(TimeoutError()),
+                        http.client.IncompleteRead(b'private'), Response(b'{"partial":'), Response(b'')):
+            with self.subTest(outcome=type(outcome).__name__):
+                self.now += 61
+                self.opened.clear()
+                self.sleeps.clear()
+                self.outcomes = [outcome, Response()]
+                self.assertEqual(self.call(), {'ok':True})
+                self.assertEqual(len(self.opened), 2)
+                self.assertIs(self.opened[0], self.opened[1])
+                self.assertTrue(self.sleeps)
+
+    def test_draft_read_exhaustion_is_bounded_and_redacted(self):
+        self.api.draft_read = True
+        for failure, label in ((lambda: ConnectionResetError('PRIVATE'), 'interrupted'),
+                               (lambda: Response(b'PRIVATE'), 'unreadable')):
+            self.now += 61
+            self.opened.clear()
+            self.outcomes = [failure(), failure(), Response()]
+            with self.assertRaisesRegex(transport.ReviewUnavailable, label) as caught:
+                self.call()
+            self.assertNotIn('PRIVATE', str(caught.exception))
+            self.assertEqual(len(self.opened), 2)
+
+    def test_recovery_never_overrides_a_cooldown_or_retries_a_slow_read(self):
+        self.api.draft_read = True
+        self.outcomes = [Response(b'', {'X-Rate-Limit-Remaining':'10','ratelimit-reset':'60'}), Response()]
+        with self.assertRaises(transport.RateLimited):
+            self.call()
+        self.assertEqual(len(self.opened), 1)
+        self.now += 61
+        self.outcomes = [TimeoutError(), Response()]
+        with patch.object(transport.time, 'monotonic', side_effect=[1, 21]), \
+                self.assertRaises(transport.ReviewUnavailable):
+            self.call()
+        self.assertEqual(len(self.opened), 2)
+
+    def test_read_recovery_excludes_rejected_invalid_and_non_preview_requests(self):
+        for method, enabled, outcome in (
+                ('GET', True, self.error(403)), ('GET', True, self.error(500)),
+                ('GET', True, urllib.error.URLError(ssl.SSLCertVerificationError())),
+                ('GET', True, Response(b'[]')), ('GET', True, Response(b'x'*5_000_001)),
+                ('GET', False, ConnectionResetError()), ('PUT', True, ConnectionResetError()),
+                ('POST', True, Response(b'broken'))):
+            self.now += 61
+            self.opened.clear()
+            self.api.draft_read = enabled
+            self.outcomes = [outcome, Response()]
+            with self.subTest(method=method, enabled=enabled), self.assertRaises((OSError,ValueError)):
+                self.call(method)
+            self.assertEqual(len(self.opened), 1)
 
     def test_fixed_host_blocks_external_destination(self):
         with self.assertRaises(transport.ReviewUnavailable):

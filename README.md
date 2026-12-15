@@ -1,3 +1,222 @@
+# Workflow model selection, December 14, 2026
+
+Skill Router selects GPT-6.3 Astra for native workflows, including Notes,
+XA Escalations, Zendesk, disposition, verification and account merges. The
+native gateway ID is `opendoor/gpt-6.3-astra`. The separate SDK catalog uses
+`gpt-6.3-astra` for technical escalation, correction planning and other SDK
+generation. Both worker entry points share the SDK setting. Explicit
+`SKILL_ROUTER_CODEX_MODEL` and `SKILL_ROUTER_MODEL` overrides remain separate.
+Existing reasoning settings, approvals, source checks and local no-model
+operations are unchanged. Runtime metadata reports the configured native
+model; run metrics report the model returned for a particular native session.
+
+The approved idle restart activated the model defaults and Zendesk read
+recovery. Both catalogs listed the selected IDs; an isolated ephemeral
+native session accepted the exact model with fallback disabled and no turn.
+The running service confirmed the native setting and served the saved assets.
+All 56 checked state files were unchanged. No customer work was replayed.
+The focused 198-test set and SDK worker checks passed. A separate parity
+check found a pre-existing XA Escalations local-source inventory mismatch;
+the model change does not authorize or bypass that source check.
+
+# Zendesk draft read recovery, December 14, 2026
+
+An assigned-ticket preview on the pinned operator connection now uses four
+GETs instead of seven in the ordinary case: one verified operator, the ticket,
+the exact requester and the comments. Parallel reads have independent openers.
+No credentials or actor checks are cached across operations. The execution
+gate still checks the current operator and ticket assignment again before
+drafting or reuse. Optional merged-author resolution remains separate.
+
+Preview and drafting-access GETs can repeat just the interrupted read once
+after an early transient connection failure or undecodable response. This
+uses the same authentication, endpoint, pacing and cooldown rules. HTTP
+rejections retain existing handling. No workflow, generation, send, note or
+other write is retried by this recovery. Invalid identities and mismatched
+tickets still block. A failed preflight before submission now says drafting
+did not start, without referring to a nonexistent saved request. Subsequent
+display refreshes do not restart a failed draft.
+
+Validated with 263 focused isolated Python tests, synthetic manual and
+automatic draft UI cases, queue, submission and routing checks. Activated
+with the model change above; refresh the page after preserving unsent edits.
+
+# Pending profile comparison, December 14, 2026
+
+Bulleted explanations such as "Why this surfaced" end a profile comparison
+without becoming another record or contact. Explicit Confirmed and Additional
+prefixes on a pair of records become separate card labels, independent of order.
+The single question follows the cards. Short answers share a row where space
+allows, with no default selection. Only exact repeated answer lists are
+removed from the summary. Qualified evidence, the original response and
+continuation guards remain intact. Covered by the synthetic profile comparison
+parser and pending review variants tests. Frontend only, no restart needed.
+
+# Corrected-repost receipt display, December 14, 2026
+
+Automatic saved-note status can reconcile an explicitly requested corrected
+repost from a current OpsHub read, including a matching note posted outside the
+failed worker. It requires the latest idle request/version, retained repost
+intent, exact corrected body/hash, unique original customer, current caller
+phone/email and a unique note created after the repost request. Old token-only
+notes, same-address content drift, duplicate matches, independent questions,
+source blockers and changed caller/history/journal state do not settle it.
+
+Only the current originating result and its correction journal are updated.
+Earlier failed outcomes remain audit history; unrelated active callers are not
+restored or changed. No model turn, note mutation, duplicate post or local Mark
+handled is used. A verified repost is labelled `Corrected note posted`, not an
+in-place edit. This recovers a verified outcome; it does not enable restricted
+edits or establish that the failed posting transport has been repaired.
+
+Saved locally on retained `codex/work`; fetched and reconciled against main,
+preserving unrelated work. Nine new isolated recovery tests and the pure
+history-view test pass, as do the 157-test focused set, submission handlers,
+19 routing/nine fast paths and whitespace checks. Full discovery ran 1,676
+tests with one optional skip and one stale Notes display-bundle fingerprint
+failure. That metadata was reconciled with the reviewed owner change, and the
+bundle builder check plus focused module now pass. No fresh all-green full-run
+claim is made. Tests use configured local authoritative workflow sources.
+
+No live restart, customer lookup/post/edit, saved-status repair or browser
+operation occurred during this implementation. Activation requires an explicitly
+authorized idle restart, followed by the scoped read-only receipt refresh and an
+operator-controlled page refresh after preserving unsent work. GitHub publication
+remains with the existing 7 p.m. synchronization.
+
+Activation follow-up: Sam explicitly authorized an idle restart and scoped
+read-only reconciliation. Repeated idle checks passed; the exact listener was
+gracefully replaced (84801 to 87849), preserving launch settings and append-only
+logging. Health and served HTML/history-view assets match the saved source, and
+all 53 checked active JSON state files were hash-identical across restart.
+The original latest corrected-repost request/version then reconciled through
+`/api/note-status`: current caller, exact full linked body and the unique new
+CONTACT note matched. Its current saved result and journal now retain the actual
+receipt and verified posted status. Earlier failed-edit history remains intact.
+No model turn, post, edit, deletion, composer prompt or browser refresh occurred.
+The full incident-report permalink remains in the saved note. Preserve unsent
+work before an operator-controlled refresh to load the updated display label.
+This completes receipt/display recovery only; the earlier failed repost
+transport has not been represented as repaired. Publication remains queued.
+
+# Incident-call routing and split posting command, December 14, 2026
+
+A physical incident/report mention alone no longer selects the generic technical
+escalation brief. Automatic routing requires technical, escalation or thread
+context for that route; ordinary call shorthand remains in Notes. The exact
+split-word command `post i t` is recognized consistently by frontend routing,
+backend routing and the existing note-post authorization checks. Quoted/code
+evidence, negation, draft-only and reported/hypothetical posting guards remain.
+Original submitted text is never rewritten.
+
+The registered native Notes workflow still owns caller identity, existing-report
+lookup/linking and any authorized posting. This change does not create an
+incident report, invent a report URL, add business instructions, replay a saved
+request or repair its prior outcome. Synthetic tests cover default routing,
+split posting recognition, direct HTTP dispatch, native-source ownership and
+the OpsHub readiness gate. Existing filed-record source/acceptance tests pass.
+Full isolated discovery passed 1,668 tests with one optional skip. Submission
+handlers, all 19 routing/nine fast-path cases and whitespace checks also pass,
+using configured local authoritative workflow sources.
+
+Saved locally on retained `codex/work`, after fetching and comparing current
+upstream source/history. No live service restart, browser operation, customer
+conversation change or external post occurred. Activation needs an explicitly
+authorized idle restart and an operator-controlled page refresh after preserving
+unsent work. Publication remains with the existing 7 p.m. synchronization.
+
+Activation follow-up: Sam explicitly approved the idle restart. Repeated idle
+checks passed, and the exact verified listener was gracefully replaced (83097
+to 84801), preserving executable, arguments, environment, workspace and
+append-only logging. Runtime health passed and served HTML matches the saved
+frontend. All 53 checked active JSON state files remained hash-identical.
+No working-browser refresh, workflow/model turn, original-request replay,
+customer action, note post or saved-status repair occurred. Preserve unsent work
+before an operator-controlled page refresh to load the frontend change.
+
+# Slack read-format receipt compatibility, December 14, 2026
+
+Escalation verification recognizes Slack schema-v1 `slack_data` message records
+and channel-prefixed detailed thread transcripts, in addition to the existing
+legacy format. Structured and JSON-text transports are supported; duplicated
+representations must agree. Exact channel, parent timestamp and structured
+message references bind the returned replies. Message-body links, quoted
+metadata, concise transcripts without timestamps and unseen paginated replies
+do not become delivery receipts. Reads never become automatic-send receipts.
+
+Saved-receipt reconciliation also accepts the latest completed turn's current
+note reads, not just note-create receipts. It selects the retained customer/note
+IDs and still requires the complete matching body-hash set, evidenced Slack
+link, latest idle request/version and absence of independent blockers. Unrelated
+notes returned by a scoped customer read do not replace the target. Existing
+stale/concurrent, multi-customer, source, question and duplicate-action guards
+remain unchanged.
+
+Synthetic coverage in `scripts/test_slack_read_formats.py` reproduces both
+missing-format failures before the fix. Saved-completion tests cover exact
+read-only evidence and rejected changed/missing/conflicting note records.
+Full isolated discovery passed 1,663 tests with one optional skip; final focused
+receipt checks, three existing completion/note-status/pending-outcome browser
+fixtures, submission handlers, 17 routing/nine fast-path checks and whitespace
+checks pass. Dependencies remain local authoritative skill packages and bundled
+Playwright, not a clean hosted setup.
+
+Saved locally on retained `codex/work`, after fetching and comparing upstream
+source/history. No live service restart, browser operation, customer/chat change,
+saved-status repair, send or post occurred. An explicitly authorized idle Router
+restart is required to activate this backend change. Older flags then require
+scoped saved-receipt reconciliation; the source fix does not rewrite them.
+GitHub publication remains with the existing 7 p.m. America/New_York sync.
+
+Activation follow-up: Sam explicitly authorized the idle restart and archived
+receipt reconciliation for the two reported escalations. An initial transient
+service connection deferred the restart without stopping anything. Final idle
+checks passed, then the verified listener was gracefully replaced (30320 to
+83097), preserving executable, arguments, environment, workspace and append-only
+log destination. Health passed and all 53 checked active JSON state files were
+hash-identical across restart. Both original latest request/version bindings
+reconciled through `verify_saved_post` using archived tool evidence only. Their
+saved completion states now confirm Slack and the OpsHub note. Original output,
+all unrelated history/workflows, request identities and history preferences were
+preserved. No model turn, browser operation, external send/post or workflow
+continuation occurred. No working-tab refresh was performed. Publication remains
+queued for the scheduled synchronization.
+
+# Automatic reply delivery readiness, December 14, 2026
+
+Delivery checks already start when a reply draft renders. A result arriving
+during submission preparation or an open approval was previously discarded,
+leaving the send controls deferred until a manual Refresh or Retry. The shared
+email/SMS controls now retain that validated, ticket/view/options-bound result
+and apply it automatically after review releases it. They never replace a ready
+approval or consume the final Send confirmation. Explicit action/status choices,
+disposition, attachments and unsent draft text remain in place.
+
+Failed read-only delivery checks get one bounded automatic retry, respecting
+reported provider waits. Hidden windows pause retries and resume on return.
+Identity changes, sign-in requirements, verified unavailable routes, uncertain
+submissions and exhausted attempts keep their real blockers. Navigation and
+new option generations invalidate old results and timers. Post-merge handoffs
+share this retry budget instead of looping on failed reads. No submission or
+outcome-verification action is retried by readiness recovery.
+
+The new synthetic `scripts/test_delivery_readiness.mjs` reproduces the original
+review race against the fetched main version, then covers preparing/ready
+approvals, automatic recovery, email/SMS, preserved choices, bounded failure,
+hidden-window resume and cross-ticket isolation against the local fix. Existing
+reply selection, SMS controls, receipt loading, unified submission, submission
+handlers and all 17 routing/nine fast-path checks pass. Browser fixtures use
+bundled Playwright and isolated HTTP, not working Chrome or live records.
+Full isolated Python discovery also passes: 1,654 tests, one optional skip.
+JavaScript syntax and whitespace checks pass. Publication validation is deferred.
+
+Saved locally in the canonical repository root on retained `codex/work`, after
+fetching and comparing upstream content/history. No live browser, customer
+workflow, service restart, commit or push was operated. This frontend-only fix
+loads on one operator-controlled refresh when unsent work is safe; subsequent
+delivery readiness updates are automatic within the limits above. GitHub
+publication remains with the existing 7 p.m. America/New_York synchronization.
+
 # Escalation verification-to-continuation handoff, December 11, 2026
 
 A newly completed verification rendered its workflow controls while the local
@@ -11799,7 +12018,7 @@ sentence parser. Ordinary notes follow the project's tool-use rules; explicit po
 follow the current XA posting workflow in the same AI run. The app extracts the
 customer-page status link separately from the note's Follow Up Link. It does not
 launch a second posting run. `server.py` pins `SKILL_ROUTER_CODEX_MODEL` to
-`opendoor/gpt-6.1-sol` by default; an explicit environment value still overrides
+`opendoor/gpt-6.3-astra` by default; an explicit environment value still overrides
 it. Standard `--approve-for-me` approval
 review remains enabled; no sandbox/approval bypass is used. Unavailable connectors
 are reported, never replaced silently with another model. Independent runs can

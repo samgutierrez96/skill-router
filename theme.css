@@ -382,6 +382,29 @@ html[data-theme="dark"] {
 .conversation-body > #workflow-panel[data-placement="inline"] .workflow-buttons { display:grid; grid-template-columns:minmax(0,1fr); gap:8px; }
 #workflow-panel[data-placement="inline"] .workflow-buttons > button { min-width:0; text-align:left; overflow-wrap:anywhere; }
 #workflow-panel[data-placement="inline"] #workflow-question { line-height:1.55; }
+/* Keep the single question next to the guarded buttons after the records. */
+.conversation-body > #workflow-panel[data-profile-review="true"] #workflow-buttons > #workflow-question {
+  padding-top:12px; margin-top:4px; border-top:1px solid var(--line); font-size:14px;
+}
+.conversation-body > #workflow-panel[data-profile-review="true"] #workflow-buttons:has(> #workflow-question[data-short-options="true"]) {
+  display:flex; flex-wrap:wrap; gap:10px;
+}
+#workflow-buttons > #workflow-question[data-short-options="true"] { flex-basis:100%; }
+.conversation-body > #workflow-panel #workflow-question[data-short-options="true"] ~ button.secondary {
+  flex:1 1 160px; margin:0; min-height:38px; text-align:center; font-size:13px;
+}
+.profile-snapshot-row[data-profile-role] .profile-snapshot-role {
+  font-size:12px; font-weight:500; color:var(--text-strong);
+}
+.profile-snapshot-row[data-profile-role="confirmed"] {
+  border-color:var(--action-border); background:var(--action-surface);
+}
+.profile-snapshot-row[data-profile-role="confirmed"] .profile-snapshot-badge {
+  background:#0040E6; color:white; border-color:transparent;
+}
+.profile-snapshot-row[data-profile-role="additional"] .profile-snapshot-badge {
+  background:var(--surface); color:var(--text-strong); border-color:var(--line);
+}
 #workflow-panel[data-placement="inline"] #workflow-form:has(.workflow-answer-details:not([open])) { padding-top:0; border:0; }
 #workflow-panel[data-placement="inline"][data-choice-buttons="true"] #workflow-continue { min-height:40px; }
 #workflow-panel[data-placement="inline"][data-choice-buttons="true"]:not(:has(#workflow-answer-details[open])) .workflow-submit-row { display:none; }

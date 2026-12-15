@@ -1,4 +1,5 @@
 import { Agent } from "@cursor/sdk";
+import { workerModel } from "./worker-model.mjs";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -118,7 +119,7 @@ async function getAgent(connectorNames = [], workspace = null) {
   if (!agents.has(profileKey)) {
     const creation = (async () => {
     const options = {
-      model: { id: process.env.SKILL_ROUTER_MODEL || "composer-2.5" },
+      model: { id: workerModel },
       local: { cwd: workspace || (connectorNames.includes("zendesk") ? zendeskWorkspace() : process.cwd()) },
     };
     const configured = loadConfiguredMcp();
@@ -564,7 +565,7 @@ async function planCorrection(prompt) {
   // server after guarded review, exact-match validation and a backup. The same
   // tool-free worker can revise already retrieved draft text without actions.
   const options = {
-    model: { id: process.env.SKILL_ROUTER_MODEL || "composer-2.5" },
+    model: { id: workerModel },
     local: { cwd: process.cwd(), settingSources: [] },
     tools: [],
     mcpServers: {},

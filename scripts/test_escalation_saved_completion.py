@@ -112,6 +112,40 @@ class SavedCompletionTests(unittest.TestCase):
         self.assertFalse(self.flow.get('sent_slack_urls'),'Manual delivery is not an automatic send')
         self.assertEqual(escalations.Workflows(server._escalation_workflows.path).public(self.handle)['workflow']['stage'],'complete')
 
+    def test_exact_archived_note_read_can_reconcile_a_verification_turn_without_a_create(self):
+        # The latest turn can be a read-only verification, not the original
+        # posting turn. Exact current reads must match the retained post set.
+        saved = copy.deepcopy(self.saved)
+        evidence = saved['escalation_evidence']
+        evidence['observed_notes'] = evidence.pop('posted_notes')
+        evidence['observed_notes'].append({**evidence['observed_notes'][0], 'note_id':'unrelated-note'})
+        before = copy.deepcopy(server._chat_history.items)
+        with patch.object(server,'read_last_project_turn',return_value=saved), \
+                patch.object(server,'run_project',side_effect=AssertionError('No workflow continuation')):
+            result = self.verify()
+        self.assertEqual(result['latest_response']['workflow']['stage'], 'complete')
+        self.assertEqual(result['latest_response']['result'], before['original']['data']['result'])
+        self.assertEqual(server._chat_history.items['unrelated'], before['unrelated'])
+
+    def test_archived_read_must_match_every_retained_note_identity_and_body(self):
+        for variant in ('missing', 'customer', 'note-id', 'body', 'conflict'):
+            with self.subTest(variant=variant):
+                saved = copy.deepcopy(self.saved)
+                evidence = saved['escalation_evidence']
+                evidence['observed_notes'] = evidence.pop('posted_notes')
+                row = evidence['observed_notes'][0]
+                if variant == 'missing': evidence['observed_notes'] = []
+                elif variant == 'customer': row['customer_url'] += '-other'
+                elif variant == 'note-id': row['note_id'] += '-other'
+                elif variant == 'body': row['body'] += '\nChanged.'
+                else: evidence['observed_notes'].append({**row,'body_sha256':'0'*64})
+                before = copy.deepcopy(server._chat_history.items)
+                flow_before = copy.deepcopy(self.flow)
+                with patch.object(server,'read_last_project_turn',return_value=saved), self.assertRaises(ValueError):
+                    self.verify()
+                self.assertEqual(server._chat_history.items, before)
+                self.assertEqual(self.flow, flow_before)
+
     def test_wrong_stale_running_and_nonlatest_requests_are_rejected_without_reads(self):
         for variant in ('stale','running','question','source-refresh','newer'):
             with self.subTest(variant=variant):

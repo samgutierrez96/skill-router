@@ -1,11 +1,20 @@
 """Read-only, batched ticket status for display; never execution evidence."""
 import time
 
-from zendesk_notes import NoteAPI
+from zendesk_notes import DraftReadAPI, NoteAPI
 from zendesk_review import ReviewUnavailable, ticket_id
 
 LABELS = {'new':'New', 'open':'Open', 'pending':'Pending', 'hold':'On hold',
           'solved':'Solved', 'closed':'Closed', 'deleted':'Deleted'}
+
+
+def _actor(api):
+    # The pinned constructor already checked the actor for this operation.
+    # Legacy sessions still need their own live identity read.
+    actor = getattr(api, 'actor_metadata', None)
+    if isinstance(actor, dict) and isinstance(getattr(api, 'operator_binding', None), dict):
+        return actor
+    return api._request('GET', '/api/v2/users/me.json').get('user')
 
 
 def draft_access(number, *, ticket=None, api_factory=None):
@@ -14,7 +23,7 @@ def draft_access(number, *, ticket=None, api_factory=None):
     unknown = {'ownership':'unknown', 'draft_allowed':False,
                'draft_blocker':'Assignment could not be verified. Check Zendesk before drafting.'}
     try:
-        api = (api_factory or NoteAPI)()
+        api = (api_factory or DraftReadAPI)()
         if ticket is None:
             ticket = api._request('GET', f'/api/v2/tickets/{number}.json').get('ticket')
         if not isinstance(ticket, dict) or ticket_id(ticket.get('id')) != number:
@@ -27,7 +36,7 @@ def draft_access(number, *, ticket=None, api_factory=None):
             return {'ownership':'unassigned', 'draft_allowed':True}
         if type(owner) is not int or owner <= 0:
             return unknown
-        actor = api._request('GET', '/api/v2/users/me.json').get('user')
+        actor = _actor(api)
         if (not isinstance(actor, dict) or type(actor.get('id')) is not int or actor['id'] <= 0
                 or actor.get('role') not in {'agent','admin'} or actor.get('active') is not True
                 or actor.get('suspended') is True):
@@ -53,7 +62,7 @@ def read_ownership(rows, api):
     if not assigned:
         return result
     try:
-        actor = api._request('GET', '/api/v2/users/me.json').get('user')
+        actor = _actor(api)
         if (not isinstance(actor, dict) or type(actor.get('id')) is not int or actor['id'] <= 0
                 or actor.get('role') not in {'agent','admin'} or actor.get('active') is not True
                 or actor.get('suspended') is True):

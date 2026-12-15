@@ -1,4 +1,5 @@
 import { Agent } from "@cursor/sdk";
+import { workerModel } from "./worker-model.mjs";
 
 const prompt = await new Promise((resolve, reject) => {
   let input = "";
@@ -10,7 +11,7 @@ const prompt = await new Promise((resolve, reject) => {
 
 try {
   const options = {
-    model: { id: process.env.SKILL_ROUTER_MODEL || "composer-2.5" },
+    model: { id: workerModel },
     local: { cwd: process.cwd() },
   };
   if (process.env.CURSOR_API_KEY) options.apiKey = process.env.CURSOR_API_KEY;

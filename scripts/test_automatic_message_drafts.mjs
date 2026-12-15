@@ -264,11 +264,14 @@ try {
   assert.equal(await page.locator('#ticket-live-status').isVisible(),true,'A failed message read is not left blank or loading forever');
   assert.equal(await page.locator('#ticket-review-identity').isVisible(),false);
   assert.equal(reading(readFailure),1,'Both consumers receive the same failure');
+  assert(await page.evaluate(() => [...requestRuns().values()].some(run => run.ticketId==='5123462'
+    && run.data.draft_preflight_failed && run.data.turn_submitted === false)));
   readFailure = null;
   await page.evaluate(() => TicketReview.instance.refreshCurrent(true));
   await page.waitForFunction(() => document.querySelector('#ticket-incoming').dataset.ticketId==='5123462');
   assert.equal(await page.locator('#ticket-incoming').isVisible(),true);
   assert.equal(reading('5123462'),2,'Failed reads are removed from the shared in-flight map');
+  assert.doesNotMatch(await page.locator('#ticket-draft-status').textContent(),/review the saved request/i);
   assert.equal(runs().length,5,'Message recovery cannot restart drafting or send anything');
   // An unresolved reusable-source save is independent of the next message's
   // drafts. Keep its exact receipt while new follow-ups draft automatically.

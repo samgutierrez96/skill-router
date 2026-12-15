@@ -3,6 +3,19 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 const source=fs.readFileSync(new URL('../agent-worker.mjs',import.meta.url),'utf8');
+const runner=fs.readFileSync(new URL('../agent-runner.mjs',import.meta.url),'utf8');
+assert.equal(source.match(/model: \{ id: workerModel \}/g)?.length,2);
+assert.match(runner,/model: \{ id: workerModel \}/);
+const priorModel=process.env.SKILL_ROUTER_MODEL;
+try {
+  delete process.env.SKILL_ROUTER_MODEL;
+  assert.equal((await import('../worker-model.mjs?default')).workerModel,'gpt-6.3-astra');
+  process.env.SKILL_ROUTER_MODEL='synthetic-override';
+  assert.equal((await import('../worker-model.mjs?override')).workerModel,'synthetic-override');
+} finally {
+  if(priorModel===undefined) delete process.env.SKILL_ROUTER_MODEL;
+  else process.env.SKILL_ROUTER_MODEL=priorModel;
+}
 const startup=source.slice(source.indexOf('const prewarmEnabled ='),source.indexOf('for await (const line of rl)'));
 for(const [setting,expected] of [['0',0],['1',4],[undefined,4]]) {
   const calls=[],writes=[];

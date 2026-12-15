@@ -1,7 +1,7 @@
 """Separate operator process feedback from operational drafting and actions."""
 import json
 import re
-from workflow_switch import escalation_reply_edit, TICKET_FOLLOWUP_QUERY
+from workflow_switch import escalation_reply_edit, normalize_note_post_words, TICKET_FOLLOWUP_QUERY
 
 
 TICKET_DRAFT_EDIT_PREAMBLE = (
@@ -83,6 +83,7 @@ def operator_text(query):
     text = str(query).lower().replace('’', "'")
     text = re.sub(r'\bdont\b', "don't", text)
     text = re.sub(r'```.*?(?:```|\Z)', ' ', text, flags=re.S)
+    text = re.sub(r'`[^`\n]+`', ' ', text)
     text = re.sub(r'(?m)^[ \t]*>[^\n]*', ' ', text)
     text = re.sub(r'"[^"\n]*"|“[^”\n]*”|(?<!\w)\x27[^\x27\n]+\x27(?!\w)',
                   lambda match: ' quoted wording ' + ('. ' if match.group()[-2:-1] in '.!?' else ''), text)
@@ -94,6 +95,9 @@ def operator_text(query):
     # Keep timezone/status uses of PST and the submitted facts unchanged.
     text = re.sub(r'\bpst(?=\s+(?:it\b|(?:(?:the|this|that|my)\s+)?'
                   r'(?:opshub\s+)?(?:note|message)\b))', 'post', text)
+    # Use the same narrow spelling recognition as routing, after quoted
+    # evidence is removed. is_note_post_command still applies every veto.
+    text = normalize_note_post_words(text)
     return re.sub(r'^\s*(?:(?:lol|haha|hey|sorry)[,.!\s]+)+', '', text)
 
 
