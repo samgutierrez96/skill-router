@@ -291,6 +291,11 @@ def requester_author_ids(ticket, comments, requester_name='', resolve_users=None
 def read_ticket(number, reader=None):
     number = ticket_id(number)
     read = reader or client.call
+    preview_api = None
+    if reader is None:
+        import zendesk_operator
+        if zendesk_operator.settings():
+            read, preview_api = zendesk_operator.preview_session()
     # The connection serializes its RPC safely; this also permits a pooled reader
     # to overlap independent reads without a model round trip.
     with ThreadPoolExecutor(max_workers=2) as pool:
@@ -308,7 +313,8 @@ def read_ticket(number, reader=None):
     item = summary(ticket)
     # Local import avoids the read-transport/status module dependency cycle.
     import zendesk_status
-    item.update(zendesk_status.draft_access(number, ticket=ticket))
+    item.update(zendesk_status.draft_access(number, ticket=ticket,
+        api_factory=(lambda: preview_api) if preview_api is not None else None))
     comments, remaining = [], 24000
     for row in reversed(rows[-12:]):
         if not isinstance(row, dict) or remaining <= 0:

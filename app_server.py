@@ -129,7 +129,11 @@ def zendesk_read_tool_context(status):
 
 
 class AppServer:
-    def __init__(self, binary, workspace):
+    def __init__(self, binary, workspace, *, isolated_mcp_endpoints=None):
+        endpoints = dict(isolated_mcp_endpoints or {})
+        if endpoints and endpoints != {'gumloop':'https://mcp.gumloop.com/gumloop/mcp'}:
+            raise ValueError('Unsupported isolated pilot MCP endpoint')
+        self._isolated_mcp_endpoints = endpoints
         self.binary, self.workspace = binary, str(Path(workspace).resolve())
         self.lock = threading.Lock()
         self._write_lock = threading.Lock()
@@ -238,14 +242,42 @@ class AppServer:
             with self._pending_lock:
                 self._pending.pop(request_id, None)
 
+    def start_isolated_tools_thread(self, model):
+        """Create one ephemeral direct-tool scope, with no model/workflow turn.
+
+        Register its returned permissions immediately: an empty ephemeral thread
+        cannot be restored through thread/resume before it has a saved turn.
+        """
+        settings = permission_settings()
+        if settings['approvalPolicy'] != 'never' or not isinstance(model, str) or not model:
+            raise RpcError('Isolated direct tools require the existing full-access setting and an explicit model')
+        with self.lock:
+            self.ensure_started()
+            details = self.call('thread/start', {'cwd':self.workspace, **settings,
+                'model':model, 'ephemeral':True, 'allowProviderModelFallback':False})
+            thread_id = details.get('thread', {}).get('id')
+            if (not thread_id or details.get('model') != model
+                    or details.get('approvalPolicy') != 'never'
+                    or details.get('approvalsReviewer') != settings['approvalsReviewer']
+                    or details.get('sandbox', {}).get('type') != 'dangerFullAccess'):
+                raise RpcError('Isolated tool scope did not preserve its requested settings')
+            self._loaded.add(thread_id)
+            self._thread_details[thread_id] = details
+            return thread_id
+
     @contextmanager
-    def direct_tools(self, thread_id, allowed, cancel_event=None):
+    def direct_tools(self, thread_id, allowed, cancel_event=None, tool_timeouts=None):
         """Use the installed v2 MCP RPC, never start a model turn or bypass review.
 
         Only an explicit full-access operator setting supports direct mutation.
         Auto-review continues through the ordinary approval-aware model path.
         The caller owns an exact, server-bound action and durable write journal.
         """
+        tool_timeouts = dict(tool_timeouts or {})
+        if (not set(tool_timeouts).issubset(allowed)
+                or any(isinstance(value, bool) or not isinstance(value, (int, float))
+                       or not 0 < value <= 60 for value in tool_timeouts.values())):
+            raise ValueError('Invalid bounded direct-tool timeout')
         if permission_settings()['approvalPolicy'] != 'never' or not thread_id:
             raise RpcError('Direct tools require explicit full access and a retained thread')
         while not self.lock.acquire(timeout=.1):
@@ -266,6 +298,7 @@ class AppServer:
             details = self._thread_details.get(thread_id, {})
             if details.get('approvalPolicy') != 'never' or details.get('sandbox', {}).get('type') != 'dangerFullAccess':
                 raise RpcError('Retained thread requires approval-aware execution')
+            live_schemas = {}
             for server in sorted({server for server, tool in allowed}):
                 status = self.call('mcpServerStatus/list', {'threadId':thread_id,
                     'serverName':server, 'detail':'toolsAndAuthOnly', 'limit':10})
@@ -274,6 +307,8 @@ class AppServer:
                 if len(rows) != 1 or any(tool not in rows[0].get('tools', {})
                         for name, tool in allowed if name == server):
                     raise RpcError('Required direct connector tool is unavailable')
+                live_schemas.update({(server, tool):rows[0]['tools'][tool]
+                    for name, tool in allowed if name == server})
 
             def invoke(server, tool, arguments):
                 if (server, tool) not in allowed:
@@ -283,7 +318,9 @@ class AppServer:
                 if permission_settings() != {key:value for key,value in settings.items() if key != 'cwd'}:
                     raise RpcError('Operator permissions changed')
                 return self.call('mcpServer/tool/call', {'threadId':thread_id,
-                    'server':server, 'tool':tool, 'arguments':arguments}, timeout=20, attend_requests=True)
+                    'server':server, 'tool':tool, 'arguments':arguments},
+                    timeout=tool_timeouts.get((server, tool), 20), attend_requests=True)
+            invoke.live_schemas = live_schemas
             yield invoke
         finally:
             self.lock.release()
@@ -295,6 +332,10 @@ class AppServer:
         self.close()
         self._events = queue.Queue()
         command = [self.binary, "app-server", "--stdio"]
+        for name, url in self._isolated_mcp_endpoints.items():
+            # Explicit pilot instance only. Never edit shared client settings,
+            # production routing, permissions or an operational worker.
+            command += ['-c', f'mcp_servers.{name}.url={json.dumps(url)}']
         command += zendesk_operator.worker_overrides()
         if native_connection.agent360_configured():
             # Router's configured MCP transport is independent of the desktop

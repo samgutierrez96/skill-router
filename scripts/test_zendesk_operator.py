@@ -1,6 +1,7 @@
 """Pinned operator transport: synthetic users/credentials only, no live requests."""
 import base64
 import copy
+import io
 import json
 import os
 from pathlib import Path
@@ -99,6 +100,62 @@ class OperatorTests(unittest.TestCase):
         self.assertEqual(result['ticket_id'],'5123456')
         self.assertEqual(result['next_page'],'opaque-more-comments')
         self.assertTrue(self.requests[-1].full_url.endswith('sort_order=asc&per_page=100&page=1'))
+
+    def test_preview_uses_one_actor_then_rechecks_assignment_before_drafting(self):
+        self.ticket['assignee_id'] = 42
+        with patch.object(zendesk_notes,'open_response',side_effect=self.response), \
+                patch.object(zendesk_review,'snapshots',zendesk_review.ReviewSnapshots()):
+            item = zendesk_review.read_ticket('5123456')['ticket']
+            self.assertEqual((item['ownership'], item['incoming_id']), ('yours', 7))
+            self.assertEqual(len(self.requests), 4)
+            self.assertEqual(sum(r.full_url.endswith('/users/me.json') for r in self.requests), 1)
+            self.ticket['assignee_id'] = 43
+            self.assertEqual(zendesk_status.draft_access('5123456')['ownership'], 'elsewhere')
+            self.assertEqual(len(self.requests), 6)
+            self.actor['id'] = 99
+            with self.assertRaises(zendesk_review.ReviewSignInRequired):
+                zendesk_review.read_ticket('5123456')
+            self.assertEqual(len(self.requests), 7)
+
+    def test_preview_reader_cannot_submit_or_switch_accounts(self):
+        with patch.object(zendesk_notes,'open_response',side_effect=self.response):
+            read, api = operator.preview_session()
+            with self.assertRaises(zendesk_review.ReviewUnavailable):
+                api._request('PUT','/api/v2/tickets/5123456.json',{})
+            with self.assertRaises(zendesk_review.ReviewUnavailable):
+                read('update_ticket', {'ticket_id':5123456})
+            self.assertEqual(len(self.requests), 1)
+
+    def test_preview_recovers_only_interrupted_comments_and_never_caches_failure(self):
+        self.ticket['assignee_id'] = 42
+        snapshots = zendesk_review.ReviewSnapshots()
+        remaining = 1
+
+        def respond(request, timeout):
+            nonlocal remaining
+            data = self.response(None, request)
+            if '/comments.json' in request.full_url and remaining:
+                remaining -= 1
+                raise ConnectionResetError('PRIVATE connection details')
+            stream = io.BytesIO(json.dumps(data).encode())
+            stream.headers, stream.status = {}, 200
+            return stream
+
+        with patch.object(zendesk_review, 'snapshots', snapshots), \
+                patch('urllib.request.build_opener', return_value=SimpleNamespace(open=respond)), \
+                patch.object(transport.Budget, 'reserve', return_value=0), \
+                patch.object(transport.Budget, 'observe'):
+            item = zendesk_review.read_ticket('5123456')['ticket']
+            self.assertEqual((item['ownership'], item['incoming_id']), ('yours', 7))
+            self.assertEqual(len(self.requests), 5)
+            self.assertEqual(sum('/comments.json' in r.full_url for r in self.requests), 2)
+            remaining = 2
+            self.requests.clear()
+            with self.assertRaisesRegex(zendesk_review.ReviewUnavailable, 'interrupted') as caught:
+                zendesk_review.read_ticket('5123456')
+            self.assertNotIn('PRIVATE', str(caught.exception))
+            self.assertEqual(len(self.requests), 5)
+            self.assertEqual(len(snapshots.items), 1, 'No new handle or fallback to the previous preview')
 
     def test_ticket_read_loads_exact_requester_profile_with_only_contact_fields(self):
         with patch.object(zendesk_notes,'open_response',side_effect=self.response):

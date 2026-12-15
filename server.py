@@ -63,9 +63,10 @@ ROOT = Path(__file__).resolve().parent
 STATE_ROOT = Path(os.environ.get('SKILL_ROUTER_STATE_DIR', ROOT / '.runtime')).resolve()
 REGISTRY_PATH = ROOT / "registry.json"
 PORT = int(os.environ.get("SKILL_ROUTER_PORT", "4178"))
-# Pin the model every workflow run uses (XA notes, escalations, Zendesk).
+# Shared by new and resumed native workflows and the explicit CLI adapter.
 # An explicit SKILL_ROUTER_CODEX_MODEL in the environment still wins.
-os.environ.setdefault("SKILL_ROUTER_CODEX_MODEL", "opendoor/gpt-6.1-sol")
+DEFAULT_CODEX_MODEL = "opendoor/gpt-6.3-astra"
+os.environ.setdefault("SKILL_ROUTER_CODEX_MODEL", DEFAULT_CODEX_MODEL)
 
 _latest_notes_result = None
 _run_controls = {}
@@ -2647,8 +2648,27 @@ def check_saved_note_status(request_id, expected_updated_at):
     with _chat_history.lock:
         records = snapshot()
     record, data = records[-1], copy.deepcopy(records[-1]['data'])
-    if (data.get('source_refresh_required') or data.get('note_correction')
-            or data.get('response_kind') in {'maintenance','review'} or data.get('recovery_action') == 'source_save'):
+    correction = data.get('note_correction') or {}
+    corrected_repost = bool(correction.get('action') == 'repost'
+        and correction.get('state') in {'unconfirmed','not_submitted'}
+        and correction.get('post_request_id') == request_id
+        and workflow_feedback.is_note_repost_command(record.get('query','')))
+    correction_gate = notes_corrections.Gate(STATE_ROOT / 'note-corrections.json') if corrected_repost else None
+    gate_snapshot = correction_gate.get(binding(record)[1]) if correction_gate else None
+    if corrected_repost:
+        value = notes_corrections.body(data.get('result',''))
+        if (not value or correction.get('body_sha256') != note_receipts.body_hash(value)
+                or gate_snapshot.get('body_sha256') != correction.get('body_sha256')
+                or gate_snapshot.get('post_request_id') != request_id
+                or gate_snapshot.get('request_id') != correction.get('request_id')
+                or gate_snapshot.get('state') not in {'unconfirmed','not_submitted','posted'}
+                or data.get('needs_input') or data.get('input_question') or data.get('blockers')
+                or (data.get('correction_save') or {}).get('status') not in {None,'case_only','saved'}
+                or (data.get('draft_evidence') or {}).get('status') in {'unavailable','blocked'}):
+            raise ValueError('The corrected repost has another blocker or changed draft. No status was changed.')
+    if (data.get('source_refresh_required') or data.get('note_correction') and not corrected_repost
+            or data.get('response_kind') in {'maintenance','review'} and not corrected_repost
+            or data.get('recovery_action') == 'source_save'):
         raise ValueError('This call has a separate correction or source blocker. Use its existing recovery controls.')
     if data.get('post_receipt') and data.get('post_status') in {'posted','already_posted'}:
         return {'status':'finished', 'state':'confirmed', 'read_only':True, 'run':record,
@@ -2675,6 +2695,8 @@ def check_saved_note_status(request_id, expected_updated_at):
             if len(states) > 1 or any(s.get('running') for s in states):
                 raise ValueError('This call is working or has conflicting saved owners. No status was changed.')
             state = copy.deepcopy(states[0]) if states else None
+            if corrected_repost and state and (state.get('needs_input') or state.get('attention')):
+                raise ValueError('The saved caller has another pending question or blocker. No status was changed.')
     receipts = [receipt for row in records for receipt in (
         *((row.get('data') or {}).get('note_receipts') or []),
         *([(row.get('data') or {})['post_receipt']] if (row.get('data') or {}).get('post_receipt') else []))]
@@ -2695,8 +2717,17 @@ def check_saved_note_status(request_id, expected_updated_at):
             r'https://opshub\.apps\.opendoor\.com/customers/[A-Za-z0-9-]{1,200}(?![A-Za-z0-9-])', row.get('query', ''))}
         if len(links) > 1:
             raise ValueError('This call names multiple customer records. Resolve its customer before checking the note.')
-        checked = note_status.check(text, records[0]['query'], records[0]['createdAt']/1000,
-            customer_url=next(iter(links), ''), receipt=receipt)
+        target = next(iter(links), '')
+        if corrected_repost:
+            targets = {r['customer_url'] for row in records
+                if (r := note_receipts.matching((row.get('data') or {}).get('result',''),
+                    [(row.get('data') or {}).get('post_receipt') or {}]))}
+            if len(targets) != 1 or target and target not in targets:
+                raise ValueError('The corrected repost has no unique original customer. Nothing was changed.')
+            target, receipt = next(iter(targets)), None
+        checked = note_status.check(text, records[0]['query'],
+            (record if corrected_repost else records[0])['createdAt']/1000,
+            customer_url=target, receipt=receipt, **({'strict_body':True} if corrected_repost else {}))
     else:
         # Every saved turn has been superseded by later work, so the posted
         # note's own text is no longer retained here. A retained posting
@@ -2767,6 +2798,13 @@ def check_saved_note_status(request_id, expected_updated_at):
             if len(states) != (1 if state else 0) or state is not None and states[0] != state:
                 raise ValueError('The saved caller changed during verification. No status was changed.')
             current = states[0] if states else None
+        if corrected_repost:
+            confirmed = correction_gate.confirm_observed_repost(call_id, gate_snapshot, request_id, receipt)
+            data['note_correction'] = {**confirmed, 'action':'repost', 'posted':True,
+                'message':'Corrected note verified in OpsHub by read-back. No posting action was repeated.'}
+            data['draft_edit_draft'] = False
+            data.pop('preflight_error', None)
+            data.pop('note_update_failure', None)
         public = {**(data.get('notes_chat') or {}), 'id':chat_id, 'call_id':call_id,
             'needs_input':bool(keep_pending and question), 'attention':keep_pending}
         source_request_id = source['id'] if source else record['id']
@@ -2776,6 +2814,7 @@ def check_saved_note_status(request_id, expected_updated_at):
             verified_request_id=request_id, result=new_result,
             note_status={'version':1, 'state':'confirmed', 'expected_updated_at':expected_updated_at,
                 'source_request_id':source_request_id, 'original_result':data.get('result', ''),
+                **({'verification_kind':'corrected_repost_readback'} if corrected_repost else {}),
                 'duration_ms':checked['duration_ms'], 'checked_at':time.time()},
             message='OpsHub note verified. ' + remaining_message if keep_pending else checked['message'])
         if not keep_pending:
@@ -3075,6 +3114,15 @@ def score_skill(skill: dict, query: str) -> tuple[int, list[str]]:
         elif ticket_signal:
             score += 20
             reasons.append("ticket escalation")
+        # A physical incident/report is ordinary XA call evidence. "incident"
+        # alone must not select the engineering brief instead of the owning
+        # note workflow, with or without an explicit posting command.
+        technical_context = re.search(
+            r'\b(?:api|bug|error|engineering|product|severity|sla|churn|production|'
+            r'reproduction|security incident|affected customers|customers affected)\b', normalized)
+        escalation_context = re.search(r'\bescalat(?:e|ed|ing|ions?)\b', normalized)
+        if not (technical_context or escalation_context or thread_signal or ticket_signal):
+            score, reasons = 0, []
     if skill["id"] == "xa-admin-account-merge" and any(phrase in normalized for phrase in (
         "duplicate email", "duplicate emails", "different emails", "same email",
         "email duplicate", "duplicate account", "duplicate customer",
@@ -4053,6 +4101,7 @@ class Handler(SimpleHTTPRequestHandler):
             return
         if parsed.path == "/api/runtime":
             self.send_json({"integration": "codex-project-runtime-v1",
+                            "native_workflow_model": os.environ.get("SKILL_ROUTER_CODEX_MODEL") or None,
                             "private_macro_learning": True,
                             "zendesk_merge_followup": True,
                             "zendesk_merge_review": 3,

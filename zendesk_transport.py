@@ -1,4 +1,4 @@
-"""Fixed-host transport; shared local pacing and bounded, rejection-only retries.
+"""Fixed-host transport; shared local pacing and bounded read/rejection retries.
 
 No initialization I/O, credential logging, background sends or retries of an
 ambiguous write. This cannot reserve capacity used by other Zendesk clients.
@@ -7,13 +7,16 @@ import base64
 from contextlib import contextmanager
 from email.utils import parsedate_to_datetime
 import hashlib
+import http.client
 import json
 import math
 import os
 from pathlib import Path
 import random
 import re
+import socket
 import sqlite3
+import ssl
 import stat
 import time
 import urllib.error
@@ -248,12 +251,19 @@ class Budget:
             return dict(db.execute('SELECT name,value FROM metrics'))
 
 
+def _transient_read_error(exc):
+    reason = exc.reason if isinstance(exc, urllib.error.URLError) else exc
+    return (isinstance(reason, (ConnectionError, TimeoutError, http.client.IncompleteRead,
+                                ssl.SSLEOFError, json.JSONDecodeError, UnicodeDecodeError))
+            or isinstance(reason, socket.gaierror) and reason.errno == socket.EAI_AGAIN)
+
+
 def open_response(api, request, *, timeout=20, limit=5_000_000):
     """Every local HTTP call uses this chokepoint AFTER its endpoint allowlist.
 
-    Only explicit 429 rejections are retryable: at most 3 retries and 35 seconds
-    total pacing/backoff. A long cooldown returns to the operator, never a queue.
-    Network errors, 5xx, malformed success bodies and 409 are never replayed.
+    Only explicit 429 rejections can retry writes. Preview/access GETs may also
+    recover one interrupted first read within the same attempt and pacing caps.
+    A long cooldown returns to the operator, never a queue.
     """
     if not request.full_url.startswith(HOST+'/api/v2/'):
         raise ReviewUnavailable('Unsupported Zendesk destination.')
@@ -261,6 +271,8 @@ def open_response(api, request, *, timeout=20, limit=5_000_000):
     if budget is None:
         api.budget = budget = Budget()
     method, path = request.get_method(), request.full_url[len(HOST):]
+    draft_read = method == 'GET' and request.data is None and getattr(api, 'draft_read', False) is True
+    started = time.monotonic()
     slept = 0
     for attempt in range(4):
         while True:
@@ -287,9 +299,13 @@ def open_response(api, request, *, timeout=20, limit=5_000_000):
                 budget.observe(response.headers, response.status, method, path)
                 raw = response.read(limit+1)
             if len(raw) > limit:
+                if draft_read:
+                    raise ReviewUnavailable('The Zendesk response was too large to verify. Open the ticket in Zendesk.')
                 raise ValueError('Oversized Zendesk response.')
             value = json.loads(raw)
             if not isinstance(value, dict):
+                if draft_read:
+                    raise ReviewUnavailable('Zendesk returned an unexpected response. The ticket could not be verified.')
                 raise ValueError('Invalid Zendesk response.')
             return value
         except urllib.error.HTTPError as exc:
@@ -302,4 +318,15 @@ def open_response(api, request, *, timeout=20, limit=5_000_000):
             if attempt == 3 or slept+delay+0.25 > 35:
                 raise RateLimited(delay) from None
             # The next reservation observes the persisted shared cooldown.
+        except (OSError, http.client.IncompleteRead, json.JSONDecodeError, UnicodeDecodeError) as exc:
+            if not draft_read:
+                raise
+            # Never re-run the preview, draft, or a successful sibling request.
+            # Re-enter reserve() for the same GET and honor any new cooldown.
+            if attempt == 0 and _transient_read_error(exc) and time.monotonic() - started < 10:
+                timeout = min(timeout, 5)
+                continue
+            if isinstance(exc, (json.JSONDecodeError, UnicodeDecodeError)):
+                raise ReviewUnavailable('Zendesk returned unreadable ticket data. Refresh the ticket and try again.') from None
+            raise ReviewUnavailable('The connection was interrupted while reading Zendesk. Refresh the ticket and try again.') from None
     raise RateLimited(30)

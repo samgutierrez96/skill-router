@@ -71,6 +71,15 @@ const context = vm.createContext({
   },
 });
 vm.runInContext(commandRouting, context);
+// A filed physical incident is call evidence, not a technical-escalation ask.
+// The split-word command must choose Notes without changing the submitted text.
+for (const command of ['post it', 'post i t', 'POST I  T.', 'post\ti\tt']) {
+  const query = `+1 202-555-0176\n123 Example St, Example City, NY 10001\nPolice officer called about unauthorized occupancy. Filed an incident report. ${command}`;
+  assert.equal(vm.runInContext(`explicitWorkflowRoute(${JSON.stringify(query)})`, context), 'xa-notes');
+}
+for (const query of ['Caller said "post i t".', '`post i t`', '> post i t', '```\npost i t\n```']) {
+  assert.equal(vm.runInContext(`explicitWorkflowRoute(${JSON.stringify(query)})`, context), null);
+}
 vm.runInContext(html.slice(html.indexOf('      function ticketReplyCheckQuery('), html.indexOf('      function startTicketFromEntry(')), context);
 vm.runInContext(notesSelection, context);
 // index.html declares these above the sliced range so boot code cannot read them
@@ -389,6 +398,7 @@ const commandCases = [
   ['Seller final offer escaltaed to Test Advisor', 'xa-quick-slack'],
   ['Please escelate this to Test Advisor; draft only', 'xa-quick-slack'],
   ['Property offer address. Post it.', 'xa-notes'],
+  ['+1 202-555-0176 123 Example St, Example City, NY 10001. Police officer called about unauthorized occupancy. Filed an incident report. post i t', 'xa-notes'],
   ['Mentioned ticket #5123456 during the call. Post it!', 'xa-notes'],
   ['Property access. Escalate to Eric Mangin.', 'xa-quick-slack'],
   ['Find the existing thread. Escalate to #support-hsa-escalations.', 'xa-quick-slack'],

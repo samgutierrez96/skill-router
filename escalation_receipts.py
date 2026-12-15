@@ -36,6 +36,80 @@ def case_links(item):
     return case_links_in(arguments.get('message'))
 
 
+def _slack_failure(data):
+    return (not isinstance(data, dict) or any(data.get(key) for key in
+        ('isError', 'error', 'errors', '_error', '_dry_run')) or data.get('ok') is False
+        or data.get('status') in ('failed', 'error', 'rejected'))
+
+
+def _thread_stamps(data, channel, parent):
+    """Read provider metadata only, never links or assertions in message text."""
+    if _slack_failure(data):
+        return set()
+    if 'slack_data' in data:
+        records = data['slack_data']
+        if (_slack_failure(records) or type(records.get('schema_version')) is not int
+                or records['schema_version'] != 1 or records.get('ok') is not True
+                or records.get('channel_id') != channel or records.get('message_ts') != parent):
+            return set()
+        messages = records.get('messages')
+        if not isinstance(messages, list) or not messages:
+            return set()
+        stamps = set()
+        for row in messages:
+            if not isinstance(row, dict):
+                return set()
+            stamp = row.get('ts')
+            if (not isinstance(stamp, str) or not re.fullmatch(r'[0-9]+\.[0-9]{6}', stamp)
+                    or row.get('thread_ts') != parent
+                    or row.get('message_reference') != f'slack:{channel}:{parent}:{stamp}'):
+                return set()
+            stamps.add(stamp)
+        return stamps if messages[0]['ts'] == parent else set()
+    messages = data.get('messages')
+    if not isinstance(messages, str):
+        return set()
+    metadata = (r'From: [^\r\n]+\r?\nTime: [^\r\n]+\r?\n'
+                r'Message TS: ([0-9]+\.[0-9]{6})[ \t]*(?:\r?\n|\Z)')
+    if messages.startswith('Channel:'):
+        header = re.match(r'\AChannel:[^\r\n]*\(([A-Z0-9]+)\)[ \t]*\r?\n'
+                          r'(?:[ \t]*\r?\n)*=== THREAD PARENT MESSAGE ===[ \t]*\r?\n'
+                          + metadata, messages)
+        if not header or header[1] != channel or header[2] != parent:
+            return set()
+        # The connector quotes bodies with ">". Only real reply metadata at
+        # column zero counts; quoted timestamps/header lookalikes do not.
+        return {parent, *re.findall(r'^--- Reply [1-9][0-9]* of [1-9][0-9]* ---[ \t]*\r?\n'
+                                   + metadata, messages, re.M)}
+    header = re.match(r'\A=== [^\r\n]+ ===[ \t]*\r?\n' + metadata, messages)
+    if not header or header[1] != parent:
+        return set()
+    return {parent, *re.findall(r'^Message TS: ([0-9]+\.[0-9]{6})[ \t]*$', messages, re.M)}
+
+
+def thread_read_evidence(result, args):
+    """Normalize old/new Slack read formats without manufacturing send receipts."""
+    channel, parent = args.get('channel_id'), args.get('message_ts')
+    if (not isinstance(channel, str) or not re.fullmatch(r'[A-Z0-9]+', channel)
+            or not isinstance(parent, str) or not re.fullmatch(r'[0-9]+\.[0-9]{6}', parent)):
+        return {}
+    payloads = [result['structuredContent']] if result.get('structuredContent') is not None else []
+    for block in result.get('content') or []:
+        if not isinstance(block, dict) or block.get('type') != 'text':
+            continue
+        try:
+            payloads.append(json.loads(block.get('text', '')))
+        except (ValueError, TypeError):
+            continue
+    observed = [_thread_stamps(data, channel, parent) for data in payloads]
+    # Duplicated text/structured representations must agree. Never pick the
+    # more convenient copy when the connector returned conflicting evidence.
+    if not observed or not observed[0] or any(stamps != observed[0] for stamps in observed):
+        return {}
+    return {'slack_message_keys':[channel + '/p' + stamp.replace('.', '')
+        for stamp in sorted(observed[0])]}
+
+
 def from_item(item):
     # Retain the exact submitted target/hash even when a completed create call
     # fails. One success out of two attempted targets is not full completion.
@@ -128,6 +202,10 @@ def from_item(item):
     if tool not in {'slack_send_message', 'slack_send_message_draft', 'slack_search_public_and_private',
                     'slack_read_channel', 'slack_read_thread'}:
         return {}
+    if _slack_failure(result):
+        return {}
+    if tool == 'slack_read_thread':
+        return thread_read_evidence(result, args)
     identity = case_links(item) if tool in {'slack_send_message', 'slack_send_message_draft'} else []
     for block in result.get('content') or []:
         if not isinstance(block, dict) or block.get('type') != 'text':
@@ -159,27 +237,6 @@ def from_item(item):
                     if separator:
                         for url in re.findall(r'^Permalink: \[[^\]\r\n]*\]\((https://[a-zA-Z0-9.-]+\.slack\.com/archives/[A-Z0-9]+/p[0-9]+(?:\?[^\s)]*)?)\)[ \t]*$', metadata, re.M):
                             urls.add(canonical_slack_url(url))
-            continue
-        if tool == 'slack_read_thread':
-            # A successful exact-message read verifies the requested message and
-            # every message that same read actually returned. Requiring the
-            # requested message to be the connector's first record keeps this an
-            # exact read; the sibling records are messages that demonstrably
-            # exist in that thread, which is what a posted note links to. Links
-            # and header-like text inside a body are never evidence, and this
-            # never becomes an automatic-send receipt.
-            messages = data.get('messages')
-            channel, stamp = args.get('channel_id'), args.get('message_ts')
-            if (isinstance(channel, str) and re.fullmatch(r'[A-Z0-9]+', channel)
-                    and isinstance(stamp, str) and re.fullmatch(r'[0-9]+\.[0-9]{6}', stamp)
-                    and isinstance(messages, str)):
-                header = re.match(r'\A=== [^\r\n]+ ===[ \t]*\r?\n'
-                                  r'From: [^\r\n]+\r?\nTime: [^\r\n]+\r?\n'
-                                  r'Message TS: ([0-9]+\.[0-9]{6})[ \t]*(?:\r?\n|\Z)', messages)
-                if header and header.group(1) == stamp:
-                    stamps = {stamp, *re.findall(r'^Message TS: ([0-9]+\.[0-9]{6})[ \t]*$', messages, re.M)}
-                    return {'slack_message_keys':[channel + '/p' + value.replace('.', '')
-                        for value in sorted(stamps)]}
             continue
         if tool == 'slack_read_channel':
             messages = data.get('messages', '')

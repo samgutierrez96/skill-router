@@ -66,9 +66,29 @@ def check_actor(actor, binding):
 
 def read(name, arguments):
     """Scoped picker/identity reads; no model or operational writes."""
-    from zendesk_notes import NoteAPI, user_records
+    from zendesk_notes import NoteAPI
+    return _read(NoteAPI(), name, arguments)
+
+
+def preview_session():
+    """One operator check per preview, independent openers for concurrent GETs."""
+    import copy
+    import urllib.request
+    from zendesk_notes import DraftReadAPI, NoRedirect
+
+    api = DraftReadAPI()
+    comments = copy.copy(api)
+    comments.opener = urllib.request.build_opener(NoRedirect())
+
+    def read_preview(name, arguments):
+        return _read(comments if name == 'get_ticket_comments' else api, name, arguments)
+
+    return read_preview, api
+
+
+def _read(api, name, arguments):
+    from zendesk_notes import user_records
     from zendesk_review import ReviewUnavailable, ticket_id
-    api = NoteAPI()
     binding = getattr(api, 'operator_binding', None)
     if not binding:
         raise ReviewUnavailable('The operator connection changed. Retry the read; no action was taken.')

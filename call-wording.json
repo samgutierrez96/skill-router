@@ -5,7 +5,7 @@
     "route": "xa-notes",
     "label": "XA Post Call Notes",
     "path": "Documents/ChatGPT Work/XA Post Call Notes/skills/xa-notes/SKILL.md",
-    "sha256": "cbd0519824c957d1193156510a4ad9ba56e4019f7932818b0e08c161ee173a65"
+    "sha256": "374c34904a4a403c1a614128c92bfe7c079ceb7bca70bf4ab50f54f960eb0ffe"
   },
   "entries": [
     {
@@ -130,11 +130,11 @@
         "hoa documents",
         "hoa contact"
       ],
-      "context": "The XA points the caller to the HOA so they can get the documents themselves.\nWrite what they gave (the contact info). Do not invent an Opendoor inbox for\nHOA docs.\n\n> Gave the agent the HOA contact info to get this directly.\n\nSwap in seller if the caller was the seller. If they also asked how to place\nan offer, keep this sentence and add the place-an-offer standing line.",
+      "context": "For a separate request to answer a home's HOA question or draft a reply, use\nthe shared KB's Opendoor HOA Rules lookup (`hoa-rules-lookup-2026-12.md`).\nOrdinary post-call notes need no research. Record only advice actually given;\na rule question alone does not imply a document request or contact referral.\n\nThe XA points the caller to the HOA so they can get the documents themselves.\nWrite what they gave (the contact info). Do not invent an Opendoor inbox for\nHOA docs.\n\n> Gave the agent the HOA contact info to get this directly.\n\nSwap in seller if the caller was the seller. If they also asked how to place\nan offer, keep this sentence and add the place-an-offer standing line.",
       "wording": [
         "Gave the agent the HOA contact info to get this directly."
       ],
-      "section_sha256": "592831b1bfcf318767c1738342a79f7f66552acdf8644bd733d90a5f4ae3cfac"
+      "section_sha256": "c0d6e76232dc87dbb992c990b386ec235d00df851b1951ad47edbd30e1a436c8"
     },
     {
       "id": "34bd9b6a1e15cf6b",

@@ -908,7 +908,9 @@
       const failed = !ready && data?.status !== 'cancelled';
       if (failed) {
         const reason = typeof data?.message === 'string' ? data.message.trim().slice(0, 1000) : '';
-        draftFailures.set(number, data?.status === 'timeout'
+        draftFailures.set(number, data?.draft_preflight_failed && data.turn_submitted === false
+          ? 'Drafting did not start. ' + (reason || 'The ticket could not be verified.')
+          : data?.status === 'timeout'
           ? 'Drafting timed out. Review the saved request below before continuing.'
           : 'Drafting could not finish. ' + (reason ? reason + ' ' : '')
             + 'Review the saved request below before retrying.');

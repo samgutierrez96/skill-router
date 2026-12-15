@@ -15,7 +15,19 @@ const recovery='How would you like to continue?\n'
   +'- Retry the authorized Admin merge and finish the escalation\n'
   +'- I completed the merge manually, verify it before continuing\n- Keep pending';
 const manual='Please merge alternate@example.invalid into alex@example.invalid in Admin, keeping 202-555-0101. Tell me when done so I can verify contacts and finish the original escalation.';
+const ownership='Does the additional profile also belong to this caller?';
+const options=['Yes, same person','No, different person','I’m not sure'];
+const offer=ownership+'\n- '+options.join('\n- ');
 const variants=[{
+  id:'additional',question:offer,roles:['Confirmed','Additional'],names:['Alex Example','Alex Example'],
+  result:'The phone-only profile was merged into the confirmed account. Contact cleanup, Slack escalation and the OpsHub note remain pending.\n\n'
+    +'Profile comparison:\n\n'
+    +'- [Confirmed Alex Example]('+first+'): alex@example.invalid, 202-555-0101, 202-555-0111.\n'
+    +'- [Additional Alex Example]('+second+'): alternate@example.invalid, 202-555-0110, 202-555-0120.\n'
+    +'- Why this surfaced: Admin listed the additional account as a potential duplicate.\n\n'
+    +'Your keeping-email selection is retained.\n\n- Yes, same person\n- No, different person\n\n'+offer,
+  status:'OpsHub note pending · OpsHub contact cleanup',
+},{
   id:'returned',question:recovery,roles:['Keeping profile','Other profile'],names:['Alex Example','Alex Example'],
   result:'Current reads still return two separate profiles:\n\n'
     +`- [Keeping profile](${first}): Alex Example, alex@example.invalid, 202-555-0101.\n`
@@ -90,7 +102,26 @@ try{
         assert.ok(cards[1].includes('alternate@example.invalid'));assert.ok(cards[1].includes('202-555-0110'));
         assert.match(context,/OpsHub note remain pending/);
         assert.doesNotMatch(context,/alternate@example|How (?:is|would)/);
-        if(variant.id==='returned')assert.match(context,/same-person confirmation.*remain resolved/);
+        if(variant.id==='additional'){
+          assert.match(context,/phone-only profile was merged/);
+          assert.match(context,/keeping-email selection is retained/);
+          assert.match(await blocker.locator('.workflow-detail-reason').innerText(),/potential duplicate/);
+          assert.doesNotMatch(context,/Profile comparison|Yes, same|No, different|Does the additional|not sure/);
+          assert.deepEqual(await page.locator('.profile-snapshot-row [data-contact="phone"] dd').allTextContents(),
+            ['202-555-0101\n202-555-0111','202-555-0110\n202-555-0120']);
+          assert.equal(await page.locator('#workflow-question').innerText(),ownership);
+          const buttons=page.locator('#workflow-buttons > button');
+          assert.deepEqual(await buttons.allTextContents(),options);
+          assert.equal(await page.locator('#workflow-buttons [aria-pressed="true"]').count(),0);
+          const cardsBox=await page.locator('.profile-snapshot').boundingBox(),prompt=await page.locator('#workflow-question').boundingBox();
+          const a=await buttons.first().boundingBox(),b=await buttons.last().boundingBox();
+          assert.ok(cardsBox.y+cardsBox.height<=prompt.y && prompt.y+prompt.height<=a.y);
+          assert.ok(width===1440 ? a.y===b.y : a.y<b.y);
+          if(mode==='escalation' && width===1440){
+            const path=await artifactPath('additional-profile-'+theme+'.png');
+            await page.locator('#workflow-panel').screenshot({path});console.log('Preview: '+path);
+          }
+        }else if(variant.id==='returned')assert.match(context,/same-person confirmation.*remain resolved/);
         else {assert.match(cards[1],/202-555-0120/);assert.match(context,/Keeping alex@example.invalid/,'Retain the operator’s already-resolved email choice');}
         assert.equal(await page.locator('.profile-snapshot button').count(),0);
       }
@@ -111,6 +142,18 @@ try{
     await page.evaluate(data=>displayRunResult(data,1),data);
     assert.equal(await page.locator('.profile-snapshot-row').count(),variant.names.length);
     assert.equal(await page.locator('[data-workflow-blocker] > strong').innerText(),variant.status);
+    if(variant.id==='additional'){
+      const prefix=data.result.split('\n\n- Yes, same person')[0];
+      for(const gap of ['\n','\n\n']){
+        const result=prefix+'\n\n'+ownership+gap+'- Yes, same person\n- No, different person';
+        await page.evaluate(data=>displayRunResult(data,1),{...data,result});
+        assert.doesNotMatch(await page.locator('[data-workflow-blocker]').innerText(),/Does the additional|Yes, same|No, different/);
+        assert.deepEqual(await page.locator('#workflow-buttons > button').allTextContents(),options);
+      }
+      const extra='- Yes, same person\n- No, different person (ownership not verified)';
+      await page.evaluate(data=>displayRunResult(data,1),{...data,result:prefix+'\n\n'+extra+'\n\n'+offer});
+      assert.ok((await page.locator('[data-workflow-blocker] pre').textContent()).includes(extra),'Keep qualified evidence intact');
+    }
   }
   assert.equal(calls.some(call=>call.path==='/api/run'),false);assert.deepEqual(errors,[]);
   console.log(`PASS: returned-profile links, headerless role records and duplicate manual instructions across Notes/Merge/Escalations, both themes and desktop/mobile; pending prerequisites differ from uncertain posting, exact evidence and unsent work preserved, zero workflow runs (${Math.round(performance.now()-started)} isolated browser ms).`);

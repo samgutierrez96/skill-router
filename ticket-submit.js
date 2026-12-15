@@ -34,7 +34,7 @@
     let mode='internal_note',modeExplicit=false,smsProvider='',statusChoice='unchanged',statusExplicit=false,edits={},assignmentEdit=null,assignmentPendingUser=null,choiceSequence=0,closeChoice=null;
     let attachments=[],attachmentBusy=false,attachmentGeneration=0,attachmentMessage='';
     let optionsGeneration=0,optionsLoading=false,preparing=false,assignmentLoading=false;
-    let deliveryLoading=false,verifying=false;
+    let deliveryLoading=false,deliveryCheck=null,verifying=false;
     let receiptsLoaded=false,receiptsLoading=false,receiptsError='',optionsError='';
     let dispositionLoading=false,dispositionMessage='',dispositionAttempted=false,dispositionAutoRetry=false,dispositionAutoRuns=0;
     let dispositionRecovering=false,pendingMergeRefresh=null;
@@ -495,6 +495,7 @@
       }
       onDraftStatus(draftDeliveryState());
       maybeAutofillDisposition();
+      scheduleDeliveryCheck();
     }
     function confirmed(result,view){
       if(result.state!=='confirmed'||!selected(view))return;
@@ -1164,28 +1165,72 @@
         }
       }
     }
-    async function loadDelivery(){
-      if(!options||deliveryLoading||busy||completed&&!replyNeedsVerification()||!selected(boundView))return;
+    function clearDeliveryCheck(){
+      if(deliveryCheck?.timer!=null)root.clearTimeout(deliveryCheck.timer);
+      deliveryCheck=null;deliveryLoading=false;
+    }
+    const currentDeliveryCheck=check=>check&&deliveryCheck===check&&panel===check.target
+      &&selected(check.view)&&options===check.original&&optionsGeneration===check.generation;
+    function scheduleDeliveryCheck(){
+      if(!deliveryCheck&&options?.delivery_deferred&&selected(boundView))
+        deliveryCheck={view:current(),target:panel,generation:optionsGeneration,original:options,attempts:0,retryAt:0,timer:null,result:null,blocked:false};
+      const check=deliveryCheck;
+      if(!currentDeliveryCheck(check)||!options.delivery_deferred||deliveryLoading||optionsLoading
+          ||busy||approval?.state==='ready'||pendingAction()||document.hidden
+          ||completed&&!replyNeedsVerification()||check.timer!=null
+          ||!check.result&&(check.blocked||check.attempts>=2))return;
+      check.timer=root.setTimeout(()=>{
+        check.timer=null;
+        if(!currentDeliveryCheck(check)||busy||approval?.state==='ready'||pendingAction()||document.hidden)return;
+        if(check.result)applyDeliveryCheck(check);
+        else void loadDelivery(true);
+      },check.result?0:Math.max(0,check.retryAt-Date.now()));
+    }
+    function applyDeliveryCheck(check){
+      if(!currentDeliveryCheck(check)||!check.result||busy||approval?.state==='ready'||pendingAction())return;
+      const data=check.result;check.result=null;
+      const scroll=settingsDialog?.querySelector('.ticket-disposition-scroll'),top=scroll?.scrollTop;
+      Object.assign(options.context,data.context);options.delivery_deferred=false;delete options.delivery_error;
+      smsProvider=options.context.sms?.allowed?smsProviderKey():'';
+      if(!modeExplicit)mode=replyAllowed()&&usableReply()&&!sentReply()?replyMode():usableReply()?'fields_only':'internal_note';
+      defaultReplyStatus();
+      // Delivery only changes reply controls. Keep operator choices, field
+      // pickers and scroll mounted. This never prepares or submits an action.
+      refreshReplyControls();invalidate();renderFields();renderAttachments();if(scroll)scroll.scrollTop=top;
+      renderDeliveryStatus();refreshActions();applyHandoffIntent();
+    }
+    async function loadDelivery(automatic=false){
+      if(!options||deliveryLoading||busy||approval?.state==='ready'||pendingAction()
+          ||completed&&!replyNeedsVerification()||!selected(boundView))return;
       const view=current(),target=panel,generation=optionsGeneration,original=options;
+      if(!currentDeliveryCheck(deliveryCheck))deliveryCheck={view,target,generation,original,attempts:0,retryAt:0,timer:null,result:null,blocked:false};
+      const check=deliveryCheck;
+      if(automatic&&check.attempts>=2)return;
+      if(check.timer!=null){root.clearTimeout(check.timer);check.timer=null;}
+      if(!automatic){check.attempts=0;check.blocked=false;check.result=null;}
+      check.attempts++;delete options.delivery_error;
       deliveryLoading=true;renderDeliveryStatus();
       try{
         const data=await readRequest({action:'delivery_options',ticket_id:view.ticket});
-        if(!selected(view)||panel!==target||generation!==optionsGeneration||options!==original||busy||approval?.state==='ready')return;
+        if(!currentDeliveryCheck(check))return;
         if(data.ticket_id!==view.ticket||data.form_id!==options.context.schema.form_id
-            ||data.context.stamp!==options.context.stamp||data.context.actor?.id!==options.context.actor?.id
-            ||data.context.requester?.id!==options.context.requester?.id)throw Error('The ticket changed during delivery checks. Refresh ticket details before sending.');
-        const scroll=settingsDialog?.querySelector('.ticket-disposition-scroll'),top=scroll?.scrollTop;
-        Object.assign(options.context,data.context);options.delivery_deferred=false;
-        smsProvider=options.context.sms?.allowed?smsProviderKey():'';
-        if(!modeExplicit&&!pendingAction())mode=replyAllowed()&&usableReply()&&!sentReply()?replyMode():usableReply()?'fields_only':'internal_note';
-        defaultReplyStatus();
-        // Delivery only changes reply controls. Keep the operator's native menu,
-        // field pickers, assignment disclosure and scroll position mounted.
-        refreshReplyControls();invalidate();renderFields();renderAttachments();if(scroll)scroll.scrollTop=top;
+            ||data.context?.stamp!==options.context.stamp||data.context?.actor?.id!==options.context.actor?.id
+            ||data.context?.requester?.id!==options.context.requester?.id){
+          check.blocked=true;throw Error('The ticket changed during delivery checks. Refresh ticket details before sending.');
+        }
+        // A review may open while this read is in flight. Retain its bound
+        // result until review closes instead of leaving delivery stuck forever.
+        check.result=data;applyDeliveryCheck(check);
       }catch(error){
-        if(selected(view)&&panel===target&&options===original){options.delivery_error=error.message;renderDeliveryStatus();}
+        if(currentDeliveryCheck(check)){
+          options.delivery_error=error.message;
+          if(error.errorKind==='sign_in_required')check.blocked=true;
+          const delay=Math.max(1500,(Number(error.retryAfter)||0)*1000);
+          if(delay>300000)check.blocked=true; // Keep long provider pauses explicit.
+          check.retryAt=Date.now()+delay;renderDeliveryStatus();
+        }
       }finally{
-        if(generation===optionsGeneration&&panel===target){deliveryLoading=false;renderDeliveryStatus();refreshActions();applyHandoffIntent();}
+        if(currentDeliveryCheck(check)){deliveryLoading=false;renderDeliveryStatus();refreshActions();applyHandoffIntent();}
       }
     }
     function renderDeliveryStatus(){
@@ -1194,7 +1239,10 @@
       let notice=area.querySelector('[data-delivery-status]');
       if(!options.delivery_deferred){notice?.remove();return;}
       if(!notice){notice=make('section');notice.dataset.deliveryStatus='';notice.setAttribute('role','status');area.prepend(notice);}
-      notice.replaceChildren(make('p',deliveryLoading?'Disposition is ready. Checking customer delivery separately… Nothing sent.':options.delivery_error||'Customer delivery has not been verified. Disposition and internal-note review remain available.'));
+      notice.replaceChildren(make('p',deliveryLoading?'Disposition is ready. Checking customer delivery separately… Nothing sent.'
+        :deliveryCheck?.result?'Delivery checks are ready and will update after the current review. This check does not send a reply.'
+        :options.delivery_error?options.delivery_error+(!deliveryCheck?.blocked&&deliveryCheck?.attempts<2?' Retrying the read-only check automatically.':'')
+        :'Customer delivery has not been verified. Disposition and internal-note review remain available.'));
       const retry=make('button',deliveryLoading?'Checking delivery…':'Retry delivery checks');retry.type='button';retry.className='secondary';retry.disabled=deliveryLoading||busy;
       retry.dataset.deliveryRetry='';
       retry.addEventListener('click',()=>{delete options.delivery_error;void loadDelivery();});notice.append(retry);
@@ -1202,7 +1250,7 @@
     async function load({preserveSelections=false,requireSameIdentity=false}={}){
       if(busy||attachmentBusy||completed&&!replyNeedsVerification()||optionsLoading)return;
       const priorOptions=options,priorEdits={...edits},priorSuggested=new Set(suggestedFields),priorMessage=dispositionMessage;
-      const view=current(),target=panel,generation=++optionsGeneration;optionsLoading=true;optionsError='';assignmentLoading=false;deliveryLoading=false;
+      const view=current(),target=panel,generation=++optionsGeneration;optionsLoading=true;optionsError='';assignmentLoading=false;clearDeliveryCheck();
       dispositionLoading=false;dispositionMessage='';
       invalidate();
       panel.querySelector('[data-submit-load]').disabled=true;refreshActions();
@@ -1257,7 +1305,7 @@
           unsentReplyNotice(withheld?data.context.ticket_status:null);
         }
         onOptions(data);
-        if(data.delivery_deferred&&(!completed||replyNeedsVerification()))void loadDelivery();
+        if(data.delivery_deferred&&(!completed||replyNeedsVerification()))void loadDelivery(true);
         return true;
       }catch(error){if(selected(view)&&panel===target){
         optionsError=error.message;
@@ -1274,7 +1322,7 @@
     function applyHandoffIntent(){
       if(!handoffIntent||!options||optionsLoading||busy||!selected(boundView)||handoffIntent.ticket!==boundView.ticket)return;
       if(pendingAction()){handoffIntent=null;openSettings();return;}
-      if(handoffIntent.kind==='customer_reply'&&options.delivery_deferred){if(!deliveryLoading)void loadDelivery();return;}
+      if(handoffIntent.kind==='customer_reply'&&options.delivery_deferred){scheduleDeliveryCheck();return;}
       const intent=handoffIntent;handoffIntent=null;
       if(intent.kind==='customer_reply'&&(!usableReply()||!replyAllowed())){
         panel.querySelector('[data-submit-status]').textContent='No sendable customer reply is available for the continuing ticket. Review the no-response choice or the current delivery blocker.';openSettings();return;
@@ -1376,7 +1424,7 @@
       output.querySelector('[data-ticket-reply-checking]')?.remove();
       output.querySelector('[data-ticket-submission-outcome]')?.remove();
       output.querySelector('[data-ticket-current-status]')?.remove();
-      ++version;++attachmentGeneration;++optionsGeneration;closeSettings();panel?.remove();settingsDialog=null;actionRow=null;optionsLoading=false;assignmentLoading=false;receiptsLoaded=false;receiptsLoading=false;receiptsError='';optionsError='';dispositionLoading=false;dispositionRecovering=false;pendingMergeRefresh=null;refreshedMerges.clear();dispositionMessage='';dispositionAttempted=false;dispositionAutoRetry=false;dispositionAutoRuns=0;suggestedFields=new Set();attachments=[];attachmentBusy=false;savedActions=[];card=next;panel=null;options=null;approval=null;edits={};assignmentEdit=null;assignmentPendingUser=null;completed=false;statusExplicit=false;closeReview();boundView=view;if(!card)return;
+      ++version;++attachmentGeneration;++optionsGeneration;clearDeliveryCheck();closeSettings();panel?.remove();settingsDialog=null;actionRow=null;optionsLoading=false;assignmentLoading=false;receiptsLoaded=false;receiptsLoading=false;receiptsError='';optionsError='';dispositionLoading=false;dispositionRecovering=false;pendingMergeRefresh=null;refreshedMerges.clear();dispositionMessage='';dispositionAttempted=false;dispositionAutoRetry=false;dispositionAutoRuns=0;suggestedFields=new Set();attachments=[];attachmentBusy=false;savedActions=[];card=next;panel=null;options=null;approval=null;edits={};assignmentEdit=null;assignmentPendingUser=null;completed=false;statusExplicit=false;closeReview();boundView=view;if(!card)return;
       attachmentMessage='';
       panel=make('section');panel.className='ticket-submit-panel ticket-submit-dock';panel.setAttribute('aria-label','Zendesk disposition and submission');
       const target=panel,guard=handler=>()=>{if(panel===target&&selected(view))return handler();};
@@ -1428,6 +1476,8 @@
       const old=card;attach();
       if(old===card&&changes.some(r=>[...output.querySelectorAll('.copy-card')].some(c=>c.contains(r.target))))invalidate();
     });
+    root.addEventListener?.('focus',scheduleDeliveryCheck);
+    document.addEventListener('visibilitychange',scheduleDeliveryCheck);
     observer.observe(output,{childList:true,subtree:true});attach();return {attach,invalidate,refreshStatus,refreshActions,openSettings,draftDeliveryState,reviewHandoff,mergeCompleted};
   }
   root.TicketSubmit={create,replyIntent,isNoReply:noReply};

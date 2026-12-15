@@ -604,7 +604,7 @@
     // A historical success is not the outcome of the draft being displayed.
     // Keep its receipt in history, not a green success badge on an unsaved edit.
     if (posted && !(currentCorrection && !currentCorrection.confirmed)) {
-      checks.push({action:'note', label:currentCorrection?.confirmed ? 'Edit saved in OpsHub' : earlier ? 'Earlier note posted' : 'Note posted'});
+      checks.push({action:'note', label:currentCorrection?.confirmed ? currentCorrection.headline : earlier ? 'Earlier note posted' : 'Note posted'});
     }
     return checks;
   }
@@ -614,8 +614,9 @@
     const receipt = data.post_receipt || correction.receipt;
     const confirmed = correction.state === 'posted' && correction.posted === true
       && Boolean(receipt) && (!correction.body_sha256 || correction.body_sha256 === receipt.body_sha256);
+    const savedHeadline = correction.action === 'repost' ? 'Corrected note posted' : 'Edit saved in OpsHub';
     if (confirmed) return {confirmed:true,tone:'success',attention:false,
-      headline:'Edit saved in OpsHub',draftHeading:'Current note · Edit saved in OpsHub',
+      headline:savedHeadline,draftHeading:'Current note · ' + savedHeadline,
       detail:'The corrected version has a verified OpsHub receipt.'};
     const unchanged = data.note_verification?.reason === 'original_note_unchanged';
     const ready = correction.state === 'ready' && data.status !== 'partial';
@@ -828,6 +829,12 @@
     // way that settles without asking the operator for a link they already
     // used, so a saved note receipt never disables the read-only check.
     const prior = priorNotePost(run, runs);
+    const correctedRepost = data.note_correction?.action === 'repost'
+      && ['unconfirmed','not_submitted'].includes(data.note_correction.state)
+      && data.note_correction.post_request_id === run?.id
+      && /^[a-f0-9]{64}$/.test(data.note_correction.body_sha256 || '')
+      && !data.needs_input && !data.input_question && !data.blockers?.length
+      && [undefined,null,'case_only','saved'].includes(data.correction_save?.status);
     const intent = [run, ...notesCallMembers(run, runs).reverse()].find(item => typeof item?.data?.task_post_requested === 'boolean')?.data.task_post_requested;
     const bound = run?.route === 'xa-notes' ? (data.notes_chat?.id || run.notesChatId)
       && (data.notes_chat?.call_id || run.notesCallId) && (intent || prior)
@@ -838,8 +845,8 @@
     return Boolean(bound && run.state !== 'running' && run.state !== 'cancelled'
       && !(run.route === 'xa-notes' && data.task_post_requested === false)
       && !data.post_receipt && !['posted','already_posted'].includes(data.post_status)
-      && !data.source_refresh_required && !data.note_correction
-      && data.recovery_action !== 'source_save' && !['maintenance','review'].includes(data.response_kind));
+      && !data.source_refresh_required && (!data.note_correction || correctedRepost)
+      && data.recovery_action !== 'source_save' && (!['maintenance','review'].includes(data.response_kind) || correctedRepost));
   }
   function pendingEscalationResume(run, runs = [], preferences = {}) {
     const data = run?.data || {}, state = data.workflow || {};

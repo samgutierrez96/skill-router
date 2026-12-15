@@ -64,6 +64,14 @@ for(const state of acquisitionHeaderStates){
   assert.equal(stageTagDescriptor(current)?.color,state.color,'Acquisition header: '+state.label);
 }
 assert.equal(stageTagDescriptor(propertyContext('DIRECT_OFFER','Entered Contract'))?.color,'blue');
+const expired=acquisitionBase.replace('Current stage: Sold','Current stage: EXPIRED').replace('/acquisition)',')');
+assert.equal(stageTagDescriptor(recordContext(expired))?.color,'red','Expired stays red with a generic property link');
+assert.equal(stageTagDescriptor(recordContext(expired+'\nStage tag scope: flip'))?.color,'red');
+assert.equal(stageTagDescriptor(recordContext(expired+'\nStage tag scope: properties\nStage PE type: DIRECT_OFFER'))?.color,'red');
+assert.equal(stageTagDescriptor(recordContext(expired.replace('Transaction side: Acquisition','Transaction side: Resale'))),null);
+const expiredPair=stageTagDescriptor(recordContext(expired.replace('EXPIRED','Expired · Final')+'\nStage tag scope: acquisition-header'));
+assert.equal(expiredPair.transport.color,'red');
+assert.equal(expiredPair.color,'emerald');
 assert.equal(stageTagDescriptor(propertyContext('RESALE_BUYER_OFFER','In Contract'))?.color,'emerald');
 assert.equal(stageTagDescriptor(propertyContext('RESALE_BUYER_OFFER','Contingencies Released'))?.color,'emerald');
 assert.equal(stageTagDescriptor(propertyContext('INVENTORY','Sold'))?.color,'emerald');

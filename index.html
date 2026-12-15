@@ -1701,6 +1701,7 @@
         return String(query).toLowerCase().replace(/’/g, "'")
           .replace(/```[\s\S]*?(?:```|$)/g, ' ').replace(/^\s*>[^\n]*/gm, ' ')
           .replace(/"[^"\n]*"|“[^”\n]*”|(?<!\w)'[^'\n]+'(?!\w)|`[^`\n]+`/g, ' ')
+          .replace(/\bpost([ \t]+)i[ \t]+t\b/g, 'post$1it')
           .replace(/\b[a-z]+\b/g, word => escalationWords.includes(word) || word.length < 6 || word.length > 12
             ? word : escalationWords.find(target => closeWord(word, target)) || word)
           .replace(/\b(?:do not|don't|dont|never|did not|didn't|not)\s+(?:want to\s+)?escalat(?:e|ed|ing|ions?)\b(?:\s+to\s+[^.;]+)?/g, '')
@@ -4179,6 +4180,9 @@
       });
 
       function renderWorkflowContent(data) {
+        // A single profile question sits after its comparison. Restore the
+        // original node before clearing controls for another request.
+        if (workflowQuestion.parentElement === workflowButtons) workflowButtons.before(workflowQuestion);
         document.querySelector('#workflow-reply-status').hidden = true;
         workflowForm.choiceAttempt = null;
         workflowQuestion.hidden = false;
@@ -4914,7 +4918,8 @@
         const roleAt = headingAt < 0 ? lines.findIndex(line => /^\s*(?:[-*•]\s*)?(?:caller|keeping) profile:\s*\[/i.test(line)) : -1;
         // A record is one bounded customer reference plus its supplied facts.
         // URL position and Markdown are presentation, not different schemas.
-        const outcomeProse = line => /^\s*(?:Why this surfaced|Current blocker|Posting status|Action required):/i.test(line)
+        const outcomeHeading = line => /^\s*(?:(?:[-*•]|\d+[.)])\s+)?(?:Why this surfaced|Current blocker|Posting status|Action required):/i.test(line);
+        const outcomeProse = line => outcomeHeading(line)
           || !/^\s*(?:(?:[-*•]|\d+[.)])\s+)?(?:[^:,;\n]{1,120}\bprofile|caller|keeping|other|matched|seller|co-seller):/i.test(line)
             && !/^\s*(?:[-*•]|\d+[.)])\s+/.test(line)
             && /\b(?:note|posting|posted|sent|pending|blocked|receipt|verified|because|unable|cannot)\b/i.test(line.split(/https?:\/\/|\[[^\]]+\]\(/)[0]);
@@ -4970,6 +4975,7 @@
         let end = first;
         for (let at = first; at < lines.length; at++) {
           if (!lines[at].trim()) continue;
+          if (outcomeHeading(lines[at])) break;
           const entry = recordStart(lines[at], at);
           if (!entry) {
             if (looksLikeRecord(lines[at]) || /^\s*[-*•]\s+|\bprofile\s*:/i.test(lines[at])) return null;
@@ -4983,7 +4989,7 @@
           while (last + 1 < lines.length) {
             let next = last + 1;
             while (next < lines.length && !lines[next].trim()) next++;
-            if (next >= lines.length || recordStart(lines[next], next) || looksLikeRecord(lines[next]) || !contactLine(lines[next])) break;
+            if (next >= lines.length || outcomeHeading(lines[next]) || recordStart(lines[next], next) || looksLikeRecord(lines[next]) || !contactLine(lines[next])) break;
             contacts.push(lines[next].trim().replace(/^[-*•]\s+/, '')); last = next;
           }
           const details = contacts.join('\n');
@@ -5003,6 +5009,14 @@
           entries.push({name:emailLabel ? '' : entry.name, link:entry.link, label:entry.label,
             email:emails[0] || '', phone:phones[0] || '', emails, phones, summary});
           end = last; at = last;
+        }
+        // Only split role prefixes when the source supplies the pair. Neither
+        // the position nor matching contact details imply caller ownership.
+        if (entries.length === 2 && entries.every(entry=>!entry.label)) {
+          const roles = entries.map(entry=>entry.name.match(/^(Confirmed|Additional)\s+(.+)$/i));
+          if (roles.every(Boolean) && roles[0][1].toLowerCase() !== roles[1][1].toLowerCase()) {
+            entries.forEach((entry,i)=>{ entry.label = roles[i][1]; entry.name = roles[i][2]; });
+          }
         }
         return entries.length >= 2 && new Set(entries.map(entry=>entry.link)).size === entries.length && (!expected || entries.length === expected)
           ? {entries, source:lines.slice(sourceStart, end + 1).join('\n')} : null;
@@ -5113,6 +5127,8 @@
         for (const [index, entry] of entries.entries()) {
           const row = document.createElement('article');
           row.className = 'profile-snapshot-row';
+          if (/^confirmed$/i.test(entry.label)) row.dataset.profileRole = 'confirmed';
+          if (/^additional$/i.test(entry.label)) row.dataset.profileRole = 'additional';
           row.setAttribute('aria-label', 'Record ' + (index + 1) + ': ' + (entry.name || 'Name not supplied'));
           const recordHeader = document.createElement('div'); recordHeader.className = 'profile-snapshot-record-header';
           const badge = document.createElement('span'); badge.className = 'profile-snapshot-badge';
@@ -5174,7 +5190,7 @@
         // The immutable original remains in the saved thread or fallback disclosure.
         const comparison = pending.question && profileReviewProjection(pending.question, pending.detail, decisions);
         if (comparison?.source) {
-          detail = detail.replace(comparison.source, '');
+          detail = detail.replace(comparison.source, '').replace(/^[ \t]*(?:[-*•]|\d+[.)])[ \t]+(?=Why this surfaced:)/gmi, '');
           // Omit only a complete restatement of facts already visible in every
           // card. Ownership uncertainty, access failures and other reasons stay.
           const entries = comparison.entries;
@@ -5206,6 +5222,21 @@
             ? '\\s*' + decision.options.map(option => '(?:[-*•]|\\d+[.)])\\s+' + escape(option.label)).join('\\s*') : '';
           const interlude = decision.interlude ? '(' + escape(decision.interlude) + ')' : '()';
           detail = detail.replace(new RegExp(escape(decision.question) + interlude + list), '$1');
+        }
+        // A retained prompt can include an extra option while the summary
+        // repeats just the first two. Only drop a standalone, exact ordered
+        // list already represented by the single decision, never free prose.
+        if (listed.length === 1 && decisions === listed) {
+          const {question, options} = listed[0];
+          const paragraphs = detail.trimEnd().split(/(\r?\n[ \t]*\r?\n)/);
+          const lines = paragraphs.at(-1).trim().split(/\r?\n/);
+          if (lines[0].trim() === question) lines.shift();
+          if (lines.length >= 2 && lines.length <= options.length && lines.every((line,i) =>
+              line.match(/^\s*(?:[-*•]|\d+[.)])\s+(.+?)\s*$/)?.[1] === options[i].label)) {
+            paragraphs.pop();
+            if (paragraphs.at(-2)?.trim() === question) paragraphs.splice(-2);
+            detail = paragraphs.join('');
+          }
         }
         return detail.replace(/^[ \t]*(?:[-*•]|\d+[.)])[ \t]*(?:\r?\n|$)/gm, '')
           .replace(/\n[ \t]*\n(?:[ \t]*\n)+/g, '\n\n').trim()
@@ -5633,6 +5664,11 @@
           choices.push({label:openEmail ? 'Enter primary email'
             : HistoryView.unresolvedRequirement(question) ? 'Add missing details' : 'Answer question', entry:true});
           if (openEmail) choices.push({label:'No email available', answer:'No primary email is available for this caller.'});
+        }
+        if (profileProjection) {
+          workflowButtons.append(workflowQuestion);
+          workflowQuestion.dataset.shortOptions = String(choices.length >= 2 && choices.length <= 3
+            && choices.every(choice => !choice.entry && choice.label.length <= 26));
         }
         const choiceButtons = [];
         for (const {label, answer, entry} of choices) {
@@ -6848,6 +6884,8 @@
             if (!fresh && !hasPreviousDraft && !ticketMaintenance) heading.textContent = data.status === 'timeout'
               ? 'Drafting timed out — no saved draft available'
               : 'Draft update did not finish — no saved draft available';
+            if (data.draft_preflight_failed && data.turn_submitted === false)
+              heading.textContent = hasPreviousDraft ? 'Drafting did not start. Previous draft preserved.' : 'Drafting did not start.';
             if (data.status === 'skipped' && data.automatic_draft_deferred === true && data.turn_submitted === false)
               heading.textContent = 'Automatic drafting paused — will recheck';
             if (heading.textContent === 'Drafts ready · Not sent or posted') summary.dataset.ticketGeneratedDraftStatus = '';
@@ -8688,7 +8726,7 @@
           if (!run.data) run.data = {status:'error', message:error.message, route:run.route};
           if (run.ticketId && run.payload?.query === ticketReplyCheckQuery(run.ticketId)) {
             Object.assign(run.data, {reply_check:true,ticket_id:run.ticketId,
-              ...(run.ticketReadPending ? {turn_submitted:false} : {})});
+              ...(run.ticketReadPending ? {turn_submitted:false,draft_preflight_failed:true} : {})});
           }
           if (run.sourceEdit) Object.assign(run.data, {response_kind:'maintenance', recovery_action:'source_save'});
           if (!isCurrentRun(run)) return;
@@ -8978,7 +9016,8 @@
             }
           } catch (error) {
             run.error = error.message;
-            run.data = {status:'error',message:error.message || 'Automatic drafting could not finish. Review before retrying manually.'};
+            run.data = {status:'error',message:error.message || 'Automatic drafting could not finish. Review before retrying manually.',
+              ...(run.ticketReadPending ? {turn_submitted:false,draft_preflight_failed:true} : {})};
           } finally {
             clearInterval(clock);
             run.ticketReadPending = false;

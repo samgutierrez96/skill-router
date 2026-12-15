@@ -124,7 +124,9 @@ try {
   failRead = true;
   await page.getByRole('button',{name:'Draft reply',exact:true}).click();
   await page.waitForFunction(() => !document.querySelector('#ticket-draft-status').hidden);
-  assert.match(await page.locator('#ticket-draft-status').textContent(),/Drafting could not finish/);
+  assert.match(await page.locator('#ticket-draft-status').textContent(),/Drafting did not start/);
+  assert.doesNotMatch(await page.locator('#ticket-draft-status').textContent(),/review the saved request/i);
+  assert.match(await page.locator('#output').textContent(),/Drafting did not start/);
   assert.match(await page.locator('#output').textContent(),/Synthetic preview unavailable/,'The saved failure preserves the actual read blocker');
   assert.equal(calls.some(c => c.path === '/api/run'),false,'A failed evidence read never starts a draft');
   failRead = false;

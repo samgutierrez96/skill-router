@@ -138,11 +138,13 @@ class NoteAPI:
         except urllib.error.HTTPError as exc:
             if exc.code in {401,403}:
                 raise ReviewSignInRequired('Zendesk requires sign-in or does not permit this action. No retry was made.') from None
+            if method == 'GET' and getattr(self, 'draft_read', False) is True:
+                raise ReviewUnavailable(f'Zendesk could not complete the ticket read (HTTP {exc.code}). Check the ticket in Zendesk.') from None
             if exc.code == 409:
                 raise NoteConflict('The ticket changed. Review its latest state before posting a new note.') from None
             # Do not infer that an HTTP failure proves a write did not happen.
             raise ReviewUnavailable('Zendesk did not return a confirmed result. Verify the note before trying anything else.') from None
-        except (RateLimited, WriteApprovalExpired):
+        except ReviewUnavailable:
             raise
         except (OSError, ValueError):
             raise ReviewUnavailable('Zendesk disconnected or returned an unreadable result. Verify before retrying.') from None
@@ -200,6 +202,16 @@ class NoteAPI:
             if not data.get('next_page'):
                 break
         return rows
+
+
+class DraftReadAPI(NoteAPI):
+    """Only ticket preview and fresh drafting access checks opt into read recovery."""
+    draft_read = True
+
+    def _request(self, method, path, payload=None):
+        if method != 'GET' or payload is not None:
+            raise ReviewUnavailable('Draft verification is read-only.')
+        return super()._request(method, path)
 
 
 class NoteActions:

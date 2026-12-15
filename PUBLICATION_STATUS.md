@@ -1,3 +1,182 @@
+# Evening publication validation, December 14, 2026
+
+Reviewed the completed canonical application changes in an isolated checkout
+against fetched main, preserving the authoring branch and index. The nightly
+batch includes delivery readiness, Slack receipt formats, corrected-repost
+read-back status, incident-call routing, profile comparison, Zendesk read
+recovery, Astra defaults, the Expired display preference and the opt-in
+Gumloop read-only pilot. The active browser implementation chat completed its
+code changes before the final snapshot; its later model-availability lookup
+is separate from publication and does not activate or change the worker.
+
+Rebuilt the tracked display-only call-wording bundle from the verified Notes
+owner to include its accepted HOA context and current hashes. No workflow
+rule was authored in Router. The README publication copy retains the existing
+redaction of an observed customer paragraph. Presentation and meeting documents,
+runtime state, credentials, customer records and private pilot configuration
+remain excluded.
+
+Final checks passed: full isolated Python discovery, 1,701 tests with one
+optional skip; all 214 JavaScript test scripts, including submission handlers;
+19 routing and nine fast-path cases; current-owner display bundle verification;
+indexed publication guard and whitespace checks. The completed final Expired
+color refinement also passed its two affected JavaScript suites again. These
+checks use configured authoritative local skill dependencies and isolated
+fixtures, with no live send, post, browser session, deployment or restart.
+
+The isolated Gumloop worker's requested model remains a separate rollout gate,
+as documented in design/gumloop-read-pilot.md. Publication does not switch
+production browser routing or authorize a paid comparison.
+
+# Corrected-repost receipt display, local, December 14, 2026
+
+Saved the read-only corrected-repost status fix in canonical `server.py`,
+`notes_corrections.py` and `history-view.js`, with synthetic Python/JavaScript
+coverage and README documentation. Retained `codex/work`; fetched origin and
+preserved existing routing and unrelated work. The prior reviewed Notes source
+change also required updating the display-only source fingerprint in
+`call-wording.json`; its generated content is verified against the owner.
+
+Recovery accepts only a latest idle, explicitly requested corrected repost and
+its exact retained body/hash and journal. Current CONTACT/caller, original target,
+full body and post-request timestamp must yield one note. The source/history/
+caller/journal snapshots are rechecked before recording evidence. Original
+failed attempts, unrelated callers, independent questions and source blockers
+are retained. No model, post, edit, conversation prompt, replay or Mark handled
+is used. The current result says `Corrected note posted`, not `Edit saved`.
+This does not bypass connector review or repair the failed posting transport.
+
+Nine new Python recovery tests and the pure history-view regression pass.
+The final focused set passes 157 tests; submission handlers, all 19 routing/nine
+fast paths, exact generated-bundle verification and whitespace checks pass.
+Full discovery ran 1,676 tests, one optional skip, with only the stale Notes
+display-bundle fingerprint failure. Its reviewed metadata is now reconciled and
+the affected module passes in the final focused run; a fresh all-green full
+discovery run is not claimed. Tests use configured local authoritative packages.
+
+No live service/browser/customer action or saved-status reconciliation was
+performed during this implementation. An explicitly authorized idle restart is
+still required to activate the backend, then the exact saved request/version can
+be reconciled by the read-only status endpoint. Preserve unsent work before an
+operator-controlled frontend refresh. No commit, push or main integration;
+local only, awaiting the existing 7 p.m. America/New_York synchronization.
+
+Activation follow-up: Sam explicitly approved the idle restart and exact
+read-only receipt reconciliation, including the retained incident-report link.
+Verified idle listener 84801 was gracefully replaced by 87849 with executable,
+arguments, environment, working directory and append-only log preserved. Health
+and served HTML/history-view sources passed; all 53 checked active JSON files
+were unchanged across restart. The original latest corrected-repost version
+subsequently matched its current caller, complete linked note body and unique
+OpsHub CONTACT note through `/api/note-status`. Its originating saved response
+and correction journal now contain the actual receipt and confirmed posted
+status. No external write, new note, edit, delete, model/workflow turn, live
+composer prompt or working-browser refresh occurred. Earlier failed-edit records
+remain audit evidence. This is verified display recovery, not a claim that the
+failed repost transport was fixed. No commit/push or main integration occurred.
+
+# Incident-call routing and split posting command, local, December 14, 2026
+
+Saved the Router-owned fix in canonical `server.py`, `workflow_switch.py`,
+`workflow_feedback.py` and `index.html`, with synthetic Python/JavaScript tests,
+two deterministic routing cases and README documentation. Retained `codex/work`,
+fetched origin and compared current main content/history before editing. The
+affected implementation matched main before these changes; unrelated local work
+is preserved. No owning skill or source-inventory hash changed.
+
+A physical incident/report mention alone no longer activates the generic
+engineering brief. The exact split `post i t` command uses the normal note-post
+guards and OpsHub readiness gate. The full original request reaches the
+registered native Notes source unchanged, retaining its existing-report link
+procedure. Quoted/code evidence, negation, draft-only and reported/hypothetical
+intent remain non-authorizing. Explicit XA and technical routes stay supported.
+
+Before-fix synthetic Python and JavaScript reproductions failed as expected.
+Full isolated discovery passed 1,668 tests with one optional skip. The focused
+88-test isolated set, submission handlers, 19 routing/nine fast-path cases and
+whitespace checks also pass. Tests use configured local authoritative workflow
+sources, not a clean hosted environment.
+
+No live browser/service, customer record/chat, saved outcome, send or post was
+operated or changed. Activation requires an explicitly authorized idle restart
+and an operator-controlled page refresh after preserving unsent work. No replay
+or old-request repair is authorized by this source fix. Publication validation,
+commit/push and main integration remain with the existing 7 p.m. America/New_York
+task. Saved locally, not GitHub-synchronized.
+
+Activation follow-up: Sam explicitly authorized the idle restart. Repeated
+checks found no active/queued work or active service connections. Gracefully
+replaced the exact listener (83097 to 84801) with its original executable,
+arguments, environment, workspace and append-only log destination. Runtime
+health passed and served HTML matches the saved source. All 53 checked active
+JSON state files were hash-identical across restart. No browser refresh,
+workflow/model turn, customer action, original-request replay, note post or
+saved-outcome repair occurred. The operator can refresh after preserving
+unsent work. No commit, push or main integration was performed.
+
+# Slack read-format receipt compatibility, local, December 14, 2026
+
+Saved in canonical Router `escalation_receipts.py`, `escalations.py`, synthetic
+tests and README on retained `codex/work`. Fetched origin, verified repository
+ownership, compared upstream source/history and preserved unrelated changes.
+The receipt reader now handles schema-v1 structured Slack thread messages and
+channel-prefixed detailed transcripts, including structuredContent and JSON-text
+transport. Exact channel/thread/message metadata must match; conflicting copies,
+failures, body-only links and quoted fake metadata do not settle delivery.
+
+Archived read-only verification can reconcile the exact retained note set
+without requiring another create operation. Full note identities/body hashes,
+latest idle version, target coverage and independent blockers remain guarded.
+No owning skill, business instruction or external action permission changed.
+
+Before-fix synthetic reproductions failed as expected. Full isolated discovery
+passed 1,663 tests, one optional skip, followed by final focused receipt checks.
+Existing escalation-completion, shared note-status and pending-outcome browser
+fixtures pass, as do submission handlers, 17 routing/nine fast-path cases and
+whitespace checks. Tests use configured local sources and bundled Playwright.
+
+No live record/chat, saved status, browser, service, send or post was changed.
+Activation needs an explicitly authorized idle Router restart; existing flags
+still need scoped archived-receipt reconciliation afterward. No commit, push,
+publication validation or main integration was performed. Local only, awaiting
+the existing 7 p.m. America/New_York synchronization.
+
+Activation follow-up: Sam explicitly approved an idle service restart and scoped
+archived-receipt reconciliation for the two reported saved escalations. After a
+transient connection deferred the first attempt without stopping work, final
+idle checks passed. Gracefully replaced the verified listener (30320 to 83097)
+with launch settings and append-only logging preserved. Runtime health passed;
+all 53 checked active JSON state files were unchanged across restart. Both exact
+latest saved requests now have complete Slack/note receipt states. Original
+outputs, unrelated saved history/workflows and preferences remain unchanged.
+No model/workflow turn, browser refresh, customer message, Slack send or OpsHub
+post was performed. No commit or push; scheduled GitHub publication is pending.
+
+# Automatic reply delivery readiness, local, December 14, 2026
+
+Saved the shared email/SMS delivery-readiness fix in canonical `ticket-submit.js`
+on retained `codex/work`, after fetching origin and comparing the current source
+with main. Review-time delivery results are retained until safe to display;
+read-only delivery failures receive one bounded retry. Existing exact-payload
+approval, identity/generation binding, explicit selections, receipt uncertainty,
+provider waits, navigation and duplicate-send guards remain. Post-merge handoff
+recovery uses the same bounded checks. No automatic prepare/send/post/verify.
+
+New synthetic delivery-readiness regression reproduces the old lost-result race
+against fetched main and passes locally, including email/SMS, ready/preparing
+review, hidden-window return, persistent failure, choices and ticket switching.
+Existing reply-selection, SMS-controls, receipt-loading and unified-submission
+browser fixtures pass, as do submission handlers, 17 routing/nine fast-path
+cases, JavaScript syntax and whitespace checks. Dependencies are local bundled
+Playwright and configured authoritative skill packages, not a clean hosted setup.
+Full isolated Python discovery passed all 1,654 tests with one optional skip.
+
+No customer record/chat, live browser, loaded page, service, send or post was
+operated or restarted. Preserve unsent work before one operator-controlled page
+refresh to load the frontend update. These changes are local only, awaiting the
+existing 7 p.m. America/New_York publication validation and synchronization.
+No commit, push or main integration was performed for this change.
+
 # Publication reconciliation, December 14, 2026
 
 Sam explicitly confirmed that Skill Router should remain public. The existing
