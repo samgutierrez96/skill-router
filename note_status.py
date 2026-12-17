@@ -119,7 +119,17 @@ def lookup_question_only(question, context=''):
     if re.search(r'\b(?:merge|primary|same person|identity|permission|authorize|which|choose|select|verify agent)\b', value):
         return False
     outside = re.sub(r'```[\s\S]*?(?:```|$)', '', context).lower()
-    if not re.search(r'\b(?:no match|not found|lookup|could not find|couldn\x27t find|unposted|posting (?:is )?(?:still )?pending)\b', value+'\n'+outside):
+    # Only reached after an exact same-call note read-back. A stale lookup
+    # prompt is not an independent contact decision. Match the entire prompt
+    # and refuse to settle it alongside a separate profile/cleanup blocker.
+    if not re.search(r'\b(?:merge|cleanup|clean up|profiles|accounts|ownership|identity|primary|secondary|duplicate|blocked|failed)\b', outside):
+        if re.fullmatch(r"(?:not posted\.\s*)?(?:no matching customer found by phone\.\s*)?"
+                        r"what(?:'s| is) the (?:caller|agent|customer)'s name or "
+                        r"(?:email|opshub customer[ -]page link)\?(?: no email is required\.)?", value.strip()):
+            return True
+        if re.fullmatch(r"how should i find this caller\?\s+- recheck caller phone\s+- enter opshub customer link", value.strip()):
+            return True
+    if not re.search(r'\b(?:no match(?:ing)?|not found|lookup|could not find|couldn\x27t find|unposted|posting (?:is )?(?:still )?pending)\b', value+'\n'+outside):
         return False
     requests = 0
     for sentence in re.split(r'(?<=[.!?])\s+|\n+', value):

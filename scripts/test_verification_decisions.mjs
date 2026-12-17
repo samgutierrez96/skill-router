@@ -156,6 +156,40 @@ try {
   assert.match(await page.locator('#output').textContent(),/worker stopped afterward/);
   assert.doesNotMatch((await page.locator('#workflow-buttons').textContent()),/Verify outcome/);
   assert.equal(calls.length,countBeforeCheckpoint,'Displaying a verified checkpoint after timeout cannot replay the case');
+  // A cancelled auto-routed task can leave the warm Notes composer in new-call
+  // mode. A follow-up must use only the selected task, never that caller.
+  await page.evaluate(data=>{
+    const run={id:'stopped-agent',route:'agent-verification',query:'Synthetic agent verification',
+      state:'cancelled',createdAt:Date.now(),updatedAt:Date.now(),workflowId:'task:'+data.task_workflow_id,
+      data:{...data,status:'cancelled',message:'Stopped',needs_input:false,input_question:'',result:''}};
+    requestRuns().set(run.id,run);
+    showRequest(run.id);
+    selectedXaRoute=null;workflowMode.value='auto';notesAction='new_call';
+    requestRuns.selectedChatAvailable=true;
+  },pending);
+  await page.locator('#query').fill('Check the status on this same surviving profile.');
+  await page.locator('#submit').click();
+  await page.waitForFunction(()=>runInFlight);
+  assert.equal(calls.length,countBeforeCheckpoint+1);
+  assert.equal(calls.at(-1).workflow_route,'agent-verification');
+  assert.equal(calls.at(-1).task_workflow_id,'synthetic-verification');
+  assert.equal(calls.at(-1).notes_chat_context,undefined);
+  assert.deepEqual(calls.at(-1).chat_binding,{request_id:'stopped-agent',original_workflow_id:'workflow:synthetic-verification'});
+  finish();await page.waitForFunction(()=>!runInFlight);
+  const status=await page.evaluate(()=>{
+    const saved={id:'merged',route:'agent-verification',createdAt:10,updatedAt:20,state:'finished',
+      data:{status:'finished',result:'Fixed: already fully verified after merge.',task_workflow_id:'merged-task'}};
+    const project=()=>{
+      const row=HistoryView.build([saved])[0];
+      return [row.status,HistoryView.needsAttention(row),HistoryView.workflowChecks(row)];
+    };
+    const prose=project();
+    saved.data.workflow_checkpoint={version:1,state:'complete',outcome:'already_verified_after_merge',
+      summary:saved.data.result,evidence:{home_access:'Allow',agent_status:'Verified'}};
+    return [prose,project()];
+  });
+  assert.equal(status[0][0],'Outcome not confirmed');
+  assert.deepEqual(status[1],['Fixed · Already verified after merge',false,[]]);
   assert.deepEqual(errors,[]);
   console.log('PASS: Compact Allow/Deny/Leave unchanged choices retain workflow identity, reject duplicate/stale actions, and keep optional text collapsed. Blockers remain non-operational.');
 } finally {await browser.close();await new Promise(resolve => server.close(resolve));}

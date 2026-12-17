@@ -39,7 +39,20 @@ for(const [label,change] of [
 }
 assert.equal(History.pendingEscalationResume(checked,[checked],{'workflow:retained-flow':{closed:true}}),false);
 assert.equal(JSON.stringify(checked),frozen,'Display projection never edits saved actions');
-let release,supported=true;
+const auth={...checked,id:'expired',query:'try again',data:{...checked.data,status:'partial',
+  blockers:['opshub_auth_expired'],workflow:{stage:'blocked',blocker_code:'opshub_auth_expired'},
+  result:'OpsHub authentication expired. Please reconnect the OpsHub connector. Nothing was sent or posted.'}};
+for(const change of [
+  r=>r.data.blockers.push('approval_rejected'), r=>r.data.workflow.question='Which caller?',
+  r=>r.data.workflow.posted_note={note_id:'existing'}, r=>r.data.workflow.stage='uncertain',
+  r=>r.data.workflow.slack_send_confirmed=true, r=>r.data.recovery_required=true,
+  r=>r.data.result='Send manually, then click Post it.', r=>r.data.workflow.workflow_ticket=true,
+  r=>r.data.continuation_blocked='unconfirmed_note_attempt', r=>r.data.unverified_action_report='Pending'
+]){
+  const row=structuredClone(auth);change(row);
+  assert.equal(History.pendingEscalationResume(row,[row]),false,String(change));
+}
+let release,supported=true,authSupported=false,expiredAgain=false;
 const calls=[],errors=[];
 const runs=[initial,checked,other];
 const server=createServer(async(req,res)=>{
@@ -51,12 +64,13 @@ const server=createServer(async(req,res)=>{
   let raw='';for await(const chunk of req)raw+=chunk;const payload=raw?JSON.parse(raw):{};
   let data={status:'finished',tickets:[],actions:[]};
   if(path==='/api/runtime')Object.assign(data,{integration:'codex-project-runtime-v1',selected_chat_continuity:true,
-    zendesk_project_native:true,bound_workflow_resume:true,bound_pending_escalation_resume:supported?1:0});
+    zendesk_project_native:true,bound_workflow_resume:true,bound_pending_escalation_resume:supported?1:0,
+    bound_opshub_auth_retry:authSupported});
   else if(path==='/api/chat-history')Object.assign(data,{runs,preferences:{},ticket_history:[]});
   else if(path==='/api/notes-chat')data.notes_chat={id:'other-notes',call_id:'other-call',ready:true};
   else if(path==='/api/run'){
     calls.push(payload);await new Promise(resolve=>{release=resolve;});release=null;
-    Object.assign(data,payload.workflow_action==='verify'
+    Object.assign(data,expiredAgain ? {...auth.data,history_updated_at:Date.now()} : payload.workflow_action==='verify'
       ? {...checked.data,history_updated_at:Date.now()}
       : {route:'xa-quick-slack',workflow_id:'retained-flow',history_updated_at:Date.now(),
       result:'Synthetic original escalation completed once.',workflow:{stage:'complete',posted_note:{note_id:'synthetic-note'},
@@ -144,6 +158,47 @@ try{
   await button.click();await page.waitForFunction(()=>runInFlight);
   assert.deepEqual(calls.at(-1).workflow_resume,anchor,'Fresh continuation binds the completed check version');
   assert.equal(await page.locator('#query').inputValue(),'Preserve unrelated unsent text');
+  release();await page.waitForFunction(()=>!runInFlight);
+  runs.splice(0,runs.length,initial,auth,other);
+  const retry=page.getByRole('button',{name:'Try Again',exact:true});
+  const beforeRetry=calls.length;
+  await open('expired');
+  assert.equal(await retry.isVisible(),true);
+  assert.match(await page.locator('#workflow-heading').innerText(),/OpsHub connection expired/);
+  assert.match(await page.locator('#workflow-message').innerText(),/After reconnecting/);
+  await retry.click();
+  await page.waitForFunction(()=>document.querySelector('#status').textContent.includes('updated local service'));
+  assert.equal(calls.length,beforeRetry,'An older service cannot handle this new retry');
+  authSupported=true;
+  await open('expired');
+  const detached=await retry.elementHandle();
+  await page.evaluate(()=>showRequest('other'));
+  await detached.evaluate(el=>el.click());
+  assert.equal(calls.length,beforeRetry,'Opening history and stale controls cannot run anything');
+  await page.evaluate(()=>showRequest('expired'));
+  await page.locator('#query').fill('Keep this separate draft');
+  expiredAgain=true;
+  const firstTry=await retry.elementHandle();
+  await firstTry.click();await page.waitForFunction(()=>runInFlight);
+  await firstTry.evaluate(el=>el.click());
+  assert.deepEqual(calls.at(-1).workflow_resume,{request_id:'expired',updated_at:4});
+  assert.equal(calls.at(-1).escalation_mode,undefined);
+  assert.equal(await page.locator('#query').inputValue(),'Keep this separate draft');
+  release();await page.waitForFunction(()=>!runInFlight);
+  assert.equal(await retry.isVisible(),true,'A fresh auth failure is retryable without reopening');
+  assert.equal(calls.length,beforeRetry+1,'No double click or automatic retry');
+  const latest=await page.evaluate(()=>{const r=[...requestRuns().values()].find(isCurrentRun);return {request_id:r.id,updated_at:r.updatedAt};});
+  expiredAgain=false;
+  await retry.click();await page.waitForFunction(()=>runInFlight);
+  assert.deepEqual(calls.at(-1).workflow_resume,latest);
+  release();await page.waitForFunction(()=>!runInFlight);
+  assert.equal(await retry.count(),0,'A completed escalation cannot be retried');
+  runs.splice(0,runs.length,{...checked,state:'error',data:{...checked.data,status:'error'}});
+  await open();
+  assert.equal(await retry.isVisible(),true,'An interrupted escalation offers a guarded retry');
+  assert.equal(await page.getByRole('button',{name:'Verify outcome',exact:true}).isVisible(),true);
+  await retry.click();await page.waitForFunction(()=>runInFlight);
+  assert.deepEqual(calls.at(-1).workflow_resume,{request_id:'checked',updated_at:4});
   release();await page.waitForFunction(()=>!runInFlight);
   assert.deepEqual(errors,[]);
   console.log('PASS: verification dead end has a bound operational continuation, no repeated verify loop, no automatic action, retained scope/receipts, stale/duplicate/old-service guards and preserved background selection/drafts.');

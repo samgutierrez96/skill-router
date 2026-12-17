@@ -567,6 +567,47 @@ class TicketChatTests(unittest.TestCase):
         version = self.chats.open('5123456')['context_version']
         with self.assertRaises(ValueError): self.chats.clean_session('5123456', version, True)
 
+    def test_browser_trial_manual_only_and_bound_evidence(self):
+        number = '5123456'
+        query = reply_check_query(number)
+        payload = dict(ticket_id=number, workflow_route='zendesk', request_id='synthetic',
+                       zendesk_review_id='fixture', query=query, browser_trial='gumloop')
+        self.assertTrue(server.gumloop_check(payload))
+        self.assertFalse(server.gumloop_check({'query':'Gumloop trial'}))
+        for change in [dict(query='Send it'), dict(ticket_id='5123457'), dict(automatic_incoming_id=1),
+                       dict(workflow_route='xa-notes'), dict(browser_trial='other'),dict(zendesk_review_id=None),
+                       dict(ticket_correction=True),dict(workflow_id='other')]:
+            with self.assertRaises(ValueError):
+                server.gumloop_check({**payload,**change})
+        message = dict(id=10,author_id=9,body='Synthetic question',truncated=False)
+        packet = dict(ticket_id=number,requester_id=9,incoming_id=10,latest_customer_message=message,
+                      draft_allowed=True,read_only=True,comments=[message],omitted_comments=0,
+                      evidence_fingerprint='a'*64,draft_reuse_eligible=True,checked_at=time.time())
+        def draft(prompt,*args,**kw):
+            return dict(status='finished',result='```\nReply\n```\n\n```\nNote\n```',
+                        thread_id='trial' if kw.get('gumloop_ticket') else 'ordinary',turn_submitted=True)
+        with patch.object(server, '_ticket_chats', self.chats), \
+             patch.object(server.zendesk_review.snapshots,'get',return_value=packet), \
+             patch.object(server,'run_project',side_effect=draft) as native:
+            trial = server.execute_ticket_chat(query,number,'trial',review_id='fixture',gumloop=True)
+            self.assertTrue(trial['reply_check_draft'])
+            first = native.call_args
+            self.assertEqual(first.kwargs['gumloop_ticket'], number)
+            self.assertIn('Operator browser selection: Gumloop trial',first.args[0])
+            server.execute_ticket_chat(query,number,'trial',review_id='fixture',gumloop=True)
+            self.assertEqual(native.call_count,1)
+            server.execute_ticket_chat(query,number,'ordinary',review_id='fixture')
+            second = native.call_args
+            self.assertEqual(native.call_count,2)
+            self.assertIsNone(second.kwargs['resume_thread'])
+            self.assertNotIn('gumloop_ticket',second.kwargs)
+            self.assertNotIn('Operator browser selection:',second.args[0])
+            for key in ('reasoning_effort','project_native','timeout','ready_mcp','runtime_scope'):
+                self.assertEqual(first.kwargs[key],second.kwargs[key])
+            for request in (first,second):
+                self.assertIn('"server_read_receipt"',request.args[0])
+                self.assertIn('Synthetic question',request.args[0])
+
     def test_reply_checks_use_separate_current_sessions_and_preserve_stale_draft(self):
         self.submit()
         original = dict(self.chats.items['5123456'])

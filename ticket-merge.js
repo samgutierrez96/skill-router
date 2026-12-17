@@ -95,6 +95,54 @@
     }
     remember(data);return data;
   }
+  const drafting=new Set();
+  const pairs=new Map();
+  async function draftPair(data,options){
+    const {approval_id:id,selection:s,follow_up:stage}=data;
+    const owner=options.getCurrentTicket(),version=options.getViewVersion();
+    const selected=()=>owner===options.getCurrentTicket()&&version===options.getViewVersion()
+      &&currentFor(owner)?.approval_id===id;
+    if(!verified(data)||!selected()||!stage||!options.canContinue())return;
+    try{
+      if(stage.state==='ready'){
+        if(owner!==s.target_ticket_id&&stage.request_id)await options.onDraftReady(data);
+        return;
+      }
+      if(!pairs.has(id)){
+        if(!data.needs_draft_pair||!Number.isSafeInteger(data.revision))return;
+        // Server claims the exact receipt revision once, even across tabs.
+        const request=send(options.apiBase,{action:'draft_pair',ticket_id:s.ticket_id,approval_id:id,
+          source_ticket_id:s.source_ticket_id,target_ticket_id:s.target_ticket_id,revision:data.revision});
+        pairs.set(id,request.finally(()=>pairs.delete(id)));
+      }
+      options.onChange(data);
+      const next=await pairs.get(id);
+      if(!selected()||currentFor(owner)?.revision!==next.revision)return;
+      options.onState(next);
+      if(next.follow_up?.state==='ready'&&options.canContinue())await options.onDraftReady(next);
+    }catch(error){if(selected())options.onError(error.message);}
+  }
+  async function prepareDestination(data,options,kind){
+    if(!verified(data)||drafting.has(data.approval_id))return;
+    const owner=options.getCurrentTicket?.()||data.selection.ticket_id;
+    const version=options.getViewVersion?.();
+    const current=()=>String(options.getCurrentTicket?.()||owner)===owner
+      &&options.getViewVersion?.()===version&&currentFor(owner)?.approval_id===data.approval_id;
+    if(!current())return;
+    drafting.add(data.approval_id);
+    try{
+      options.onChange?.(data);
+      const next=await send(options.apiBase,{action:'followup',ticket_id:data.selection.ticket_id,
+        approval_id:data.approval_id,kind});
+      if(!current()||currentFor(owner)?.revision!==next.revision)return;
+      drafting.delete(data.approval_id);
+      options.onState?.(next);options.onChange?.(next);
+      if(next.follow_up?.state==='ready'&&current())
+        await options.onDraftReady?.(next,next.follow_up.no_reply_recommended?'internal_note':kind);
+    }catch(error){
+      if(current())options.onError?.(error.message);
+    }finally{drafting.delete(data.approval_id);}
+  }
   function followup(host,data,options){
     if(!data?.follow_up||data.state!=='completed')return;
     host.replaceChildren();host.dataset.mergeFollowup='true';
@@ -102,13 +150,38 @@
     const selected=()=>host.isConnected&&String(options.getCurrentTicket?.() || options.ticketId || current)===current;
     const stage=data.follow_up;
     host.dataset.mergeFollowupState=stage.state;
-    host.append(node('h3',stage.state==='ready'?'Reply ready for review':'Next: reply on #'+data.selection.target_ticket_id),
-      node('p',stage.message || 'Prepare a reply or internal note here. Nothing has been sent.'));
+    const target=data.selection.target_ticket_id,solved=data.result?.target_status==='solved';
+    const noteOnly=stage.private_only||stage.no_reply_recommended||solved&&stage.state!=='ready';
+    const oldBlock=solved&&stage.state==='blocked'&&stage.message?.includes('before preparing a fresh reply or internal note');
+    if(pairs.has(data.approval_id)){
+      host.append(node('p','Updating the customer reply and internal note on #'+target+'…'));return;
+    }
+    if(options.automatic&&stage.state==='blocked'&&!data.needs_draft_pair){
+      host.append(node('p',stage.message||'Destination drafting is blocked. Check ticket access and current work.'));return;
+    }
+    if(options.automatic&&data.needs_draft_pair){
+      host.append(node('p','Draft update pending. Save any edits and finish active work before continuing.'));return;
+    }
+    if(options.automatic&&stage.state==='ready'){
+      if(current!==target)host.append(node('p','Updated drafts saved on #'+target+'. Open the continuing conversation to review them.'));
+      else if(stage.private_only&&stage.kind==='customer_reply')host.append(node('p',stage.message));
+      return;
+    }
+    if(drafting.has(data.approval_id)){
+      host.append(node('p','Preparing '+(solved?'a private note':'drafts')+' on #'+target+'. Nothing has been submitted.'));return;
+    }
+    const summary=solved&&(stage.state==='decision'||oldBlock||stage.state==='done_no_response')
+      ?'Ticket #'+target+' stays Solved. '+(stage.source_no_reply?'No customer reply recommended. ':'')+'You can add a private note without reopening.'
+      :stage.message||'Prepare a reply or internal note here. Nothing has been sent.';
+    host.append(node('p',summary));
     let busy=false;
     const buttons=node('div',null,'ticket-merge-followup-actions');host.append(buttons);
     const status=node('p');status.setAttribute('role','status');host.append(status);
     async function choose(action,kind){
       if(busy||!selected())return;busy=true;for(const button of buttons.querySelectorAll('button'))button.disabled=true;
+      if(action==='followup'&&kind!=='no_response'&&options.onError){
+        await prepareDestination(data,options,kind);return;
+      }
       status.textContent=kind==='no_response'?'Saving the no-response choice locally…':'Refreshing the destination draft only. Nothing is being sent or posted…';
       try{
         const result=await send(options.apiBase,{action,ticket_id:data.selection.ticket_id,approval_id:data.approval_id,...(kind?{kind}:{})});
@@ -134,11 +207,15 @@
       const control=node('button','Open destination to verify submission');control.type='button';
       control.addEventListener('click',()=>{if(selected())options.onDraftReady?.(data,stage.kind);});buttons.append(control);return;
     }
-    if(stage.state==='done_no_response'||stage.state==='done')return;
+    if(stage.state==='done'||stage.state==='done_no_response'&&!solved)return;
+    if(stage.state==='ready'&&current===target&&stage.request_id&&options.draftRequestId===stage.request_id){
+      if(!stage.submission_id)button('No further response needed','no_response');
+      return;
+    }
     if(stage.no_reply_recommended)host.append(node('p','The refreshed draft recommends no customer reply. You can stop without sending.'));
-    if(!stage.no_reply_recommended)button(stage.state==='ready'?'Open prepared reply & solve':'Review reply & solve','customer_reply');
-    button(stage.state==='ready'?'Open prepared internal note':'Review internal note','internal_note');
-    button('No further response needed','no_response');
+    if(!noteOnly)button(stage.state==='ready'?'Open prepared reply & solve':'Review reply & solve','customer_reply');
+    button(stage.state==='ready'?'Open prepared internal note':solved?'Prepare internal note on #'+target:'Review internal note','internal_note');
+    if(stage.state!=='done_no_response')button('No further response needed','no_response');
   }
   function mount(card, options) {
     const entry=node('button',options.entryLabel || 'Merge tickets…','ticket-merge-open'); entry.type='button';
@@ -224,6 +301,7 @@
     const verify=node('button','Check result');verify.type='button';verify.hidden=true;verify.dataset.mergeVerify='true';
     actions.append(cancel,preview,confirm,verify);
     let saved=null,busy=false,accepted=false,generation=0,completed=false,verificationTimer=null,checks=0,verificationStarted=0,verificationError='';
+    let confirmedHere=null;
     const verificationDelays=[1000,2000,3000,5000,5000,7500,7500,10000,10000,15000,15000,15000];
     const awaitingVerification=()=>['submitting','pending','unconfirmed','reopening','reopen_unconfirmed'].includes(saved?.state);
     const context=()=>{
@@ -322,10 +400,14 @@
             link.addEventListener('click',()=>options.openTicket?.(dst));outcome.append(link);
           }
         }
-        // Completion is a receipt, not another follow-up decision or a send.
-        // Leave the current ticket, drafts and normal submission controls in place.
+        // A verified, selected merge can prepare drafts, never a submission.
         dialog.close();
-        if(!completed){completed=true;options.onComplete?.(data);}
+        if(!completed){
+          completed=true;options.onComplete?.(data);
+          if(options.onDraftPair&&data.needs_draft_pair)options.onDraftPair(data);
+          else if(confirmedHere===data.approval_id&&data.follow_up?.state==='decision'&&options.canDraftAfterMerge?.())
+            void prepareDestination(data,options,data.result.target_status==='solved'?'internal_note':'customer_reply');
+        }
         return;
       }
       if(data.selection?.ticket_id===owner){
@@ -373,6 +455,10 @@
           'Both merge comments are private. Destination status stays '+details.target.status+'.'));
         if(details.target.status==='solved'&&!verified)review.append(node('p',
           'The continuing ticket is already Solved. Merging will not reopen it or send a reply. Reopening requires separate approval.','ticket-merge-warning'));
+        if(data.state==='ready'&&options.onDraftPair)review.append(node('p','After verification, both drafts update automatically. Nothing is sent or posted.'));
+        else if(data.state==='ready'&&options.canDraftAfterMerge?.())review.append(node('p',details.target.status==='solved'
+          ?'After verification, prepare a private note for review. Nothing will be posted.'
+          :'After verification, prepare fresh drafts on the continuing ticket. Nothing will be sent or posted.'));
       }
       for(const error of details?.errors || [])review.append(node('p',String(error),'ticket-merge-warning'));
       for(const warning of details?.warnings || [])review.append(node('p',String(warning),'ticket-merge-warning'));
@@ -473,6 +559,7 @@
       catch(error){invalidate();message.textContent=error.message;return;}
       // Disable synchronously before awaiting, including double-clicks.
       accepted=true;busy=true;checks=0;verificationStarted=0;verificationError='';message.textContent='Submitting the approved merge once…';lock();
+      confirmedHere=options.canDraftAfterMerge?.()?saved.approval_id:null;
       try {
         const data=await request({action:'submit',ticket_id:owner,approval_id:saved.approval_id,selection:saved.selection,
           confirmed:true,approved_collaborator_ids:privacyIds(),
@@ -506,5 +593,5 @@
     else if(options.canUseReview?.()===false)message.textContent='The updated merge flow is saved locally but needs an idle Skill Router restart. No ticket action was started.';
     else if(options.canUseFollowup?.()===false)message.textContent='The button-driven follow-up update needs an idle Skill Router restart before use. No ticket action was started.';
   }
-  root.TicketMerge={mount,followup,gateFor,remember,completedFor,completedReviewFor,reviewCompleted,verified,receipts,currentFor,pendingFor};
+  root.TicketMerge={mount,followup,draftPair,gateFor,remember,completedFor,completedReviewFor,reviewCompleted,verified,receipts,currentFor,pendingFor};
 })(window);

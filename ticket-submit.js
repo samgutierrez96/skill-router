@@ -43,9 +43,24 @@
     let savedActions=[],settingsDialog=null,boundView=null,actionRow=null;
     let handoffIntent=null;
     const mergeHold=()=>current().mergeHold===undefined?options?.merge_hold:current().mergeHold;
+    const privateMergeNote=()=> {
+      const merge=root.TicketMerge?.currentFor(boundView?.ticket);
+      return merge?.selection.target_ticket_id===boundView?.ticket&&merge?.follow_up?.private_only
+        &&merge.follow_up.state==='ready';
+    };
+    const assignedMergeNote=()=>privateMergeNote()&&root.TicketMerge.currentFor(boundView.ticket).follow_up.assigned_note===true;
     const dock=document.querySelector('.composer-area')||output.parentElement;
     const uncertainStates=['checking','submitting','unconfirmed'];
     const pendingAction=()=>savedActions.find(row=>row.ticket_id===boundView?.ticket&&uncertainStates.includes(row.state));
+    // Scope the receipt to the displayed draft, never to a newer inbox
+    // preview or a comparison of reply wording. Submission stays ticket-wide.
+    const earlierSMS=row=>{
+      const prior=row?.context?.incoming_id,anchor=boundView?.draftIncomingId;
+      return row?.ticket_id===boundView?.ticket&&row?.mode==='sms_reply'
+        &&row.state==='unconfirmed'&&row.ticket_update_verified===true
+        &&Number.isSafeInteger(prior)&&prior>0&&Number.isSafeInteger(anchor)&&anchor>prior
+        &&anchor===current().draftIncomingId;
+    };
     const replyIncomingId=()=>current().draftIncomingId??(!options?.delivery_deferred?options?.context.incoming_id:null);
     const sentAction=kind=>savedActions.find(row=>row.ticket_id===boundView?.ticket&&row.state==='confirmed'&&row.mode===kind
       &&(row.selection?.body??row.body)===draftText(isReply(kind)?0:1)
@@ -132,6 +147,7 @@
       ? noReply(draftText(0))||!draftText(0).trim()?'This draft has no sendable customer reply. Choose internal note or disposition/status only.':'Customer reply selected. You’ll review the recipients before sending.'
       : replyIntent(draftText(0)).reason==='held'?'Customer reply is held. Internal note is selected; status stays unchanged unless you choose otherwise.'
       : replyIntent(draftText(0)).reason==='empty'?'No customer reply draft is available. Internal note is selected.'
+      : assignedMergeNote()?'Private note only. The other agent keeps this ticket. No customer reply will be sent.'
       : noReply(draftText(0))?'No customer reply is needed for this draft. Internal note is selected.'
       : !replyAllowed()?'Customer delivery could not be verified. Internal note is selected; no customer reply can be sent from here.'
       :'Only the internal note will be posted. The customer reply will not be sent.';
@@ -353,7 +369,8 @@
         loading:replyCheckPending()&&!receiptsError&&!optionsError,
         confirmed:Object.keys(modes).filter(field=>modes[field].some(kind=>sentAction(kind))),
         unconfirmed:Object.keys(modes).filter(field=>savedActions.some(row=>modes[field].includes(row.mode)
-          &&uncertainStates.includes(row.state)&&(row.selection?.body??row.body)===draftText(field==='customer-reply'?0:1)))};
+          &&uncertainStates.includes(row.state)&&!earlierSMS(row)
+          &&(row.selection?.body??row.body)===draftText(field==='customer-reply'?0:1)))};
     }
     function refreshActions(){
       if(!panel||!selected(boundView))return;
@@ -373,6 +390,7 @@
       const resolvedStatus=ticket&&!ticket.stale&&!ticket.unavailable&&['solved','closed'].includes(ticket.status)
         ?ticket.status:null;
       const pending=pendingAction();
+      const priorSMS=earlierSMS(pending);
       let statusBanner=output.querySelector('[data-ticket-current-status]');
       if(pending&&resolvedStatus){
         if(!statusBanner){statusBanner=make('section');statusBanner.className='ticket-completion';statusBanner.dataset.ticketCurrentStatus=boundView.ticket;statusBanner.setAttribute('role','status');statusBanner.append(make('h2'),make('p'));output.prepend(statusBanner);}
@@ -387,8 +405,7 @@
       const related=savedActions.filter(row=>row.ticket_id===boundView?.ticket
         &&(row.mode==='fields_only'||(row.selection?.body??row.body)===draftText(isReply(row.mode)?0:1))
         &&(!isReply(row.mode)||!options||row.context?.incoming_id===options.context.incoming_id));
-      // A previous message's uncertain write blocks this entire ticket too.
-      // Keep that explanation visible even after a new inbound/draft arrives.
+      // An uncertain write blocks another submission, not a new draft.
       const outcome=pending||related.find(row=>uncertainStates.includes(row.state))
         ||(related[0]?.state==='stale'&&related[0].blocker?related[0]:null);
       let outcomeBanner=output.querySelector('[data-ticket-submission-outcome]');
@@ -397,7 +414,8 @@
         const action=outcome.mode==='sms_reply'?'SMS reply':outcome.mode==='email_reply'?'Customer reply':outcome.mode==='internal_note'?'Internal note':'Disposition/status update';
         const title=outcome.ticket_update_attempted===false?'SMS not sent · Setup needs attention':outcome.state==='stale'?'Submission not completed':outcome.ticket_update_verified&&outcome.mode==='sms_reply'?'Reply saved · SMS handoff unconfirmed':`${action} submission unconfirmed`;
         const earlier=(outcome.selection?.body??outcome.body)!==draftText(isReply(outcome.mode)?0:1)&&outcome.mode!=='fields_only';
-        const text=(earlier?'An earlier submission on this ticket is blocking the new draft. ':'')+(outcome.blocker||`We haven’t confirmed whether this saved ${action.toLowerCase()} submission succeeded. Verify this saved attempt before making another submission. Do not resend.`);
+        const text=(priorSMS?'Earlier SMS: ':earlier?'An earlier submission on this ticket needs verification before you submit again. ':'')+(outcome.blocker||`We haven’t confirmed whether this saved ${action.toLowerCase()} submission succeeded. Verify this saved attempt before making another submission. Do not resend.`);
+        outcomeBanner.toggleAttribute('data-earlier-sms',priorSMS);
         if(outcomeBanner.querySelector('strong').textContent!==title)outcomeBanner.querySelector('strong').textContent=title;
         if(outcomeBanner.querySelector('p').textContent!==text)outcomeBanner.querySelector('p').textContent=text;
       }else outcomeBanner?.remove();
@@ -435,6 +453,11 @@
         const hint=panel.querySelector('.ticket-submit-mode-hint');if(hint)hint.textContent=modeHint();
       }
       const view=current(),held=mergeHold(),blocked=Boolean(view.busy || view.staleDraft || held);
+      // Never present the old form as a submission path on a merged-away ticket.
+      // Uncertain writes still need their original verification controls.
+      const sourceClosed=root.TicketMerge?.currentFor(view.ticket)?.selection.source_ticket_id===view.ticket;
+      panel.hidden=Boolean(sourceClosed&&!pendingAction()&&!receiptsError&&!busy);
+      if(panel.hidden&&settingsDialog?.open)closeSettings();
       // An approval for the earlier message is not approval for the new reply.
       // Keep verification of attempted writes available; never interrupt a send.
       if(view.staleDraft && !busy && !pendingAction()){
@@ -446,12 +469,12 @@
       if(modeHintNode)modeHintNode.textContent=(options?.delivery_deferred&&!modeExplicit
         ?'Checking reply type. You can choose Internal note or Disposition/status only now. '
         :!modeExplicit&&isReply(mode)?'Selected from the reply draft and verified delivery. You can change this before review. ':'Your selection stays in place. ')+modeHint();
-      if(!completed)summary.textContent=pending&&resolvedStatus?`Ticket marked ${resolvedStatus==='closed'?'Closed':'Solved'} · Saved submission needs verification`:view.staleDraft?'New customer reply · Draft needed':options
+      if(!completed)summary.textContent=pending&&resolvedStatus?`Ticket marked ${resolvedStatus==='closed'?'Closed':'Solved'} · Saved submission needs verification`:view.staleDraft?'New customer reply · Draft needed':priorSMS?'Sending paused · Earlier SMS unconfirmed':options
         ?`${mode==='sms_reply'?'SMS reply':mode==='email_reply'?'Customer reply':mode==='fields_only'?'Disposition/status only':'Internal note'} · ${statusChoice==='unchanged'?'status stays '+options.context.ticket_status:'proposed status: '+(status()?.agent_label||statusChoice)}`
         :optionsLoading?'Loading ticket controls. Saved reply status is checked separately.':'Ticket controls unavailable · Retry details in Disposition.';
       const recovery=panel.querySelector('[data-ticket-verify]');
       recovery.hidden=!pendingAction();recovery.disabled=busy||Boolean(view.busy);
-      recovery.textContent=verifying?'Verifying saved attempt…':'Verify submission outcome';
+      recovery.textContent=verifying?'Verifying saved attempt…':priorSMS?'Verify earlier SMS':'Verify submission outcome';
       const deliveryRetry=panel.querySelector('[data-delivery-retry]');if(deliveryRetry)deliveryRetry.disabled=deliveryLoading||busy||completed;
       const suggest=panel.querySelector('[data-disposition-suggest]');
       if(suggest)suggest.disabled=optionsLoading||dispositionLoading||dispositionRecovering||busy||completed||Boolean(view.busy||view.staleDraft)||Boolean(pendingAction());
@@ -566,6 +589,7 @@
       const nextStatus=result.plan?.status;
       info.append(make('dt','Ticket status'),make('dd',nextStatus==='unchanged'?`Keep current (${result.context.ticket_status})`:nextStatus?.replace(/^./,s=>s.toUpperCase())||'Keep current'));
       if(result.plan?.assignment)info.append(make('dt','Assignee'),make('dd',result.plan.assignment.assignee_name),make('dt','Team'),make('dd',result.plan.assignment.group_name));
+      else if(assignedMergeNote())info.append(make('dt','Assignment'),make('dd','Keep current agent and team'));
       for(const item of result.plan?.review_fields||[])info.append(make('dt',item.field),make('dd',labelText(item.value)));
       if(isReply(result.mode))info.append(make('dt',result.mode==='sms_reply'?'Files sent as links':'Attachments'),make('dd',result.plan?.attachments?.length?result.plan.attachments.map(v=>`${v.name} (${fileSize(v.size)})`).join('\n'):'None'));
       if(result.plan?.text_file_links?.length)info.append(make('dt','File access'),make('dd','Sent as download links, not MMS. Zendesk access rules apply; the recipient may need to sign in.'));
@@ -952,6 +976,12 @@
       }
     }
     function renderOptions(){
+      const privateOnly=privateMergeNote();
+      const maySolve=assignedMergeNote()&&['new','open','pending','hold'].includes(options.context.ticket_status);
+      if(privateOnly){
+        mode='internal_note';modeExplicit=true;assignmentEdit=null;
+        if(!maySolve||!statusExplicit)statusChoice='unchanged';
+      }
       const area=panel.querySelector('[data-submit-options]');area.replaceChildren();
       const layout=make('div');layout.className='ticket-submit-choices';
       const modeLabel=make('label','What to submit');const modeSelect=make('select');modeSelect.setAttribute('aria-label','What to submit');
@@ -967,10 +997,16 @@
       const keep=make('option',`Keep current (${options.context.ticket_status})`);keep.value='unchanged';statusSelect.append(keep);
       const statuses=options.context.schema.statuses.filter(s=>['open','pending','solved'].includes(s.status_category)&&s.active);
       for(const item of statuses.length?statuses:[{id:'open',agent_label:'Open'},{id:'pending',agent_label:'Pending'},{id:'solved',agent_label:'Solved'}]){
+        if(privateOnly&&(!maySolve||item.status_category!=='solved'&&item.id!=='solved'))continue;
         const option=make('option',item.agent_label||item.status_category);option.value=String(item.id);statusSelect.append(option);
       }
       statusSelect.value=statusChoice;statusSelect.addEventListener('change',()=>{statusExplicit=true;statusChoice=statusSelect.value;invalidate();renderFields();});statusLabel.append(statusSelect);
       const statusHint=make('small','Customer replies propose Solved in the same approved submission. You can choose another status before review. Internal-note and status-only actions keep the current status by default.');statusHint.className='ticket-submit-status-hint';statusLabel.append(statusHint);
+      if(privateOnly){
+        modeSelect.disabled=true;statusSelect.disabled=!maySolve;
+        statusHint.textContent=maySolve?'Keep the current status or choose Solved with the private note. The current agent and team stay assigned.'
+          :'Private note only. The continuing ticket stays Solved and keeps its assignment.';
+      }
       layout.append(modeLabel,statusLabel);area.append(layout);
       {
         const label=make('label','SMS provider'),provider=make('select');
@@ -984,6 +1020,7 @@
       const assignment=make('details');assignment.dataset.submitAssignment='';assignment.className='ticket-assignment';
       assignment.addEventListener('toggle',()=>{if(assignment.open&&panel?.contains(assignment)&&options?.context.assignment?.deferred)void loadAssignment();});
       area.append(assignment);renderAssignment();
+      if(privateOnly)assignment.hidden=true;
       const choiceHint=make('p',modeHint());
       choiceHint.className='ticket-submit-mode-hint';area.append(choiceHint);
       const disposition=make('section');disposition.dataset.submitDisposition='';area.append(disposition);

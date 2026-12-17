@@ -587,6 +587,13 @@ class EscalationTests(unittest.TestCase):
                 flows.execute('primary@example.invalid', run, workflow_id=first['workflow_id'], action='reply', request_id='reply')
                 self.assertEqual(calls[1], ('primary@example.invalid', 'send_and_post', 'retained-session'))
 
+    def test_bold_operator_question_keeps_original_prompt_and_excludes_quotes(self):
+        prompt = '**Which email belongs to the caller?**'
+        context = 'Both profiles share the caller’s number. Posting is pending.\n\n'
+        self.assertEqual(escalations.native_question(context + prompt), prompt)
+        self.assertEqual(escalations.native_question(context + '> ' + prompt), '')
+        self.assertEqual(escalations.native_question(context + '```\n' + prompt + '\n```'), '')
+
     def test_native_email_question_preserves_following_choices(self):
         question = 'Which email should remain primary for Example Caller?'
         choices = '- primary@example.invalid\n- alternate@example.invalid\n- third@example.invalid'

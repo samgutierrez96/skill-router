@@ -38,6 +38,15 @@ class DraftAccessTests(unittest.TestCase):
         self.assertIn('Assigned elsewhere', access['draft_blocker'])
         self.assertEqual(api._request.call_count, 2)
 
+    def test_solved_note_requires_same_requester_owner_and_status(self):
+        for state,owner,requester,allowed in [('solved',42,9,True),('closed',42,9,False),
+                ('open',42,9,False),('solved',43,9,False),('solved',42,8,False)]:
+            api=self.api(owner,state)
+            api._request.side_effect=[{'user':{'id':42,'role':'agent','active':True}}]
+            ticket={'id':5123456,'status':state,'assignee_id':owner,'requester_id':requester}
+            self.assertEqual(draft_access('5123456',ticket=ticket,api_factory=lambda:api,
+                solved_note_requester=9)['draft_allowed'],allowed)
+
     def test_missing_mismatched_terminal_and_unverified_fail_closed(self):
         values = [
             [{'ticket':{'id':5123457, 'status':'open', 'assignee_id':42}}],

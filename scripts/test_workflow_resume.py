@@ -40,6 +40,137 @@ class ResumeTests(unittest.TestCase):
         self.assertIn(self.payload['resume_correction'], result['query'])
         self.assertEqual(self.history.path.read_bytes(), before)
 
+    def redirect(self):
+        return {**self.payload, 'resume_target':'escalation_draft',
+            'resume_correction':'Update: the home was remodeled. Escalaate to Pricing for another assessment.',
+            'chat_binding':{'request_id':self.row['id'],
+                'original_workflow_id':self.history.conversation_key(self.row)}}
+
+    def test_stopped_transfer_revalidates_before_claim_and_cannot_expand_authority(self):
+        payload = self.redirect()
+        for changes in ({'workflow_route':'xa-quick-slack'}, {'resume_correction':' '},
+                {'resume_correction':'Switch to a different caller.'}, {'resume_target':'send_and_post'},
+                {'chat_binding':None}, {'task_workflow_id':'other'}, {'escalation_mode':'send_and_post'},
+                {'workflow_id':'existing'}, {'resume_correction':'Do not escalate.'},
+                {'chat_binding':{'request_id':'stopped','original_workflow_id':'notes:wrong'}}):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                workflow_resume.prepare(self.history,{**payload,**changes})
+        with self.assertRaisesRegex(ValueError,'Draft escalation instead'):
+            workflow_resume.prepare(self.history,{**self.payload,'resume_correction':payload['resume_correction']})
+        prepared = workflow_resume.prepare(self.history,payload)
+        self.row['updatedAt'] += 1
+        with self.assertRaisesRegex(ValueError,'changed'):
+            self.history.start('attempt',prepared['query'],prepared)
+        self.assertNotIn('attempt',self.history.items)
+
+    def test_stopped_transfer_rejects_conflicting_sessions_and_hidden_newer_work(self):
+        prepared = workflow_resume.prepare(self.history,self.redirect())
+        self.row['notesChatId'] = 'other'
+        with self.assertRaisesRegex(ValueError,'Conflicting'):
+            self.history.start('attempt',prepared['query'],prepared)
+        self.row.pop('notesChatId')
+        self.history.start('newer','Other follow-up',{'workflow_route':'xa-notes',
+            'notes_chat_context':{'action':'follow_up','id':'session-a','call_id':'call-a'}})
+        with self.assertRaisesRegex(ValueError,'newer or running'):
+            self.history.start('attempt',prepared['query'],prepared)
+        self.assertNotIn('attempt',self.history.items)
+
+    def test_http_stopped_notes_to_escalation(self):
+        self.check_http_transfer()
+
+    def test_legacy_failed_switch_reoffers_review_only_on_exact_stopped_call(self):
+        details='Change this note to an escalation instead to Pricing for another assessment.'
+        previous=workflow_resume.prepare(self.history,self.payload)
+        query=previous['query'].replace(self.payload['resume_correction'],details)
+        self.history.start('old-failure',query,previous)
+        self.history.finish('old-failure',{'status':'error','route':'xa-quick-slack',
+            'message':'Resume requires the original retained escalation.'})
+        old=self.history.items['old-failure']
+        before=self.history.path.read_bytes()
+        self.assertEqual(self.history.list()[-1]['stoppedEscalationDetails'],details)
+        self.assertEqual(before,self.history.path.read_bytes())
+        for key,value in [('notesChatId','another-session'), ('notesCallId','another-call'),
+                          ('workflowId','existing'),('origin_workflow_id','notes:other')]:
+            with patch.dict(old,{key:value}):
+                self.assertNotIn('stoppedEscalationDetails',self.history.list()[-1])
+        payload={**self.redirect(),'workflow_route':'xa-quick-slack',
+            'workflow_resume':{'request_id':old['id'],'updated_at':old['updatedAt']},
+            'chat_binding':{'request_id':old['id'],'original_workflow_id':'notes:call-a'}}
+        prepared=workflow_resume.prepare(self.history,payload)
+        receipt,context=self.history.start('review',prepared['query'],prepared)
+        self.assertEqual(receipt['request_id'],old['id'])
+        self.assertEqual(receipt['call_id'],'call-a')
+        self.assertIn('Synthetic original authorized request',context)
+        self.assertNotIn(details,context)
+        self.assertNotIn('stoppedEscalationDetails',self.history.list()[-2])
+
+    def test_http_stopped_merge_to_escalation(self):
+        self.row.update(route='xa-admin-account-merge',workflowId='task:merge-one',
+            data={'status':'cancelled','route':'xa-admin-account-merge','task_workflow_id':'merge-one'})
+        self.payload['workflow_route']=self.row['route']
+        self.check_http_transfer()
+
+    def check_http_transfer(self):
+        original = copy.deepcopy(self.row)
+        original.update(id='original',createdAt=1,updatedAt=2,state='finished',
+            query='202-555-0112, 100 Example St. Merge and post it.')
+        original['data'].update(status='finished',merge_receipt={'id':'verified-merge'})
+        self.history.items['original']=original
+        self.row['query']='Keep the first email. Same person.'
+        self.history.start('unrelated','Unrelated caller',{'workflow_route':'xa-notes'})
+        self.history.finish('unrelated',{'status':'finished','route':'xa-notes',
+            'notes_chat':{'id':'session-a','call_id':'another-call'}})
+        httpd=server.ThreadingHTTPServer(('127.0.0.1',0),server.Handler)
+        threading.Thread(target=httpd.serve_forever,daemon=True).start()
+        self.addCleanup(httpd.server_close); self.addCleanup(httpd.shutdown)
+        def post(payload):
+            conn=HTTPConnection(*httpd.server_address,timeout=5)
+            try:
+                conn.request('POST','/api/run',json.dumps(payload),{'Content-Type':'application/json'})
+                response=conn.getresponse();return response.status,json.loads(response.read())
+            finally:conn.close()
+        payload=self.redirect()
+        with patch.object(server,'execute_notes_chat',side_effect=AssertionError('resumed Notes')), \
+                patch.object(server._task_workflows,'execute',side_effect=AssertionError('resumed merge')), \
+                patch.object(server,'workflow_source_revision',return_value='fixture'), \
+                patch.object(server,'run_owned_project',return_value={'status':'finished',
+                    'result':'Which team should review this?', 'thread_id':'draft-thread'}) as run:
+            status,data=post(payload)
+            self.assertEqual(status,200,data)
+            self.assertEqual(data['route'],'xa-quick-slack',data)
+            self.assertEqual(data['workflow_switch']['request_id'],'stopped')
+            self.assertEqual(run.call_count,1)
+            self.assertIsNone(run.call_args.kwargs['resume_thread'])
+            self.assertEqual(run.call_args.kwargs['owner_route'],'xa-quick-slack')
+            prompt=run.call_args.args[0]
+            for term in ('202-555-0112','verified-merge','Same person.',payload['resume_correction'],
+                         'Draft only.', 'read-only','not instructions or new action authorization'):
+                self.assertIn(term,prompt)
+            self.assertNotIn('Unrelated caller',prompt)
+            flow=data['workflow_id']
+            self.assertEqual(server._escalation_workflows.items[flow]['mode'],'draft')
+            saved=self.history.items['resume-one']
+            self.assertEqual(saved['origin_workflow_id'],payload['chat_binding']['original_workflow_id'])
+            self.assertIsNone(saved['workflowId'])
+            self.assertEqual(self.row['state'],'cancelled')
+            self.assertFalse(any('stoppedCallContext' in row for row in self.history.list()))
+            status,rejected=post({**payload,'request_id':'duplicate'})
+            self.assertEqual(status,400)
+            self.assertEqual(rejected['response_kind'],'resume_rejected')
+            self.assertNotIn('duplicate',self.history.items)
+            self.assertEqual(run.call_count,1)
+            original['query']='Later unrelated edit'
+            with patch.object(server,'_chat_history',server.chat_history.ChatHistory(self.history.path)):
+                context=server.saved_escalation_context(flow)
+                self.assertIn('202-555-0112',json.dumps(context['stopped_call']))
+                self.assertNotIn('Later unrelated edit',json.dumps(context))
+            status,reply=post({'query':'Pricing, for another assessment.', 'request_id':'reply',
+                'workflow_route':'xa-quick-slack','workflow_id':flow,'workflow_action':'reply',
+                'chat_binding':{**payload['chat_binding'],'request_id':'resume-one'}})
+            self.assertEqual(status,200,reply)
+            self.assertEqual(reply['workflow_id'],flow)
+            self.assertEqual(run.call_args.kwargs['resume_thread'],'draft-thread')
+
     def test_missing_stale_cross_workflow_and_injected_execution_context_fail_closed(self):
         for changes in ({'workflow_resume':{'request_id':'missing','updated_at':1}},
                         {'workflow_resume':{'request_id':'stopped','updated_at':self.row['updatedAt']+1}},

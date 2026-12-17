@@ -52,6 +52,9 @@
     function draftBlocker(ticket) {
       const status = ticketStatus(ticket?.ticket_id);
       if (ticket?.ownership === 'elsewhere' || status?.ownership === 'elsewhere') {
+        const merge=root.TicketMerge?.currentFor(ticket?.ticket_id);
+        if(merge?.selection.target_ticket_id===ticket?.ticket_id&&merge?.follow_up?.assigned_note)
+          return 'Assigned elsewhere · Private note and disposition only. Customer replies are unavailable.';
         return 'Assigned elsewhere · Viewing only. Reply drafting is unavailable while another agent owns this ticket.';
       }
       return ticket?.draft_allowed === false ? ticket.draft_blocker || 'Assignment could not be verified. Check Zendesk before drafting.' : '';
@@ -845,6 +848,7 @@
         activity.textContent = reply ? 'Reply received' : row.dataset.replyState === 'unavailable' ? 'Reply check unavailable' : drafted && !busy ? 'Draft ready' : '';
         activity.hidden = !activity.textContent;
         activity.dataset.kind = reply ? 'reply' : row.dataset.replyState === 'unavailable' ? 'unavailable' : 'draft';
+        root.InboxBrowser?.renderRow?.(row, id, !busy && (!reply || draftedReply));
         row.classList.toggle('ticket-has-reply', reply);
         const updating = row.querySelector('[data-ticket-reply-updating]');
         updating.hidden = row.dataset.replyChecking !== 'true';

@@ -32,6 +32,27 @@ def record(response, path=None):
     receipt = tool_receipts.sanitize(response.get('tool_receipts'))
     if receipt is not None:
         entry['tool_receipts'] = receipt
+    if response.get('route') == 'zendesk' and response.get('reply_check'):
+        calls = [row for row in (receipt or {}).get('calls', []) if row['kind'] == 'mcp' and
+                 (row.get('server') == 'browser-mcp' or (row.get('server') == 'zendesk_gumloop'
+                  and row['tool'] in ('read_browser','wait_browser')))]
+        observed = sorted({row['server'] for row in calls})
+        entry['browser_check'] = {
+            'selected':'gumloop' if response.get('browser_trial') == 'gumloop' else 'default',
+            'observed':observed, 'calls':len(calls),
+            'draft_pair':response.get('reply_check_draft') is True,
+            'reused':response.get('draft_reused') is True,
+            'reported_block':bool((receipt or {}).get('gumloop_blocked')
+                                  or any(row['outcome']=='failed' for row in calls))}
+        if calls and all('duration_ms' in row for row in calls):
+            entry['browser_check']['tool_sum_ms'] = sum(row['duration_ms'] for row in calls)
+        assignment = response.get('inbox_browser')
+        if isinstance(assignment,dict) and assignment.get('mode') in ('experiment','gumloop'):
+            entry['browser_check']['inbox_mode'] = assignment['mode']
+            entry['browser_check']['speed_eligible'] = bool(assignment.get('observed')
+                and assignment.get('drafted') and not assignment.get('blocked'))
+            if assignment.get('group') in ('initial','followup'):
+                entry['browser_check']['group'] = assignment['group']
     snapshot = response.get('conversation_snapshot') or {}
     if snapshot:
         entry['conversation_context'] = {'context_only':bool(response.get('context_only')),

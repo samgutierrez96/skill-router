@@ -147,6 +147,93 @@ class DurableRequestTests(unittest.TestCase):
     def setUp(self):
         isolate_app_state(self)
 
+    def merged_result(self, *, answer=None, initial=None, other_session=False, case=False,
+                      merge='verified', before=False):
+        flows = taskflows.Sessions(server.STATE_ROOT/'pair.json')
+        number = '+1 202-555-0123'
+        rows = [{'uuid':key, 'email':mail, 'phone_numbers':numbers} for key,mail,numbers in [
+            ('synthetic-customer','agent@example.invalid',number),
+            ('other','other@example.invalid',['(202) 555-0123'])]]
+        def search(matches, size):
+            return {'type':'item.completed','item':{'type':'mcp_tool_call','server':'opshub',
+                'arguments':{'phone':number,'limit':size}, 'tool':'list_customers','status':'completed',
+                'result':{'content':[{'type':'text','text':json.dumps({'web':{'searchCustomers':matches}})}]}}}
+        def run(text, session, *, workflow_id):
+            context = flows.checkpoint_context(text_id, workflow_id)
+            dependency = server.owning_source_catalog().runtime_snapshot
+            observe = workflow_checkpoints.load(sources(), lambda v: flows.checkpoint(text_id, v),
+                                                context, dependency=dependency)
+            observe({'type':'thread.started','thread_id':'thread-'+workflow_id})
+            if not session and text_id == 'lookup':
+                value = observe(search(rows, 5))
+                self.assertEqual(value['state'],'partial')
+                self.assertNotIn('example.invalid',json.dumps(value))
+                self.assertNotIn('555-0123',json.dumps(value))
+                return {'status':'needs_input','session_id':'thread-'+workflow_id}
+            customer = event('customer', **{'phone':number, **(initial or {})})
+            if before or case:
+                self.assertEqual(observe(customer)['state'], 'partial')
+            if case:
+                observe(event('case',closed=False))
+            if merge:
+                scripts = {Path(path).name:row['text'] for path,row in dependency('xa-admin-account-merge').items()}
+                runner = scripts['merge_actions.js']
+                function = 'function observe(' + runner.split('function observe(',1)[1].split('\n\n  function agent360',1)[0]
+                pair = {'keepingUuid':'synthetic-customer','duplicateUuid':'other','keepingAdminId':'42'}
+                if merge == 'unrelated':
+                    pair['duplicateUuid'] = 'different'
+                options = {**pair,'submitted':True,'before':{'state':'confirmation-ready',
+                    'snapshot':{**pair,'ready':True,'removingPresent':True,'confirmationPresent':True}}}
+                code = '('+function+')(('+scripts['merge_result_probe.js']+'),'+json.dumps(options)+',["verified"],10000)'
+                observed = {'state':'unverified' if merge == 'uncertain' else 'verified',
+                    'evidence':'submitted-pair-panel-cleared','snapshot':{'keepingAdminId':'42',
+                    'keepingUuid':'synthetic-customer','ready':True},'errors':[]}
+                probe = event('customer')
+                probe['item']['arguments']['code'] = code + (' ' if merge == 'altered' else '')
+                probe['item']['result']['content'][0]['text'] = json.dumps({'result':observed})
+                self.assertIsNone(observe(probe))
+            # The first post-merge customer read is the last event. No further
+            # lookup, final probe, Alfred review, notes or worker wrap-up needed.
+            observe(customer)
+            return {'status':'timeout','recovery_required':True}
+        text_id = 'lookup'
+        first = flows.execute('agent-verification', number+' agent verification', run,
+                              request_id=text_id, scoped_runner=True)
+        flows = taskflows.Sessions(flows.path)
+        text_id = 'choice'
+        reply = ('Regarding “Do both profiles belong to the same person?”: Yes, same person\n'
+                 'Regarding “Which primary email should we keep?”: Example Agent: agent@example.invalid')
+        return flows.execute('agent-verification',answer or reply,run,request_id=text_id,scoped_runner=True,
+            workflow_id=None if other_session else first['task_workflow_id'])
+
+    def test_verified_survivor_needs_no_new_case_or_idv_receipt(self):
+        result = self.merged_result()
+        self.assertEqual(result['status'],'finished')
+        checkpoint = result['workflow_checkpoint']
+        self.assertEqual(checkpoint['outcome'],'already_verified_after_merge')
+        self.assertIn('Fixed',result['result'])
+        self.assertEqual(checkpoint['evidence'],{'customer_url':CUSTOMER,'home_access':'Allow','agent_status':'Verified'})
+        self.assertFalse(result['recovery_required'])
+        self.assertNotIn('post_receipt',result)
+
+    def test_identical_pre_merge_read_is_not_terminal_or_a_reason_to_ignore_the_fresh_read(self):
+        result = self.merged_result(before=True)
+        self.assertEqual(result['workflow_checkpoint']['outcome'],'already_verified_after_merge')
+
+    def test_merge_choice_or_one_good_status_cannot_complete_a_verification(self):
+        for options in [{'answer':'The merge made it fully verified!'},
+                        {'answer':'Regarding “Which primary email should we keep?”: agent@example.invalid'},
+                        {'initial':{'url':CUSTOMER+'-other'}}, {'initial':{'email':'other@example.invalid'}},
+                        {'initial':{'phone':'2025550199'}}, {'initial':{'agent_status':'Unverified'}},
+                        {'initial':{'home_access':'Deny'}}, {'initial':{'phone':''}},
+                        {'initial':{'agent_status':'Pending'}}, {'initial':{'home_access':''}},
+                        {'merge':None}, {'merge':'uncertain'}, {'merge':'unrelated'}, {'merge':'altered'},
+                        {'other_session':True}, {'case':True}]:
+            with self.subTest(options=options), tempfile.TemporaryDirectory() as folder, patch.object(server,'STATE_ROOT',Path(folder)):
+                result = self.merged_result(**options)
+                self.assertNotEqual(result['status'],'finished')
+                self.assertNotEqual(result['workflow_checkpoint']['state'],'complete')
+
     def test_checkpoint_saved_during_request_and_recovered_after_restart(self):
         path=server.STATE_ROOT/'durable.json'
         flows=taskflows.Sessions(path)

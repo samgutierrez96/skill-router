@@ -66,6 +66,17 @@ try{
   assert.match(await page.locator('[data-ticket-submission-outcome]').innerText(),/Reply saved.*SMS handoff unconfirmed/s);
   assert.equal(await page.locator('[data-ticket-completion]').count(),0,'A recorded reply does not settle SMS handoff');
   assert.equal(await page.locator('[data-submit-prepare]').isVisible(),false,'Pending attempt blocks any resend');
+  // Identical reply wording does not make an older SMS the new draft's outcome.
+  for(const [anchor,earlier] of [[30,true],[20,false],[null,false],[10,false]]){
+    await page.evaluate(anchor=>{
+      view={...view,version:view.version+1,draftIncomingId:anchor};
+      instance.attach();
+    },anchor);
+    await page.locator('[data-ticket-verify]').waitFor({state:'visible'});
+    assert.equal(await page.locator('[data-ticket-submission-outcome][data-earlier-sms]').count(),Number(earlier));
+    assert.deepEqual(await page.evaluate(()=>instance.draftDeliveryState().unconfirmed),earlier?[]:['customer-reply']);
+    assert.equal(await page.locator('[data-submit-prepare]').isVisible(),false);
+  }
 
   // Switch tickets while reusing the same draft nodes. Ticket ownership, not
   // DOM identity or matching wording, must reset every old banner and receipt.

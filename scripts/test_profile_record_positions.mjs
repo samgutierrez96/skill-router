@@ -61,9 +61,22 @@ const bound='Which profiles belong to this caller?';
 assert.equal(parse(original+'\n\nAnother comparison:\n'+people.slice(0,3).map(forms[0]).join('\n'),bound),null,
   'Do not choose between separate ambiguous groups');
 assert.equal(parse(original.replace('Profile comparison:','Earlier unrelated contacts:')),null);
-const large=Array.from({length:51},(_,i)=>({...people[i%people.length],
+const large=Array.from({length:1001},(_,i)=>({...people[i%people.length],
   url:`https://opshub.example.invalid/customers/large-synthetic-${i}`}));
-assert.equal(parse('Profile comparison:\n'+large.slice(0,50).map(forms[0]).join('\n')).entries.length,50,
-  'Record display capacity is independent of the finite answer-button limit');
-assert.equal(parse('Profile comparison:\n'+large.map(forms[0]).join('\n')),null,'Oversized groups fail closed, never partially render');
+for(const size of [49,50,51,99,100,101,1000,1001]){
+  const group=large.slice(0,size), rows=group.map(forms[0]).join('\n');
+  const comparison=parse('Profile comparison:\n'+rows);
+  assert.equal(comparison?.entries.length,size,'Every supplied profile must render at size '+size);
+  assert.deepEqual(comparison.entries.map(p=>p.link),group.map(p=>p.url));
+  assert.equal(parse('Profile comparison:\n'+rows.replace(group.at(-1).url,'https://example.invalid/unsafe')),null,
+    'Validate the final row before displaying anything, even past the former limit');
+  assert.equal(parse('The number matches '+(size+1)+' customer records:\n'+rows),null);
+}
+assert.equal(scope.declaredProfileCount('1,001 profiles share 202-555-0101:'),1001);
+assert.equal(scope.declaredProfileCount('The phone ending 0110 matches 137 customer records:'),137);
+assert.equal(scope.declaredProfileCount('202-555-0110 matches these profiles:'),0);
+const plainGroup='Profile comparison:\n'+large.map((_,i)=>'- Alex Example: agent'+i+'@example.invalid').join('\n');
+assert.equal(scope.profileReviewProjection('What needs correcting?',plainGroup,[]).entries.length,1001,
+  'A full comparison stays visible even without selectable emails');
+assert.equal(scope.profileReviewProjection('What needs correcting?',plainGroup.replace('Profile comparison:','Earlier recipients:'),[]),null);
 console.log(`PASS: URL-last six-profile regression plus ${count} URL-position/list/wrapping/2-12-record combinations; phone-only caller, missing contacts, parentheses, identity-question scope and whole-group safety.`);

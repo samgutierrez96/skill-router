@@ -12,7 +12,8 @@ const server=createServer(async(req,res)=>{
       <link rel="stylesheet" href="/theme.css"><link rel="stylesheet" href="/ticket-status-summary.css">
       <style>body{margin:20px;background:var(--surface);color:var(--text-strong);font:14px/1.5 Arial}main{max-width:820px;margin:auto}#output{display:block}.copy-card{padding:16px;border:1px solid #736D68;border-radius:8px}pre,textarea{white-space:pre-wrap;max-width:100%;box-sizing:border-box}button{padding:10px;margin-top:12px}#output>section{margin-bottom:12px}[hidden]{display:none!important}</style>
       <main><section id="load"><p>Loading saved conversation for ticket #5123456…</p></section>
-      <p id="timer">Processing time: 34.1s</p><div id="output" class="visible" data-draft-pair="true">
+      <div id="draft-navigation"><nav class="draft-pair-nav"><div class="draft-tabs" role="tablist">Customer reply · Internal note</div></nav></div>
+      <p id="timer">Processing time: 90.0s</p><div id="output" class="visible" data-draft-pair="true">
       <section data-destination-merge-followup data-merge-followup-state="submission_unconfirmed"><h3>After the merge</h3><p>The destination submission needs verification. Do not send/post it again.</p><button>Open destination to verify submission</button></section>
       <p data-ticket-merge-result>Merge verified · #5123457 closed → #5123456. Continue with the normal reply controls below. Nothing additional was sent.</p>
       <section data-ticket-submission-outcome><strong>Reply saved · SMS handoff unconfirmed</strong><p>An earlier submission on this ticket is blocking the new draft. Reply and ticket changes are verified in Zendesk. SMS handoff is not yet confirmed. Verify the saved SMS attempt; do not resend.</p></section>
@@ -46,7 +47,9 @@ try{
   assert.equal(await page.getByRole('button',{name:/verify submission|Open destination/i}).count(),1,'Only the existing verification action is visible');
   assert.equal(await page.evaluate(()=>verifications),0,'Opening performs no action');
   await details.locator('summary').click();
-  assert.match(await details.innerText(),/Merge verified.*Current draft:.*Not posted.*Processing time: 34.1s/s);
+  assert.match(await details.innerText(),/Merge verified.*Current draft:.*Not posted/s);
+  assert.doesNotMatch(await details.innerText(),/Processing time/);
+  assert.equal(await page.locator('#draft-navigation [data-draft-duration]').innerText(),'34.1s','Warnings do not hide the matching draft time');
   await page.keyboard.press('Escape');
   assert.equal(await details.evaluate(node=>node.open),false);
   assert.equal(await details.locator('summary').evaluate(node=>node===document.activeElement),true);
@@ -75,13 +78,27 @@ try{
   await page.locator('[data-destination-merge-followup]').waitFor({state:'visible'});
   await details.locator('summary').click();
   await page.evaluate(()=>{view={...view,ticket:'5123458',renderedTicket:'5123458',version:2,loading:false};document.querySelector('#output').innerHTML='<section data-ticket-draft-saved><strong>Internal note updated · Saved locally · Not posted</strong><p data-draft-processing-time>Processing time: 2.0s</p></section><section class="copy-card"><pre>Other synthetic note.</pre></section>';});
-  await page.waitForFunction(()=>document.querySelector('[data-ticket-status-summary]')?.innerText.includes('Internal note updated'));
+  await page.waitForFunction(()=>document.querySelector('#draft-navigation [data-draft-duration]')?.innerText==='2.0s');
+  assert.equal(await banner.locator('strong').innerText(),'Saved locally');
+  assert.equal(await page.locator('#output [data-ticket-status-summary]').count(),0);
+  assert.equal(await details.isVisible(),false,'No extra receipts on the new draft');
   assert.equal(await page.locator('[data-ticket-status-details]').evaluate(node=>node.open),false,'Another ticket starts collapsed');
   assert.doesNotMatch(await banner.textContent(),/5123457|SMS handoff|34.1s/,'No receipt or time leaks across tickets');
+  await page.evaluate(()=>{
+    const receipt=document.createElement('p');receipt.dataset.ticketMergeResult='true';
+    receipt.textContent='Merge verified for this synthetic ticket.';document.querySelector('#output').prepend(receipt);
+  });
+  await page.locator('#draft-navigation details > summary').click();
+  assert.match(await details.innerText(),/Merge verified for this synthetic ticket/);
+  assert.equal(await page.locator('#draft-navigation [data-draft-duration]').innerText(),'2.0s');
+  await page.evaluate(()=>document.querySelector('[data-ticket-merge-result]').remove());
+  assert.equal(await details.isVisible(),false);
+  assert.equal(await details.evaluate(node=>node.open),false);
   await page.evaluate(()=>{view.route='xa-notes';document.querySelector('#output').classList.add('notes');});
   await banner.waitFor({state:'detached'});
+  assert.equal(await page.locator('[data-draft-duration]').count(),0);
   assert.equal(await page.locator('[data-ticket-draft-saved]').isVisible(),true,'Other workflows retain their display');
   assert.deepEqual(errors,[]);
   assert(requests.every(url=>!url.includes('/api/')),'Rendering/disclosures never retrieve, generate, save or post');
-  console.log('PASS: one blocker, collapsed history/timing, original verification only, unresolved/save/status independence, accessible disclosure, responsive themes, exact unsent text, ticket/workflow isolation; zero API calls.');
+  console.log('PASS: inline draft timing, separate blocker, optional history, original verification only, unresolved/save/status independence, accessible disclosure, responsive themes, exact unsent text, ticket/workflow isolation; zero API calls.');
 }finally{await browser.close();server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}

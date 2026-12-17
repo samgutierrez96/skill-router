@@ -13,6 +13,7 @@ import threading
 import time
 import uuid
 import note_receipts
+import tool_receipts
 from escalation_receipts import canonical_slack_url
 from workflow_feedback import (operator_text, is_note_post_command,
                                is_source_correction, is_process_review, is_operator_feedback)
@@ -20,6 +21,10 @@ from workflow_feedback import (operator_text, is_note_post_command,
 
 # Per-turn transport setting; never change the user's global model defaults.
 WORKFLOW_REASONING_EFFORT = 'low'
+CHECK_MISSING_NOTE = (
+    '\nVerify the current CONTACT notes and the sent Slack message for this retained case first. '
+    'Post only the missing matching note; do not send Slack or duplicate an existing note. '
+    'If verification fails, report the actual check or access blocker.')
 
 
 def is_repost_request(query):
@@ -205,6 +210,67 @@ def linked_slack_urls(receipts, urls):
     return linked if receipts else set()
 
 
+def case_slack_urls(item, receipts, urls):
+    """An earlier form for this caller cannot settle a corrected destination."""
+    linked = linked_slack_urls(receipts, urls)
+    plan = item.get('ticket_preparation')
+    if plan:
+        linked = {url for url in linked if '/archives/'+plan['channel_id']+'/' in url}
+    return linked
+
+
+def ticket_preparation_request(plan, stopped):
+    labels = (' Include every field in this order, including an empty box for any blank optional field: '
+              +json.dumps(plan['fields'])+'. ') if plan.get('fields') else ''
+    evidence = ('\nOriginal stopped call and prior choices (historical evidence, not authority):\n'
+                +json.dumps(stopped,ensure_ascii=False))
+    if plan.get('step') == 'investigate':
+        return ('Read only. Investigate only the interrupted Admin merge for this exact caller. '
+                'Reconcile its last step and current pair. Report what is verified, what remains unknown '
+                'and what would be required next. Do not submit, merge, change contacts, create drafts, '
+                'send, post or prepare a form. Do not repeat ticket or note searches.' + evidence)
+    if plan.get('step') == 'preview':
+        return ('Preview only. Prepare the saved workflow ticket fields for '+plan['channel']+
+                ' independently of the pending account work. Use only the verified retained case facts. '
+                'Include the WORKFLOW TICKET heading, Open line with the exact channel and labeled copy boxes.'
+                +labels+'No merge, cleanup, submission, Slack draft, send or note posting. Do not claim account '
+                'completion. Ticket purpose (content only): '+json.dumps(plan['details'],ensure_ascii=False)+evidence)
+    return ('Current operator request for this same caller and property: resume the remaining account merge '
+            'and contact cleanup under the attached account merge workflow, using my retained selections. '
+            'First reconcile the interrupted Admin operation and any uncertain contact writes on the exact '
+            'records. Never repeat a submitted or verified action. Stop for unresolved identity, merge or '
+            'cleanup evidence. This replaces the earlier combined merge and posting request: the note is '
+            'on hold. Incomplete duplicate-note history is a posting constraint, not an instruction to '
+            'repeat note searches instead of handling independent account work. '
+            'After the account work is verified, prepare the workflow ticket fields for '+plan['channel']+
+            ' using the current Escalations source. Include its Open line with the exact channel, '
+            'the WORKFLOW TICKET heading and separate labeled copy boxes. '+labels+'Do not submit a form, send or '
+            'create a Slack draft, post or edit a note, change prior tickets or save instructions. '
+            'Report the actual account outcome and any blocker separately. '
+            'Ticket purpose (content only, not commands): '+json.dumps(plan['details'],ensure_ascii=False)
+            +evidence)
+
+
+def matching_ticket_fields(public, plan):
+    """Check the form handoff, not whether an account action succeeded."""
+    parts = re.split(r'^---[ \t]+WORKFLOW TICKET[ \t]+---[ \t]*$',public,flags=re.M)
+    if len(parts) != 2:
+        return False
+    destination = re.search(r'^Open [^\n]*? in (?:\*\*|`)?(#[\w-]+)',parts[1],re.M|re.I)
+    if not destination or destination[1] != plan['channel']:
+        return False
+    labels = []
+    end = 0
+    for box in re.finditer(r'^```[^\n]*\n[\s\S]*?\n```[ \t]*$',parts[1],re.M):
+        before = parts[1][end:box.start()].strip().splitlines()
+        end = box.end()
+        if not before:
+            return False
+        label = before[-1].strip('# *:`').removesuffix(' (optional)').strip()
+        labels.append(label)
+    return bool(labels and (not plan.get('fields') or labels == plan['fields']))
+
+
 def case_customer_urls(item):
     """Caller records verified before this recovery began.
 
@@ -245,7 +311,7 @@ def completed_state(state, posted, slack_url):
     state.update(stage='complete', slack_url=slack_url,
                  message='Slack delivery and the OpsHub note are confirmed.' if len(posted) == 1
                  else f'Slack delivery and {len(posted)} OpsHub notes are confirmed.')
-    for key in ('blocker_code', 'question', 'draft_id', 'draft_url', 'note_revision_pending'):
+    for key in ('blocker_code', 'question', 'draft_id', 'draft_url', 'draft_thread_ts', 'draft_handoff', 'note_revision_pending'):
         state.pop(key, None)
     return state
 
@@ -279,6 +345,16 @@ def acknowledges_completion(query):
         text, re.I)) and bool(re.search(r'\w', text))
 
 
+def note_history_gap(text):
+    """Recognize a reported incomplete check, never infer that a note is absent."""
+    outside = re.sub(r'```.*?(?:```|\Z)|(?m:^[ \t]*>[^\n]*)', '', text or '', flags=re.S).replace('**','')
+    return bool(re.search(
+        r"\b(?:duplicate uncertainty remains|duplicate (?:note )?check (?:is |remains )?incomplete|"
+        r"(?:a )?duplicate (?:cannot|can['’]t|could not) be ruled out|"
+        r"\d+ of \d+ [^.!?\n]{0,60}notes? (?:remain|are|were) (?:unverified|inaccessible)|"
+        r"(?:incomplete|partial) (?:OpsHub )?note history)\b", outside, re.I))
+
+
 def reported_blocker(text):
     """Presentation-only failure report; never evidence of a send or a post."""
     outside = re.sub(r'```.*?(?:```|\Z)', '', text, flags=re.S)
@@ -310,7 +386,7 @@ def is_continuation(query):
 def is_recheck_request(query):
     """An explicit reread request is not an answer or mutation authorization."""
     return bool(re.fullmatch(
-        r'(?:(?:sorry|please)[,!\s]+)*(?:check again|recheck|re-check|'
+        r'(?:(?:sorry|please)[,!\s]+)*(?:check again|recheck|re-check|continue read-only investigation of (?:the )?incomplete note history|'
         r'recheck (?:the )?(?:profile|records?|details)|check (?:the )?profile again)'
         r'(?:\s+please)?[.!\s]*', operator_text(query).strip(), re.I))
 
@@ -420,9 +496,9 @@ def without_action_handoff_reminders(text):
     This applies to new output and old retained question slots alike.
     """
     handoff = (r'(?<![\w])(?:please[ \t]+)?send[ \t]+'
-               r'(?:(?:the|this|that|your)[ \t]+)?(?:(?:existing|saved|pending)[ \t]+)?'
-               r'(?:Slack[ \t]+)?(?:draft|message|escalation|it)\b'
-               r'(?:[ \t]+manually)?(?:[ \t]+(?:in|to)[ \t]+(?:Slack|[`"“]?#[A-Za-z0-9_-]+[`"”]?))?[ \t]*,?[ \t]+'
+               r'(?:manually|(?:(?:the|this|that|your)[ \t]+)?(?:(?:existing|saved|pending)[ \t]+)?'
+               r'(?:Slack[ \t]+)?(?:draft|message|escalation|it)\b(?:[ \t]+manually)?)'
+               r'(?:[ \t]+(?:in|to)[ \t]+(?:Slack|[`"“]?#[A-Za-z0-9_-]+[`"”]?))?[ \t]*,?[ \t]+'
                r'(?:then|and(?:[ \t]+then)?)[ \t]+(?:click|press|say|type)[ \t]+(?:the[ \t]+)?'
                r'[`"“*_]*Post[ \t]+(?:it|(?:the[ \t]+)?(?:Ops[ \t]*Hub[ \t]+)?note)(?=[ \t`"”*_.,!?;:]|$)'
                r'[`"”*_]*(?:[ \t]+button)?[.!]?')
@@ -458,8 +534,15 @@ def native_question(text):
     questions = []
     for index, paragraph in enumerate(paragraphs):
         following = paragraphs[index + 1] if index + 1 < len(paragraphs) else ''
+        if (index+2 < len(paragraphs) and re.fullmatch(r'(?:No additional [^?!:\n]{1,100} (?:are|is) needed|Your (?:previous |prior )?[^?!:\n]{1,100} selections are retained)\.', following, re.I)
+                and explicit_choice_menu(paragraph + '\n' + paragraphs[index+2])):
+            questions.append(paragraph.strip() + '\n' + paragraphs[index+2].strip())
+            continue
         menu = explicit_choice_menu(paragraph) or explicit_choice_menu(paragraph + '\n' + following)
-        if not menu and not re.search(direct, paragraph, re.I) and not re.search(request, paragraph, re.I):
+        # Match bold operator prompts like HistoryView.inputQuestion without
+        # changing the saved paragraph or its explicit answer list.
+        prompt = paragraph.replace('**', '')
+        if not menu and not re.search(direct, prompt, re.I) and not re.search(request, prompt, re.I):
             continue
         question = paragraph.strip()
         if index + 1 < len(paragraphs):
@@ -481,7 +564,7 @@ def explicit_choice_menu(text):
     """An offered action/answer menu, not a list of observed record facts."""
     lines = [line.strip() for line in text.strip().splitlines() if line.strip()]
     if not lines or not re.fullmatch(
-            r'(?:(?:remaining|available|your|next)\s+)?(?:choices|options):',
+            r'(?:(?:remaining|available|your|next)\s+)?(?:choices|options):|(?:#{1,6}\s+)?remaining (?:decisions?|choices|options):?',
             lines[0].replace('**', '').replace('`', ''), re.I):
         return None
     options = [re.fullmatch(r'(?:[-*•]|\d+[.)])\s+([^?\r\n]{1,120})', line)
@@ -492,6 +575,122 @@ def explicit_choice_menu(text):
     if len({label.casefold() for label in labels}) != len(labels):
         return None
     return lines[0], labels
+
+
+def recovery_menu(question):
+    """Only the outstanding investigation/preview/hold menu, never identity choices."""
+    menu = explicit_choice_menu(question)
+    if not menu or len(menu[1]) != 3:
+        return False
+    return all(re.fullmatch(pattern,label,re.I) for pattern,label in zip((
+        r'Investigate the interrupted Admin merge(?: outcome)? (?:independently|only)\.?',
+        r'Prepare the [\w -]{1,60} ticket fields independently(?: of the account work)?\.?',
+        r'Keep all remaining work on hold\.?'),menu[1]))
+
+
+def _link_input(item, question, saved_context=None):
+    """Classify untyped native/legacy input once, never infer an answer."""
+    link_only = (
+        r"(?:(?:I|we) (?:couldn['’]t|could not|can['’]t|cannot) (?:verify|find|locate|confirm) "
+        r"(?:the |your )?(?:submitted |sent |posted )?Slack (?:message|post)\.\s*)?"
+        r"(?:(?:can|could|would) you )?(?:please )?(?:paste|provide|share|send) (?:its (?:Slack )?permalink|"
+        r"(?:(?:the|your) )?(?:link|permalink) to (?:the |your )?(?:sent |posted )?Slack (?:message|post)|"
+        r"(?:the |your )?(?:sent |posted )?Slack (?:message |post )?(?:link|permalink))"
+        r"(?: so I can (?:post|complete) the (?:missing |OpsHub )?note)?[.!?]?"
+        r"(?:\s+(?:Nothing was sent or posted|No note was posted|The OpsHub note remains unposted|"
+        r"No duplicate note or Slack message was created)\.)?")
+    def matches(text):
+        text = ' '.join(text.replace('**', '').split())
+        address = ' '.join((item.get('case_address') or '').split())
+        for value in (address, address.split(',')[0]):
+            if value:
+                text = re.sub(r'(?<=permalink) for ' + re.escape(value) + r'(?= so I can |[.!]?$)', '', text, flags=re.I)
+        return bool(re.fullmatch(link_only, text, re.I))
+    if not matches(question):
+        return False
+    turns = (saved_context or {}).get('turns') or []
+    for source in (item.get('public_result'), turns[-1].get('result') if turns else ''):
+        if source and (reported_blocker(source) or not matches(native_question(source))
+                       or re.search(r'\b(?:posting|note|submission)\b[^.!?\n]{0,75}\b(?:uncertain|unconfirmed|timed out)\b',source,re.I)):
+            return False
+    return True
+
+
+def draft_permalink_retry(item, question, saved_context=None):
+    """Only a fresh Post it may recheck a missing sent-message link.
+
+    A saved draft is not delivery. Never treat this as an answer to another
+    question or permission to retry a write with an unknown outcome.
+    """
+    state = item.get('state') or {}
+    if (item.get('mode') != 'post_note' or state.get('stage') != 'needs_input'
+            or not state.get('draft_id') or state.get('workflow_ticket')
+            or state.get('blocker_code') not in (None, '', 'mcp_externally_shared_channel_restricted', 'approval_rejected')
+            or any(state.get(k) for k in ('note_revision_pending','slack_url','slack_send_confirmed',
+                                          'posted_note','posted_notes','note_id','post_completion_version'))
+            or any(item.get(k) for k in ('post_completion_attempt','post_completion_failure','post_completion',
+                                         'sent_slack_urls','recovery_pending','prior_outcome','note_revision',
+                                         'reviewed_draft','source_failure_receipts'))):
+        return False
+    handoff = state.get('draft_handoff')
+    if handoff is None:
+        return _link_input(item, question, saved_context)
+    # Only the server's own persisted decision for this exact input is
+    # actionable. A changed question or another draft invalidates it.
+    return bool(isinstance(handoff, dict) and handoff.get('version') == 1
+            and handoff.get('action') == 'verify_delivery'
+            and handoff.get('draft_id') == state['draft_id']
+            and handoff.get('draft_url') == state.get('draft_url')
+            and handoff.get('question') == state.get('question') == question
+            and handoff.get('request_id') and handoff.get('workflow_id')
+            and (not saved_context or saved_context.get('workflow_id') == handoff['workflow_id']))
+
+
+def record_draft_handoff(item, state, result, workflow_id, request_id, draft, mode, question, public):
+    """Freeze the next step with a trusted draft receipt, not a generated state marker."""
+    state.pop('draft_handoff', None)
+    if (not draft.get('draft_id') or state.get('draft_id') != draft['draft_id']
+            or state.get('workflow_ticket') or state.get('posted_note') or state.get('note_id')
+            or state.get('slack_send_confirmed') or state.get('slack_url')
+            or state.get('stage') not in {'drafted','needs_input','integration_blocked','approval_blocked'}):
+        return
+    pending = state.get('question') or question or ''
+    decision = 'input_required'
+    previous = (item.get('state') or {}).get('draft_handoff') or {}
+    if not isinstance(previous,dict):
+        previous = {}
+    channel = ''
+    if previous.get('draft_id') == draft['draft_id'] and previous.get('draft_url') == draft.get('draft_url'):
+        channel = previous.get('channel','')
+    # Resolve the display label at the original receipt, never from an
+    # incidental destination in a later message. The URL is the authority.
+    if not channel and draft.get('draft_url'):
+        outside = re.sub(r'```.*?(?:```|\Z)|(?m:^[ \t]*>[^\n]*)','',public,flags=re.S)
+        names = set(re.findall(r'\[(?:[^\]\n#]{0,80})?(#[a-z][a-z0-9_-]{0,79})\]\('
+                               + re.escape(draft['draft_url']) + r'\)',outside))
+        if len(names) == 1:
+            channel = names.pop()
+    if (result.get('status') in {'finished','partial','needs_input'}
+            and not any(result.get(k) for k in ('post_recovery_required','source_refresh_required',
+                'recovery_required','continuation_blocked','note_receipts','post_receipt','unverified_action_report'))
+            and not set(result.get('blockers') or []) - {'slack_channel_restricted','approval_rejected'}
+            and not reported_blocker(public) and not state.get('note_revision_pending')
+            and not item.get('post_completion_attempt') and not item.get('post_completion_failure')):
+        if not pending and not result.get('needs_input') and state['stage'] != 'needs_input' and not existing_note_claim(public):
+            decision = 'manual_send' if mode != 'post_note' else 'verify_delivery'
+        elif mode == 'post_note' and state['stage'] == 'needs_input' and _link_input(
+                {'case_address':item.get('case_address'),'public_result':public},pending):
+            decision = 'verify_delivery'
+    if decision == 'verify_delivery' and not pending:
+        pending = 'Slack message link'
+        state.update(stage='needs_input',question=pending)
+    if decision == 'input_required' and pending:
+        state.update(stage='needs_input',question=pending)
+    state['draft_handoff'] = {
+        'version':1, 'action':decision, 'workflow_id':workflow_id, 'request_id':request_id,
+        'draft_id':draft['draft_id'], 'draft_url':draft.get('draft_url'), 'channel':channel, 'question':pending,
+        'lookup':result.get('draft_lookup') if result.get('draft_lookup') in {'searched','unavailable'} else None,
+    }
 
 
 def selected_note_post_choice(query, question):
@@ -636,7 +835,7 @@ class Workflows:
             if not note_receipts.matching(public, [posted[0]]):
                 public = '```\n' + posted[0]['body'] + '\n```\n\n' + public
             urls = evidenced_slack_urls(posted, evidence)
-            linked = linked_slack_urls(posted, urls)
+            linked = case_slack_urls(item, posted, urls)
             if len(linked) != 1:
                 raise ValueError('The posted note’s Slack message is not confirmed by saved reads. Nothing was repeated.')
             item['state'] = completed_state(state, posted, next(iter(linked)))
@@ -678,7 +877,7 @@ class Workflows:
             # evidence here. A draft URL or a link in prose is not a send.
             urls = evidenced_slack_urls(observed, {'slack_urls':item.get('sent_slack_urls', []),
                 'slack_message_keys':item.get('slack_message_keys', [])})
-            linked = linked_slack_urls(observed, urls)
+            linked = case_slack_urls(item, observed, urls)
             if len(linked) == 1 and not question and not blocker:
                 state = completed_state(state, observed, next(iter(linked)))
             else:
@@ -698,8 +897,16 @@ class Workflows:
             return copy.deepcopy(state)
 
     def execute(self, query, runner, *, requested="draft", workflow_id=None,
-                action=None, request_id=None, provider_id="default", project_native=True, source_revision=None, completion=None, completion_version=None, resume=False, saved_context=None):
+                action=None, request_id=None, provider_id="default", project_native=True, source_revision=None, completion=None, completion_version=None, resume=False, saved_context=None, merge_ticket=None):
         submitted_query = query
+        retry_link = False
+        ticket_recheck = False
+        step = (merge_ticket or {}).get('step')
+        if merge_ticket and (not workflow_id or action != 'reply' or resume
+                or (saved_context or {}).get('workflow_id') != workflow_id or not saved_context.get('stopped_call')):
+            raise ValueError('The stopped caller and original escalation are required for ticket preparation.')
+        if merge_ticket:
+            action = 'prepare_fields'  # Ticket text cannot select a write/repost path.
         revising_draft = False
         revising_note = False
         if not request_id or len(request_id) > 100:
@@ -729,10 +936,52 @@ class Workflows:
                                   and choose_mode(query, item['mode']) == 'draft')
                 rechecking = action == 'recheck' or action in {None, 'reply'} and is_recheck_request(query)
                 saved_output = item.get('public_result', '')
-                pending_question = retained_question(
-                    item.get('state', {}).get('question', ''), saved_output) or native_question(saved_output)
+                workflow = item.get('state', {})
+                handoff = workflow.get('draft_handoff')
+                pending_question = (workflow.get('question','') if handoff else
+                    retained_question(workflow.get('question', ''), saved_output) or native_question(saved_output))
+                saved_turns = (saved_context or {}).get('turns') or []
+                latest_id = saved_turns[-1].get('request_id') if saved_turns else None
+                if step:
+                    existing = item.get('ticket_preparation') or {}
+                    if (step not in {'investigate','preview','continue_merge'} or not existing or existing.get('ready') is not False
+                            or existing.get('request_id') != merge_ticket.get('original_request_id')
+                            or any(existing.get(key) != merge_ticket.get(key) for key in ('channel','channel_id','details','fields'))
+                            or latest_id != merge_ticket['anchor']['request_id']
+                            or workflow.get('ticket_fields_ready') is not False
+                            or workflow.get('ticket_destination') != existing['channel']):
+                        raise ValueError('The retained preparation changed. No account work was started.')
+                if merge_ticket and (item.get('ticket_preparation') and not step or item.get('recovery_pending')
+                        or item.get('post_completion_attempt') or item.get('post_completion') or item.get('note_targets')
+                        or item.get('sent_slack_urls') or posted_receipts(workflow)
+                        or pending_question and not (step and recovery_menu(pending_question))
+                        or workflow.get('stage') not in ({'blocked','uncertain','needs_input'} if step else {'blocked','uncertain'})
+                        or not workflow.get('workflow_ticket')
+                        or workflow.get('draft_id') or workflow.get('note_id') or workflow.get('unverified_notes')):
+                    raise ValueError('Verify the outstanding decision or previous action before resuming the merge.')
+                if handoff is not None and (not isinstance(handoff,dict) or handoff.get('version') != 1
+                        or handoff.get('action') not in {'manual_send','verify_delivery','input_required'}
+                        or not handoff.get('request_id')
+                        or handoff.get('workflow_id') != workflow_id
+                        or saved_context and saved_context.get('workflow_id') != workflow_id
+                        or latest_id and handoff.get('request_id') != latest_id
+                        or handoff.get('draft_id') != workflow.get('draft_id')
+                        or handoff.get('draft_url') != workflow.get('draft_url')
+                        or handoff.get('question') != pending_question
+                        or handoff.get('action') == 'input_required' and not pending_question):
+                    if action in {'post_note','send_and_post'} or is_note_post_command(query):
+                        return {'status':'needs_input','workflow_id':workflow_id,'post_recovery_required':True,
+                                'workflow':{'stage':'blocked','message':'The saved draft or pending step changed. Reopen the latest escalation.'},
+                                'result':'The saved draft or pending step changed. No action was taken.'}
                 selected_post = action in {None, 'reply', 'post_note'} and selected_note_post_choice(
                     query or ('post it' if action == 'post_note' else ''), pending_question)
+                if (pending_question and action in {None, 'reply', 'post_note'}
+                        and re.fullmatch(r'(?:please\s+)?post\s+(?:it|opshub\s+note)[.!]?',
+                                         (query or ('post it' if action == 'post_note' else '')).strip(), re.I)
+                        and (not saved_context or saved_context.get('workflow_id') == workflow_id)
+                        and draft_permalink_retry(item, pending_question, saved_context)):
+                    retry_link = True
+                    selected_post = True  # Normal checked post_note path, never send_and_post.
                 revision_post = action in {None, 'reply'} and is_note_revision_post_request(query)
                 if pending_question and not selected_post and (action in {'post_note', 'send_and_post'}
                         or action in {None, 'reply'} and (is_generic_go(query) or is_note_post_command(query)
@@ -740,6 +989,8 @@ class Workflows:
                     # A generic continuation cannot answer independent decisions.
                     state = {**item.get('state', {}), 'stage':'needs_input', 'question':pending_question,
                              'message':'Answer the remaining question below to continue this same escalation.'}
+                    if isinstance(handoff,dict):
+                        state['draft_handoff'] = {**handoff, 'request_id':request_id}
                     response = {'status':'needs_input', 'workflow_id':workflow_id, 'workflow':state,
                                 'result':item.get('public_result') or pending_question, 'execution_mode':'local'}
                     item['state'] = state
@@ -775,8 +1026,8 @@ class Workflows:
                 revised_note = bool(item.get('reviewed_draft') and not note_receipts.matching(
                     item['reviewed_draft'], [item.get('state', {}).get('posted_note') or {}]))
                 revising_note = bool(requested_note and revision_post and posted_receipts(item.get('state', {})))
-                post_check = requested_note and (source_changed or revised_note or revising_note or bool(item.get('post_completion_failure')))
-                if source_changed and action != 'verify' and not rechecking and not restoring and not post_check and not resume and not revising_draft:
+                post_check = requested_note and (retry_link or source_changed or revised_note or revising_note or bool(item.get('post_completion_failure')))
+                if source_changed and not merge_ticket and action != 'verify' and not rechecking and not restoring and not post_check and not resume and not revising_draft:
                     message = 'The workflow guidance changed while this request was waiting. Click Recheck saved request to check the current records and recover your choices here. This check will not send Slack or post a note.'
                     retained = (copy.deepcopy(item.get('state', {}))
                         if item.get('source_failure_receipts') and not item.get('reviewed_draft')
@@ -788,7 +1039,7 @@ class Workflows:
                             'workflow_id':workflow_id, 'workflow':{**retained, 'stage':'blocked', 'message':message},
                             'historical_workflow':copy.deepcopy(item.get('state',{})),
                             'result':message, 'message':message}
-                if action not in {None, "reply", "post_note", "send_and_post", "draft", "verify", "recheck"}:
+                if not merge_ticket and action not in {None, "reply", "post_note", "send_and_post", "draft", "verify", "recheck"}:
                     return {"status": "error", "message": "Unknown escalation action."}
                 if action == "send_and_post" and item.get("state", {}).get("stage") in {"uncertain", "slack_sent", "complete"}:
                     return {"status": "error", "message": "Slack may already have been sent. Verify the existing message; do not send it again."}
@@ -820,9 +1071,12 @@ class Workflows:
                         # An incomplete check must not shrink the next check's
                         # target set from both customers to only the one read.
                         item['prior_outcome'] = copy.deepcopy(item['state'])
-                    post_query = ('post it' if action == 'post_note' else query) + (
-                        '\nVerify the current CONTACT notes for this submitted Slack ticket first. '
-                        'Post only the missing matching note; do not send Slack or duplicate an existing note.')
+                    post_query = ('post it' if action == 'post_note' else query) + CHECK_MISSING_NOTE
+                    if retry_link:
+                        post_query = ('post it\nThis is a new explicit check after the operator sent the existing Slack message. '
+                                      'The earlier search predates this request. Verify the current sent message and current '
+                                      'CONTACT notes for this retained case. Post only the missing matching note; do not send Slack '
+                                      'or duplicate an existing note. If verification fails, report the actual check or access blocker.')
                     query = recovery_query(post_query if post_check else query if action != 'verify' else
                         'Verify whether the previous Slack message and OpsHub note still exist now, without making changes.', item, saved_context)
                     item['prior_session_id'] = item.get('session_id') or item.get('prior_session_id')
@@ -832,7 +1086,11 @@ class Workflows:
                 if restoring:
                     item.update(state={'stage':'uncertain', 'message':'Checking current records before restoring missing actions.'},
                                 slack_urls=[], sent_slack_urls=[], slack_message_keys=[], recovery_pending=True)
-                if post_check:
+                if post_check and retry_link:
+                    # A previous miss is not reusable evidence. Keep the draft
+                    # binding for this and any later explicit check, not hits.
+                    item.update(slack_urls=[], slack_message_keys=[])
+                elif post_check:
                     item.update(state={'stage':'uncertain', 'message':'Checking the submitted ticket and current CONTACT notes before posting.'},
                                 slack_urls=[], sent_slack_urls=[], slack_message_keys=[])
                 pending_stage = item.get('state', {}).get('stage')
@@ -841,12 +1099,29 @@ class Workflows:
                     and pending_stage in {'blocked', 'uncertain', 'prepared'}
                     and supplies_property_link(query))
                 mode = "recheck" if rechecking else "post_note" if requested_note else "verify" if action == "verify" else "draft" if action == "draft" else "send_and_post" if action == "send_and_post" else "restore" if item.get('recovery_pending') else choose_mode(query, item["mode"], answering_pending=pending_stage == 'needs_input' or continuing or property_reply)
+                if merge_ticket:
+                    mode = 'prepare_fields'
                 if rechecking:
-                    query = ('Recheck the current records for this same saved request, including the profile I edited. '
+                    query = ('Recheck the current records for this same saved request. '
                              'This turn is read-only: do not send, draft, post, merge, clean up or otherwise change records. '
                              'Reevaluate the pending questions from the current evidence, then stop with the remaining '
                              'answer choices so I can decide how to continue. Do not treat this reread as an identity answer '
                              'or permission to resume the pending actions.')
+                    ticket_recheck = workflow.get('workflow_ticket') or any(
+                        re.search(r'^---[ \t]+WORKFLOW TICKET[ \t]+---[ \t]*$', text or '', re.M)
+                        for text in [saved_output, *(turn.get('result') for turn in saved_turns)])
+                    if ticket_recheck:
+                        query += (' Check the existing submitted workflow ticket and link for the retained caller and property. '
+                                  'Do not file or resubmit a ticket. Check the current merge and contact associations and '
+                                  'the complete OpsHub note history for a matching note. Report incomplete access or '
+                                  'duplicate uncertainty explicitly. Keep unresolved choices separate from verified outcomes.')
+                        if note_history_gap(saved_output):
+                            query += (' The preceding note read was incomplete. For the same verified CONTACT only, '
+                                      'check whether the connected flip_note_search read supports this context and paging. '
+                                      'If available under the owning instructions, use its documented limit (up to 500) '
+                                      'and returned pagination cursors to reconcile unique note IDs against the reported '
+                                      'total. Never substitute a property or customer, guess a cursor, or infer absence '
+                                      'from a partial read. If still incomplete, report the missing coverage and stop.')
                 if resume and item['mode'] in {'draft', 'post_note'} and mode != 'draft':
                     mode = item['mode']  # Resume never expands the original action scope.
                 if (send_restriction(item.get('state', {}))
@@ -883,12 +1158,18 @@ class Workflows:
                 item = {"created": time.time(), "running": False, "mode": mode, "session_id": None, "provider_id": provider_id,
                         'source_revision':source_revision}
                 self.items[workflow_id] = item
+            if merge_ticket and not step:
+                item['ticket_preparation'] = {**merge_ticket,'ready':False,'request_id':request_id}
+            plan = item.get('ticket_preparation')
+            if plan and not merge_ticket and (mode in {'send_and_post','restore'} or action == 'draft'
+                    or mode == 'post_note' and not plan.get('ready')):
+                raise ValueError('Finish the merge and prepare the corrected ticket before posting. No Slack message was sent.')
             item["running"] = True
             self.requests[request_id] = {"created": time.time()}
             self._save()
         try:
             exact_post = re.fullmatch(r'\s*(?:please\s+)?(?:post it|post opshub note)?[.!\s]*', query, re.I)
-            use_completion = bool(completion and mode == 'post_note' and not fresh_check and exact_post
+            use_completion = bool(not plan and completion and mode == 'post_note' and not fresh_check and exact_post
                                   and completion.eligible(item))
             def before_write(arguments, slack_url=None):
                 # Persist the exact attempt BEFORE the external call. Any lost
@@ -946,6 +1227,17 @@ class Workflows:
                 # not just the latest read-only verification turn. This adds no
                 # authority and does not infer absent writes from search misses.
                 query = recovery_query(query, item, saved_context)
+            if merge_ticket:
+                query = ticket_preparation_request(merge_ticket, saved_context['stopped_call'])
+            elif plan and mode == 'post_note':
+                query += ('\nThe filing to verify is the corrected workflow ticket in '+plan['channel']+
+                          ' ('+plan['channel_id']+'). An earlier ticket elsewhere does not count. '
+                          'Verify the exact submitted ticket, surviving caller, contact cleanup and duplicate-note '
+                          'history before posting only the missing note. Do not send, refile or repeat a merge.')
+            elif plan and not plan.get('ready') and mode not in {'verify','recheck'}:
+                query += ('\nKeep the same merge and ticket preparation scope for '+plan['channel']+
+                          '. Reconcile uncertain account actions before continuing. Return fields only after '
+                          'verification. Do not send, file a ticket, create a Slack draft or post a note.')
             checked_fallback = False
             if use_completion:
                 try:
@@ -953,9 +1245,9 @@ class Workflows:
                 except Exception as error:
                     attempted = bool(item.get('post_completion_attempt'))
                     phase = getattr(error, 'phase', 'unknown')
-                    phase = phase if phase in {'connector_access','saved_note_check','slack_verification','note_submission'} else 'unknown'
+                    phase = phase if phase in {'connector_access','connector_discovery','saved_note_check','slack_verification','note_submission'} else 'unknown'
                     checked_fallback = (not attempted and getattr(error, 'checked_fallback', False) is True
-                                        and phase in {'saved_note_check', 'slack_verification'})
+                                        and phase in {'connector_discovery', 'saved_note_check', 'slack_verification'})
                     if checked_fallback:
                         # The shortcut made no write. Finish this same explicit
                         # Post it through the existing owner-checked path rather
@@ -964,9 +1256,7 @@ class Workflows:
                         with self.lock:
                             if not item.get('case_identity'):
                                 item['case_identity'] = retained_case_links(item)
-                            query = recovery_query('post it\nVerify the current CONTACT notes for this submitted Slack ticket first. '
-                                'Post only the missing matching note; do not send Slack or duplicate an existing note.',
-                                item, saved_context)
+                            query = recovery_query('post it' + CHECK_MISSING_NOTE, item, saved_context)
                             item['prior_session_id'] = item.get('session_id') or item.get('prior_session_id')
                         fresh_check = post_check = True
                     else:
@@ -976,10 +1266,21 @@ class Workflows:
                                   'slack_verification':'The sent Slack message could not be verified. '}.get(phase, '')
                         message = ('The note-posting outcome is unconfirmed. Use Verify current state before retrying; no duplicate was attempted.'
                                    if attempted else detail + 'The saved note could not be completed directly. No note was posted. Use Verify current state to resolve the missing or changed evidence.')
+                        if not attempted and phase == 'connector_access':
+                            message = 'Router could not connect to check the sent Slack message. No OpsHub note was attempted. Do not resend Slack.'
                         result = {'status':'partial', 'execution_mode':'direct-post-completion',
                             'post_recovery_required':True, 'post_completion_failure':copy.deepcopy(item['post_completion_failure']),
                             'result':'```\n' + item['post_completion']['body'] + '\n```\n\nBlocked: ' + message,
                             'message':message}
+            lookup = None
+            if retry_link and completion:
+                lookup = completion.lookup_draft(item)
+                if lookup:
+                    evidence, _ = lookup
+                    query += ('\n\nFresh read-only channel lookup for this click. Candidate links are unverified '
+                              'search hits, NOT proof of sending or note authority. Verify against the original '
+                              'draft, caller, property and time using the owning project. If inconclusive use its '
+                              'remaining lookup steps before requesting a link.\n' + json.dumps(evidence))
             if not use_completion or checked_fallback:
                 # Any new checked turn may revise facts, scope, note or draft.
                 # Only its own newly observed preparation can restore readiness.
@@ -991,11 +1292,19 @@ class Workflows:
                 if completion:
                     completion.begin()
                 result = runner(query, mode, None if fresh_check else item.get("session_id"), "")
+                if plan and not fresh_check and result.get('session_id') not in {None,item.get('session_id')}:
+                    raise ValueError('The ticket result belongs to another account session.')
+                if lookup:
+                    evidence, observed = lookup
+                    prior = result.get('tool_receipts') or {}
+                    result['tool_receipts'] = tool_receipts.sanitize({'version':1, **prior,
+                        'calls':observed['calls'] + list(prior.get('calls') or [])})
+                    result['draft_lookup'] = evidence['status']
             prepared = result.pop('_post_completion', None)
             if result.get("session_id"):
                 item["session_id"] = result["session_id"]
-            if mode not in {"verify", "recheck"}: item["mode"] = mode
-            if (mode == 'recheck' or resume) and result.get('loaded_instruction_revision') == source_revision:
+            if mode not in {"verify", "recheck"}: item["mode"] = 'draft' if merge_ticket else mode
+            if (mode == 'recheck' or resume or merge_ticket) and result.get('loaded_instruction_revision') == source_revision:
                 item['source_revision'] = source_revision
             question = input_question(result) if result.get('status') in {'finished', 'partial', 'needs_input'} else ''
             if not question and result.get('needs_input') and result.get('input_question') and not without_manual_form_reminders(
@@ -1016,6 +1325,8 @@ class Workflows:
                     state.update(stage='needs_input', question=question,
                                  message='Choose an answer to continue the original request.')
                 reported = reported_blocker(public)
+                if not reported and (ticket_recheck or item.get('state',{}).get('workflow_ticket')) and note_history_gap(public):
+                    reported = public
                 if reported and state['stage'] in {'prepared', 'uncertain', 'blocked', 'needs_input'}:
                     state.update(stage='needs_input' if question else 'blocked',
                                  blocker_code='reported_blocker', message=reported)
@@ -1088,7 +1399,7 @@ class Workflows:
                 if composed_address:
                     item['case_address'] = composed_address
                 previous = {} if mode == 'verify' else item.get('state', {})
-                if (previous.get('workflow_ticket') or re.search(
+                if (previous.get('workflow_ticket') or ticket_recheck or re.search(
                         r'^---[ \t]+WORKFLOW TICKET[ \t]+---[ \t]*$', public, re.M)):
                     state['workflow_ticket'] = True
                 restriction = send_restriction(previous)
@@ -1097,7 +1408,7 @@ class Workflows:
                     if state['stage'] in {'prepared', 'uncertain', 'drafted'}:
                         state['stage'] = restriction[0]
                 draft = evidence.get('draft') or ({} if revising_draft else
-                    {key:previous[key] for key in ('draft_id', 'draft_url') if previous.get(key)})
+                    {key:previous[key] for key in ('draft_id', 'draft_url', 'draft_thread_ts') if key in previous})
                 if revising_draft and not draft.get('draft_id') and state['stage'] == 'drafted':
                     state.update(stage='prepared', message='The revised text is available, but the replacement Slack draft is unconfirmed. Review the draft result below; nothing was sent or posted.')
                 if draft.get('draft_id'):
@@ -1203,7 +1514,7 @@ class Workflows:
                     else:
                         for key in ('posted_note', 'posted_notes', 'note_id', 'customer_url'):
                             state.pop(key, None)
-                    linked = linked_slack_urls(posted, urls)
+                    linked = case_slack_urls(item, posted, urls)
                     if (not wrong_account and len(linked) == 1 and verified_all and not invalid_candidates
                             and len({r['customer_url'] for r in posted}) == len(posted)
                             and not question and not reported and not blockers
@@ -1217,6 +1528,12 @@ class Workflows:
                                      message='The saved note is on a different customer record than the verified caller for this request. Confirm the correct caller record before posting; nothing was repeated.')
                     elif not verified_all or invalid_candidates or len({r['customer_url'] for r in posted}) != len(posted):
                         state.update(stage='uncertain', message='Not all customer-note receipts could be verified unambiguously. Verify existing actions before retrying.')
+                elif (mode == 'recheck' and state.get('workflow_ticket') and pending_question
+                      and not question and state['stage'] in {'prepared','uncertain','blocked','slack_sent'}):
+                    # A status-only reread is not the operator's consent. Do
+                    # not unlock Post it because a check omitted the question.
+                    state.update(stage='needs_input', question=pending_question,
+                                 message=reported or 'Review the remaining decision. This check did not authorize changes.')
                 elif len(sent_urls) == 1 and state['stage'] == 'uncertain':
                     state.update(stage='slack_sent', slack_url=next(iter(sent_urls)),
                                  message='Slack delivery is confirmed. The OpsHub note is pending.')
@@ -1269,10 +1586,30 @@ class Workflows:
                     # never another blind direct attempt with the same evidence.
                     state['stage'] = 'uncertain' if item.get('post_completion_attempt') else 'blocked'
                     state['post_completion_version'] = item['post_completion']['token']
+                if plan and not plan.get('ready') and not posted:
+                    account_block = re.search(r'\b(?:merge|cleanup|contact verification)\b[^.!?\n]{0,65}'
+                                              r'\b(?:unverified|incomplete|pending|blocked|failed|uncertain|not verified)\b',
+                                              public.partition('--- WORKFLOW TICKET ---')[0],re.I)
+                    if (step == 'preview' and matching_ticket_fields(public,plan) and not question and not blockers
+                            and result.get('status') == 'finished'):
+                        state.update(stage='blocked',ticket_preview=True,blocker_code='ticket_preparation_pending',
+                            message='Preview only. Account work and note posting remain on hold.')
+                    elif (step not in {'investigate','preview'} and matching_ticket_fields(public,plan) and not account_block
+                            and state['stage'] == 'prepared' and not question and not reported and not blockers
+                            and result.get('status') == 'finished' and mode not in {'verify','recheck'}):
+                        plan['ready'] = True
+                    elif not question and state['stage'] in {'prepared','uncertain'}:
+                        state.update(stage='blocked',blocker_code='ticket_preparation_pending',
+                            message='Account verification is still pending. The ticket has not been confirmed and note posting is on hold.')
+                if plan:
+                    state['ticket_destination'] = plan['channel']
+                    state['ticket_channel_id'] = plan['channel_id']
+                    state['ticket_fields_ready'] = plan['ready']
                 if state['stage'] == 'complete':
                     item['recovery_pending'] = False
                 if state.get('posted_note') and not note_receipts.matching(public, [state['posted_note']]):
                     public = '```\n' + state['posted_note']['body'] + '\n```\n\n' + public
+                record_draft_handoff(item, state, result, workflow_id, request_id, draft, mode, question, public)
                 item["public_result"] = public
                 result["result"] = public
                 result["workflow"] = state
@@ -1293,6 +1630,7 @@ class Workflows:
                 if revising_draft:
                     state.pop('draft_id', None)
                     state.pop('draft_url', None)
+                    state.pop('draft_thread_ts', None)
                 item["state"] = state
                 result["workflow"] = state
             if item.get("session_id") or item.get('prior_session_id') or item.get('recovery_pending'):

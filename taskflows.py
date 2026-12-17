@@ -47,6 +47,26 @@ class Sessions:
                     response.update(task_workflow_id=workflow_id, task_route=item.get('route'))
                     request['response'] = response
 
+    def checkpoint_context(self, request_id, workflow_id):
+        """Supply the owner only this session's inputs and prior evidence, never a prior result as completion."""
+        with self.lock:
+            current = self.requests.get(request_id)
+            item = self.items.get(workflow_id)
+            if (not current or current.get('workflow_id') != workflow_id or current.get('response')
+                    or not item or not item.get('running')):
+                raise ValueError('The retained checkpoint request is not active.')
+            turns = []
+            for request in self.requests.values():
+                if request.get('workflow_id') != workflow_id or request['scope'][0] != item['route']:
+                    continue
+                prior = request.get('checkpoint') or {}
+                if prior.get('thread_id') and prior['thread_id'] != item.get('session_id'):
+                    raise ValueError('The prior evidence belongs to another thread.')
+                turns.append({'query':request['scope'][1], 'checkpoint':prior})
+                if request is current:
+                    break
+            return {'query':current['scope'][1], 'turns':turns}
+
     def checkpoint(self, request_id, value):
         value = workflow_checkpoints.validate(value)
         with self.lock:

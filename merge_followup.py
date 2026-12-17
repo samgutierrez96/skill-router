@@ -1,4 +1,4 @@
-"""Button-driven, draft-only continuation after a verified Zendesk merge.
+"""Draft-only continuation after a verified Zendesk merge.
 
 No send/post implementation lives here: destination submissions still use the
 existing reviewed TicketActions transport and its independent durable receipts.
@@ -9,9 +9,10 @@ import re
 import uuid
 
 from zendesk_review import ReviewUnavailable, ticket_id
+from reply_intent import reply_intent
+from zendesk_merge import needs_draft_pair
 
 KINDS={'no_response','customer_reply','internal_note'}
-NO_REPLY=re.compile(r'^\s*\[?(?:no (?:(?:customer )?(?:reply|response)|outbound(?: message| reply)?|need to (?:reply|respond))|do not (?:reply|send)|not applicable|n/a)\b',re.I)
 
 
 class Followup:
@@ -21,13 +22,13 @@ class Followup:
     @staticmethod
     def _verified(row):
         result=row.get('result') or {}
-        return (row['state']=='completed' and result.get('status')=='completed'
+        return (row['state']=='completed' and result.get('status')=='completed' and result.get('source_status')=='closed'
             and result.get('private_reciprocal_notes_verified') is True
             and str(result.get('source_ticket_id'))==row['selection']['source_ticket_id']
             and str(result.get('target_ticket_id'))==row['selection']['target_ticket_id'])
 
-    def choose(self, ident, current, kind):
-        if kind not in KINDS:raise ReviewUnavailable('Choose one of the post-merge buttons.')
+    def choose(self, ident, current, kind, *, automatic=None):
+        if automatic is None and kind not in KINDS:raise ReviewUnavailable('Unknown merge follow-up.')
         current=ticket_id(current)
         self._sync_submission(ident,current)
         with self.merges._connect() as db:
@@ -36,6 +37,23 @@ class Followup:
                 raise ReviewUnavailable('Verify the original merge before preparing any reply or additional note.')
             follow=row.get('follow_up')
             if not follow:raise ReviewUnavailable('Reopen this merge using the current review controls first.')
+            if automatic is not None:
+                target=row['selection']['target_ticket_id']
+                if (automatic.get('source_ticket_id')!=row['selection']['source_ticket_id']
+                        or automatic.get('target_ticket_id')!=target or type(automatic.get('revision')) is not int):
+                    raise ReviewUnavailable('The selected merge changed. No draft started.')
+                if automatic['revision']!=row.get('revision',0) or not needs_draft_pair(row):
+                    return self.merges._public(row)
+                latest=db.execute("SELECT id FROM merges WHERE (source=? OR target=?) AND state IN ('submitting','pending','unconfirmed','completed','reopening','reopen_unconfirmed') ORDER BY rowid DESC LIMIT 1",
+                                  (target,target)).fetchone()
+                if not latest or latest['id']!=ident:
+                    raise ReviewUnavailable('Another merge involves this destination. Check the current conversation first.')
+                self.merges.validate_context(current,row['selection']['context_version'])
+                if follow.get('state')=='blocked' and follow.get('request_id'):
+                    follow['prior_preflight_id']=follow['request_id']
+                follow['note_access_checked']=True
+                follow['automatic_pair']=True
+                kind='internal_note' if row['result'].get('target_status')=='solved' else 'customer_reply'
             if follow['state'] in {'preparing','draft_unconfirmed','submission_unconfirmed','done'}:
                 return self.merges._public(row)
             if kind=='no_response':
@@ -47,11 +65,14 @@ class Followup:
                 self.merges._save(db,row)
                 return self.merges._public(row)
             if follow['state']=='ready':
+                if follow.get('private_only') and kind!='internal_note':
+                    raise ReviewUnavailable('This review is for a private note only. The continuing ticket stays Solved.')
                 follow['kind']=kind;self.merges._save(db,row)
                 return self.merges._public(row)
             if self.build is None:raise ReviewUnavailable('The draft-only handoff is unavailable.')
             follow.pop('submission_id',None);follow.pop('submission_state',None)
             follow.update(state='preparing',kind=kind,request_id=uuid.uuid4().hex,
+                          private_only=kind=='internal_note' and row['result'].get('target_status')=='solved',
                           message='Refreshing the destination conversation and preparing drafts only. Nothing is being sent.')
             self.merges._save(db,row)
         try:outcome=self.build(row,kind,follow['request_id'])
@@ -72,9 +93,19 @@ class Followup:
                and len(re.findall(r'^```[^\n]*\n([\s\S]*?)\n```\s*$',outcome.get('result',''),re.M))==2)
         if valid:
             boxes=re.findall(r'^```[^\n]*\n([\s\S]*?)\n```\s*$',outcome['result'],re.M)
-            follow.update(state='ready',no_reply_recommended=bool(NO_REPLY.match(boxes[0])),
+            handoff=(outcome.get('ticket_review') or {}).get('post_merge_handoff') or {}
+            if handoff.get('assigned_note') and handoff.get('draft_request_id')==follow['request_id']:
+                follow.update(private_only=True,assigned_note=True)
+            intent=reply_intent(boxes[0])
+            if follow.get('automatic_pair'):
+                follow['kind']=intent['kind']
+            follow.update(state='ready',no_reply_recommended=intent['reason']=='no_reply',
                 draft_version=hashlib.sha256((follow['request_id']+'\0'+outcome['result']).encode()).hexdigest(),
-                message='Destination drafts refreshed. Review the exact reply/note, recipients and status before approving a submission.')
+                message='Internal note ready for review. Assignment stays unchanged.' if follow.get('assigned_note')
+                        else 'Customer reply drafted. Reopening needs separate approval. Only a private note can be posted while Solved.'
+                        if follow.get('private_only') and follow.get('kind')=='customer_reply'
+                        else 'Private note ready for review. The continuing ticket stays Solved.' if follow.get('private_only')
+                        else 'Destination drafts refreshed. Review the exact reply/note, recipients and status before approving a submission.')
         elif isinstance(outcome,dict) and outcome.get('status') in {'blocked','needs_input','cancelled'}:
             follow.update(state='blocked',message=outcome.get('message') or 'The destination draft needs attention. Nothing was sent.')
         else:
@@ -123,6 +154,8 @@ class Followup:
             records=db.execute("SELECT data FROM merges WHERE target=? AND state='completed'",(number,)).fetchall()
             for raw in records:
                 row=json.loads(raw['data']);follow=row.get('follow_up',{})
+                if receipt.get('private_merge_id') and row['id']!=receipt['private_merge_id']:continue
+                if follow.get('private_only') and register and receipt.get('private_merge_id')!=row['id']:continue
                 if follow.get('state') not in {'decision','blocked','ready','submission_unconfirmed','done'}:continue
                 if not follow.get('submission_id') and not register:continue
                 if follow['state']=='done' and receipt.get('state')!='confirmed':continue
@@ -136,5 +169,5 @@ class Followup:
                     follow.update(state='submission_unconfirmed',message='The destination submission needs verification. Do not send/post it again.')
                 elif receipt.get('state') in {'ready','stale'}:
                     follow.update(state='ready' if receipt['state']=='ready' else 'blocked',
-                        message='The destination submission has not been confirmed. Review its current approval or refresh the draft before any new action.')
+                        message=receipt.get('blocker') or 'The destination submission has not been confirmed. Review its current approval or refresh the draft before any new action.')
                 self.merges._save(db,row)

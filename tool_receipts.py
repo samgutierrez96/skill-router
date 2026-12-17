@@ -77,6 +77,11 @@ def sanitize(value):
         calls.append(call)
     result = {'version': 1, 'calls': calls, 'limits': LIMITS,
               'truncated': bool(value.get('truncated') or len(value['calls']) > MAX_CALLS)}
+    if any(row.get('server') == 'zendesk_gumloop' for row in calls):
+        if _number(value.get('gumloop_credits')):
+            result['gumloop_credits'] = value['gumloop_credits']
+        if value.get('gumloop_blocked') is True:
+            result['gumloop_blocked'] = True
     if isinstance(value.get('request_ref'), str) and re.fullmatch(r'[0-9a-f]{16}', value['request_ref']):
         result['request_ref'] = value['request_ref']
     return result
@@ -86,6 +91,34 @@ class Collector:
     def __init__(self):
         self.rows = {}
         self.truncated = False
+        self._costs = {}
+        self._blocked = False
+
+    def _pilot(self, result):
+        # Never grade success from prose or a platform completion. A structured
+        # blocker vetoes timing even if a partial draft was returned.
+        try:
+            if not isinstance(result, dict) or result.get('isError'):
+                return
+            packet = json.loads(result['content'][0]['text'])
+            if not isinstance(packet, dict):
+                return
+            failures = ('needs_input','needs_review','blocked','failed','paused','error',
+                        'stopped','cancelled','canceled','checkpointed')
+            if (packet.get('state') in failures or packet.get('pending_approvals')
+                    or packet.get('blocker') or packet.get('outcome')=='partial_record_evidence'
+                    or any(isinstance(row,dict) and row.get('status') in failures
+                           for row in (packet.get('native_evidence'),packet.get('response')))):
+                self._blocked = True
+            session = packet.get('session_id')
+            usage = packet.get('usage')
+            if not isinstance(session, str) or not session or not isinstance(usage, dict):
+                return
+            credits = usage.get('credits', usage.get('credits_used'))
+            # A wait returns cumulative usage for the same interaction.
+            self._costs[session] = credits if _number(credits) else None
+        except (ValueError, TypeError, KeyError, IndexError, RecursionError):
+            return
 
     def observe(self, event):
         if event.get('type') not in {'item.started', 'item.completed'}:
@@ -113,6 +146,8 @@ class Collector:
                 row.setdefault('_started', stamp)
             return
         result = item.get('result')
+        if row.get('server') == 'zendesk_gumloop' and row['tool'] in ('read_browser','wait_browser'):
+            self._pilot(result)
         failure_kind = _failure(result)
         reported_error = bool(item.get('error')) or item.get('success') is False
         reported_error = reported_error or failure_kind is not None
@@ -133,4 +168,7 @@ class Collector:
             row['duration_ms'] = item['durationMs']
 
     def receipt(self):
-        return sanitize({'version': 1, 'calls': list(self.rows.values()), 'truncated': self.truncated})
+        credits = list(self._costs.values())
+        return sanitize({'version': 1, 'calls': list(self.rows.values()), 'truncated': self.truncated,
+                         'gumloop_blocked':self._blocked,
+                         'gumloop_credits':sum(credits) if credits and None not in credits else None})

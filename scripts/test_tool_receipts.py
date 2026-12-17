@@ -26,6 +26,41 @@ def parse(*items):
 
 
 class ToolReceiptTests(unittest.TestCase):
+    def test_trial_metrics_never_grade_a_draft_or_double_count_waits(self):
+        def observation(tool, credits):
+            return event('item.completed', {'id':tool,'type':'mcp_tool_call','server':'zendesk_gumloop',
+                'tool':tool,'durationMs':12,'status':'completed','result':{'content':[{'text':json.dumps({
+                'session_id':'private-session','usage':{'credits':credits},'state':'needs_input',
+                'response':'PRIVATE'})}]}})
+        receipt = parse(observation('read_browser',4),observation('wait_browser',7))
+        self.assertEqual(receipt['gumloop_credits'],7)
+        self.assertNotIn('private',json.dumps(receipt).lower())
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder)/'metrics.jsonl'
+            for value in (receipt,parse()):
+                run_metrics.record(dict(route='zendesk',reply_check=True,browser_trial='gumloop',
+                    execution_mode='codex-app-server',tool_receipts=value,reply_check_draft=True),path)
+            trial, direct = [json.loads(line)['browser_check'] for line in path.read_text().splitlines()]
+            self.assertTrue(trial['reported_block'])
+            self.assertEqual(trial['tool_sum_ms'],24)
+            self.assertEqual(direct['observed'],[])
+            self.assertNotIn('tool_sum_ms',direct)
+            self.assertNotIn('quality',trial)
+
+    def test_platform_completion_at_login_is_not_a_successful_experiment_sample(self):
+        for field in ('response','native_evidence'):
+            receipt = parse(event('item.completed',{'id':'fixture','type':'mcp_tool_call',
+                'tool':'read_browser','server':'zendesk_gumloop','status':'completed',
+                'result':{'content':[{'type':'text','text':json.dumps({
+                    'state':'completed',field:{'status':'needs_input','reason':'sign_in_required'}})}]}}))
+            sample = server.inbox_browser.measure({'tool_receipts':receipt,'reply_check_draft':True,
+                'status':'finished'},dict(provider='gumloop',mode='experiment',group='initial',cohort='test'),100)
+            summary = server.inbox_browser.summarize([sample],{})[0]
+            self.assertEqual(summary['observed'],1)
+            self.assertEqual(summary['completed'],0)
+            self.assertIsNone(summary['median_ms'])
+            self.assertIsNone(summary['credits'])
+
     def test_completed_call_duration_and_payload_exclusion(self):
         start = {'id':'private-id', 'type':'mcp_tool_call', 'server':'zendesk', 'tool':'get_ticket',
                  'arguments':{'email':'private@example.invalid'}}

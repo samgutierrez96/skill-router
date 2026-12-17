@@ -238,6 +238,12 @@ class ReadTests(unittest.TestCase):
 
     def test_only_stale_lookup_question_is_resolved_not_independent_choices(self):
         self.assertTrue(note_status.lookup_question_only(WARNING))
+        for prompt in ['Not posted. No matching customer found by phone. What’s the agent’s name or email?',
+                       'What’s the agent’s name or OpsHub customer page link? No email is required.',
+                       'How should I find this caller?\n\n- Recheck caller phone\n- Enter OpsHub customer link']:
+            self.assertTrue(note_status.lookup_question_only(prompt, prompt))
+            self.assertFalse(note_status.lookup_question_only(prompt, 'Contact cleanup pending. '+prompt))
+            self.assertFalse(note_status.lookup_question_only(prompt+' Which phone is primary?'))
         for question in ['Which email should remain primary?', 'Does this profile belong to the same person?',
                 WARNING+' Which email should be kept?', 'Please confirm identity before continuing.',
                 WARNING+' Should we reschedule the appointment?', WARNING+' Please confirm the contract is signed.',
@@ -303,6 +309,21 @@ class RecoveryTests(ReadTests):
         # The operator's own copyable text is preserved, not overwritten with
         # the note body that OpsHub holds.
         self.assertEqual(server._chat_history.items['original']['data']['result'],before)
+
+    def test_phone_only_lookup_reply_needs_exact_receipt_before_clearing(self):
+        question='What’s the agent’s name or OpsHub customer page link? No email is required.'
+        row=server._chat_history.items['lookup']
+        row['query']='No primary email is available for this caller.'
+        row['data'].update(input_question=question,result=question)
+        self.profile['primaryEmail']=None
+        notes,self.notes=self.notes,[]
+        self.assertEqual(self.recover()['state'],'unconfirmed')
+        self.assertTrue(self.chat.state['needs_input'])
+        self.notes=notes
+        data=self.recover()['run']['data']
+        self.assertEqual(data['post_status'],'posted')
+        self.assertFalse(data['needs_input'])
+        self.assertEqual(data['result'],NOTE)
 
     def test_another_active_caller_is_never_replaced_or_changed(self):
         old=copy.deepcopy(self.chat.state)

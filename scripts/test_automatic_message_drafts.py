@@ -210,6 +210,79 @@ class AutomaticMessageHTTPTests(unittest.TestCase):
                 self.assertEqual(self.request(self.payload(**update))[0],400)
                 model.assert_not_called()
 
+    def preference(self, data, origin=True):
+        host = '127.0.0.1:'+str(self.httpd.server_port)
+        conn = HTTPConnection(host,timeout=5)
+        headers = {'Content-Type':'application/json','Origin':'http://'+host if origin else 'https://example.invalid'}
+        conn.request('POST','/api/inbox-browser',json.dumps(data),headers)
+        response = conn.getresponse()
+        result = response.status,json.loads(response.read())
+        conn.close()
+        return result
+
+    def test_inbox_browser_manual_worker_and_stale_setting(self):
+        with patch.object(server.inbox_browser,'approved_worker',return_value=None), \
+                patch.object(server,'run_owned_project') as model:
+            setting = dict(mode='experiment',revision='initial')
+            self.assertEqual(self.preference(setting,False)[0],403)
+            self.assertEqual(self.preference(setting)[0],409)
+            self.assertEqual(self.preference({'action':'status'})[1]['mode'],'agent360')
+            self.assertEqual(self.request(self.payload(browser_trial='gumloop'))[0],400)
+            model.assert_not_called()
+
+    def test_experiment_rotation_and_review_are_durable_and_draft_only(self):
+        pin = 'b'*64
+        def submit(ticket, incoming, key):
+            review = AutomaticMessageDraftTests.review(self,incoming,ticket_id=ticket)
+            handle = server.zendesk_review.snapshots.put(review)
+            return self.request(self.payload(ticket_id=ticket,query=reply_check_query(ticket),
+                automatic_incoming_id=incoming,request_id=key,zendesk_review_id=handle))[1]
+        def run(prompt,*args,**kw):
+            trial = 'gumloop_ticket' in kw
+            self.assertEqual(trial,'Operator browser selection: Gumloop' in prompt)
+            self.assertEqual(kw.get('inbox_worker'),pin if trial else None)
+            calls = [{'kind':'mcp','server':'zendesk_gumloop','tool':'read_browser','outcome':'completed'}] if trial else []
+            return {'status':'finished','thread_id':kw.get('resume_thread') or kw['runtime_scope'],
+                'tool_receipts':{'version':1,'calls':calls,'gumloop_credits':7},
+                'result':'```\nSynthetic reply.\n```\n\n```\nSynthetic internal note.\n```'}
+        with patch.object(server.inbox_browser,'approved_worker',return_value=pin) as approval, \
+             patch.object(server,'run_owned_project',side_effect=run) as model:
+            change = dict(mode='experiment',revision='initial')
+            code,settings=self.preference(change)
+            self.assertEqual(code,200)
+            self.assertEqual(self.preference(change)[0],409)
+            model.assert_not_called()
+            self.assertEqual(submit('5123456',101,'first')['inbox_browser']['provider'],'agent360')
+            self.assertTrue(submit('5123456',101,'duplicate')['automatic_draft_skipped'])
+            server._ticket_chats=TicketChats(server._ticket_chats.path)
+            second=submit('5123457',102,'second')['inbox_browser']
+            self.assertEqual(second['provider'],'gumloop')
+            self.assertEqual(model.call_args.kwargs['gumloop_ticket'],'5123457')
+            self.assertEqual(submit('5123457',103,'followup')['inbox_browser']['provider'],'gumloop')
+            self.assertEqual(submit('5123458',104,'third')['inbox_browser']['provider'],'agent360')
+            self.assertEqual(model.call_count,4)
+            code,stats=self.preference({'sample':second['sample'],'score':'accurate'})
+            self.assertEqual(code,200)
+            self.assertNotIn('5123457',json.dumps(stats))
+            self.assertNotIn('Synthetic',json.dumps(stats))
+            direct,cloud,later=stats['summary']
+            self.assertEqual((direct['assigned'],direct['observed'],direct['median_ms']),(2,0,None))
+            self.assertEqual((cloud['accurate'],cloud['reviewed'],cloud['credits']),(1,1,7))
+            self.assertEqual((later['group'],later['reviewed']),('followup',0))
+            self.assertEqual(self.preference({'sample':'unknown','score':'accurate'})[0],409)
+            self.assertEqual(model.call_count,4)
+            code,forced=self.preference(dict(mode='gumloop', revision=settings['revision']))
+            self.assertEqual(code,200)
+            self.assertEqual(submit('5123456',105,'fourth')['inbox_browser']['provider'],'gumloop')
+            self.assertIsNone(model.call_args.kwargs['resume_thread'])
+            approval.return_value=None
+            self.assertTrue(self.preference({'action':'status'})[1]['paused'])
+            self.assertIn('access changed',submit('5123459',106,'paused')['message'])
+            self.assertEqual(model.call_count,5)
+            self.assertEqual(self.preference(dict(mode='agent360',revision=forced['revision']))[0],200)
+            self.assertNotIn('inbox_browser',submit('5123459',107,'default'))
+            self.assertNotIn('gumloop_ticket',model.call_args.kwargs)
+
     def test_valid_payload_uses_normal_output_contract_and_durable_duplicate_guard(self):
         review = AutomaticMessageDraftTests.review(self)
         handle = server.zendesk_review.snapshots.put(review)

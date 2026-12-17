@@ -135,6 +135,8 @@ class ZendeskContractTests(unittest.TestCase):
         self.assertIn(owned[str(rules)]['text'], prompt,
                       'Actual handoff receives the verified output namespace/Accepted owner')
         self.assertIn('Current stage: Sent · Estimated', prompt)
+        self.assertIn('Current stage: Accepted', prompt)
+        self.assertNotIn('Include an operator appendix only when', prompt)
         self.assertIn('Contact role: ...', prompt,
                       'The actual workflow must emit the role field, not only the renderer accept it')
         self.assertIn('Stage tag scope: flip', prompt)
@@ -142,7 +144,8 @@ class ZendeskContractTests(unittest.TestCase):
         # context; this check cannot dispatch a model or edit saved conversations.
         before = server.workflow_source_revision('zendesk')
         original = Path.read_text
-        for changed in (source, rules):
+        for changed in (source, rules, source.parent / 'recipes/current-stage.md',
+                        source.parent / 'recipes/offer-status.md'):
             def revised(path, *args, **kwargs):
                 text = original(path, *args, **kwargs)
                 return text + '\nSynthetic header-owner revision.\n' if path == changed else text

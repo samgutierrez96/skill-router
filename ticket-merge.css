@@ -1,3 +1,6 @@
+.ticket-merge-receipt {display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 12px;font-size:13px;color:var(--muted);overflow-wrap:anywhere}
+.ticket-merge-receipt a {color:var(--link-color,#0040E6)}
+.ticket-merge-receipt p {margin:0}
 .ticket-merge-open,.ticket-merge-actions button[data-merge-preview-button],.ticket-merge-actions button[data-merge-confirm] {background:#0040E6;color:#fff;border:0;border-radius:6px;padding:10px 14px;font:inherit;cursor:pointer}
 .ticket-merge-open {margin-top:14px}
 .ticket-merge-notice[data-ticket-merge-kind="related"] .ticket-merge-open {margin-top:0}

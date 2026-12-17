@@ -1,5 +1,18 @@
 # Saved prose offers — November 24, 2026
 
+December 14 caller email review: bold operator prompts are recognized on new
+responses and when reopening older saved work without question metadata. A
+caller email ownership question following a complete linked comparison can use
+the distinct addresses as buttons, including when a shared-number explanation
+and pending posting status intervene. Explicit answer lists take precedence.
+Missing, repeated or ambiguous email evidence keeps manual entry available.
+The buttons answer only the email question within the original workflow. They
+do not assert shared identity, authorize a merge or confirm posting.
+
+Isolated coverage in `scripts/test_profile_review_choices.mjs` exercises saved
+Notes, retained tasks and Escalations. `scripts/test_escalations.py` covers
+native prompt recognition and exclusion of quoted or fenced questions.
+
 December 10 contact-cleanup layout: an explicitly supplied single-profile
 name/email/phone statement now renders as labeled Name, Email, and Phone numbers
 fields. Each number has its own chip with tabular numerals. Desktop fields use

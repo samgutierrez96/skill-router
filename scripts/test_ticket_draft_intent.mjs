@@ -6,19 +6,21 @@ import vm from 'node:vm';
 const html = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const listeners = new Map();
 const runs = [];
+const selector = {value:'agent360',dataset:{},addEventListener:(_, handler) => listeners.set('#ticket-browser', handler)};
 const context = vm.createContext({
+  status:{},
   cleanTicketChat:{ticket_id:'5123456',running:false}, activeTicket:'5123456',
   runInFlight:false, selectedXaRoute:null, workflowMode:{value:'zendesk'},
   syncXaTools() {},
-  document:{querySelector:selector => ({addEventListener:(_, handler) => listeners.set(selector, handler)})},
-  runRequest:(query, action, payload) => runs.push({query, action, payload}),
+  document:{querySelector:id => id==='#ticket-browser' ? selector : ({addEventListener:(_, handler) => listeners.set(id, handler)})},
+  runRequest:(query, action, payload, _, options) => runs.push({query, action, payload, options}),
   data:{ticket_id:'5123456'},
   refreshDrafts:{addEventListener:(_, handler) => listeners.set('update-drafts', handler)},
 });
 vm.runInContext(html.slice(html.indexOf('      function ticketReplyCheckQuery('),
   html.indexOf('      function startTicketFromEntry(')), context);
 for (const [start, end] of [
-  ["      document.querySelector('#ticket-check').addEventListener", "      document.querySelector('#ticket-leave').addEventListener"],
+  ["      const checkBrowser =", "      document.querySelector('#ticket-leave').addEventListener"],
   ["        document.querySelector('#clean-session-draft').addEventListener", "        document.querySelector('#history-filters').addEventListener"],
   ["            refreshDrafts.addEventListener", '            output.append(refreshDrafts);'],
 ]) {
@@ -42,6 +44,19 @@ assert.equal(runs.length, 2, 'One model request per explicit revision click');
 listeners.get('#ticket-check')();
 assert.match(runs.at(-1).query, /^Check for new replies/);
 assert.match(runs.at(-1).query, /for the latest activity/);
+assert.equal(runs.at(-1).options.trialTicket, null);
+selector.value='gumloop';
+listeners.get('#ticket-browser')();
+listeners.get('#ticket-check')();
+assert.equal(runs.at(-1).options.trialTicket, '5123456');
+assert.equal(selector.value,'agent360');
+assert.equal(runs.at(-1).payload.browser_trial, undefined);
+selector.value='gumloop';
+listeners.get('#ticket-browser')();
+context.activeTicket='5123457';
+listeners.get('#ticket-check')();
+assert.equal(runs.length,4,'A stale selection never switches targets');
+context.activeTicket='5123456';
 const count = runs.length;
 context.runInFlight = true;
 for (const handler of listeners.values()) handler();

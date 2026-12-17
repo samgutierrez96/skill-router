@@ -17,7 +17,7 @@ def _actor(api):
     return api._request('GET', '/api/v2/users/me.json').get('user')
 
 
-def draft_access(number, *, ticket=None, api_factory=None):
+def draft_access(number, *, ticket=None, api_factory=None, solved_note_requester=None):
     """Fresh, exact ownership check for drafting; no names, comments or writes."""
     number = ticket_id(number)
     unknown = {'ownership':'unknown', 'draft_allowed':False,
@@ -28,7 +28,11 @@ def draft_access(number, *, ticket=None, api_factory=None):
             ticket = api._request('GET', f'/api/v2/tickets/{number}.json').get('ticket')
         if not isinstance(ticket, dict) or ticket_id(ticket.get('id')) != number:
             return unknown
-        if ticket.get('status') not in {'new','open','pending','hold'}:
+        if solved_note_requester is not None:
+            if (type(solved_note_requester) is not int or solved_note_requester <= 0
+                    or ticket.get('requester_id') != solved_note_requester or ticket.get('status') != 'solved'):
+                return {**unknown,'draft_blocker':'The continuing ticket or requester changed. Review it again before drafting a note.'}
+        elif ticket.get('status') not in {'new','open','pending','hold'}:
             return {'ownership':'unknown', 'draft_allowed':False,
                     'draft_blocker':'This ticket is no longer active. No draft was started.'}
         owner = ticket.get('assignee_id')
@@ -42,8 +46,15 @@ def draft_access(number, *, ticket=None, api_factory=None):
                 or actor.get('suspended') is True):
             return unknown
         if owner != actor['id']:
-            return {'ownership':'elsewhere', 'draft_allowed':False,
-                    'draft_blocker':'Assigned elsewhere · Viewing only. Reply drafting is unavailable while another agent owns this ticket.'}
+            blocked={'ownership':'elsewhere', 'draft_allowed':False,
+                     'draft_blocker':'Assigned elsewhere · Viewing only. Reply drafting is unavailable while another agent owns this ticket.'}
+            # Identity evidence only. This never enables normal drafting or grants write access.
+            if (type(ticket.get('requester_id')) is int and ticket['requester_id']>0
+                    and type(ticket.get('group_id')) is int and ticket['group_id']>0
+                    and isinstance(ticket.get('updated_at'),str) and ticket['updated_at']):
+                blocked['note_assignment']={'ticket_id':number,'actor_id':actor['id'],
+                    **{key:ticket[key] for key in ('requester_id','assignee_id','group_id','status','updated_at')}}
+            return blocked
         return {'ownership':'yours', 'draft_allowed':True}
     except (ReviewUnavailable, TypeError, AttributeError):
         return unknown

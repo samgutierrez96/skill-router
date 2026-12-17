@@ -33,6 +33,25 @@
 #workflow-panel[data-placement="overview"] .workflow-links { display:flex; flex-wrap:wrap; gap:6px 16px; margin:8px 0 0; }
 #workflow-panel[data-placement="overview"] .workflow-links a { font-size:12px; color:var(--link-color,#0040E6); }
 #workflow-panel[data-placement="overview"] #workflow-form { display:none; }
+/* Reuse the escalation overview for the draft and its later link check.
+   The optional link input is still the original guarded reply form. */
+#workflow-panel[data-placement="overview"]:is([data-draft-handoff="ready"],[data-draft-handoff="retry"]) > h2 {
+  min-width:0; overflow-wrap:anywhere; line-height:1.7;
+}
+#workflow-panel[data-placement="overview"] > h2 a { text-decoration:none; }
+#workflow-panel[data-placement="overview"] > h2 a:hover .channel-chip { text-decoration:underline; }
+#workflow-panel[data-placement="overview"]:is([data-draft-handoff="ready"],[data-draft-handoff="retry"]) #workflow-buttons {
+  justify-self:end; align-self:center;
+}
+#workflow-panel[data-placement="overview"][data-draft-handoff="ready"] #workflow-context:has(#workflow-message:empty):has(#workflow-links:empty) { display:none; }
+#workflow-panel[data-placement="overview"][data-draft-handoff="retry"] #workflow-context { grid-row:2; }
+#workflow-panel[data-placement="overview"][data-draft-handoff="retry"] #workflow-form:not([hidden]) {
+  grid-column:1 / -1; display:grid; margin:0; padding:0; border:0; box-shadow:none; background:transparent;
+}
+#workflow-panel[data-draft-handoff="retry"] #workflow-help,
+#workflow-panel[data-draft-handoff="retry"] #workflow-form:not(:has(details[open])) .workflow-submit-row { display:none; }
+#workflow-panel[data-draft-handoff="retry"] #workflow-answer-details summary { display:block; padding:0; }
+#workflow-panel[data-draft-handoff="retry"] #workflow-reply-status { grid-column:1 / -1; }
 .conversation-body > #workflow-panel[data-placement="overview"][data-layout="actions"] { position:sticky; top:0; z-index:4; box-shadow:0 3px 10px #0000000D; }
 .conversation-body > .ticket-email-next { margin:0 0 16px; padding:12px 16px; gap:8px 16px; }
 .conversation-body > .ticket-email-next button { min-height:40px; padding:8px 14px; border-radius:6px; font-size:13px; font-weight:500; }

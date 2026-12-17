@@ -288,7 +288,7 @@ def requester_author_ids(ticket, comments, requester_name='', resolve_users=None
     return accepted
 
 
-def read_ticket(number, reader=None):
+def read_ticket(number, reader=None, *, solved_note_requester=None):
     number = ticket_id(number)
     read = reader or client.call
     preview_api = None
@@ -314,6 +314,7 @@ def read_ticket(number, reader=None):
     # Local import avoids the read-transport/status module dependency cycle.
     import zendesk_status
     item.update(zendesk_status.draft_access(number, ticket=ticket,
+        **({'solved_note_requester':solved_note_requester} if solved_note_requester is not None else {}),
         api_factory=(lambda: preview_api) if preview_api is not None else None))
     comments, remaining = [], 24000
     for row in reversed(rows[-12:]):

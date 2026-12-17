@@ -33,6 +33,9 @@ export class RouterGumloopPilot {
     if (agent.id !== this.deployment.agentId || agent.version !== this.deployment.agentVersion
         || agent.model_name !== this.deployment.modelName
         || hash !== this.deployment.promptSha256) throw Error('Worker version, model or instructions changed; reconcile its contract before a paid run');
+    if (this.deployment.workerContract.automaticInboxDrafts === true &&
+        (!agent.system_prompt.includes('ROUTER_INBOX_READ_ONLY_V1') || /no automatic runs/i.test(agent.system_prompt)))
+      throw Error('This worker does not permit automatic inbox reads. No job submitted.');
     this.workerVerified=true;
   }
   async read(input,{reuse=null,sourceRevision=this.sourceRevision,...options}={}) {

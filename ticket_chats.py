@@ -13,6 +13,7 @@ from workflow_feedback import recover_format_error, is_ticket_draft_edit, TICKET
 import conversation_snapshot
 import ticket_actions
 import ticket_note_status
+import inbox_browser
 
 
 # Draft-only turns keep every evidence gate without inheriting global high effort.
@@ -28,6 +29,10 @@ DRAFT_TIMEOUT_SECONDS = 600
 # older evidence separately, even when the customer message has not changed.
 DRAFT_EVIDENCE_MAX_AGE = 60
 REVIEW_MAX_AGE = 30
+
+
+class TicketContextChanged(ValueError):
+    """The selected ticket version no longer authorizes the combined request."""
 
 
 def validate_automatic_review(number, query, review, incoming_id, *, allow_expired=False):
@@ -269,6 +274,8 @@ class TicketChats:
         draft = latest_draft(item['turns'])
         result['draft_binding'] = draft_binding(item['ticket_id'], draft)
         result['draft_incoming_id'] = (draft or {}).get('incoming_id')
+        if draft and draft.get('inbox_browser'):
+            result['inbox_browser'] = copy.deepcopy(draft['inbox_browser'])
         result['automatic_draft_incoming_ids'] = list(dict.fromkeys(
             request['metadata']['automatic_incoming_id'] for request in item.get('requests', {}).values()
             if type(request.get('metadata', {}).get('automatic_incoming_id')) is int))
@@ -440,7 +447,7 @@ class TicketChats:
                 cached.update(correction_save=copy.deepcopy(receipt), draft_first=True)
             self._save()
 
-    def execute(self, number, query, runner, *, request_id, metadata=None, instruction_mode=None, source_revision=None, reply_check=False, draft_change=None, draft_edit=False, context_only=False, review_snapshot=None, automatic_incoming_id=None, expected_context_version=None, ticket_action=None):
+    def execute(self, number, query, runner, *, request_id, metadata=None, instruction_mode=None, source_revision=None, reply_check=False, draft_change=None, draft_edit=False, context_only=False, review_snapshot=None, automatic_incoming_id=None, expected_context_version=None, ticket_action=None, automatic_selector=None):
         if ticket_action and (reply_check or draft_edit or context_only or draft_change is not None or automatic_incoming_id is not None):
             raise ValueError('A ticket action cannot share a draft-only execution lane.')
         if ticket_action:
@@ -467,7 +474,7 @@ class TicketChats:
                     raise ValueError('This request ID belongs to a different message.')
                 return copy.deepcopy(previous.get('response') or {'status':'error', 'message':'This request was already submitted. Check this ticket before continuing.'})
             if expected_context_version is not None and expected_context_version != self._context_version(item):
-                raise ValueError('The original ticket context changed before drafting. Saved work is preserved; review it before requesting an update.')
+                raise TicketContextChanged('The original ticket context changed before drafting. Saved work is preserved; review it before requesting an update.')
             if metadata and metadata.get('correction_requested') and not item.get('session_id'):
                 raise ValueError('Open the existing ticket draft before correcting it.')
             if item['running']:
@@ -526,6 +533,14 @@ class TicketChats:
             if not isolated and not ticket_action and item['interrupted'] and not item['session_id']:
                 raise ValueError('This ticket was interrupted before its conversation was saved. Verify its latest state in Zendesk before continuing in the Zendesk project.')
             check_key = f'{"context-v1" if context_only else "edits-v2" if draft_edit else "drafts-v4"}:{instruction_mode}:{source_revision}'
+            assignment = None
+            if automatic_incoming_id is not None and automatic_selector is not None:
+                assignment = automatic_selector(item, self.items)
+                if assignment:
+                    check_key += ':inbox:' + assignment['revision'] + ':' + assignment['provider']
+            if (metadata or {}).get('browser_trial') == 'gumloop':
+                # Keep the same saved history, never the other transport's live session.
+                check_key += ':gumloop'
             session = item.get('reply_check_sessions', {}).get(check_key) if isolated else item['session_id']
             checkpoint = item.get('draft_context_checkpoints', {}).get(check_key, {})
             count = checkpoint.get('turn_count', 0)
@@ -551,6 +566,9 @@ class TicketChats:
                 session = action_session.get('session_id')
                 request_query = ticket_actions.envelope(number, query, ticket_action, item)
             item['running'] = True
+            if assignment:
+                item['browser_assignment'] = assignment
+                assignment = {**assignment, 'group':'followup' if prior_draft else 'initial'}
             item['requests'][request_id] = {'query':query, 'metadata':metadata or {}}
             item['turns'].append({'role':'user', 'text':query, 'at':time.time(), 'request_id':request_id})
             self._save()
@@ -558,6 +576,7 @@ class TicketChats:
             # action-bearing session. Retain independent check handles by revision.
             # Do not resume the earlier check-only conversation, which explicitly
             # prohibited drafts. Preserve those handles under their existing keys.
+        draft_start = time.monotonic()
         try:
             result = dict(runner(request_query, session))
             session_id = result.pop('session_id', None)
@@ -572,6 +591,9 @@ class TicketChats:
         except Exception:
             session_id = session
             result = {'status':'error', 'message':'Ticket interrupted. Verify its latest state before continuing; do not repeat any completed action.'}
+        if assignment:
+            result['inbox_browser'] = inbox_browser.measure(
+                result, assignment, round((time.monotonic()-draft_start)*1000))
         with self.lock:
             if ticket_action:
                 item.setdefault('ticket_action_sessions', {})[ticket_action['origin_request_id']] = {
@@ -610,9 +632,11 @@ class TicketChats:
                                   'draft_edit_draft':bool(result.get('draft_edit_draft')),
                                   'reply_check_draft':bool(result.get('reply_check_draft')), 'at':time.time(),
                                   'request_id':request_id, 'context_only':context_only,
+                                  **({'inbox_browser':result['inbox_browser']} if assignment else {}),
                                   **({'ticket_action':copy.deepcopy(result['ticket_action'])} if ticket_action else {}),
                                   'draft_evidence':copy.deepcopy(reuse_evidence) if (
                                       reply_check and draft_change is None and result.get('reply_check_draft')
+                                      and not result.get('browser_trial')
                                       and not result.get('needs_input') and not result.get('blockers')
                                       and (result.get('correction_save') or {}).get('status') in {None, 'not_applicable'}) else None,
                                   'incoming_id':incoming_id if reply_check and type(incoming_id) is int and incoming_id > 0

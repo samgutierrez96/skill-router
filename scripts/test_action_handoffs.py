@@ -14,11 +14,92 @@ RESTRICTION = 'mcp_externally_shared_channel_restricted'
 FORMATTED_HANDOFF = ('Profile contact cleanup is verified. The connector rejected sending to '
                      '#synthetic-escalations. A draft is saved in the existing thread, not sent. '
                      'Send it, then click **Post it**. The OpsHub note remains unposted.')
+MANUAL_HANDOFF = ('Draft ready in [#synthetic](https://example.invalid/archives/C123). '
+                  'Slack blocked automatic sending. Send manually, then click **Post it** '
+                  'to complete the OpsHub note.')
 
 
 class ActionHandoffTests(unittest.TestCase):
+    def test_server_handoff_survives_wording_changes_and_rejects_other_decisions(self):
+        for index, question in enumerate(('Please paste the link to the sent Slack message.',
+                        'Could you share the Slack permalink?', 'Which customer called?',
+                        'Please paste the Slack message link and confirm the caller.')):
+            with self.subTest(question=question), tempfile.TemporaryDirectory() as folder:
+                path=Path(folder)/'fixture.json'
+                flows=escalations.Workflows(path)
+                url='https://example.slack.com/archives/CSYNTHETIC'
+                draft={'draft_id':'d1','draft_url':url}
+                first=flows.execute('Synthetic draft',lambda *args:{
+                    'status':'finished','session_id':'s1','result':'[Draft in #example]('+url+')',
+                    'escalation_evidence':{'draft':draft}},request_id='draft')
+                handle=first['workflow_id']
+                handoff=first['workflow']['draft_handoff']
+                self.assertEqual((handoff['action'],handoff['channel']),('manual_send','#example'))
+                next_step=flows.execute('Post OpsHub note',lambda *args:{
+                    'status':'finished','session_id':'s2','result':question},action='post_note',
+                    workflow_id=handle,request_id='checked')
+                handoff=next_step['workflow']['draft_handoff']
+                self.assertEqual(handoff['action'],'verify_delivery' if index<2 else 'input_required')
+                self.assertEqual(handoff['channel'],'#example')
+                reopened=escalations.Workflows(path)
+                saved={'workflow_id':handle,'turns':[{'request_id':'checked','result':'Reformatted status.'}]}
+                calls=[]
+                def checked(*args):
+                    calls.append(args[1])
+                    return {'status':'finished','result':'Please provide the caller name.', 'session_id':'s3'}
+                reopened.execute('post it',checked,action='reply',workflow_id=handle,
+                                 request_id='next',saved_context=saved)
+                self.assertEqual(calls,['post_note'] if index<2 else [])
+
+    def test_manual_send_after_an_early_post_can_check_again_without_sending(self):
+        from test_escalation_saved_completion import native, URL
+        prompt = ("I couldn’t verify the submitted Slack message. Please paste its permalink "
+                  "so I can post the missing note. Nothing was sent or posted.")
+        for action, command in [('post_note', 'Post OpsHub note'), ('reply', 'post it')]:
+            with self.subTest(action=action), tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / 'workflows.json'
+                flows = escalations.Workflows(path)
+                first = flows.execute('send and post it', lambda *args: {
+                    'status':'finished','session_id':'session','result':MANUAL_HANDOFF,
+                    'blockers':['slack_channel_restricted'],
+                    'escalation_evidence':{'draft':{'draft_id':'synthetic-draft'}}}, request_id='first')
+                handle = first['workflow_id']
+                self.assertTrue(first['workflow']['draft_id'])
+                early = flows.execute('Post OpsHub note', lambda *args:{
+                    'status':'finished','session_id':'session','result':prompt},
+                    action='post_note',workflow_id=handle,request_id='early')
+                self.assertEqual(early['workflow']['stage'],'needs_input')
+                self.assertEqual(early['workflow']['draft_id'],'synthetic-draft')
+                flows = escalations.Workflows(path)
+                original = copy.deepcopy(flows.items[handle])
+                for changes in [{'question':prompt+' Which caller?'}, {'question':'Please provide the customer link.'},
+                                {'draft_id':''}, {'workflow_ticket':True}, {'blocker_code':'opshub_auth_expired'},
+                                {'question':prompt+'\n- Send again\n- Hold'}, {'note_revision_pending':True}]:
+                    flows.items[handle] = copy.deepcopy(original)
+                    flows.items[handle]['state'].update(changes)
+                    flows.execute(command,lambda *a:self.fail('Independent gate was skipped'),
+                        action=action,workflow_id=handle,request_id='negative-'+str(len(flows.requests)))
+                flows.items[handle] = original
+                calls = []
+                def finish(*args):
+                    calls.append(args[:3])
+                    return {**native(), 'status':'finished', 'session_id':'session'}
+                saved = {'workflow_id':handle,'turns':[{'query':'post it','result':
+                    "No matching CONTACT note exists on [Alex’s OpsHub profile](https://example.invalid).\n\n"+prompt}]}
+                done = flows.execute(command,finish,action=action,workflow_id=handle,request_id='after-send',
+                                     saved_context=saved)
+                self.assertEqual(len(calls),1)
+                self.assertEqual(calls[0][1:],('post_note',None))
+                self.assertIn('Post only the missing matching note',calls[0][0])
+                self.assertIn('do not send Slack',calls[0][0])
+                self.assertEqual(done['workflow']['stage'],'complete')
+                self.assertEqual(done['workflow']['slack_url'],URL)
+                flows.execute(command,finish,action=action,workflow_id=handle,request_id='after-send')
+                flows.execute(command,finish,action=action,workflow_id=handle,request_id='late')
+                self.assertEqual(len(calls),1)
+
     def test_named_channel_handoffs_are_not_missing_facts(self):
-        for text in (HANDOFF, FORMATTED_HANDOFF,
+        for text in (HANDOFF, FORMATTED_HANDOFF, MANUAL_HANDOFF,
                      'Send it, then click __Post it__.',
                      'Send it, then click **`Post it`**.',
                      'Send the saved Slack message in `#synthetic-escalations`, then click “Post it”.',
@@ -37,6 +118,8 @@ class ActionHandoffTests(unittest.TestCase):
             self.assertIn(question.replace('\n\n', '\n'), parsed)
             self.assertNotIn('then say', parsed)
         for text in ('Please send the caller customer-page link.',
+                     'Please send manually, then confirm the caller.',
+                     'Send manually, then click **Post it**?\n- Yes\n- No',
                      'Please send the existing draft after confirming which caller is correct.',
                      'Send the draft, then say Post it?\n- Yes\n- No',
                      'Send the draft, then click **Post it**?\n- Yes\n- No'):
@@ -87,13 +170,43 @@ class ActionHandoffTests(unittest.TestCase):
                                   action='post_note', request_id='explicit-post')
                     self.assertEqual(len(calls), 1 if question else 2, 'Duplicate requests never replay')
 
+    def test_saved_manual_instruction_can_complete_once_with_verified_receipts(self):
+        from test_escalation_saved_completion import native, URL
+        for action, query in (('post_note', ''), ('reply', 'post it')):
+            with self.subTest(action=action):
+                flows = escalations.Workflows()
+                first = flows.execute('Synthetic escalation', lambda *args: {
+                    'status':'finished', 'session_id':'retained-session', 'result':MANUAL_HANDOFF},
+                    request_id='original')
+                handle = first['workflow_id']
+                self.assertNotEqual(first['workflow']['stage'], 'needs_input')
+                # An earlier typed attempt stored the instruction as a question.
+                flows.items[handle]['state'].update(stage='needs_input', question=MANUAL_HANDOFF)
+                calls = []
+                def finish(*args):
+                    calls.append(args[:3])
+                    return {**native(), 'status':'finished', 'session_id':'retained-session'}
+                done = flows.execute(query, finish, workflow_id=handle, action=action, request_id='post')
+                self.assertEqual(done['workflow']['stage'], 'complete')
+                self.assertEqual(done['workflow']['slack_url'], URL)
+                self.assertTrue(done['workflow']['posted_note']['note_id'])
+                self.assertFalse(flows.items[handle].get('sent_slack_urls'))
+                flows.execute(query, finish, workflow_id=handle, action=action, request_id='again')
+                self.assertEqual(calls, [('post it', 'post_note', 'retained-session')])
+
     def test_typed_post_survives_formatted_handoff_after_read_only_status(self):
+        for handoff in (FORMATTED_HANDOFF, MANUAL_HANDOFF):
+            with self.subTest(handoff=handoff):
+                self.check_typed_post(handoff)
+
+    def check_typed_post(self, handoff):
         flows = escalations.Workflows()
         first = flows.execute('Synthetic caller +1 202-555-0110; escalate to Alex Example',
             lambda *args: {'status':'finished', 'session_id':'retained-session',
-                          'result':FORMATTED_HANDOFF}, request_id='initial')
+                          'result':handoff}, request_id='initial')
         handle = first['workflow_id']
-        flows.items[handle]['state'] = {'stage':'needs_input', 'question':FORMATTED_HANDOFF}
+        flows.items[handle]['state'] = {'stage':'needs_input', 'question':handoff,
+            'message':'Answer the remaining question below to continue this same escalation.'}
         calls = []
         reply = flows.execute('post it', lambda *args: calls.append(args) or {
             'status':'finished', 'session_id':'retained-session',

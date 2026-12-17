@@ -39,8 +39,8 @@ try{
   await page.evaluate(()=>showRequest('synthetic-blocker'));
   await page.waitForFunction(()=>requestRuns.noteChecks?.get('synthetic-blocker')?.state==='not_prepared');
   await page.locator('#query').fill('Unsent operator follow-up');
-  assert.equal(await page.locator('#workflow-heading').innerText(),'Unfinished escalation');
-  assert.equal(await page.getByRole('button',{name:'Continue unfinished work',exact:true}).isVisible(),true);
+  assert.equal(await page.locator('#workflow-heading').innerText(),'Escalation needs attention');
+  assert.equal(await page.getByRole('button',{name:'Try Again',exact:true}).isVisible(),true);
   assert.match(await page.locator('#output').innerText(),/merge helper could not validate its pane/);
   assert.equal(await page.getByRole('button',{name:'Verify current state',exact:true}).count(),0,
     'A known helper prerequisite failure must not masquerade as an unknown posting outcome');

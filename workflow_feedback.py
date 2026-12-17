@@ -48,6 +48,9 @@ def ticket_draft_recovery(query, *, _wrapped=False):
             return correction[1] if isinstance(json.loads(correction[2]), str) else None
         except (ValueError, TypeError, RecursionError):
             return None
+    # The inline "Revise reply & internal note" control adds this fixed
+    # footer after the quoted JSON. Never strip arbitrary trailing requests.
+    query = query.removesuffix('\nDo not save or change instructions. This recovery updates drafts only.')
     match = re.fullmatch(
         r'Revise the customer reply and internal note for ticket #(\d{5,15}) '
         r'using my saved corrections and the existing draft\. '

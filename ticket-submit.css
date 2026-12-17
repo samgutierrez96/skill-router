@@ -25,7 +25,7 @@
 #output .copy-card[role="tabpanel"] .copy-card-header { justify-content:flex-end; }
 @media(max-width:640px) { #output .ticket-completion { padding:18px; } #output .ticket-completion h2 { font-size:21px; } }
 .ticket-submit-sent { margin:16px 0; padding:12px 14px; border:1px solid var(--border-strong,#DEDAD7); border-radius:8px; background:var(--surface,#FFFFFF); color:var(--text-strong,#21201F); font-size:13px; }
-.ticket-submit-panel [hidden] { display:none !important; }
+.ticket-submit-panel[hidden], .ticket-submit-panel [hidden] { display:none !important; }
 .ticket-submit-header { display:flex; align-items:flex-start; justify-content:space-between; gap:20px; }
 .ticket-submit-header > div:first-child { min-width:0; }.ticket-submit-header p { margin:0; max-width:470px; color:var(--text-muted,#736D68); font-size:13px; }
 .ticket-submit-toolbar { display:flex; flex:none; align-items:baseline; gap:8px; flex-wrap:wrap; justify-content:flex-end; }

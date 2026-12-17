@@ -1,5 +1,47 @@
 # Related-ticket merge-review discovery
 
+## Private notes on another agent's continuing ticket, December 14, 2026
+
+An exact verified merge can refresh the private note and show Disposition
+without taking over the destination. The ordinary reply guard stays in force.
+The old assignment refusal is eligible once on selection only if no earlier
+draft turn or submission exists. The requester, operator, owner, group, ticket
+status and update stamp must still match at execution and approval. The note
+is bound to the saved draft lineage. No customer reply, attachment, reassignment
+or standalone status change is allowed in this path. Active destinations may
+explicitly choose Solved in the same reviewed note update; Solved destinations
+keep status. Zendesk still decides whether the operator can write. Denials
+are visible, not retried, and never treated as receipts.
+
+Exercise the assigned destination with `MERGED_THREAD_KIND=internal_note` and
+`MERGED_ASSIGNED_ELSEWHERE=1` in the merged-thread fixture. Add
+`MERGED_ACTIVE=1` to exercise an explicitly selected note plus solve.
+
+## Continuing-ticket review, December 14, 2026
+
+After verification or explicit selection of an unfinished verified merge,
+Router refreshes both destination drafts once. This includes a saved handoff
+refused by the old Solved preflight before any drafting turn. The server
+checks the exact pair, original saved context and receipt revision before
+claiming the draft. History listing and polling do not initiate drafting.
+An uncertain attempt, unrelated blocker or completed decision is not retried.
+Late results cannot navigate a different ticket or view.
+
+The normal destination tabs, Disposition and Review submission are shown
+directly, with the internal note selected when no customer reply is needed.
+Solved alone does not suppress warranted customer copy; sending it requires
+separate reopening approval. Posting a note while keeping Solved requires
+the exact continuing requester, current ownership checks, and a fresh note
+bound to the merge and destination draft version. Only local edits descending
+from that draft qualify. Final approval rechecks the binding and existing live
+ticket fingerprint. This exception permits neither a public reply nor status
+or assignment changes. Ordinary solved tickets and closed sources remain
+ineligible. No-response is a local choice, not a note receipt.
+
+Synthetic coverage: `test_merge_followup.py`, `test_ticket_draft_access.py`,
+`test_merge_followup.mjs` and both modes of `test_merged_ticket_thread.mjs`
+(`MERGED_THREAD_KIND=internal_note` for the saved Solved case).
+
 ## Reviewed different-requester completion, December 8, 2026
 
 Router protocol 4 opts into the configured connector's requester review without

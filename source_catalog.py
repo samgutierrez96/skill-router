@@ -18,6 +18,10 @@ ROUTES = {'zendesk': 'zendesk-record-retrieval', 'xa-notes': 'xa-notes',
 SHARED_KNOWLEDGE = {'company-knowledge-update', 'kb-answer-for-callers'}
 
 
+class InventoryPending(ValueError):
+    """Both copies agree but distribution metadata has not caught up."""
+
+
 def digest(text):
     return hashlib.sha256(text.encode('utf-8')).hexdigest()
 
@@ -88,13 +92,37 @@ class SourceCatalog:
         channels = list(dict.fromkeys(re.findall(r'`(#[a-z0-9][a-z0-9_-]{0,79})`', section[1])))
         if not channels or len(channels) > 40:
             raise ValueError('The escalation destination directory could not be verified.')
-        return {'destinations':channels, 'source_verified':True, 'source_revision':digest(owner['text'])}
+        # A receipt can identify a channel without naming it. Only explicit,
+        # unambiguous name/ID pairs in the verified directory can label it.
+        labels = {}
+        for name, channel_id in re.findall(r'`(#[a-z0-9][a-z0-9_-]{0,79})`\s+`([CG][A-Z0-9]+)`', section[1]):
+            labels.setdefault(channel_id, set()).add(name)
+        verified = {key:next(iter(names)) for key,names in labels.items() if len(names) == 1}
+        # Only present named intake forms whose channel ID is independently
+        # mapped in the same registered source. No default destination.
+        forms = {}
+        for name,ident,title in re.findall(
+                r'^- `(#[a-z0-9_-]+)`(?: \(`([CG][A-Z0-9]+)`\))? — \*\*([^*\n]{1,80})\*\*(?: ticket)?[:.]',
+                owner['text'], re.M):
+            ids = [key for key,value in verified.items() if value == name]
+            if len(ids) == 1 and (not ident or ids == [ident]):
+                forms[name] = {'id':ids[0], 'title':title}
+                schema = re.search(re.escape('**'+title+'** ticket:') + r'\s*([^.]{1,500})\.',owner['text'])
+                if schema:
+                    labels_in_order = re.findall(r'`([^`\n]{1,120})`',schema[1])
+                    if labels_in_order:
+                        forms[name]['fields'] = labels_in_order
+        return {'destinations':channels, 'source_verified':True, 'source_revision':digest(owner['text']),
+                'channel_labels':verified, **({'ticket_forms':forms} if forms else {})}
 
-    def runtime_snapshot(self, package):
+    def runtime_snapshot(self, package, *, draft_lookup=False):
         """Version shared runtime dependencies without inventing editable owners."""
-        if package not in {'browser-navigation', 'agent-verification', 'opshub-context'}:
+        if package not in {'browser-navigation', 'agent-verification', 'xa-admin-account-merge', 'opshub-context'}:
             raise ValueError('Unknown shared runtime dependency.')
-        result = self._snapshot(package, package, include_code=True)
+        if draft_lookup and package != 'opshub-context':
+            raise ValueError('Only draft lookup guidance supports a read-only snapshot.')
+        result = self._snapshot(package, package, include_code=True,
+                                allow_stale_markdown=draft_lookup)
         if not any(item['record'].get('destination') == f'skills/{package}/SKILL.md'
                    for item in result.values()):
             raise ValueError('Shared runtime ownership is not registered.')
@@ -111,7 +139,8 @@ class SourceCatalog:
             raise ValueError('The note-completion owner is not registered unambiguously.')
         return result
 
-    def _snapshot(self, route, package, *, include_code=False, require_inventory_hash=True):
+    def _snapshot(self, route, package, *, include_code=False, require_inventory_hash=True,
+                  allow_stale_markdown=False):
         if not package or (route in ROUTES and route not in self.registry):
             raise ValueError('Choose a supported workflow for this source correction.')
         result = {}
@@ -132,8 +161,9 @@ class SourceCatalog:
             canonical = read_regular(destination, self.repository)
             if canonical != self.packaged(record, text):
                 raise ValueError(f'Conflicting active and canonical copies. Reconcile before saving: {source} and {destination}')
-            if require_inventory_hash and digest(canonical) != record['sha256']:
-                raise ValueError(f'Canonical inventory hash is stale. Reconcile before saving: {destination}')
+            if (require_inventory_hash and digest(canonical) != record['sha256']
+                    and not (allow_stale_markdown and source.suffix == '.md')):
+                raise InventoryPending(f'Canonical inventory hash is stale. Reconcile before saving: {destination}')
             if str(source) in result or any(item['canonical_path'] == str(destination) for item in result.values()):
                 raise ValueError('Ambiguous duplicate ownership in the source inventory. Nothing can be saved.')
             result[str(source)] = {'route':route, 'relative':record['source'], 'text':text,

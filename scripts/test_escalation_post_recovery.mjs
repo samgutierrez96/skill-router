@@ -12,7 +12,8 @@ const messages={
   legacy:'The saved note could not be completed directly. No note was posted. Use Verify current state to resolve the missing or changed evidence.',
   stale:'This posting view is stale. Reopen the current saved escalation before posting.',
   current:'The sent Slack message could not be verified. No note was posted. Use Verify current state.',
-  recoverable:'The sent Slack message could not be verified. No note was posted. Use Verify current state.',
+  recoverable:'Connector access could not be established. The saved note could not be completed directly. No note was posted. Use Verify current state to resolve the missing or changed evidence.',
+  lookup:'The sent Slack message could not be verified. No note was posted. Use Verify current state.',
   attempted:'The note-posting outcome is unconfirmed. Use Verify current state before retrying.',
   ordinary:'Blocked: Required property evidence is unavailable.'
 };
@@ -20,10 +21,18 @@ const stamp=Date.now();
 const runs=Object.entries(messages).map(([id,message],i)=>({id,route:'xa-quick-slack',workflowId:'synthetic-'+id,
   state:'finished',createdAt:stamp+i,updatedAt:stamp+i,seenAt:stamp+i,query:'Synthetic caller +1 202-555-0123; escalate to Example Advisor.',
   data:{status:'partial',route:'xa-quick-slack',workflow_id:'synthetic-'+id,result:note+'\n\nBlocked: '+message,
-    ...(['current','recoverable','attempted'].includes(id)?{post_recovery_required:true}:{}),
-    ...(['recoverable','attempted'].includes(id)?{post_completion_failure:{phase:'slack_verification',write_attempted:id==='attempted'}}:{}),
+    ...(['current','recoverable','lookup','attempted'].includes(id)?{post_recovery_required:true}:{}),
+    ...(['recoverable','lookup','attempted'].includes(id)?{execution_mode:'direct-post-completion',
+      post_completion_failure:{phase:id==='lookup'?'slack_verification':'connector_access',write_attempted:id==='attempted'}}:{}),
     workflow:{stage:'blocked',message,draft_id:'synthetic-draft-'+id,draft_url:'https://example.invalid/slack',blocker_code:'reported_blocker',
-      ...(['recoverable','attempted'].includes(id)?{post_completion_version:'synthetic-version'}:{})}}}));
+      ...(['recoverable','lookup','attempted'].includes(id)?{post_completion_version:'synthetic-version'}:{})}}}));
+for(const id of ['recoverable','attempted']){
+  const prior=structuredClone(runs.find(run=>run.id===id));
+  prior.id='draft-'+id;prior.createdAt=prior.updatedAt=stamp-1;
+  prior.data={status:'finished',route:prior.route,workflow_id:prior.workflowId,result:note,
+    workflow:{...prior.data.workflow,stage:'drafted',blocker_code:'',message:'Slack draft ready.'}};
+  runs.unshift(prior);
+}
 const snapshot=JSON.stringify(runs);
 let finishPost;
 const server=createServer(async(req,res)=>{
@@ -76,13 +85,18 @@ try{
   })));
   for(const theme of ['light','dark'])for(const [width,height] of [[1600,772],[1463,697],[900,720],[760,660],[640,500],[390,640],[730,360]]){
     await page.setViewportSize({width,height});await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);
-    for(const id of ['legacy','stale','current','recoverable','attempted','ordinary']){
+    for(const id of Object.keys(messages)){
       await page.evaluate(id=>showRequest(id),id);await page.locator('#query').fill('Unsent synthetic follow-up');
       await page.locator('#composer-size-reset').click();await settle();
       assert.equal(await page.locator('#workflow-form').isVisible(),false,'No fake answer form for an error with no question');
       assert.equal(await page.getByRole('button',{name:/^Post (?:it|OpsHub note)$/}).count(),0,'Recovery never offers an unchecked post');
-      assert.equal(await page.getByRole('button',{name:'Verify current state',exact:true}).count(),['ordinary','recoverable'].includes(id)?0:1,'Unknown or attempted writes retain read-only verification');
-      assert.equal(await page.getByRole('button',{name:'Check and post missing note',exact:true}).count(),id==='recoverable'?1:0,'Only a positively unattempted post offers checked note-only continuation');
+      const recoverable=['recoverable','lookup'].includes(id);
+      assert.equal(await page.getByRole('button',{name:'Verify current state',exact:true}).count(),id==='ordinary'||recoverable?0:1,'Unknown or attempted writes retain read-only verification');
+      assert.equal(await page.getByRole('button',{name:'Check and post missing note',exact:true}).count(),recoverable?1:0,'Only a positively unattempted post offers checked note-only continuation');
+      if(id==='recoverable'){
+        assert.match(await page.locator('#workflow-message').innerText(),/Slack will not be resent/);
+        assert.doesNotMatch(await page.locator('[data-workflow-blocker]').innerText(),/Use Verify current state/);
+      }
       if(id==='ordinary')assert.equal(await page.locator('#workflow-panel').getAttribute('data-layout'),'status');
       const before=await geometry();
       await page.locator('#view-current-thread').click();await settle();
