@@ -20,11 +20,11 @@ const receipt={ticket_id:first,approval_id:'synthetic-sms',state:'unconfirmed',m
   ticket_update_verified:true,comment_id:21,audit_id:100,delivery_state:'sms_webhook_unconfirmed',
   blocker:'Reply and ticket changes verified in Zendesk. SMS handoff is not yet confirmed. Do not resend.'};
 const inbound={id:20,author_id:42,body:'Synthetic question.',public:true,created_at:'2026-12-10T16:00:00Z'};
-let manualSent=false,wrongTicket=false;
+let manualSent=false,wrongTicket=false,history=[],later=[];
 const ticket=id=>({ticket_id:wrongTicket&&id===second?first:id,status:'solved',requester_id:42,
   ownership:'yours',draft_allowed:true,read_only:true,checked_at:Date.now()/1000,
-  customer_author_ids:[42],incoming_id:manualSent?null:20,latest_customer_message:inbound,
-  comments:[inbound,...(manualSent?[{id:21,author_id:43,public:true,body:reply,truncated:false,
+  customer_author_ids:[42],incoming_id:manualSent||later.some(row=>row.public)?null:20,latest_customer_message:inbound,
+  comments:[...history,inbound,...later,...(manualSent?[{id:21,author_id:43,public:true,body:reply,truncated:false,
     created_at:'2026-12-10T16:01:00Z'}]:[])]});
 const server=createServer(async(req,res)=>{
   const path=new URL(req.url,'http://localhost').pathname;
@@ -42,7 +42,7 @@ const server=createServer(async(req,res)=>{
       assert(['options','delivery_options','receipts'].includes(payload.action),'Read-back may never submit or replay a write');
       Object.assign(data,{ticket_id:payload.ticket_id});
       if(payload.action==='options')Object.assign(data,{context:{...context(payload.ticket_id),incoming_id:null},
-        delivery_deferred:true,values:{},system_values:{status:'solved'},saved_actions:payload.ticket_id===first?[receipt]:[]});
+        delivery_deferred:true,values:{},system_values:{status:'solved',assignee_id:44},saved_actions:payload.ticket_id===first?[receipt]:[]});
       else if(payload.action==='delivery_options')Object.assign(data,{form_id:10,context:context(payload.ticket_id)});
       else data.actions=payload.ticket_id===first?[receipt]:[];
     }
@@ -56,7 +56,7 @@ const server=createServer(async(req,res)=>{
 await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
 const origin=`http://127.0.0.1:${server.address().port}`,browser=await chromium.launch({headless:true});
 try{
-  const page=await browser.newPage();page.setDefaultTimeout(8000);page.on('pageerror',error=>errors.push(error.message));
+  const page=await browser.newPage({locale:'en-US',timezoneId:'America/New_York'});page.setDefaultTimeout(8000);page.on('pageerror',error=>errors.push(error.message));
   await page.route('**/*',route=>route.request().url().startsWith(origin+'/')?route.continue():route.abort());
   await page.goto(origin);await page.waitForFunction(()=>TicketReview.instance&&requestRuns.ticketHistory?.length===2);
   await page.evaluate(id=>openTicket(id),first);
@@ -72,7 +72,59 @@ try{
   await page.locator('#query').fill('Preserve this unsent operator input.');
   wrongTicket=true;await page.evaluate(()=>TicketReview.instance.refreshCurrent(true));
   assert.equal(await page.locator('[data-ticket-completion]').count(),0,'Wrong-ticket evidence cannot clear the warning');
-  wrongTicket=false;await page.evaluate(()=>TicketReview.instance.refreshCurrent(true));
+  assert.equal(await page.locator('[data-ticket-reply-history]').count(),0);
+  wrongTicket=false;manualSent=false;
+  history=[{...inbound,id:17,created_at:'2026-12-10T14:00:00Z'},
+    {...inbound,id:18,author_id:43,body:'Earlier public response.',created_at:'2026-12-10T15:01:00Z'}];
+  await page.evaluate(()=>TicketReview.instance.refreshCurrent(true));
+  const notice=page.locator('[data-ticket-reply-history]');
+  await notice.waitFor();
+  assert.match(await notice.innerText(),/Solved in Zendesk · You already replied/);
+  assert.match(await notice.innerText(),/Dec 10.*10:01.*customer followed up/i);
+  assert.match(await notice.innerText(),/this draft/i);
+  assert.equal(await notice.getAttribute('role'),'status');
+  assert.doesNotMatch(await page.locator('#output').innerText(),/customer reply not verified|not sent or posted|reply not sent/i);
+  assert.equal(await page.locator('[data-ticket-completion]').count(),0);
+  assert.deepEqual(await page.evaluate(()=>TicketSubmit.instance.draftDeliveryState().confirmed),[]);
+  assert.equal(await page.locator('#query').inputValue(),'Preserve this unsent operator input.');
+  // A solved ticket can be finished by the assigned agent without sending
+  // the saved draft. A private note or an unknown participant cannot do so.
+  const answer={...inbound,id:22,author_id:44,body:'The assigned agent answered.',created_at:'2026-12-10T16:03:00Z'};
+  for(const change of [{public:false},{author_id:99},{truncated:true},{created_at:'2026-12-10T15:03:00Z'}]){
+    later=[{...answer,...change}];await page.evaluate(()=>TicketReview.instance.refreshCurrent(true));
+    assert.equal(await page.locator('[data-ticket-completion]').count(),0);
+  }
+  for(const author_id of [44,43]){
+    later=[{...answer,author_id}];await page.evaluate(()=>TicketReview.instance.refreshCurrent(true));
+    const complete=page.locator('[data-ticket-completion]');
+    assert.equal(await complete.isVisible(),true,'Solved and answered should show normal completion');
+    assert.match(await complete.innerText(),/✓ Ticket complete.*No further submission is needed/s);
+    assert.equal(await page.locator('[data-ticket-reply-unsent],[data-ticket-reply-history]').count(),0);
+    assert.equal(await page.locator('.ticket-submit-completed h3').innerText(),'✓ Done');
+    assert.equal(await page.locator('[data-next-open]').isVisible(),true);
+    assert.equal(await page.locator('[data-submit-prepare]').isVisible(),false);
+    assert.equal(await page.locator('[data-submit-prepare]').isDisabled(),true);
+    assert.equal(await page.locator('#output .copy-card:visible').count(),0);
+    await complete.getByRole('button',{name:'View previous drafts & context'}).click();
+    assert.equal(await page.locator('.copy-card pre').first().innerText(),reply);
+    assert.deepEqual(await page.evaluate(()=>TicketSubmit.instance.draftDeliveryState().confirmed),[]);
+    await complete.getByRole('button',{name:'Hide previous drafts'}).click();
+    assert.equal(await page.locator('#query').inputValue(),'Preserve this unsent operator input.');
+  }
+  // Loading saved work directly into an already answered conversation must
+  // settle the same way as receiving a later reply while the ticket is open.
+  later=[answer];
+  await page.locator('#query').fill('');
+  await page.reload();await page.waitForFunction(()=>TicketReview.instance&&requestRuns.ticketHistory?.length===2);
+  await page.evaluate(id=>openTicket(id),second);
+  await page.locator('[data-ticket-completion]').waitFor();
+  assert.equal(await page.locator('[data-next-open]').isVisible(),true);
+  assert.equal(await page.locator('[data-submit-prepare]').isVisible(),false);
+  assert.deepEqual(await page.evaluate(()=>TicketSubmit.instance.draftDeliveryState().confirmed),[]);
+  await page.locator('#query').fill('Preserve this unsent operator input.');
+  later=[];await page.evaluate(()=>TicketReview.instance.refreshCurrent(true));
+  assert.equal(await page.locator('[data-ticket-completion]').count(),0,'Unanswered follow-up restores the draft');
+  manualSent=true;await page.evaluate(()=>TicketReview.instance.refreshCurrent(true));
   await page.locator('.ticket-submit-completed').waitFor();
   assert.equal(await page.locator('[data-ticket-reply-unsent],[data-ticket-submission-outcome]').count(),0);
   assert.equal(await page.locator('#query').inputValue(),'Preserve this unsent operator input.');
@@ -86,5 +138,5 @@ try{
   assert.match(await page.locator('[data-ticket-status-summary]').innerText(),/SMS handoff unconfirmed/);
   assert.deepEqual(errors,[]);
   assert.equal(calls.some(row=>row.path==='/api/run'||['submit','prepare','verify'].includes(row.payload.action)),false);
-  console.log('PASS: actual page fresh same-ticket Zendesk read-back, saved-preview/wrong-ticket rejection, Router SMS warning independence, unsent composer preservation; zero actions.');
+  console.log('PASS: standard completion after an operator or assignee response on refresh and reopen, exact draft isolation, unanswered follow-up and SMS guards, composer preservation; zero actions.');
 }finally{await browser.close();server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}

@@ -1,5 +1,18 @@
 /* Receipts remain in place for their original owners; only their display folds. */
 [data-compact-ticket-status] { display:none !important; }
+#draft-navigation .draft-pair-nav { display:flex; align-items:center; flex-wrap:wrap; gap:4px 12px; }
+#draft-navigation .draft-no-reply-notice { flex-basis:100%; margin-top:0; }
+#draft-navigation .ticket-status-summary,
+#draft-navigation .draft-pair-nav > [data-draft-duration] {
+  min-width:0; max-width:100%; margin-left:auto; color:var(--text-muted,#736D68);
+  font-size:12px; line-height:1.5; overflow-wrap:anywhere;
+}
+#draft-navigation .ticket-status-summary { display:flex; align-items:center; justify-content:flex-end; flex-wrap:wrap; gap:2px 8px; }
+#draft-navigation .ticket-status-summary [role="status"] { min-width:0; }
+#draft-navigation .ticket-status-summary details[open] > div { max-height:20dvh; overflow:auto; }
+#draft-navigation .ticket-status-summary details p { margin:2px 0; }
+[data-draft-duration] { font-variant-numeric:tabular-nums; white-space:nowrap; }
+.ticket-status-summary [data-draft-duration]::before { content:"·"; margin-right:8px; }
 #output .ticket-status-summary { grid-column:1 / -1; min-width:0; display:flex; align-items:baseline; flex-wrap:wrap; gap:1px 12px; margin:0 0 10px; padding:4px 12px; border:1px solid var(--border-strong,#DEDAD7); border-radius:8px; background:var(--card-surface,var(--surface,#FAF8F7)); color:var(--text-strong,#21201F); font-size:12px; line-height:1.45; overflow-wrap:anywhere; white-space:normal; }
 #output .ticket-status-summary [role="status"] { display:flex; align-items:baseline; flex:1 1 auto; flex-wrap:wrap; gap:0 8px; min-width:0; }
 .ticket-status-summary strong { font-weight:500; }

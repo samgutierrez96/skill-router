@@ -215,9 +215,11 @@ class CompletionTests(unittest.TestCase):
             with self.assertRaises(ValueError):self.owner.complete(snapshot,self.call,lambda *a:None,lambda *a:None)
         self.assertFalse(self.calls)
 
-    def prepared_workflow(self, path=None, *, origin='prepare'):
+    def prepared_workflow(self, path=None, *, origin='prepare',channel_url=None):
         flows = escalations.Workflows(path)
         prepared = response(); prepared['_post_completion'] = self.snapshot
+        if channel_url:
+            prepared['escalation_evidence']['draft']['draft_url']=channel_url
         first = flows.execute('draft it', lambda *args:prepared, request_id=origin, source_revision='synthetic-revision')
         return flows, first
 
@@ -266,6 +268,105 @@ class CompletionTests(unittest.TestCase):
                 self.assertEqual(self.finish(reopened, current, request='again')['status'], 'error')
                 self.assertEqual(len(checked), 1, 'No duplicate fallback after reopening')
 
+    def test_early_miss_then_explicit_post_searches_again_even_with_a_silent_runner(self):
+        """Real adapter and workflow with a fake transport, never a live customer."""
+        question = ('Please paste the Slack message permalink for 123 Example St so I can '
+                    'complete the OpsHub note. No duplicate note or Slack message was created.')
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(app_server,'permission_settings',return_value={'approvalPolicy':'never'}), \
+                patch.object(escalation_completion.shutil,'which',return_value='/fixture/codex'), \
+                patch.object(app_server,'client_lease') as lease:
+            path = Path(directory)/'workflows.json'
+            flows, first = self.prepared_workflow(path,channel_url='https://opendoor.slack.com/archives/CFAKE')
+            handle = first['workflow_id']
+            self.assertEqual(first['workflow']['draft_handoff']['action'],'manual_send')
+            client = lease.return_value.__enter__.return_value
+            invoke = client.direct_tools.return_value.__enter__.return_value
+            lookup = 'slack.slack_search_public_and_private'
+            invoke.return_value = content({'results':'No results found.'})
+            def silent(*args):
+                return {'session_id':'checked','result':question,'status':'finished','tool_receipts':{'version':1,'calls':[]}}
+            early = self.finish(flows,first,runner=silent)
+            self.assertEqual(early['workflow']['stage'],'needs_input')
+            self.assertEqual(early['workflow']['draft_handoff']['action'],'verify_delivery')
+            self.assertEqual(invoke.call_count,1)
+            flows = escalations.Workflows(path)
+            self.assertNotIn('post_completion',flows.items[handle])
+            self.assertEqual(flows.items[handle]['case_address'],ADDRESS)
+            saved = {'workflow_id':handle,'turns':[{'result':first['result']},{'result':question}]}
+            for changed in [question.replace('123 Example St','789 Other St'),
+                            question+' Please confirm the agent.',question+' Which profile should I use?']:
+                self.assertFalse(escalations.draft_permalink_retry(flows.items[handle],changed,saved))
+            self.assertFalse(escalations.draft_permalink_retry(flows.items[handle],question,
+                {'turns':[{'result':question+'\n\nWhich profile should I use?'}]}))
+            progress=[]
+            self.adapter.on_progress=progress.append
+            def click(request,runner):
+                return flows.execute('Post OpsHub note',runner,workflow_id=handle,action='post_note',
+                    request_id=request,source_revision='synthetic-revision',completion=self.adapter,saved_context=saved)
+            parked = click('check-1',silent)
+            self.assertEqual(invoke.call_count,2,'Another actual search must happen, even when the worker makes zero calls')
+            self.assertEqual(parked['draft_lookup'],'searched')
+            self.assertEqual(progress[0]['label'],'Checking Slack for the sent message')
+            self.assertEqual(parked['tool_receipts']['calls'][0]['tool'],lookup)
+            self.assertNotIn('posted_note',parked['workflow'])
+            self.assertNotIn('slack_url',parked['workflow'])
+            self.assertEqual(parked['workflow']['draft_id'],'synthetic-draft')
+            self.assertEqual(client.direct_tools.call_args.args[1],{('codex_apps',lookup)})
+            call = invoke.call_args.args
+            self.assertEqual(call[:2],('codex_apps',lookup))
+            self.assertEqual(call[2]['filters'],'in:<#CFAKE>')
+            self.assertEqual(call[2]['keywords'],['Example'])
+            self.assertEqual(click('check-1',silent),parked)
+            self.assertEqual(invoke.call_count,2)
+            found=self.search()
+            invoke.return_value=found
+            url=json.loads(found['content'][0]['text'])['results'].split('Permalink: [Open](')[1].split(')')[0]
+            seen=[]
+            def checked(query,mode,session,context):
+                seen.append((mode,session))
+                self.assertIn(url,query)
+                self.assertIn('unverified',query)
+                self.assertIn(CUSTOMER,query)
+                self.assertIn(PROPERTY,query)
+                self.assertIn('do not send Slack',query)
+                self.assertNotIn(url,flows.items[handle]['slack_urls'])
+                def verification(server_name,tool,args):
+                    return found if server_name=='codex_apps' else self.call(server_name,tool,args)
+                return {**self.owner.complete(self.snapshot,verification,lambda *a:None,lambda *a:None),
+                        'session_id':'checked-again'}
+            done=click('check-2',checked)
+            self.assertEqual(seen,[('post_note',None)])
+            self.assertEqual(done['workflow']['stage'],'complete')
+            self.assertEqual(done['workflow']['slack_url'],url)
+            self.assertEqual(invoke.call_count,3)
+            click('later',checked)
+            self.assertEqual(len(self.calls),1,'One simulated note write, never a Slack send')
+            self.assertEqual(invoke.call_count,3)
+
+    def test_lookup_never_promotes_unrelated_message_text_or_stale_search_hits(self):
+        item={**self.item(),'created':time.time()-10,'case_address':ADDRESS,'case_identity':[CUSTOMER,PROPERTY]}
+        item['state']['draft_url']='https://opendoor.slack.com/archives/CFAKE'
+        with patch.object(app_server,'permission_settings',return_value={'approvalPolicy':'never'}), \
+                patch.object(escalation_completion.shutil,'which',return_value='/fixture/codex'), \
+                patch.object(app_server,'client_lease') as lease:
+            invoke=lease.return_value.__enter__.return_value.direct_tools.return_value.__enter__.return_value
+            for result in [self.search(channel='COTHER'), self.search(message=MESSAGE.replace(CUSTOMER,'other')),
+                           self.search(message=MESSAGE+' https://opshub.apps.opendoor.com/customers/other'),
+                           self.search(message=MESSAGE.replace(PROPERTY,'wrong')), self.search(stamp='1234567890.123456'),
+                           {'isError':True}]:
+                invoke.return_value=result
+                evidence,receipt=self.adapter.lookup_draft(item)
+                self.assertEqual(evidence['candidates'],[])
+                self.assertNotIn('synthetic-caller',json.dumps(receipt))
+            invoke.side_effect=TimeoutError('sensitive error details')
+            evidence,receipt=self.adapter.lookup_draft(item)
+            self.assertEqual(evidence['status'],'unavailable')
+            self.assertEqual(receipt['calls'][0]['outcome'],'failed')
+            self.assertNotIn('sensitive',json.dumps(receipt))
+            with patch.object(app_server,'permission_settings',return_value={'approvalPolicy':'on-request'}):
+                self.assertIsNone(self.adapter.lookup_draft(item))
+
     def test_stale_shortcut_snapshot_uses_checked_path_not_stale_payload(self):
         flows, first = self.prepared_workflow()
         snapshot = flows.items[first['workflow_id']]['post_completion']
@@ -302,6 +403,73 @@ class CompletionTests(unittest.TestCase):
         self.assertNotIn('post_recovery_required', blocked)
         self.assertNotIn('posted_note', blocked['workflow'])
         self.assertNotIn('post_completion_failure', flows.items[first['workflow_id']])
+
+    def test_direct_discovery_gap_uses_one_checked_note_only_turn_unless_stopped(self):
+        from threading import Event
+        for stopped in (False, True):
+            flows, first = self.prepared_workflow()
+            checked, cancel = [], Event()
+            def unavailable(*args, **kwargs):
+                self.assertTrue(kwargs['wait_for_startup'])
+                if stopped:
+                    cancel.set()
+                raise app_server.DirectToolsNotReady('PRIVATE-PAYLOAD')
+            def runner(query, mode, session, context):
+                checked.append((query, mode, session))
+                return {'status':'finished', 'session_id':'checked-thread',
+                        'result':'Blocked: No matching sent message exists.'}
+            with self.subTest(stopped=stopped), patch.object(escalation_completion.shutil,'which',return_value='/fixture/codex'), \
+                    patch.object(escalation_completion.request_context,'cancel_event',cancel,create=True), \
+                    patch.object(app_server,'client_lease') as lease:
+                client = lease.return_value.__enter__.return_value
+                client.direct_tools.side_effect = unavailable
+                result = self.finish(flows, first, runner=runner)
+                self.assertEqual(self.finish(flows, first, runner=runner), result)
+                self.assertEqual(client.direct_tools.call_count, 1)
+                self.assertNotIn('PRIVATE-PAYLOAD', json.dumps(result))
+                self.assertNotIn('post_completion_attempt', flows.items[first['workflow_id']])
+                if stopped:
+                    self.assertEqual(checked, [])
+                    continue
+                self.assertEqual(len(checked), 1)
+                query, mode, session = checked[0]
+                self.assertEqual(mode, 'post_note')
+                self.assertIsNone(session)
+                for target in (CUSTOMER, PROPERTY, 'sent Slack message', 'current CONTACT notes', 'do not send Slack'):
+                    self.assertIn(target, query)
+                self.assertIn('No matching sent message exists', result['workflow']['message'])
+
+    def test_connector_access_block_waits_for_new_bound_click_then_checks_existing_note(self):
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(escalation_completion.shutil,'which',return_value='/fixture/codex'), \
+                patch.object(app_server,'client_lease') as lease:
+            path = Path(directory) / 'workflows.json'
+            flows, first = self.prepared_workflow(path)
+            client = lease.return_value.__enter__.return_value
+            client.direct_tools.side_effect = app_server.RpcError('PRIVATE-PAYLOAD')
+            failed = self.finish(flows, first)
+            self.assertEqual(failed['post_completion_failure'], {'phase':'connector_access','write_attempted':False})
+            self.assertNotIn('PRIVATE-PAYLOAD', json.dumps(failed))
+            self.assertEqual(failed['workflow']['post_completion_version'], first['workflow']['post_completion_version'])
+            reopened = escalations.Workflows(path)
+            self.assertEqual(self.finish(reopened, failed, version=False, request='stale')['status'], 'needs_input')
+            checked = []
+            def check(query, mode, session, context):
+                checked.append(query)
+                self.assertEqual(mode,'post_note')
+                self.assertIsNone(session)
+                return {'status':'finished', 'session_id':'new-session', 'result':'Blocked: Slack access unavailable.'}
+            args = dict(workflow_id=first['workflow_id'], request_id='new-click', action='post_note',
+                        completion=self.adapter, completion_version=failed['workflow']['post_completion_version'],
+                        source_revision='synthetic-revision', saved_context={'workflow_id':first['workflow_id'],
+                        'turns':[{'request_id':'post','result':failed['result']}]})
+            result = reopened.execute('', check, **args)
+            self.assertEqual(reopened.execute('', check, **args), result)
+            self.assertEqual(client.direct_tools.call_count, 1)
+            self.assertEqual(len(checked), 1)
+            for target in (CUSTOMER, PROPERTY, BODY, 'sent Slack message', 'current CONTACT notes', 'do not send Slack'):
+                self.assertIn(target, checked[0].replace('\\n','\n'))
+            self.assertNotIn('posted_note', result['workflow'])
 
     def test_cancelled_lookup_never_starts_checked_continuation(self):
         flows, first = self.prepared_workflow()

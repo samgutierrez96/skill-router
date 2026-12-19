@@ -9,10 +9,13 @@ import tempfile
 import threading
 import time
 from pathlib import Path
-from workflow_feedback import recover_format_error, is_ticket_draft_edit, TICKET_DRAFT_EDIT_PREAMBLE
+from workflow_feedback import (recover_format_error, is_ticket_draft_edit, is_status_check,
+                               operator_text, TICKET_DRAFT_EDIT_PREAMBLE)
 import conversation_snapshot
 import ticket_actions
 import ticket_note_status
+import inbox_browser
+from workflow_switch import TICKET_FOLLOWUP_QUERY
 
 
 # Draft-only turns keep every evidence gate without inheriting global high effort.
@@ -28,6 +31,10 @@ DRAFT_TIMEOUT_SECONDS = 600
 # older evidence separately, even when the customer message has not changed.
 DRAFT_EVIDENCE_MAX_AGE = 60
 REVIEW_MAX_AGE = 30
+
+
+class TicketContextChanged(ValueError):
+    """The selected ticket version no longer authorizes the combined request."""
 
 
 def validate_automatic_review(number, query, review, incoming_id, *, allow_expired=False):
@@ -163,6 +170,34 @@ def exact_draft_edit(query):
             'text':value}
 
 
+def _zendesk_draft_pair(text: str, *, allow_text_labels=False):
+    """Parse the pair without loosening body, ordering or closing-fence rules."""
+    opening = r"```(?:text)?[ \t]*" if allow_text_labels else r"```"
+    return re.match(
+        rf"\A(?P<reply_fence>{opening})\r?\n(?P<reply>(?:(?!^```).)*?)\r?\n```[ \t]*\r?\n"
+        rf"\s*(?P<note_fence>{opening})\r?\n(?P<note>(?:(?!^```).)*?)\r?\n```(?=\s|\Z)",
+        text, re.MULTILINE | re.DOTALL,
+    )
+
+
+def _zendesk_draft_issue(text: str, ticket_id=None) -> str:
+    """Validate the two copy boxes without rewriting reference numbers or inferring delivery."""
+    match = _zendesk_draft_pair(text)
+    if not match or not all(match.group(k).strip() for k in ('reply', 'note')):
+        return 'The response needs separate sections for both the customer reply and internal note.'
+    # A labeled business reference is not a Zendesk ticket. Still reject the
+    # current ticket, explicit ticket references and ambiguous bare #numbers.
+    for ref in re.finditer(
+            r'\b(?:payment|invoice|order|check|transaction|confirmation|claim|MLS)[ \t]+#[ \t]*(?P<other>\d{5,})\b'
+            r'|(?:\bticket\s*(?:number|id)?\s*[:#=]?\s*|#\s*)\d{5,}\b',
+            match.group('note'), re.IGNORECASE):
+        if not ref['other'] or ref['other'] == ticket_id:
+            return 'The internal note contains a possible ticket number. Omit this ticket’s number or use a full link for another ticket.'
+    if len(re.findall(r"^```[^\n]*$", text[match.end():], re.MULTILINE)) % 2:
+        return 'The response has an unfinished section after the internal note.'
+    return ''
+
+
 def latest_draft(turns):
     return next((turn for turn in reversed(turns) if turn.get('role') == 'assistant'
                  and turn.get('status') == 'finished'
@@ -170,6 +205,328 @@ def latest_draft(turns):
                  and (not turn.get('reply_check') or turn.get('reply_check_draft'))
                  and (not turn.get('draft_edit') or turn.get('draft_edit_draft'))
                  and len(re.findall(r'```[^\n]*\n[\s\S]*?```', turn.get('text', ''))) >= 2), None)
+
+
+def _legacy_auto_result(response, number, text):
+    return (response.get('status') == 'contract_error' and response.get('reply_check') is True
+            and response.get('reply_check_draft') is False and response.get('turn_submitted') is True
+            and response.get('ticket_id') == number and response.get('result') == text
+            and str(response.get('message', '')).startswith('The response did not match the required two-box')
+            and not any(response.get(key) for key in (
+                'needs_input', 'needs_clean_session', 'recovery_required', 'blockers', 'correction_save',
+                'source_save_draft', 'draft_edit', 'ticket_action', 'workflow', 'action_outcome',
+                'post_status', 'post_receipt', 'submit_receipt', 'external_action_unconfirmed')))
+
+
+def pasted_draft_feedback(query, draft):
+    """Separate a copied passage from the operator's correction to that passage.
+
+    Only an exact excerpt of the selected copy boxes can be demoted to evidence.
+    Keep the original request in chat history. Never mask an independent action.
+    """
+    if not draft or '\n' not in query:
+        return None
+    pair = _zendesk_draft_pair(draft.get('text', ''))
+    if not pair:
+        return None
+    for split in re.finditer(r'\n[ \t]*(?=(?:no\b[,.!]|actually\b|to be clear\b|'
+                             r'that(?:\x27s| is) (?:wrong|incorrect)\b|instead\b|'
+                             r'no need\b|don[\x27’]?t\b|do not\b))', query, re.I):
+        excerpt = query[:split.start()].strip()
+        feedback = query[split.end():].strip()
+        if len(excerpt) < 12 or not any(excerpt in pair[key] for key in ('reply','note')):
+            continue
+        intent = operator_text(feedback)
+        if (len(intent.split()) < 3 or is_status_check(intent) or '?' in intent
+                or re.search(r'\b(?:customer|agent|buyer|seller|caller) (?:said|says|wants|asked)\b|'
+                             r'\b(?:assign|reassign|escalate|file a report|check for new replies)\b', intent)
+                or re.search(r"\b(?:only save|just save|leave the draft|(?:do not|don't) (?:edit|change|revise|update))\b", intent)):
+            return None
+        candidate = 'Correct the draft.\n> ' + excerpt.replace('\n', '\n> ') + '\n\n' + feedback
+        if is_ticket_draft_edit(candidate, allow_source_save=True):
+            return candidate
+    return None
+
+
+def selected_draft_feedback(query, draft):
+    """Treat short additions to a selected draft as edits, not standalone commands."""
+    pasted = pasted_draft_feedback(query, draft)
+    if pasted or not draft or not draft.get('incoming_id'):
+        return pasted
+    intent = ' '.join(operator_text(query).split())
+    # An operator reporting receipt is updating this draft's facts, not
+    # requesting a thread refresh or teaching future tickets a new rule.
+    if '\n' not in query and re.fullmatch(
+            r"(?:(?:they|he|she|(?:the )?(?:customer|buyer|seller|agent|caller)) "
+            r"(?:(?:just|already) )?(?:said|says?|confirmed|reported)(?: that)? )?"
+            r"(?:they|he|she|(?:the )?(?:customer|buyer|seller|agent|caller))"
+            r"(?:'ve|'s| have| has)? (?:(?:just|already|now|finally) )?(?:received|got|gotten) "
+            r"(?:it|(?:the|their|his|her|our|my|a|an) (?:access |entry |door |confirmation )?"
+            r"(?:code|email|message|text|link|instructions|confirmation|documents|paperwork))[.!]*", intent):
+        candidate = 'Correct the draft for this ticket only.\n\n' + query
+        return candidate if is_ticket_draft_edit(candidate) else None
+    if (not re.match(r'^(?:(?:or|and|also)[, ]+(?:they|he|she|the (?:customer|buyer|seller|agent)) '
+                     r'(?:can|could|may)(?: also)? |we (?:would )?need (?:the|their|a|an) )', intent)
+            or '?' in intent or '\n' in query or ticket_number(query)
+            or re.search(r"\b(?:assign|reassign|escalate|file|reopen|verify|check|remember|"
+                         r"new (?:message|reply)|latest|instead of (?:editing|revising)|"
+                         r"(?:don't|do not|never) (?:change|edit|update|revise)|"
+                         r"(?:customer|buyer|seller|agent|caller) (?:said|asked|says|wants))\b", intent)):
+        return None
+    candidate = 'Correct the draft.\n\n' + query
+    return candidate if is_ticket_draft_edit(candidate) else None
+
+
+def _clean_revision(response, *, bound_pair=False):
+    return (response.get('status') == 'finished' and response.get('turn_submitted') is True
+            and (not response.get('response_kind') or bound_pair and response.get('response_kind') == 'conversation')
+            and not any(response.get(k) for k in (
+                'ticket_action','ticket_review','needs_input','recovery_required','blockers',
+                'workflow','action_outcome','post_status','post_receipt','submit_receipt',
+                'external_action_unconfirmed','note_receipts','incident_receipts','hqi_receipts',
+                'note_updates','context_only','needs_clean_session')))
+
+
+def _same_reviewed_thread(review, evidence):
+    """A reread may corroborate the selected message, never supply a new target."""
+    latest = review.get('latest_customer_message') or {}
+    at = conversation_snapshot._stamp(latest.get('created_at'))
+    number = review.get('ticket_id')
+    if not evidence or not at or latest.get('truncated') or not latest.get('body'):
+        return False
+    # Inspect each fresh read separately from merged history. An older cached
+    # copy cannot fill a missing, conflicting or ambiguous last message.
+    for read in evidence:
+        if not isinstance(read, dict) or read.get('ticket_id') != number:
+            return False
+        rows = read.get('messages') or []
+        if not rows:
+            return False
+        matches = 0
+        for row in rows:
+            if (not isinstance(row, dict) or row.get('source') != 'zendesk'
+                    or row.get('url') != f'https://opendoor.zendesk.com/agent/tickets/{number}'):
+                return False
+            stamp = conversation_snapshot._stamp(row.get('at'))
+            if not stamp or stamp > at:
+                return False
+            if str(row.get('id')) == str(latest.get('id')):
+                if (stamp != at or row.get('actor') != f"Author {review.get('requester_id')}"
+                        or row.get('direction') not in ('unknown', 'inbound')
+                        or row.get('truncated') or row.get('body') != latest['body']):
+                    return False
+                matches += 1
+            elif stamp == at:
+                return False
+        if matches != 1:
+            return False
+    return True
+
+
+def _selected_message(item, prior, query, result, *, binding=None):
+    """A matched draft version is not enough if its requester or message changed."""
+    # Once a session exists the router defaults unrecognized follow-ups to
+    # conversation. Only a changed, complete pair for the exact selected draft
+    # can override that hint. Ordinary answers and action receipts cannot.
+    if binding is not None and (not prior.get('request_id')
+            or binding != draft_binding(item['ticket_id'], prior)):
+        return None
+    if result.get('response_kind') == 'conversation' and (
+            not binding or '?' in operator_text(query) or ticket_number(query)
+            or result.get('source_save_draft') or result.get('correction_save')
+            or result.get('result','').count('```') != 4):
+        return None
+    review = item.get('ticket_review') or {}
+    latest = review.get('latest_customer_message') or {}
+    incoming = prior.get('incoming_id')
+    if (type(incoming) is not int or incoming <= 0 or review.get('ticket_id') != item['ticket_id']
+            or review.get('incoming_id') != incoming or latest.get('id') != incoming
+            or type(review.get('requester_id')) is not int or review['requester_id'] <= 0
+            or latest.get('author_id') != review['requester_id']
+            or not _clean_revision(result, bound_pair=binding is not None)
+            or is_status_check(query) or _zendesk_draft_issue(result.get('result',''),item['ticket_id'])
+            or re.search(r'\b(?:send|post|submit|merge|close|reopen|schedule|assign|reassign|escalate|publish|unlock|'
+                         r'new (?:reply|replies|message)|latest (?:reply|replies|message))\b',operator_text(query))):
+        return None
+    return incoming
+
+
+def _reviewed_parent(item, end, incoming):
+    """Trace a saved revision back through verified draft-only handoffs, never actions."""
+    number = item['ticket_id']
+    turns = item['turns']
+    while end >= 2:
+        user, turn = turns[end-2:end]
+        key = turn.get('request_id')
+        request = item.get('requests', {}).get(key) or {}
+        response = request.get('response') or {}
+        meta = request.get('metadata') or {}
+        selected = meta.get('selected_draft_binding')
+        bound_pair = bool(selected and not turn.get('draft_edit') and not turn.get('reply_check'))
+        if (not key or not latest_draft([turn])
+                or (turn.get('incoming_id') != incoming and not (bound_pair and turn.get('incoming_id') is None))
+                or turn.get('ticket_action') or user.get('role') != 'user' or user.get('request_id') != key
+                or not request.get('query') or request['query'] != user.get('text')
+                or response.get('ticket_id') != number or response.get('result') != turn.get('text')
+                or response.get('status') != 'finished'):
+            return False
+        if turn.get('reply_check'):
+            review = response.get('ticket_review')
+            if (not response.get('reply_check_draft') or meta.get('review_incoming_id') != incoming
+                    or not review or review != item.get('ticket_review')):
+                return False
+            try:
+                validate_automatic_review(number, request['query'], review, incoming, allow_expired=True)
+            except ValueError:
+                return False
+            return True
+        if (end < 4 or turn.get('conversation_snapshot')
+                or not turn.get('at') or not turn.get('draft_update')
+                or turn['draft_update'] != response.get('draft_update')
+                or turn['draft_update'] != draft_update_receipt(number,turns[end-3],turn)):
+            return False
+        if bound_pair:
+            # The candidate ID must survive every parent check all the way to
+            # the original reviewed message. Never persist it on an old turn.
+            prior = turns[end-3]
+            if (not turn['draft_update']['fields'] or prior.get('incoming_id') not in (None,incoming)
+                    or turn.get('manual_edit') or response.get('draft_edit') or response.get('reply_check')
+                    or _selected_message(item, {**prior,'incoming_id':incoming}, request['query'],
+                                         response, binding=selected) != incoming):
+                return False
+        elif (not turn.get('draft_edit') or not response.get('draft_edit_draft')
+                or not response.get('draft_edit') or not _clean_revision(response)
+                or not is_ticket_draft_edit(request['query'])
+                or (request['query'] == TICKET_FOLLOWUP_QUERY
+                    and not re.fullmatch(r'[0-9a-f]{64}', str(meta.get('related_context_sha256'))))):
+            return False
+        end -= 2
+    return False
+
+
+def _revision_incoming_id(item, draft):
+    """Recover a missed draft edit only from the original reviewed pair and its receipt."""
+    turns = item['turns']
+    if (len(turns) < 3 or draft is not turns[-1] or draft.get('reply_check')
+            or draft.get('ticket_action') or item.get('pending_ticket_action') or draft.get('message_link_unverified')
+            or not draft.get('draft_update') or draft.get('conversation_snapshot')):
+        return None
+    # Older running versions could save field edits on top of a missed
+    # revision before its original link was recovered. Walk only consecutive,
+    # receipt-backed local edits; never jump across a model turn or fresh read.
+    end = len(turns)
+    while draft.get('manual_edit'):
+        if end < 5:
+            return None
+        base, user = turns[end-3:end-1]
+        key = draft.get('request_id')
+        edit = item.get('draft_edits', {}).get(key) or {}
+        payload = edit.get('payload') or {}
+        saved = edit.get('response') or {}
+        request = item.get('requests', {}).get(key) or {}
+        field = payload.get('deliverable')
+        if (not key or not draft.get('draft_edit_draft') or draft.get('incoming_id') is not None
+                or draft.get('ticket_action') or draft.get('reply_check') or draft.get('conversation_snapshot')
+                or field not in ('customer-reply','internal-note') or not latest_draft([base])
+                or payload.get('binding') != draft_binding(item['ticket_id'],base)
+                or saved.get('draft_binding') != draft_binding(item['ticket_id'],draft)
+                or saved.get('turns') != [user,draft] or not saved.get('draft_saved')
+                or not (request.get('metadata') or {}).get('local_draft_edit')
+                or user.get('role') != 'user' or user.get('request_id') != key
+                or (request.get('response') or {}).get('result') != draft.get('text')
+                or not draft.get('at') or not draft.get('draft_update')
+                or draft['draft_update'] != draft_update_receipt(item['ticket_id'],base,draft)
+                or draft['draft_update']['fields'] != [field]
+                or saved.get('draft_update') != draft['draft_update']):
+            return None
+        end -= 2
+        draft = base
+    if (draft.get('incoming_id') is not None or draft.get('reply_check') or draft.get('ticket_action')
+            or not draft.get('draft_update') or draft.get('conversation_snapshot')):
+        return None
+    base, user = turns[end-3:end-1]
+    number, key = item['ticket_id'], draft.get('request_id')
+    request = item.get('requests', {}).get(key) or {}
+    response = request.get('response') or {}
+    query = request.get('query')
+    if (request.get('metadata') or {}).get('selected_draft_binding'):
+        incoming = (item.get('ticket_review') or {}).get('incoming_id')
+        if type(incoming) is not int or incoming <= 0:
+            return None
+        return incoming if _reviewed_parent(item, end, incoming) else None
+    incoming = base.get('incoming_id')
+    if (not key or not base.get('request_id') or key == base['request_id']
+            or type(incoming) is not int or incoming <= 0
+            or user.get('role') != 'user' or user.get('request_id') != key
+            or not query or query != user.get('text')
+            or not (is_ticket_draft_edit(query) or pasted_draft_feedback(query, base))
+            or draft.get('at') is None
+            or response.get('ticket_id') != number or not _clean_revision(response)
+            or response.get('result') != draft.get('text')
+            or response.get('draft_update') != draft['draft_update']
+            or draft['draft_update'] != draft_update_receipt(number, base, draft)
+            or _zendesk_draft_issue(draft['text'], number)):
+        return None
+    return incoming if _reviewed_parent(item, end-2, incoming) else None
+
+
+def current_draft(item):
+    """Project a verified revision link or an initial pair rejected by the old format check.
+
+    This is a projection of frozen text, not a new turn, evidence refresh or
+    receipt. Never displace a saved draft or recover across a later request.
+    """
+    turns = item['turns']
+    draft = latest_draft(turns)
+    if draft and draft.get('incoming_id') is None:
+        incoming = _revision_incoming_id(item, draft)
+        if incoming is not None:
+            return {**draft, 'incoming_id':incoming, 'relinked_revision':True, 'draft_evidence':None}
+    if (draft or len(turns) != 2 or item.get('running') or item.get('interrupted')
+            or item.get('pending_ticket_action') or len(item.get('requests', {})) != 1):
+        return draft
+    user, turn = turns
+    number, key = item['ticket_id'], turn.get('request_id')
+    if (turn.get('status') != 'contract_error' or not key or key != user.get('request_id')
+            or user.get('role') != 'user' or turn.get('role') != 'assistant'
+            or turn.get('reply_check') is not True or turn.get('reply_check_draft') is not False
+            or turn.get('correction_save') or turn.get('context_only') or turn.get('draft_edit')):
+        return None
+    request = item['requests'].get(key) or {}
+    meta, response = request.get('metadata') or {}, request.get('response') or {}
+    review = response.get('ticket_review') or {}
+    text, incoming = turn.get('text'), turn.get('incoming_id')
+    if (not isinstance(text, str) or not isinstance(review, dict) or not _legacy_auto_result(response, number, text)
+            or request.get('query') != user.get('text') or meta.get('correction_requested')
+            or meta.get('example_hash') not in (None, hashlib.sha256(b'').hexdigest())
+            or meta.get('automatic_incoming_id') != incoming or meta.get('review_incoming_id') != incoming
+            or review != item.get('ticket_review') or meta.get('review_checked_at') != review.get('checked_at')
+            or text.count('```') != 4 or _zendesk_draft_issue(text, number)):
+        return None
+    try:
+        # Verify the original target only. Current-message and submission
+        # preflights remain mandatory; this cannot supply fresh evidence.
+        validate_automatic_review(number, request.get('query'), review, incoming, allow_expired=True)
+    except ValueError:
+        return None
+    return {**turn, 'status':'finished', 'reply_check_draft':True, 'revalidated_draft':True,
+            'draft_evidence':None}
+
+
+def project_draft_history(row, chat):
+    """Keep the separate sidebar copy tied to the same validated ticket turn."""
+    if not chat or not chat.get('turns') or row.get('state') != 'error' or row.get('route') != 'zendesk':
+        return
+    number = chat['ticket_id']
+    turn = chat['turns'][-1]
+    data = row.get('data') or {}
+    if (turn.get('revalidated_draft') and row.get('ticketId') == number
+            and row.get('id') == turn.get('request_id') and row.get('query') == reply_check_query(number)
+            and data.get('ticket_review') == chat.get('ticket_review')
+            and _legacy_auto_result(data, number, turn['text'])):
+        row['state'] = 'finished'
+        row['data'] = {**data, 'status':'finished', 'reply_check_draft':True, 'revalidated_draft':True}
+        row['data'].pop('message', None)
 
 
 def draft_binding(number, draft):
@@ -266,9 +623,11 @@ class TicketChats:
         result['instruction_mode'] = item.get('instruction_mode')
         result['has_session'] = bool(item.get('session_id'))
         result['pending_ticket_action'] = bool(item.get('pending_ticket_action'))
-        draft = latest_draft(item['turns'])
+        draft = current_draft(item)
         result['draft_binding'] = draft_binding(item['ticket_id'], draft)
         result['draft_incoming_id'] = (draft or {}).get('incoming_id')
+        if draft and draft.get('inbox_browser'):
+            result['inbox_browser'] = copy.deepcopy(draft['inbox_browser'])
         result['automatic_draft_incoming_ids'] = list(dict.fromkeys(
             request['metadata']['automatic_incoming_id'] for request in item.get('requests', {}).values()
             if type(request.get('metadata', {}).get('automatic_incoming_id')) is int))
@@ -276,6 +635,8 @@ class TicketChats:
             if item.get('ticket_review'):
                 result['ticket_review'] = copy.deepcopy(item['ticket_review'])
             result['turns'] = copy.deepcopy(item['turns'])
+            if draft and (draft.get('revalidated_draft') or draft.get('relinked_revision')):
+                result['turns'][-1] = copy.deepcopy(draft)
             requests = iter(item.get('requests', {}).values())
             for turn in result['turns']:
                 if turn['role'] != 'assistant':
@@ -389,7 +750,7 @@ class TicketChats:
                 return {**copy.deepcopy(previous['response']), 'draft_edit_reused':True}
             if edit_id in item['requests']:
                 raise ValueError('This edit ID already belongs to another request.')
-            draft = latest_draft(item['turns'])
+            draft = current_draft(item)
             if binding != draft_binding(number, draft):
                 raise ValueError('This draft changed or belongs to another ticket. Your edit is retained; reopen the current draft before saving.')
             fences = list(re.finditer(r'```[^\n]*\n([\s\S]*?)```', draft['text']))
@@ -440,7 +801,7 @@ class TicketChats:
                 cached.update(correction_save=copy.deepcopy(receipt), draft_first=True)
             self._save()
 
-    def execute(self, number, query, runner, *, request_id, metadata=None, instruction_mode=None, source_revision=None, reply_check=False, draft_change=None, draft_edit=False, context_only=False, review_snapshot=None, automatic_incoming_id=None, expected_context_version=None, ticket_action=None):
+    def execute(self, number, query, runner, *, request_id, metadata=None, instruction_mode=None, source_revision=None, reply_check=False, draft_change=None, draft_edit=False, context_only=False, review_snapshot=None, automatic_incoming_id=None, expected_context_version=None, ticket_action=None, automatic_selector=None, additional_evidence=None):
         if ticket_action and (reply_check or draft_edit or context_only or draft_change is not None or automatic_incoming_id is not None):
             raise ValueError('A ticket action cannot share a draft-only execution lane.')
         if ticket_action:
@@ -467,13 +828,16 @@ class TicketChats:
                     raise ValueError('This request ID belongs to a different message.')
                 return copy.deepcopy(previous.get('response') or {'status':'error', 'message':'This request was already submitted. Check this ticket before continuing.'})
             if expected_context_version is not None and expected_context_version != self._context_version(item):
-                raise ValueError('The original ticket context changed before drafting. Saved work is preserved; review it before requesting an update.')
+                raise TicketContextChanged('The original ticket context changed before drafting. Saved work is preserved; review it before requesting an update.')
             if metadata and metadata.get('correction_requested') and not item.get('session_id'):
                 raise ValueError('Open the existing ticket draft before correcting it.')
             if item['running']:
                 raise ValueError('This ticket is still working. No second request started.')
             incoming_id = (metadata or {}).get('review_incoming_id')
-            prior_draft = latest_draft(item['turns'])
+            prior_draft = current_draft(item)
+            selected = (metadata or {}).get('selected_draft_binding')
+            if selected is not None and selected != draft_binding(number, prior_draft):
+                raise TicketContextChanged('The selected ticket draft changed. Reopen it before revising it.')
             if automatic_incoming_id is not None and (
                     prior_draft and prior_draft.get('incoming_id') in (None, automatic_incoming_id)
                     or automatic_incoming_id in self._public(item, False)['automatic_draft_incoming_ids']):
@@ -488,7 +852,8 @@ class TicketChats:
                     if (metadata or {}).get(field):
                         reuse_evidence[field] = metadata[field]
             if (reply_check and draft_change is None and incoming_id == (reuse_evidence or {}).get('incoming_id')
-                    and reusable_draft(item, prior_draft, reuse_evidence)):
+                    and reusable_draft(item, prior_draft, reuse_evidence)
+                    and not (additional_evidence and additional_evidence())):
                 # This is a new local reuse receipt, never a replay of the old
                 # model timing, usage, source-save receipt or action receipts.
                 result = {'status':'finished', 'ticket_id':number, 'result':prior_draft['text'],
@@ -526,6 +891,14 @@ class TicketChats:
             if not isolated and not ticket_action and item['interrupted'] and not item['session_id']:
                 raise ValueError('This ticket was interrupted before its conversation was saved. Verify its latest state in Zendesk before continuing in the Zendesk project.')
             check_key = f'{"context-v1" if context_only else "edits-v2" if draft_edit else "drafts-v4"}:{instruction_mode}:{source_revision}'
+            assignment = None
+            if automatic_incoming_id is not None and automatic_selector is not None:
+                assignment = automatic_selector(item, self.items)
+                if assignment:
+                    check_key += ':inbox:' + assignment['revision'] + ':' + assignment['provider']
+            if (metadata or {}).get('browser_trial') == 'gumloop':
+                # Keep the same saved history, never the other transport's live session.
+                check_key += ':gumloop'
             session = item.get('reply_check_sessions', {}).get(check_key) if isolated else item['session_id']
             checkpoint = item.get('draft_context_checkpoints', {}).get(check_key, {})
             count = checkpoint.get('turn_count', 0)
@@ -551,6 +924,9 @@ class TicketChats:
                 session = action_session.get('session_id')
                 request_query = ticket_actions.envelope(number, query, ticket_action, item)
             item['running'] = True
+            if assignment:
+                item['browser_assignment'] = assignment
+                assignment = {**assignment, 'group':'followup' if prior_draft else 'initial'}
             item['requests'][request_id] = {'query':query, 'metadata':metadata or {}}
             item['turns'].append({'role':'user', 'text':query, 'at':time.time(), 'request_id':request_id})
             self._save()
@@ -558,6 +934,7 @@ class TicketChats:
             # action-bearing session. Retain independent check handles by revision.
             # Do not resume the earlier check-only conversation, which explicitly
             # prohibited drafts. Preserve those handles under their existing keys.
+        draft_start = time.monotonic()
         try:
             result = dict(runner(request_query, session))
             session_id = result.pop('session_id', None)
@@ -572,6 +949,9 @@ class TicketChats:
         except Exception:
             session_id = session
             result = {'status':'error', 'message':'Ticket interrupted. Verify its latest state before continuing; do not repeat any completed action.'}
+        if assignment:
+            result['inbox_browser'] = inbox_browser.measure(
+                result, assignment, round((time.monotonic()-draft_start)*1000))
         with self.lock:
             if ticket_action:
                 item.setdefault('ticket_action_sessions', {})[ticket_action['origin_request_id']] = {
@@ -610,9 +990,11 @@ class TicketChats:
                                   'draft_edit_draft':bool(result.get('draft_edit_draft')),
                                   'reply_check_draft':bool(result.get('reply_check_draft')), 'at':time.time(),
                                   'request_id':request_id, 'context_only':context_only,
+                                  **({'inbox_browser':result['inbox_browser']} if assignment else {}),
                                   **({'ticket_action':copy.deepcopy(result['ticket_action'])} if ticket_action else {}),
                                   'draft_evidence':copy.deepcopy(reuse_evidence) if (
                                       reply_check and draft_change is None and result.get('reply_check_draft')
+                                      and not result.get('browser_trial') and not result.get('sms_evidence_supplied')
                                       and not result.get('needs_input') and not result.get('blockers')
                                       and (result.get('correction_save') or {}).get('status') in {None, 'not_applicable'}) else None,
                                   'incoming_id':incoming_id if reply_check and type(incoming_id) is int and incoming_id > 0
@@ -622,6 +1004,18 @@ class TicketChats:
             if latest_draft([saved_turn]):
                 receipt = draft_update_receipt(number, prior_draft, saved_turn)
                 if receipt:
+                    # Intent decides which worker runs, not which message a validated
+                    # replacement belongs to. Never attach fresh evidence or a newer ID.
+                    if (selected and prior_draft and not isolated and not ticket_action
+                            and not review_snapshot and not item.get('pending_ticket_action')
+                            and receipt['fields']):
+                        saved_turn['incoming_id'] = _selected_message(item,prior_draft,query,result,binding=selected)
+                        if evidence and not _same_reviewed_thread(item.get('ticket_review') or {}, evidence):
+                            # Do not let legacy matching recover a cached older
+                            # message from the merged display transcript.
+                            saved_turn.update(incoming_id=None, message_link_unverified=True)
+                        if saved_turn['incoming_id'] and result.get('response_kind') == 'conversation':
+                            result.pop('response_kind')
                     saved_turn['draft_update'] = receipt
                     result['draft_update'] = copy.deepcopy(receipt)
             if isolated and not context_only and session_id and result.get('status') == 'finished':

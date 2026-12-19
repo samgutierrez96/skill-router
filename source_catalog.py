@@ -18,6 +18,10 @@ ROUTES = {'zendesk': 'zendesk-record-retrieval', 'xa-notes': 'xa-notes',
 SHARED_KNOWLEDGE = {'company-knowledge-update', 'kb-answer-for-callers'}
 
 
+class InventoryPending(ValueError):
+    """Both copies agree but distribution metadata has not caught up."""
+
+
 def digest(text):
     return hashlib.sha256(text.encode('utf-8')).hexdigest()
 
@@ -78,23 +82,78 @@ class SourceCatalog:
             raise ValueError('The owning workflow has no operator guide.')
         return {'guide':match[1].strip(), 'source_verified':True}
 
-    def escalation_destinations(self):
+    @staticmethod
+    def _directory_people(text):
+        """Only explicit member entries from the owner's directory, never examples or coverage."""
+        sections = re.findall(r'^## Directory\n(.*?)(?=^## |\Z)', text, re.M | re.S)
+        if len(sections) != 1:
+            return []
+        people = {}
+        for block in re.split(r'\n[ \t]*\n', sections[0].strip()):
+            role, sep, entries = block.partition(':')
+            if not sep or not re.fullmatch(r'[A-Z][A-Za-z &/-]{1,48}', role):
+                continue
+            entries = ' '.join(entries.split()).removeprefix('- ').removesuffix('.')
+            for entry in re.split(r';\s+| - ', entries):
+                member = re.fullmatch(r"(?:manager )?([^\W\d_][\w.,’' -]{1,90}) `([UW][A-Z0-9]{5,19})`", entry)
+                if not member:
+                    continue
+                name, uid = member.groups()
+                if uid in people and people[uid]['name'] != name:
+                    return []
+                people[uid] = {'id':uid, 'name':name, 'title':role}
+        return list(people.values()) if len(people) <= 250 else []
+
+    def escalation_destinations(self, *, include_people=False):
         """Read picker labels from the registered owner; never decide a case's route."""
         sources = self.snapshot('xa-quick-slack')
         owner = sources[str(self.registry['xa-quick-slack'])]
         section = re.search(r'^## Channel IDs\n(.*?)(?=^## |\Z)', owner['text'], re.M | re.S)
         if not section:
             raise ValueError('The escalation destination directory is unavailable.')
-        channels = list(dict.fromkeys(re.findall(r'`(#[a-z0-9][a-z0-9_-]{0,79})`', section[1])))
+        channel = r'`(#[a-z0-9][a-z0-9_-]{0,79})`'
+        names = re.findall(channel, section[1])
+        # The owner also lists workflow-only destinations outside Channel IDs.
+        # Only leading channel bullets are choices, never examples or mentions.
+        # These labels alone cannot authorize a form or identify a receipt.
+        workflows = re.search(r'^## Slack workflow-ticket channels\n(.*?)(?=^## |\Z)', owner['text'], re.M | re.S)
+        if names and workflows:
+            names.extend(re.findall(r'^- ' + channel + r'(?=\s|$)', workflows[1], re.M))
+        channels = list(dict.fromkeys(names))
         if not channels or len(channels) > 40:
             raise ValueError('The escalation destination directory could not be verified.')
-        return {'destinations':channels, 'source_verified':True, 'source_revision':digest(owner['text'])}
+        # A receipt can identify a channel without naming it. Only explicit,
+        # unambiguous name/ID pairs in the verified directory can label it.
+        labels = {}
+        for name, channel_id in re.findall(channel + r'\s+`([CG][A-Z0-9]+)`', section[1]):
+            labels.setdefault(channel_id, set()).add(name)
+        verified = {key:next(iter(names)) for key,names in labels.items() if len(names) == 1}
+        # Only present named intake forms whose channel ID is independently
+        # mapped in the same registered source. No default destination.
+        forms = {}
+        for name,ident,title in re.findall(
+                r'^- `(#[a-z0-9_-]+)`(?: \(`([CG][A-Z0-9]+)`\))? — \*\*([^*\n]{1,80})\*\*(?: ticket)?[:.]',
+                owner['text'], re.M):
+            ids = [key for key,value in verified.items() if value == name]
+            if len(ids) == 1 and (not ident or ids == [ident]):
+                forms[name] = {'id':ids[0], 'title':title}
+                schema = re.search(re.escape('**'+title+'** ticket:') + r'\s*([^.]{1,500})\.',owner['text'])
+                if schema:
+                    labels_in_order = re.findall(r'`([^`\n]{1,120})`',schema[1])
+                    if labels_in_order:
+                        forms[name]['fields'] = labels_in_order
+        return {'destinations':channels, 'source_verified':True, 'source_revision':digest(owner['text']),
+                **({'people':self._directory_people(owner['text'])} if include_people else {}),
+                'channel_labels':verified, **({'ticket_forms':forms} if forms else {})}
 
-    def runtime_snapshot(self, package):
+    def runtime_snapshot(self, package, *, draft_lookup=False):
         """Version shared runtime dependencies without inventing editable owners."""
-        if package not in {'browser-navigation', 'agent-verification', 'opshub-context'}:
+        if package not in {'browser-navigation', 'agent-verification', 'xa-admin-account-merge', 'opshub-context'}:
             raise ValueError('Unknown shared runtime dependency.')
-        result = self._snapshot(package, package, include_code=True)
+        if draft_lookup and package != 'opshub-context':
+            raise ValueError('Only draft lookup guidance supports a read-only snapshot.')
+        result = self._snapshot(package, package, include_code=True,
+                                allow_stale_markdown=draft_lookup)
         if not any(item['record'].get('destination') == f'skills/{package}/SKILL.md'
                    for item in result.values()):
             raise ValueError('Shared runtime ownership is not registered.')
@@ -111,7 +170,8 @@ class SourceCatalog:
             raise ValueError('The note-completion owner is not registered unambiguously.')
         return result
 
-    def _snapshot(self, route, package, *, include_code=False, require_inventory_hash=True):
+    def _snapshot(self, route, package, *, include_code=False, require_inventory_hash=True,
+                  allow_stale_markdown=False):
         if not package or (route in ROUTES and route not in self.registry):
             raise ValueError('Choose a supported workflow for this source correction.')
         result = {}
@@ -132,8 +192,9 @@ class SourceCatalog:
             canonical = read_regular(destination, self.repository)
             if canonical != self.packaged(record, text):
                 raise ValueError(f'Conflicting active and canonical copies. Reconcile before saving: {source} and {destination}')
-            if require_inventory_hash and digest(canonical) != record['sha256']:
-                raise ValueError(f'Canonical inventory hash is stale. Reconcile before saving: {destination}')
+            if (require_inventory_hash and digest(canonical) != record['sha256']
+                    and not (allow_stale_markdown and source.suffix == '.md')):
+                raise InventoryPending(f'Canonical inventory hash is stale. Reconcile before saving: {destination}')
             if str(source) in result or any(item['canonical_path'] == str(destination) for item in result.values()):
                 raise ValueError('Ambiguous duplicate ownership in the source inventory. Nothing can be saved.')
             result[str(source)] = {'route':route, 'relative':record['source'], 'text':text,

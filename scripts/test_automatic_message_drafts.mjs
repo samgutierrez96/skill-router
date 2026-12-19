@@ -369,8 +369,39 @@ try {
   assert.equal(lifecycleSubmits().length,1,'New-message drafting never resends or reapplies Solved');
   assert.equal(await page.evaluate(()=>activeTicket),followupTicket);
   await tick();assert.equal(runs().length,beforeNext+1);assert.equal(lifecycleSubmits().length,1);
+  // A saved public comment without an SMS receipt guards submission, not
+  // generation. The next incoming message owns the visible draft status.
+  const previousSMS={...lifecycleApproval,approval_id:'earlier-sms',state:'unconfirmed',
+    context:submissionContext(followupTicket),ticket_update_verified:true,comment_id:108,
+    body:'Synthetic reply 5123458:107.',delivery_state:'sms_webhook_unconfirmed',
+    blocker:'SMS handoff is not yet confirmed. Verify the saved SMS attempt; do not resend.'};
+  previousSMS.selection={...previousSMS.selection,body:previousSMS.body};
+  lifecycleActions.unshift(previousSMS);
+  await page.reload();
+  await page.waitForFunction(()=>window.discoveryTicks.length&&requestRuns.tickets?.length===7);
+  await page.evaluate(id=>openTicket(id),followupTicket);
+  const banner=page.locator('[data-ticket-status-summary]');
+  await page.locator('[data-ticket-verify]').waitFor({state:'visible'});
+  assert.match(await banner.innerText(),/SMS handoff unconfirmed/);
+  const beforeFollowup=runs().length;
+  const received=once(server,'fixture-run-received',{signal:AbortSignal.timeout(10000)});
+  messages.set(followupTicket,109);
+  await tick();const [next]=await received;
+  assert.equal(next.ticket_id,followupTicket);assert.equal(next.automatic_incoming_id,109);
+  releases.get(followupTicket)();
+  await page.waitForFunction(()=>document.querySelector('#draft-panel-customer-reply pre')?.textContent.includes('5123458:109.'));
+  await page.locator('[data-ticket-verify]').waitFor({state:'visible'});
+  assert.match(await banner.locator('strong').innerText(),/^Customer reply updated · Saved locally · Not posted$/);
+  assert.equal(await page.locator('[data-ticket-verify]').innerText(),'Verify earlier SMS');
+  assert.doesNotMatch(await banner.innerText(),/Reply saved|blocking the new draft/);
+  assert.match(await banner.innerText(),/earlier SMS/i);
+  assert.match(await banner.locator('details').textContent(),/SMS handoff is not yet confirmed/);
+  assert.equal(await page.locator('[data-submit-prepare]').isVisible(),false);
+  await tick();assert.equal(runs().length,beforeFollowup+1);
+  assert.equal(lifecycleSubmits().length,1);
+  assert.equal(calls.some(c=>c.path==='/api/zendesk-submit'&&c.payload.action==='verify'),false);
   assert.deepEqual(errors,[]);
-  console.log('PASS: shared preflight, cross-ticket isolation, two-slot drafting, edit/assignment/stale guards, unresolved source-save follow-ups with retained warnings, active-correction exclusion and reload-safe duplicate suppression.');
+  console.log('PASS: shared preflight, cross-ticket isolation, two-slot drafting, edit/assignment/stale guards, unresolved source-save and earlier SMS follow-ups with retained warnings, active-correction exclusion and reload-safe duplicate suppression.');
 } finally {
   for (const release of heldHistory) release();
   for (const release of heldReads.values()) release();

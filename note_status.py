@@ -29,6 +29,37 @@ client = StatusReadClient()
 atexit.register(client.close)
 
 
+def no_notes_since_call(customer, started, reader=None):
+    """Positive evidence only: the entire newest page predates the original call.
+
+    Never inspect or persist historical bodies. A newer note needs the owner's
+    actual duplicate comparison; a malformed/short page proves nothing.
+    """
+    if not contacts._uuid(customer) or type(started) not in (int,float) or not 0 < started <= time.time():
+        return False
+    try:
+        data = (reader or client.call)('call_operation', {'operation_name':'SearchAcqNotes',
+            'variables':note_confirmation.newest_contact_notes(customer)})
+        search = contacts._at(data,'notes','searchNotes')
+        total, rows = search['numResults'],search['notes']
+        if (not contacts._complete(data) or type(total) is not int or total < 0
+                or not isinstance(rows,list) or len(rows)!=min(20,total)):
+            return False
+        seen = set()
+        previous = started - 60  # allow for coarse timestamps and clock skew
+        for row in rows:
+            stamp = contacts._stamp(row.get('createdAt'))
+            if (row.get('contextIdentifier')!=customer or row.get('contextType','CONTACT')!='CONTACT'
+                    or not isinstance(row.get('id'),str) or not row['id'] or row['id'] in seen
+                    or stamp is None or stamp <= 0 or stamp > previous):
+                return False
+            seen.add(row['id'])
+            previous = stamp
+        return True
+    except (ReviewUnavailable,KeyError,TypeError,AttributeError,ValueError,OSError):
+        return False
+
+
 def saved_note(text):
     """Extract one complete note without confusing a Slack/field-pack box for it."""
     if not isinstance(text, str):
@@ -119,7 +150,17 @@ def lookup_question_only(question, context=''):
     if re.search(r'\b(?:merge|primary|same person|identity|permission|authorize|which|choose|select|verify agent)\b', value):
         return False
     outside = re.sub(r'```[\s\S]*?(?:```|$)', '', context).lower()
-    if not re.search(r'\b(?:no match|not found|lookup|could not find|couldn\x27t find|unposted|posting (?:is )?(?:still )?pending)\b', value+'\n'+outside):
+    # Only reached after an exact same-call note read-back. A stale lookup
+    # prompt is not an independent contact decision. Match the entire prompt
+    # and refuse to settle it alongside a separate profile/cleanup blocker.
+    if not re.search(r'\b(?:merge|cleanup|clean up|profiles|accounts|ownership|identity|primary|secondary|duplicate|blocked|failed)\b', outside):
+        if re.fullmatch(r"(?:not posted\.\s*)?(?:no matching customer found by phone\.\s*)?"
+                        r"what(?:'s| is) the (?:caller|agent|customer)'s name or "
+                        r"(?:email|opshub customer[ -]page link)\?(?: no email is required\.)?", value.strip()):
+            return True
+        if re.fullmatch(r"how should i find this caller\?\s+- recheck caller phone\s+- enter opshub customer link", value.strip()):
+            return True
+    if not re.search(r'\b(?:no match(?:ing)?|not found|lookup|could not find|couldn\x27t find|unposted|posting (?:is )?(?:still )?pending)\b', value+'\n'+outside):
         return False
     requests = 0
     for sentence in re.split(r'(?<=[.!?])\s+|\n+', value):

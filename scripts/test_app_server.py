@@ -239,6 +239,58 @@ class PersistentTransportTests(unittest.TestCase):
             self.assertEqual(len(direct),1)
             self.assertEqual(direct[0]['threadId'],first['thread_id'])
 
+    def test_direct_startup_waits_only_for_metadata_on_the_same_thread(self):
+        settings = {'approvalPolicy':'never','approvalsReviewer':'user','sandbox':'danger-full-access'}
+        allowed = {('opshub','call_operation'),('codex_apps','slack.slack_search_public_and_private')}
+        client = app_server.get_client('/fixture/codex', self.workspace)
+        with patch.object(app_server, 'permission_settings', return_value=settings), \
+                patch.dict(os.environ, {'FAKE_APP_SERVER_DIRECT_TOOLS':'1'}), \
+                patch.object(app_server, 'MCP_READY_POLL_SECONDS', .001):
+            thread = client.run('Synthetic prepare', retain_session=True)['thread_id']
+            actual = client.call
+            pending = {'codex_apps':'starting', 'opshub':'connected'}
+            def delayed(method, params, **kwargs):
+                self.assertEqual(params['threadId'], thread)
+                if method == 'mcpServerStatus/list' and params['serverName'] in pending:
+                    name = params['serverName']
+                    return {'data':[{'name':name, 'runtimeStatus':pending.pop(name), 'tools':{}}]}
+                return actual(method, params, **kwargs)
+            with patch.object(client, 'call', side_effect=delayed) as calls:
+                with client.direct_tools(thread, allowed, wait_for_startup=True) as invoke:
+                    self.assertEqual(set(invoke.live_schemas), allowed)
+                    invoke('opshub', 'call_operation', {'synthetic':True})
+            self.assertEqual([c.args[0] for c in calls.call_args_list],
+                             ['mcpServerStatus/list'] * 4 + ['mcpServer/tool/call'])
+
+    def test_direct_discovery_distinguishes_pending_catalog_from_denied_or_unknown_access(self):
+        settings = {'approvalPolicy':'never','approvalsReviewer':'user','sandbox':'danger-full-access'}
+        client = app_server.get_client('/fixture/codex', self.workspace)
+        with patch.object(app_server, 'permission_settings', return_value=settings), \
+                patch.object(app_server, 'MCP_READY_TIMEOUT_SECONDS', .01), \
+                patch.object(app_server, 'MCP_READY_POLL_SECONDS', .001):
+            thread = client.run('Synthetic prepare', retain_session=True)['thread_id']
+            for state, discovery in [('starting',True),('connected',True),('disabled',False),
+                                     ('failed',False),('disconnected',False),('unknown',False),('duplicate',False)]:
+                row = {'name':'opshub','runtimeStatus':state,'tools':{'other':{}}}
+                rows = [row] if state != 'duplicate' else [dict(row, runtimeStatus='connected')]*2
+                with self.subTest(state=state), patch.object(client,'call',return_value={'data':rows}) as calls:
+                    with self.assertRaises(app_server.RpcError) as raised:
+                        with client.direct_tools(thread, {('opshub','call_operation')}, wait_for_startup=True):
+                            self.fail('No direct invocation without the exact connected tool')
+                    self.assertEqual(isinstance(raised.exception, app_server.DirectToolsNotReady), discovery)
+                    self.assertTrue(all(c.args[0]=='mcpServerStatus/list' for c in calls.call_args_list))
+            for response in ({'data':[]}, {'data':None}, TimeoutError(), app_server.RpcError('denied')):
+                with self.subTest(response=response), patch.object(client, 'call') as calls:
+                    if isinstance(response, Exception):
+                        calls.side_effect = response
+                    else:
+                        calls.return_value = response
+                    with self.assertRaises(app_server.RpcError) as raised:
+                        with client.direct_tools(thread, {('opshub','call_operation')}, wait_for_startup=True):
+                            self.fail('No tool access on missing or unreadable connector status')
+                    self.assertNotIsInstance(raised.exception, app_server.DirectToolsNotReady)
+                    self.assertTrue(all(c.args[0]=='mcpServerStatus/list' for c in calls.call_args_list))
+
     def test_direct_mcp_does_not_bypass_review_or_interactive_restrictions(self):
         client=app_server.get_client('/fixture/codex',self.workspace)
         with self.assertRaises(app_server.RpcError):
@@ -314,6 +366,40 @@ class PersistentTransportTests(unittest.TestCase):
         self.assertEqual(result['status'],'finished')
         self.assertIn('checkpoint_saved_ms',result['runtime_timing'])
         self.assertEqual(self.popen.call_count,1)
+
+    def test_automatic_and_manual_browser_processes_are_distinct_on_same_ticket(self):
+        path = self.workspace/'skills/zendesk-record-retrieval/scripts/browser_handoff.py'
+        path.parent.mkdir(parents=True)
+        path.touch()
+        for worker in ('a'*64, None, 'b'*64):
+            with app_server.client_lease('/fixture/codex', self.workspace, 'zendesk:5123456:reply-check',
+                                         gumloop_ticket='5123456',inbox_worker=worker) as client:
+                client.ensure_started()
+                arg = next(arg for arg in self.popen.call_args.args[0] if arg.startswith('mcp_servers.zendesk_gumloop.args='))
+                self.assertEqual('--inbox-binding' in arg, bool(worker))
+                self.assertEqual('--router-binding' in arg, not worker)
+                if worker:
+                    self.assertIn(worker,arg)
+        self.assertEqual(self.popen.call_count,3)
+
+    def test_browser_trial_never_leaks_to_normal_or_another_ticket(self):
+        launcher = self.workspace/'skills/zendesk-record-retrieval/scripts/browser_handoff.py'
+        launcher.parent.mkdir(parents=True)
+        launcher.touch()
+        scope = 'zendesk:5123456:reply-check'
+        with self.assertRaises(ValueError):
+            with app_server.client_lease('/fixture/codex', self.workspace, scope, gumloop_ticket='5123457'):
+                self.fail('wrong ticket')
+        for ticket in (None,'5123456',None):
+            with app_server.client_lease('/fixture/codex', self.workspace, scope, gumloop_ticket=ticket) as client:
+                client.ensure_started()
+                args = self.popen.call_args.args[0]
+                self.assertEqual('mcp_servers.browser-mcp.enabled=false' in args,bool(ticket))
+                self.assertEqual('mcp_servers.zendesk_gumloop.enabled=true' in args,bool(ticket))
+                self.assertEqual('mcp_servers.zendesk_gumloop.enabled=false' in args,not ticket)
+                self.assertNotIn('5123456',str(args))
+                self.assertEqual('--router-binding' in str(args),bool(ticket))
+        self.assertEqual(self.popen.call_count,3)
 
     def test_agent360_workers_exclude_native_browser_on_start_and_resume(self):
         with patch.object(app_server.native_connection, 'agent360_configured', return_value=True):
@@ -842,10 +928,10 @@ class PersistentTransportTests(unittest.TestCase):
         actual, calls = client.call, []
         replies = iter([
             {'data':[]},
-            {'data':[{'name':'unrelated','runtimeStatus':'connected','tools':{'other':{}}}]},
+            {'data':[{'name':'opendoor-opshub','runtimeStatus':'connected','tools':{'flip_note_add':{}}}]},
             {'data':[{'name':'opshub','runtimeStatus':'starting','tools':{}}]},
             {'data':[{'name':'opshub','runtimeStatus':'connected','tools':{}}]},
-            {'data':[{'name':'opshub','runtimeStatus':'connected','tools':{'call_operation':{}}}]},
+            {'data':[{'name':'opshub','runtimeStatus':'connected','tools':{'whoami':{},'call_operation':{}}}]},
         ])
         def call(method, params, **kwargs):
             calls.append((method, params))
@@ -858,6 +944,7 @@ class PersistentTransportTests(unittest.TestCase):
             result = client.run('Synthetic note. Post it.', ready_mcp='opshub', retain_session=True, project_native=True)
         self.assertNotIn('status', result)
         self.assertEqual(result['runtime_details']['connector_readiness'], 'ready')
+        self.assertEqual(result['runtime_details']['opshub_server'], 'opshub')
         self.assertIn('connector_ready_ms', result['runtime_timing'])
         methods = [method for method, _ in calls]
         self.assertEqual(methods.count('mcpServerStatus/list'), 5)
@@ -869,6 +956,9 @@ class PersistentTransportTests(unittest.TestCase):
 
     def test_opshub_failed_startup_is_preflight_only_and_retains_worker_and_thread(self):
         scenarios = [
+            ('missing_note_tools', {'data':[{'name':'opshub','runtimeStatus':'connected','tools':{'whoami':{}}}]}),
+            ('missing_note_tools', {'data':[{'name':'opshub','runtimeStatus':'connected','tools':{'call_operation':{}}}]}),
+            ('authentication_required', {'data':[{'name':'opshub','runtimeStatus':'authenticationRequired','tools':{}}]}),
             ('startup_timeout', {'data':[]}),
             ('startup_timeout', {'data':[{'name':'opshub','runtimeStatus':'connected','tools':{}}]}),
             ('startup_timeout', {'data':None}),
@@ -902,13 +992,25 @@ class PersistentTransportTests(unittest.TestCase):
                 self.assertIsNone(worker.poll())
                 self.assertTrue(all(call.args[0] not in {'turn/start','turn/interrupt','mcpServer/tool/call'} for call in calls.call_args_list))
                 # A later explicit request rechecks readiness, not a background replay.
-                ready={'data':[{'name':'opshub','runtimeStatus':'connected','tools':{'call_operation':{}}}]}
+                ready={'data':[{'name':'opshub','runtimeStatus':'connected','tools':{'whoami':{},'call_operation':{}}}]}
                 with patch.object(client,'call',side_effect=lambda method, params, **kwargs:
                         ready if method=='mcpServerStatus/list' else actual(method,params,**kwargs)):
                     finished=client.run('Synthetic explicit continuation', ready_mcp='opshub',
                         resume_thread=first['thread_id'], retain_session=True)
                 self.assertNotIn('status', finished)
                 self.assertEqual(json.loads(codex_runner.parse_events(finished['stdout'])['result'])['history'], ['Synthetic preparation'])
+
+    def test_hosted_readiness_stays_separate_from_superdojo(self):
+        client = app_server.AppServer('/fixture/codex', self.workspace)
+        self.addCleanup(client.close)
+        with patch.object(client, 'call', wraps=client.call) as calls:
+            response = client.run('Synthetic hosted read', ready_mcp='opendoor-opshub',
+                                  project_native=True, retain_session=True)
+        self.assertEqual(response['runtime_details']['opshub_server'], 'opendoor-opshub')
+        self.assertEqual([c.args[1]['serverName'] for c in calls.call_args_list
+                          if c.args[0]=='mcpServerStatus/list'], ['opendoor-opshub'])
+        self.assertNotIn('mcpServer/tool/call', [c.args[0] for c in calls.call_args_list])
+        self.assertEqual(sum(c.args[0]=='turn/start' for c in calls.call_args_list),1)
 
     def test_opshub_wait_cancellation_and_request_timeout_never_start_a_turn(self):
         for cancel in (False, True):

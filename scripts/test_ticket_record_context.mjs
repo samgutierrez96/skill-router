@@ -32,6 +32,12 @@ assert.equal(recordContext(legacyPair,[labeledLegacy]).records.filter(row=>row.u
 assert.equal(recordContext(legacyPair.replace('Alex Example','Different Person'),[labeledLegacy]).records.some(row=>row.url),false,'A changed requester cannot inherit links');
 assert.equal(recordContext(legacyPair.replace('123 Example Ln','124 Example Ln'),[labeledLegacy]).records.some(row=>row.url),false,'A changed property cannot inherit customer or property links');
 assert.equal(recordContext(legacyPair,[labeledLegacy,labeledLegacy.replace('synthetic-customer','conflicting-customer')]).records.find(row=>row.kind==='customer').url,'','Conflicting prior customer links remain unverified');
+for(const [side,oldTab] of [['Resale','acquisition'],['Seller / Acquisition','resale']]){
+  const prior=labeledLegacy.replace('/acquisition)', '/'+oldTab+')');
+  const next=recordContext(legacyPair+'\nTransaction side: '+side,[prior]);
+  assert.equal(next.records.find(row=>row.kind==='property').url,'','Never inherit the other side’s tab for the same address');
+  assert.equal(next.records.find(row=>row.kind==='customer').url,customer);
+}
 assert.equal(recordContext(pair.replace(note,'Customer: Alex Example — '+customer+'\nProperty: 123 Example St — '+property)).records.length,2,'Existing plain labeled record links remain usable');
 assert.equal(recordContext(pair+'\nOpsHub customer: [<img src=x onerror=alert(1)>]('+customer+')').records[0].label,'<img src=x onerror=alert(1)>');
 const calls=[],errors=[],ids=['5123456','5123457'];
@@ -73,6 +79,10 @@ try{
   const session=await browser.newContext();
   await session.route('**/*',route=>route.request().url().startsWith(origin+'/')?route.continue():route.abort());
   const page=await session.newPage({viewport:{width:1280,height:1000}});
+  await page.addInitScript(()=>{
+    window.copies=[];
+    Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>window.copies.push(text)}});
+  });
   page.on('pageerror',error=>errors.push(error.message));
   await page.goto(origin);
   const open=async id=>{await page.evaluate(id=>openTicket(id),id);await page.waitForFunction(id=>renderedTicket===id&&!ticketsLoading,id);};
@@ -124,6 +134,17 @@ try{
       renderOutput(pair+context+'\nContact role: '+role,'zendesk');
     },{pair,context,role,theme});
     assert.deepEqual(await panel.locator('[data-record-kind="customer"] > .ticket-record-label').allTextContents(),[label==='Contact'?'Role not confirmed':label]);
+    if(role==='Agent'){
+      if(process.env.OPSHUB_CONTEXT_SCREENSHOT)await panel.screenshot({path:process.env.OPSHUB_CONTEXT_SCREENSHOT.replace('.png','-agent-'+theme+'-'+width+'.png')});
+      const name=panel.getByRole('button',{name:'Copy agent name',exact:true});
+      const address=panel.getByRole('button',{name:'Copy property address',exact:true});
+      assert.equal(await panel.locator('a button').count(),0);
+      await name.click();
+      await address.press('Enter');
+      assert.deepEqual(await page.evaluate(()=>window.copies.splice(0)),['Alex Example','123 Example St, Testville, CA 90000']);
+      assert.equal(await panel.locator('button[data-state="copied"]').count(),2);
+      assert.equal(session.pages().length,1,'Copying never opens OpsHub');
+    }
     assert.equal(await panel.getByRole('link',{name:'Alex Example ↗',exact:true}).getAttribute('href'),customer);
     assert.equal(await page.locator('#draft-panel-customer-reply > pre').textContent(),reply);
     assert.equal(await page.locator('#draft-panel-internal-note > pre').textContent(),note);
@@ -217,6 +238,73 @@ try{
     assert.match(await panel.getAttribute('data-record-context'),new RegExp('"current stage":"'+label+'"'),'Splitting header tags does not rewrite the retained stage');
     assert.equal(await page.locator('#draft-panel-customer-reply > pre').textContent(),reply);
     assert.equal(await page.locator('#draft-panel-internal-note > pre').textContent(),note);
+  }
+  // A limited source cannot verify a transaction. Keep saved context intact,
+  // then replace the display only from the new draft's actual header.
+  const limitedLabel='EXPIRED (requester-matched offer only)';
+  const limitedContext=context.replace('Final offer ready',limitedLabel)
+    .replace(/Stage evidence:.*/, 'Stage evidence: Acquisition header unavailable.')
+    .replace('/flip/synthetic-flip/acquisition','');
+  await page.evaluate(text=>renderOutput(text,'zendesk'),pair+limitedContext);
+  const stageBadge=panel.locator('.ticket-record-stage-value');
+  assert.equal(await stageBadge.textContent(),'Stage unverified');
+  assert.equal(await stageBadge.getAttribute('data-recorded'),'false');
+  assert.equal(await stageBadge.getAttribute('data-stage-color'),null);
+  assert.match(await panel.textContent(),/Limited evidence: EXPIRED/);
+  assert.match(await panel.textContent(),/Acquisition header unavailable/);
+  assert.equal(JSON.parse(await panel.getAttribute('data-record-context')).facts['current stage'],limitedLabel);
+  const propertyOnly=context.replace('Final offer ready','Expired · Final')
+    .replace(/Stage evidence:.*/, 'Stage evidence: Property status only. Requester not verified on this transaction. Current qualified Acquisition header.')
+    +'\nStage tag scope: acquisition-header';
+  await page.evaluate(text=>renderOutput(text,'zendesk'),pair+propertyOnly);
+  assert.equal(await panel.locator('.ticket-record-transport').textContent(),'Expired');
+  assert.equal(await stageBadge.textContent(),'Final');
+  assert.match(await panel.innerText(),/Property status only\. Requester not verified/);
+  const verifiedContext=context.replace('Final offer ready','Accepted')
+    .replace(/Stage evidence:.*/, 'Stage evidence: Current qualified Acquisition header Accepted. Overview Offered; previous offer EXPIRED.')
+    +'\nStage tag scope: acquisition-header';
+  await page.evaluate(text=>renderOutput(text,'zendesk'),pair+verifiedContext);
+  assert.equal(await stageBadge.textContent(),'Accepted');
+  assert.equal(await stageBadge.getAttribute('data-stage-color'),'amber');
+  assert.equal(await panel.locator('[data-record-kind="property"] a').getAttribute('href'),property);
+  assert.doesNotMatch(await panel.textContent(),/EXPIRED|Offered|unverified|Property status only/i);
+  assert.equal(await page.locator('#draft-panel-internal-note > pre').textContent(),note);
+  const resaleURL=property.replace('/acquisition','/resale');
+  const resaleContext=context.replace(property,resaleURL).replace('Seller / Acquisition','Resale')
+    .replace(/Stage evidence:.*/, 'Stage evidence: Current Resale transaction. Previous Acquisition header Accepted.');
+  const offMarket=resaleContext.replace('Final offer ready','Temp Off Market')
+    .replace(/Stage evidence:.*/, 'Stage evidence: Property status only. Requester not verified on this transaction.')
+    +'\nStage tag scope: properties\nStage PE type: Inventory Listing';
+  for(const theme of ['light','dark']){
+    await page.evaluate(({text,theme})=>{
+      document.documentElement.dataset.theme=theme;
+      renderOutput(text,'zendesk');
+      ConversationView.showPropertyStage(output.querySelector('.ticket-record-context'),
+        {blocker:'The current Resale listing status is unavailable.'});
+    },{text:pair+offMarket,theme});
+    assert.equal(await stageBadge.textContent(),'Temp Off Market');
+    assert.equal(await stageBadge.getAttribute('data-stage-color'),'red');
+    assert.deepEqual(await stageBadge.evaluate(el=>{const css=getComputedStyle(el);return [css.color,css.backgroundColor];}),
+      await expectedHeaderColors(headerTokens.red,'dark'));
+    assert.equal(await stageBadge.evaluate(el=>getComputedStyle(el).borderColor),
+      theme==='dark'?'oklch(0.704 0.191 22.216 / 0.2)':'oklch(0.808 0.114 19.571 / 0.4)');
+    assert.match(await panel.innerText(),/Property status only/);
+    assert.match(await panel.innerText(),/listing status is unavailable/);
+    assert.match(await panel.innerText(),/Saved check: November 30/);
+    assert.equal(await page.locator('#draft-panel-customer-reply > pre').textContent(),reply);
+    assert.equal(await page.locator('#draft-panel-internal-note > pre').textContent(),note);
+  }
+  for (const [label,scope,profile] of [
+    ['In Contract','properties\nStage PE type: RESALE_BUYER_OFFER','RESALE_BUYER_OFFER'],
+    ['Accepted','resale-header',null],
+    ['Countered (buyer offer only)','properties\nStage PE type: RESALE_BUYER_OFFER',null],
+  ]){
+    const fields=resaleContext.replace('Final offer ready',label)+'\nStage tag scope: '+scope;
+    await page.evaluate(text=>renderOutput(text,'zendesk'),pair+fields);
+    assert.equal(await stageBadge.textContent(),label);
+    assert.equal(await stageBadge.getAttribute('data-stage-profile'),profile);
+    assert.equal(await panel.locator('[data-record-kind="property"] a').getAttribute('href'),resaleURL);
+    assert.doesNotMatch(await panel.textContent(),/Acquisition|Limited evidence|Final offer|Stage unverified/i);
   }
   // Broad property-header fallback stays visibly broad, without redrafting or
   // guessing Estimated/Final. These earlier output shapes used the wrong scope.
@@ -381,6 +469,7 @@ try{
   }
   await open(ids[1]);
   assert.equal(await panel.locator('a').count(),0,'Another ticket never inherits record links');
+  assert.equal(await panel.locator('button').count(),0,'Missing values have no copy controls');
   assert.match(await panel.textContent(),/stage not provided/i);
   assert.doesNotMatch(await panel.textContent(),/Alex Example|Final offer ready/);
   await page.evaluate(({pair,context})=>{chooseWorkspace('xa-notes');renderOutput(pair+context,'xa-notes');},{pair,context});

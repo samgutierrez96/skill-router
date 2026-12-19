@@ -9,7 +9,7 @@ const number='5123456', other='5123457', calls=[], errors=[], releases=[];
 let incoming=101, ownership='yours', failRead=false, wrongTicket=false, wrongAuthor=false, failDraft=false;
 const text=id=>'```\nSynthetic reply '+id+'.\n```\n\n```\nSynthetic internal note.\n```';
 const review=()=>({ticket_id:wrongTicket?other:number,status:'open',ownership,
-  draft_allowed:ownership==='yours',requester_id:42,incoming_id:incoming,checked_at:Date.now()/1000,
+  draft_allowed:['yours','elsewhere','unassigned'].includes(ownership),requester_id:42,incoming_id:incoming,checked_at:Date.now()/1000,
   latest_customer_message:{id:incoming,author_id:wrongAuthor?43:42,body:'Synthetic customer message '+incoming+'.'}});
 const record={ticket_id:number,running:false,updated:1,draft_incoming_id:101,
   draft_binding:{request_id:'saved'},automatic_draft_incoming_ids:[],ticket_review:review(),
@@ -30,7 +30,8 @@ const server=createServer(async(req,res)=>{
       else if(payload.action==='activity')data.tickets=[{ticket_id:number,available:true,reply_received:false,draft_incoming_id:101}];
       else if(payload.action==='read')data=failRead?{status:'error',message:'Synthetic read unavailable.'}
         :{...data,ticket:review(),review_id:'a'.repeat(32)};
-    }else if(path==='/api/zendesk-status')data.tickets=[];
+    }else if(path==='/api/zendesk-status')data.tickets=payload.ticket_ids.map(ticket_id=>({
+      ticket_id,status:'open',label:'Open',available:true,ownership}));
     else if(path==='/api/run'){
       const id=payload.automatic_incoming_id;
       assert.equal(payload.ticket_id,number);assert.equal(payload.zendesk_review_id,'a'.repeat(32));
@@ -94,8 +95,8 @@ try{
   await page.evaluate(()=>startNewChat(false));releases.shift()();await finished(103);
   assert.equal(await page.evaluate(()=>activeTicket),null,'Background completion cannot select its ticket');
   await page.evaluate(number=>openTicket(number),number);
-  // Ownership and malformed/failed evidence cannot enqueue another message.
-  incoming=104;ownership='elsewhere';await tick();assert.equal(runs().length,2);
+  // Unknown ownership and malformed/failed evidence cannot enqueue another message.
+  incoming=104;ownership='unknown';await tick();assert.equal(runs().length,2);
   ownership='yours';failRead=true;await tick();assert.equal(runs().length,2);failRead=false;
   wrongTicket=true;await tick();assert.equal(runs().length,2);wrongTicket=false;
   wrongAuthor=true;await tick();assert.equal(runs().length,2);wrongAuthor=false;
@@ -103,6 +104,15 @@ try{
   const failureReceived=once(server,'fixture-run-received',{signal:AbortSignal.timeout(7000)});await tick();await failureReceived;
   await page.waitForFunction(()=>[...requestRuns().values()].some(run=>run.payload?.automatic_incoming_id===105&&!run.ticketReadPending));
   releases.shift()();await finished(105);await tick();assert.equal(runs().length,3,'Failed drafts never retry automatically');
+  failDraft=false;ownership='elsewhere';incoming=106;
+  await page.evaluate(()=>refreshTicketStatuses(true));
+  const assignedReceived=once(server,'fixture-run-received',{signal:AbortSignal.timeout(7000)});
+  await tick();await assignedReceived;
+  releases.shift()();await finished(106);await tick();
+  assert.equal(runs().length,4,'A verified message assigned to another agent drafts exactly once');
+  assert.equal(record.ticket_review.ownership,'elsewhere');
+  assert.equal(record.draft_incoming_id,106);
+  assert.match(record.turns.at(-1).text,/Synthetic reply 106/);
   assert.deepEqual(errors,[]);
   console.log('PASS: live-message draft handoff, lagging discovery, unchanged/read-only saved work, draft-only binding, edit/ownership/identity guards, navigation isolation and no failed retries.');
 }finally{

@@ -435,6 +435,7 @@ class SubmitAPI(NoteAPI):
 
 
 class TicketActions(NoteActions):
+    private_note_check=None
     def __init__(self,path,api_factory=SubmitAPI):super().__init__(path,api_factory)
 
     def attachment_plan(self, api, number, selection, context, plan, action_id=None):
@@ -454,6 +455,7 @@ class TicketActions(NoteActions):
     @staticmethod
     def _public(row):
         result=NoteActions._public(row)
+        if row.get('private_note_binding'):result['private_merge_id']=row['private_note_binding']['merge_id']
         result.update(mode=row.get('selection',{}).get('mode','internal_note'),
             selection=row.get('selection'),plan=row.get('plan'),delivery_state=row.get('delivery_state'),
             public=row.get('selection',{}).get('mode') in {'email_reply','sms_reply'},status_change_requested=row.get('plan',{}).get('status','unchanged')!='unchanged')
@@ -491,7 +493,10 @@ class TicketActions(NoteActions):
         number,selection=ticket_id(number),choices(selection)
         api=self.api_factory();context=api.context(number,include_delivery=False) if selection['mode'] in {'fields_only','internal_note'} else api.context(number)
         if 'assignment' in selection:context['assignment']=zendesk_assignment.catalog(api,selection['assignment'])
-        if context['ticket_status'] in {'solved','closed'}:
+        binding=self.private_note_check(number,selection,context) if self.private_note_check else None
+        if context['ticket_status'] in {'solved','closed'} and not (
+                binding and context['ticket_status']=='solved' and selection['mode']=='internal_note'
+                and selection['status']=='unchanged' and 'assignment' not in selection):
             # A stale form cannot prepare another action for a completed ticket.
             # Pending writes still need verification, even with a solved status.
             with self._connect() as db:
@@ -519,6 +524,7 @@ class TicketActions(NoteActions):
             context.pop('assignment',None)
             row={'id':uuid.uuid4().hex,'kind':'submission-v1','ticket_id':number,'body':body,'body_hash':action_hash,
                 'selection':selection,'plan':plan,'context':context,'session_hash':api.session_hash,'state':'ready','created':time.time()}
+            if binding:row['private_note_binding']=binding
             db.execute('INSERT INTO actions VALUES (?,?,?,?,?,?)',(row['id'],number,action_hash,'ready',row['created'],json.dumps(row)))
         return self._public(row)
 
@@ -542,6 +548,9 @@ class TicketActions(NoteActions):
         try:
             api=self.api_factory()
             context=api.context(number,force_schema=True,include_delivery=False) if selection['mode'] in {'fields_only','internal_note'} else api.context(number,force_schema=True)
+            if row.get('private_note_binding') and (not self.private_note_check or
+                    self.private_note_check(number,selection,context,ident)!=row['private_note_binding']):
+                return self._state(row,'stale')
             if 'assignment' in selection:context['assignment']=zendesk_assignment.catalog(api,selection['assignment'])
             plan=submission_plan(context,selection)
             records, text_uploads, body = self.attachment_plan(api, number, selection, context, plan, ident)
@@ -576,9 +585,11 @@ class TicketActions(NoteActions):
             failed=True;self._state(row,'stale',blocker=str(exc))
         except NoteConflict:
             failed=True;self._state(row,'stale',blocker='The ticket changed. Refresh its details and review again.')
-        except Exception:
+        except Exception as exc:
             failed=True
-            if row.get('sms_rule_state') and not row.get('sms_put_started'):
+            if isinstance(exc,ReviewSignInRequired) and (row.get('private_note_binding') or {}).get('assigned_note'):
+                self._state(row,'stale',blocker='Zendesk denied this private update or requires sign-in. Check your access. No retry was made.')
+            elif row.get('sms_rule_state') and not row.get('sms_put_started'):
                 self._state(row,'unconfirmed',failure_stage='sms_setup',ticket_update_attempted=False,
                     sms_cleanup_pending=True,
                     blocker='SMS setup could not be confirmed. The ticket update was never attempted. Verify the temporary SMS rule before reviewing another send.')
@@ -656,6 +667,10 @@ class TicketActions(NoteActions):
                 return self._state(row,'unconfirmed')
         ticket=api._request('GET',f"/api/v2/tickets/{row['ticket_id']}.json").get('ticket',{})
         if str(ticket.get('id'))!=row['ticket_id']:return self._state(row,'unconfirmed')
+        if (row.get('private_note_binding') or {}).get('assigned_note') and any(
+                ticket.get(key)!=row['context']['ticket'].get(key) for key in ('assignee_id','group_id')):
+            return self._state(row,'unconfirmed',audit_id=audit['id'],comment_id=comment_id,
+                blocker='The private note was recorded, but assignment changed. Check the ticket. Do not repost.')
         verified={'audit_id':audit['id'],'comment_id':comment_id,'ticket_update_verified':True,'current_ticket_status':ticket.get('status')}
         delivery='not_applicable'
         if row['selection']['mode']=='email_reply':

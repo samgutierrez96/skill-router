@@ -159,6 +159,10 @@ class RouterBrowserPilot:
                     self._send({'type':'mcp_result', 'id':message['id'], 'result':result})
                 except PilotError as error:
                     self._send({'type':'mcp_result', 'id':message['id'], 'failed':True, 'reason':str(error)})
+                except TimeoutError:
+                    # Only an acknowledged interaction's read-only poll can be retried.
+                    self._send({'type':'mcp_result', 'id':message['id'], 'failed':True,
+                                'status_timeout':message.get('tool') == 'get_session'})
                 except Exception:
                     # No raw RPC exception or arguments enter bridge output.
                     self._send({'type':'mcp_result', 'id':message['id'], 'failed':True})

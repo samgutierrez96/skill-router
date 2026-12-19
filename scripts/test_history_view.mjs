@@ -118,12 +118,15 @@ const queueRuns = [
 ];
 const queueStatuses = {
   '5123460':{status:'solved',label:'Solved'},
-  '5123461':{status:'open',label:'Requested action',ownership:'elsewhere'},
+  '5123461':{status:'open',label:'Requested action',ownership:'yours'},
   '5123462':{status:'new',label:'New',ownership:'unassigned'},
   '5123463':{status:'closed',label:'Closed'},
 };
 const queueSnapshot = JSON.stringify({queueRuns,queueStatuses});
 const queue = (preferences={},statuses=queueStatuses) => History.build(queueRuns,[],preferences,[],statuses);
+const elsewhereQueue=queue({}, {...queueStatuses,'5123461':{...queueStatuses['5123461'],ownership:'elsewhere'}});
+assert.deepEqual(elsewhereQueue.map(row=>row.key),['ticket:5123462','notes:note','ticket:5123460','ticket:5123463','ticket:5123461']);
+assert.equal(History.group(elsewhereQueue.at(-1),now),'Yesterday','Another agent’s open ticket stays in dated history');
 assert.deepEqual(queue().map(row=>row.key),['ticket:5123461','ticket:5123462','notes:note','ticket:5123460','ticket:5123463']);
 assert.deepEqual(queue().map(row=>History.group(row,now)),['Waiting on you','Waiting on you','Today','Today','Today'],
   'Verified waiting tickets lead as one aged queue; completed work keeps date headings');

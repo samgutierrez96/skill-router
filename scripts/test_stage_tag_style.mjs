@@ -38,6 +38,20 @@ for(const [label,tone] of [['Estimated','estimated'],['Sent Estimated','estimate
 }
 const genericProperty=property.replace(/\/resale$/,'');
 const propertyContext=(type,label,scope='properties')=>recordContext(base.replace(property,genericProperty).replace('Current stage: Sold','Current stage: '+label)+'\nStage tag scope: '+scope+'\nStage PE type: '+type);
+const offMarket=base.replace('Current stage: Sold','Current stage: Temp Off Market');
+for(const source of ['properties\nStage PE type: Inventory Listing','properties\nStage PE type: EXTERNAL_LISTING','resale-header','flip']){
+  for(const label of ['Temp Off Market','Temporarily Off Market','TEMPORARILY_OFF_MARKET']){
+    const saved=recordContext(offMarket.replace('Temp Off Market',label)+'\nStage tag scope: '+source);
+    assert.equal(stageTagDescriptor(saved)?.color,'red',source+' / '+label);
+    assert.equal(saved.facts['current stage'],label);
+  }
+}
+const tom=offMarket+'\nStage tag scope: properties\nStage PE type: Inventory Listing';
+for(const invalid of [tom.replace('Inventory Listing','Resale Buyer Offer'),tom.replace('Resale','Acquisition'),
+  tom.replace('/resale)','/acquisition)'),tom.replace(checked,'Stale'),tom.replace('Temp Off Market','Off Market'),
+  tom+'\nStage tag: {malformed}',tom+'\nStage tag scope: flip']){
+  assert.equal(stageTagDescriptor(recordContext(invalid)),null);
+}
 const fingerprints=[];
 let combinations=0;
 for(const [type,profile]of Object.entries(propertyStageProfiles))for(const state of profile.states){

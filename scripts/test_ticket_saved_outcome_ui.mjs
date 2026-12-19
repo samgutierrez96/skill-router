@@ -84,8 +84,11 @@ try{
     await page.locator('[data-conversation-key="ticket:'+id+'"] .conversation-open').click();
     await page.locator('[data-ticket-status-summary]').waitFor({state:'visible'});
     await page.waitForFunction(()=>!document.querySelector('[data-ticket-status-summary]')?.textContent.includes('Checking saved submission'));
-    assert.match(await page.locator('[data-ticket-status-summary]').innerText(),new RegExp(label+' · Saved locally · Not posted'));
-    assert.equal(await page.locator('[data-draft-processing-time]').isVisible(),false,'Timing is retained in collapsed History & timing');
+    const inline=page.locator('#draft-navigation [data-ticket-status-summary]');
+    assert.equal(await inline.locator('strong').innerText(),'Saved locally');
+    assert.equal(await inline.locator('strong').getAttribute('title'),label+' · Saved locally · Not posted');
+    assert.equal(await inline.locator('[data-draft-duration]').innerText(),'Time unavailable');
+    assert.equal(await page.locator('#output [data-ticket-status-summary]').count(),0);
     assert.equal(await page.locator('[data-draft-processing-time]').textContent(),'Processing time unavailable for this saved draft.','Never borrow timing from a previous failed request');
     assert.doesNotMatch(await page.locator('[data-ticket-draft-saved]').innerText(),/Saved \d|This Mac\./,'Saved clock time no longer occupies the prominent line');
     await page.evaluate(id=>{
@@ -97,9 +100,8 @@ try{
       renderSavedTicketDraftStatus(chat);
     },id);
     assert.equal(await page.locator('[data-draft-processing-time]').textContent(),'Processing time: 4.3s','Use this draft’s measured total, not a later check or elapsed fallback');
-    await page.locator('[data-ticket-status-details] > summary').click();
-    assert.match(await page.locator('[data-ticket-status-details]').innerText(),/Processing time: 4.3s/);
-    await page.locator('[data-ticket-status-details] > summary').click();
+    assert.equal(await inline.locator('[data-draft-duration]').innerText(),'4.3s');
+    assert.equal(await inline.locator('details').isVisible(),false,'Timing alone never requires a disclosure');
     assert.equal(await page.locator('#ticket-draft-context').evaluate(node=>node.open),false);
     await page.locator('#ticket-draft-context > summary').click();
     assert.match(await page.locator('#ticket-saved-time').innerText(),/^Saved .*This Mac\./);
@@ -114,33 +116,54 @@ try{
     assert.doesNotMatch(await row.innerText(),/Needs attention/);
     assert.equal(await page.locator('#query').inputValue(),'');
     if(id==='5123458'){
-      await page.evaluate(()=>renderCorrectionSave({status:'saved',source_verified:true,
-        message:'Synthetic future-use guidance saved in its verified owner.',paths:['/synthetic/owner/SKILL.md']}));
+      await page.evaluate(id=>{
+        const blocked={status:'blocked',source_verified:false,message:'Synthetic source was unavailable.'};
+        requestRuns().set('old-save',{id:'old-save',ticketId:id,route:'zendesk',updatedAt:1000,
+          state:'finished',data:{status:'needs_input',source_save_draft:true,correction_save:blocked}});
+        displayRunResult({status:'finished',route:'zendesk',ticket_id:id,response_kind:'review',
+          result:'Synthetic performance review. '.repeat(120)});
+      },id);
+      assert.equal(await page.locator('#output [data-context-answer] pre').isVisible(),false);
+      assert.match(await page.locator('#correction-receipt').innerText(),/Correction save blocked/);
       await page.waitForFunction(()=>document.querySelector('#correction-receipt').dataset.compactDraftReceipt==='true');
       for(const theme of ['light','dark'])for(const width of [1463,390]){
         await page.setViewportSize({width,height:width===390?844:900});
         await page.evaluate(theme=>{document.documentElement.dataset.theme=theme;draftReader.scrollTop=0;},theme);
         assert.equal(await page.locator('#ticket-draft-context').evaluate(node=>node.open),false);
-        assert.equal(await page.locator('[data-ticket-status-details]').evaluate(node=>node.open),false,`${theme}/${width}: timing starts collapsed`);
+        const tabs=await page.locator('.draft-tabs').boundingBox(),time=await inline.locator('[data-draft-duration]').boundingBox();
+        assert(time&&time.x+time.width<=width+1,`${theme}/${width}: duration is visible`);
+        if(width===1463)assert(time.x>tabs.x+tabs.width&&time.y>=tabs.y&&time.y+time.height<=tabs.y+tabs.height,'Timing shares the tab row');
         assert.equal(await page.locator('#correction-receipt > details').evaluate(node=>node.open),false);
-        // Record context now precedes drafts; use the same unobscured reading scroll.
-        await page.locator('#draft-panel-customer-reply > pre').scrollIntoViewIfNeeded();
+        // OpsHub leads; neither the long review nor its save receipt splits
+        // the record banner from the selected draft.
         const firstScreen=await page.locator('#draft-panel-customer-reply > pre').evaluate(node=>{
           const text=node.getBoundingClientRect(),reader=document.querySelector('.conversation-body').getBoundingClientRect();
-          return {text:text.top,reader:reader.top,visible:Math.min(text.bottom,reader.bottom)-Math.max(text.top,reader.top)};
+          const banner=document.querySelector('.ticket-record-context').getBoundingClientRect();
+          const first=banner.height>0 && banner.top>=reader.top-1 && banner.bottom<=node.closest('.copy-card').getBoundingClientRect().top;
+          const below=['[data-context-answer]','#correction-receipt']
+            .every(selector=>document.querySelector(selector).getBoundingClientRect().top>=text.bottom);
+          return {first,below,text:text.top,reader:reader.top,visible:Math.min(text.bottom,reader.bottom)-Math.max(text.top,reader.top)};
         });
         if(process.env.DRAFT_FOCUS_SCREENSHOT)await page.screenshot({path:process.env.DRAFT_FOCUS_SCREENSHOT.replace('.png',`-${theme}-${width}.png`)});
-        assert(firstScreen.visible>=60,`${theme}/${width}: finished reply remains readable after record context: ${JSON.stringify(firstScreen)}`);
+        assert(firstScreen.first && firstScreen.below && firstScreen.visible>=60,`${theme}/${width}: OpsHub first, then the reply, then review and save details: ${JSON.stringify(firstScreen)}`);
         await page.waitForFunction(()=>document.documentElement.scrollWidth<=innerWidth,{},{timeout:3000});
         assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
       }
       await page.setViewportSize({width:1463,height:697});
+      await page.locator('[data-context-answer] summary').click();
+      assert.match(await page.locator('[data-context-answer] pre').innerText(),/Synthetic performance review/);
+      await page.getByRole('tab',{name:'Internal note',exact:true}).click();
+      assert.equal(await page.locator('#draft-panel-internal-note > pre').innerText(),note);
+      assert(await page.locator('#draft-panel-internal-note').evaluate(node=>
+        document.querySelector('.ticket-record-context').getBoundingClientRect().bottom<=node.getBoundingClientRect().top &&
+        node.getBoundingClientRect().bottom<=document.querySelector('[data-context-answer]').getBoundingClientRect().top));
+      await page.evaluate(()=>requestRuns().delete('old-save'));
     }
   }
   // The original failing model response must not replace the newer saved note.
   await page.evaluate(run=>showRequest(run.id),runs[0]);
   assert.equal(await page.locator('[data-ticket-status-summary]').isVisible(),true);
-  assert.match(await page.locator('[data-ticket-status-summary]').innerText(),/Internal note updated/);
+  assert.match(await page.locator('#draft-navigation [data-ticket-status-summary] strong').getAttribute('title'),/Internal note updated/);
   assert.equal(await page.locator('#request-recovery').isVisible(),false);
   assert.equal(await page.locator('[data-incomplete-answer]').count(),0);
   await page.locator('#query').fill('Keep this unsent request.');
@@ -173,13 +196,13 @@ try{
     cached:HistoryView.ticketDraftOutcome(ticketChatFor({ticket_id:activeTicket})),
     current:currentOutput(true),output:output.innerText,
   }))));
-  assert.match(await page.locator('[data-ticket-status-summary]').innerText(),/Internal note updated/);
+  assert.match(await page.locator('#draft-navigation [data-ticket-status-summary] strong').getAttribute('title'),/Internal note updated/);
   assert.equal(await page.locator('[data-incomplete-answer]').count(),0,'Direct editing resolves the old draft failure even without a selected request-run handle');
   assert.equal(await page.locator('#query').inputValue(),'Keep this unsent request.');
   await page.reload();await page.waitForFunction(()=>requestRuns.ticketHistory?.length===3);
   await page.locator('[data-conversation-key="ticket:5123456"] .conversation-open').click();
   assert.equal(await page.locator('#draft-panel-internal-note > pre').textContent(),'A second corrected synthetic note.');
-  assert.match(await page.locator('[data-ticket-status-summary]').innerText(),/Internal note updated/);
+  assert.match(await page.locator('#draft-navigation [data-ticket-status-summary] strong').getAttribute('title'),/Internal note updated/);
   assert.equal(await page.locator('#request-recovery').isVisible(),false);
   confirmedBody='A second corrected synthetic note.';
   await page.reload();await page.waitForFunction(()=>requestRuns.ticketHistory?.length===3);
@@ -193,12 +216,31 @@ try{
   await page.getByRole('button',{name:'Save internal note draft',exact:true}).click();
   await page.waitForFunction(()=>document.querySelector('#draft-panel-internal-note [data-draft-persistence]')?.textContent.includes('not confirmed'));
   assert.equal(await page.locator('[data-ticket-draft-saved]').count(),0,'A failed save cannot keep the previous success message');
-  assert.match(await page.locator('[data-ticket-status-summary]').innerText(),/Draft not saved/,'The failure is prominent, not only below the note');
+  assert.match(await page.locator('#output [data-ticket-status-summary]').innerText(),/Draft not saved/,'The failure is prominent, not only below the note');
   await page.evaluate(()=>openTicket('5123457'));await page.evaluate(()=>openTicket('5123456'));
   assert.equal(await page.locator('[data-ticket-draft-saved]').count(),0,'Reopening an unsaved visible edit cannot manufacture a successful-save banner');
   assert.match(await page.locator('[data-ticket-status-summary]').innerText(),/Draft not saved/);
   assert.match(await page.locator('#draft-panel-internal-note [data-draft-persistence]').innerText(),/not confirmed/);
   assert.equal([...chats.get('5123456').turns.at(-1).text.matchAll(/```\n([\s\S]*?)\n```/g)][1][1],'A second corrected synthetic note.');
+  // Another window saved the correction while this ticket was open. History
+  // refresh may follow its exact draft lineage but must never overwrite typing.
+  const target=chats.get('5123457');
+  await page.evaluate(()=>openTicket('5123457'));
+  await page.waitForFunction(()=>!ticketsLoading);
+  function otherWindowSave(id,reply){
+    const parent=latest(target);
+    const edit={...parent,request_id:id,at:++target.updated,text:pair(reply,'Old note.')};
+    target.turns.push(edit);
+    edit.draft_update={...binding(target),destination:'local-ticket-draft',base_request_id:parent.request_id};
+  }
+  otherWindowSave('new-local-edit','Latest synthetic reply.');
+  await page.evaluate(()=>restoreHistory());
+  assert.equal(await page.locator('#draft-panel-customer-reply > pre').textContent(),'Latest synthetic reply.');
+  await page.getByRole('button',{name:'Edit customer reply draft',exact:true}).click();
+  await page.getByLabel('Edit customer reply',{exact:true}).fill('Unfinished local work.');
+  otherWindowSave('newer-local-edit','Newer synthetic reply.');
+  await page.evaluate(()=>restoreHistory());
+  assert.equal(await page.getByLabel('Edit customer reply',{exact:true}).inputValue(),'Unfinished local work.');
   assert.equal(requests.filter(request=>request.path==='/api/run'||/correction/.test(request.path)||request.path==='/api/stop').length,0);
   assert.equal(requests.filter(request=>request.path==='/api/ticket-chats'&&request.payload.action==='save_draft').length,2);
   assert.deepEqual(errors,[]);

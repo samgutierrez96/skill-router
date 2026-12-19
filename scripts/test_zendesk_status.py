@@ -3,7 +3,9 @@ from http.client import HTTPConnection
 import io
 import json
 from pathlib import Path
+import sqlite3
 import sys
+import tempfile
 import threading
 import unittest
 from unittest.mock import MagicMock, Mock, patch
@@ -16,6 +18,36 @@ from zendesk_review import ReviewUnavailable, ReviewSignInRequired
 
 
 class StatusTests(unittest.TestCase):
+    def test_handoff_uses_only_latest_matching_confirmed_solve_time(self):
+        with tempfile.TemporaryDirectory() as folder:
+            journal = Path(folder)/'synthetic.sqlite3'
+            result = {'tickets':[{'ticket_id':number,'ownership':owner,'available':True}
+                      for number,owner in [('5123456','elsewhere'),('5123457','yours'),('5123458','elsewhere')]]}
+            status.add_prior_solve_times(result, journal)
+            self.assertFalse(journal.exists())
+            db = sqlite3.connect(journal)
+            db.execute('CREATE TABLE actions (ticket_id TEXT, state TEXT, created REAL, data TEXT)')
+            def record(number, created, **updates):
+                receipt = dict(ticket_id=number, kind='submission-v1',state='confirmed',
+                               body='Synthetic private text',ticket_update_verified=True,plan={'status':'solved'})
+                receipt.update(updates)
+                db.execute('INSERT INTO actions VALUES (?,?,?,?)',(number,receipt['state'],created,json.dumps(receipt)))
+            record('5123456', 100)
+            record('5123456', 200)
+            record('5123456', 300, state='unconfirmed')
+            record('5123456', 400, plan={'status':'pending'})
+            record('5123456', 500, ticket_update_verified=False)
+            record('5123457', 600)
+            record('5123458', 700, ticket_id='5123456')
+            db.commit()
+            db.close()
+            before = journal.read_bytes()
+            status.add_prior_solve_times(result, journal)
+            self.assertEqual([row.get('prior_solve_at') for row in result['tickets']],
+                             ['1970-01-01T00:03:20Z',None,None])
+            self.assertNotIn('Synthetic private text',json.dumps(result))
+            self.assertEqual(before,journal.read_bytes())
+
     def api(self, tickets, custom=None):
         api = Mock()
         api._request.side_effect = [{'tickets':tickets}, {'custom_statuses':custom or []}]

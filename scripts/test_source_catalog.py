@@ -105,22 +105,54 @@ class SourceSaveTests(unittest.TestCase):
         canonical.write_text('Conflicting copy')
         with self.assertRaisesRegex(ValueError, 'Conflicting'):
             self.catalog().runtime_snapshot('opshub-context')
+        with self.assertRaisesRegex(ValueError, 'Conflicting'):
+            self.catalog().runtime_snapshot('opshub-context',draft_lookup=True)
         source.write_text('Conflicting copy')
         with self.assertRaisesRegex(ValueError, 'hash is stale'):
             self.catalog().runtime_snapshot('opshub-context')
+        self.assertEqual(self.catalog().runtime_snapshot('opshub-context',draft_lookup=True)[str(source)]['text'],
+                         source.read_text())
+        with self.assertRaisesRegex(ValueError, 'Only draft lookup'):
+            self.catalog().runtime_snapshot('browser-navigation',draft_lookup=True)
+
+    def test_cancel_inventory_wait_before_planning(self):
+        fresh = self.seed_draft_first_ticket()
+        self.register_support_source()
+        inventory = self.catalog().inventory
+        inventory['files'][-1]['sha256'] = '0'*64
+        self.inventory.write_text(json.dumps(inventory))
+        cancelled = threading.Event()
+        def progress(event):
+            if event.get('label','').startswith('Waiting for the Zendesk skill update'):
+                cancelled.set()
+        with patch.object(server.request_context, 'cancel_event', cancelled, create=True), \
+             patch.object(server, 'owning_source_catalog', side_effect=self.catalog), \
+             patch.object(server, 'execute_ticket_chat', return_value={'status':'finished','result':fresh}), \
+             patch.object(server, 'execute_with_codex') as plan, patch.object(server,'apply_source_correction') as save:
+            result = server.execute_source_correction('Redraft it and save where it needs to be saved.',
+                'zendesk',{'ticket_id':'5123456','request_id':'cancel-wait'},progress,draft_first=True)
+        self.assertTrue(cancelled.is_set())
+        self.assertEqual(result['correction_save']['status'],'cancelled')
+        self.assertEqual(result['result'],fresh)
+        plan.assert_not_called()
+        save.assert_not_called()
 
     def test_destination_picker_reads_only_reconciled_registered_channel_directory(self):
         source = self.sources['xa-quick-slack']
         source.write_text('# Synthetic owner\n## Channel IDs\n- `#synthetic-a` `CTEST`\n'
-                          '- `#synthetic-b`\n- `#synthetic-a`\n## Directory\n`#not-a-destination`\n')
+                          '- `#synthetic-b`\n- `#synthetic-a`\n## Slack workflow-ticket channels\n'
+                          '- `#synthetic-b` already listed\n- `#synthetic-form` (`CFORM`)\n'
+                          'See also `#not-a-choice`\n## Directory\n- `#not-a-destination`\n\n'
+                          'Example Advisors:\n- Sydney\n  Sample `UFAKE111`; Morgan Example `WFAKE222`.\n\n'
+                          'Coverage:\n- Group `SFAKE123`\n\n## Examples\nSample:\n- Other Person `UFAKE333`.\n')
         destination = self.repository / 'skills/xa-quick-slack/SKILL.md'
         destination.write_text(source.read_text())
         inventory = json.loads(self.inventory.read_text())
         record = next(row for row in inventory['files'] if row['destination'] == 'skills/xa-quick-slack/SKILL.md')
         record['sha256'] = hashlib.sha256(source.read_bytes()).hexdigest()
         self.inventory.write_text(json.dumps(inventory))
-        expected = {'destinations':['#synthetic-a','#synthetic-b'], 'source_verified':True,
-                    'source_revision':record['sha256']}
+        expected = {'destinations':['#synthetic-a','#synthetic-b','#synthetic-form'], 'source_verified':True,
+                    'source_revision':record['sha256'], 'channel_labels':{'CTEST':'#synthetic-a'}}
         self.assertEqual(self.catalog().escalation_destinations(), expected)
         httpd = server.ThreadingHTTPServer(('127.0.0.1',0),server.Handler)
         threading.Thread(target=httpd.serve_forever,daemon=True).start()
@@ -132,11 +164,17 @@ class SourceSaveTests(unittest.TestCase):
             response = connection.getresponse()
             self.assertEqual(response.status,200)
             self.assertEqual(json.loads(response.read()),expected)
+            connection.request('GET','/api/escalation-destinations',headers={'Sec-Fetch-Site':'same-origin'})
+            self.assertEqual(json.loads(connection.getresponse().read()),{**expected,'people':[
+                {'id':'UFAKE111','title':'Example Advisors','name':'Sydney Sample'},
+                {'id':'WFAKE222','title':'Example Advisors','name':'Morgan Example'}]})
+            connection.request('GET','/api/escalation-destinations',headers={'Sec-Fetch-Site':'cross-site'})
+            self.assertNotIn('people',json.loads(connection.getresponse().read()))
             destination.write_text('Conflicting canonical copy')
-            connection.request('GET','/api/escalation-destinations')
+            connection.request('GET','/api/escalation-destinations',headers={'Sec-Fetch-Site':'same-origin'})
             response = connection.getresponse()
             self.assertEqual(response.status,409)
-            self.assertNotIn('destinations',json.loads(response.read()))
+            self.assertFalse({'destinations','people'} & json.loads(response.read()).keys())
             connection.close()
         with self.assertRaisesRegex(ValueError,'Conflicting'):
             self.catalog().escalation_destinations()
@@ -1853,6 +1891,100 @@ class SourceSaveTests(unittest.TestCase):
         self.catalog().company_snapshot('zendesk')  # All updated hashes verify.
         self.assertEqual(corrections.saved_receipt(saved['save_id'],server.STATE_ROOT/'correction-backups')['save_id'],saved['save_id'])
 
+    def test_incomplete_company_review_repairs_once_without_redrafting(self):
+        self.register_company_sources()
+        fresh = self.seed_draft_first_ticket()
+        payload = {'ticket_id':'5123456', 'request_id':'company-repair'}
+        correction = 'Let them know the standard next step after confirmation.'
+        query = correction + ' Save where this needs to be saved and redraft it.'
+        self.assertTrue(server.source_save_requested(correction, 'zendesk', payload))
+        self.assertTrue(server.source_save_requested(query, 'zendesk', payload))
+        initial = {'knowledge_scope':'company', 'classification':'needs_context', 'edits':[]}
+        partial = self.company_plan()
+        partial['knowledge_review']['workflows'].pop()
+        repair = {'knowledge_review':self.company_plan()['knowledge_review'], 'conflicts':[]}
+        with patch.object(server,'ROOT',self.root), patch.object(server,'owning_source_catalog',side_effect=self.catalog), \
+             patch.object(server,'execute_ticket_chat',return_value={'status':'finished','result':fresh}) as draft, \
+             patch.object(server,'execute_with_codex',side_effect=[{'status':'finished','result':json.dumps(plan)}
+                 for plan in (initial, partial, repair)]) as model:
+            result = server.execute_source_correction(query, 'zendesk', payload, draft_first=True)
+        self.assertEqual(result['result'], fresh)
+        self.assertEqual(draft.call_count, 1)
+        self.assertEqual(model.call_count, 3)
+        self.assertTrue(all(call.kwargs['mode']=='correction-plan' for call in model.call_args_list))
+        broad = model.call_args_list[1].args[0]
+        self.assertIn('Required workflow IDs: ' + json.dumps(sorted(ROUTES)), broad)
+        for route, path in self.sources.items():
+            self.assertIn(f'OWNER: {route}\nFILE: {path}', broad)
+        self.assertIn('Missing workflow review: agent-verification', model.call_args.args[0])
+        self.assertEqual(result['planning']['company_review_repair_calls'], 1)
+        self.assertTrue(result['correction_save']['source_verified'])
+        self.assertIn('Honor an appointment', self.company.read_text())
+        self.catalog().company_snapshot('zendesk')
+
+    def test_company_review_repair_retains_research_and_verifies_existing_coverage(self):
+        self.register_company_sources()
+        initial = {'knowledge_scope':'company', 'classification':'needs_context', 'edits':[]}
+        search = {**initial, 'research_queries':['Synthetic policy']}
+        review = self.company_plan()['knowledge_review']
+        review.update(basis='verified_evidence', sources=['https://example.org/synthetic'])
+        for row in review['workflows']:
+            if row['status'] == 'changed':
+                row['status'] = 'aligned'
+        covered = {'classification':'execution_issue', 'knowledge_scope':'company', 'edits':[],
+                   'knowledge_review':review, 'evidence':[{'path':str(self.company), 'text':'Shared evidence.'}]}
+        repair = {'knowledge_review':review, 'conflicts':[]}
+        with patch.object(server,'owning_source_catalog',side_effect=self.catalog), \
+             patch.object(server.knowledge_research,'research',return_value={'reads':[{'read_only':True,
+                 'content':'Synthetic governing evidence.'}], 'available_read_tools':{}}) as reader, \
+             patch.object(server,'execute_with_codex',side_effect=[{'status':'finished','result':json.dumps(p)}
+                 for p in (initial, search, covered, repair)]) as model:
+            result = server.preview_source_correction('zendesk','Save this business correction using kb-answer-for-callers.')
+        reader.assert_called_once()
+        self.assertIn('Synthetic governing evidence.', model.call_args.args[0])
+        self.assertEqual(result['save_status'], 'already_covered')
+        self.assertTrue(result['evidence_verified'])
+        self.assertEqual(result['edits'], [])
+        self.assertEqual(result['evidence'], covered['evidence'])
+        for changed in ({'edits':self.company_plan()['edits']}, {'evidence':[]},
+                        {'knowledge_review':{**review,'basis':'user_supplied'}},
+                        {'knowledge_review':{**review,'sources':[]}}, {'research_queries':['More searches']}):
+            with self.subTest(fields=list(changed)), self.assertRaises(ValueError):
+                corrections.complete_company_review(covered, {**repair, **changed})
+
+    def test_company_review_retry_is_bounded_and_conflicts_do_not_retry(self):
+        self.register_company_sources()
+        initial = {'knowledge_scope':'company', 'classification':'needs_context', 'edits':[]}
+        before = self.inventory.read_bytes()
+        for kind, message, calls in [('missing', 'Missing workflow review: agent-verification', 3),
+                                      ('duplicate', 'Duplicate workflow review: zendesk', 3),
+                                      ('invalid', 'workflow ID', 3),
+                                      ('conflict', 'unresolved', 2),
+                                      ('top_conflict', 'unresolved', 2),
+                                      ('evidence', 'source references', 2)]:
+            plan = self.company_plan()
+            review = plan['knowledge_review']
+            if kind == 'duplicate':
+                review['workflows'].append(review['workflows'][0])
+            elif kind == 'invalid':
+                review['workflows'][0]['route'] = []
+            elif kind == 'evidence':
+                review['basis'] = 'verified_evidence'
+            else:
+                review['workflows'].pop()
+                if kind == 'conflict':
+                    review['unresolved'] = ['Conflicting evidence.']
+                if kind == 'top_conflict':
+                    plan['conflicts'] = ['Conflicting evidence.']
+            with self.subTest(kind=kind), patch.object(server,'owning_source_catalog',side_effect=self.catalog), \
+                 patch.object(server,'execute_with_codex',side_effect=[{'status':'finished','result':json.dumps(p)}
+                     for p in (initial, plan, plan)]) as model:
+                with self.assertRaisesRegex(ValueError, message):
+                    server.preview_source_correction('zendesk', 'Save this business correction: ' + kind)
+                self.assertEqual(model.call_count, calls)
+                self.assertEqual(before, self.inventory.read_bytes())
+                self.assertIn('Shared evidence.', self.company.read_text())
+
     def test_company_review_requires_shared_owner_and_complete_dependency_review(self):
         self.register_company_sources(); snapshots=self.catalog().company_snapshot('zendesk')
         for mutation in ('missing_owner','missing_review','unresolved','status_mismatch'):
@@ -2022,7 +2154,9 @@ class SourceSaveTests(unittest.TestCase):
             self.inventory, self.sources['zendesk'], support_source,
             self.repository / inventory['files'][-1]['destination'])}
         events = []
-        with patch.object(server, 'ROOT', self.root), \
+        with patch.object(server.request_context, 'cancel_event', threading.Event(), create=True) as cancel, \
+             patch.object(cancel, 'wait', return_value=False), \
+             patch.object(server, 'ROOT', self.root), \
              patch.object(server, 'owning_source_catalog', side_effect=self.catalog), \
              patch.object(server, 'project_revision', return_value='current'), \
              patch.object(server, 'run_project', return_value={
@@ -2049,6 +2183,78 @@ class SourceSaveTests(unittest.TestCase):
         self.assertEqual(server._ticket_chats.items['5123456']['session_id'], 'retained-actions')
         for path, original in before.items():
             self.assertEqual(path.read_bytes(), original)
+
+    def test_combined_redraft_spans_external_publication_without_replaying(self):
+        fresh = self.seed_draft_first_ticket()
+        owner = self.register_support_source()
+        ticket = '5123456'
+        chats = server._ticket_chats
+        original = chats.open(ticket)
+        chats.items[ticket]['reply_check_sessions'] = {'drafts-v4:project-native-v1:old':'obsolete'}
+        events = []
+        revision = ['old']
+        def publish(*args, **kwargs):
+            revision[0] = 'current'
+            owner.write_text(owner.read_text() + 'Keep the verified contact method.\n')
+            (self.repository / self.catalog().inventory['files'][-1]['destination']).write_text(owner.read_text())
+            return {'ticket_id':ticket, 'options':['obsolete-form']}
+        def progress(event):
+            events.append(event)
+            if event.get('label','').startswith('Waiting for the Zendesk skill update'):
+                inventory = self.catalog().inventory
+                inventory['files'][-1]['sha256'] = hashlib.sha256(owner.read_bytes()).hexdigest()
+                self.inventory.write_text(json.dumps(inventory))
+        with patch.object(server, 'ROOT', self.root), \
+             patch.object(server, 'owning_source_catalog', side_effect=self.catalog), \
+             patch.object(server, 'project_revision', side_effect=lambda *_:revision[0]), \
+             patch.object(server.zendesk_disposition, 'prepare', side_effect=publish) as form, \
+             patch.object(server, 'run_project', return_value={'status':'finished','result':fresh,
+                 'thread_id':'fresh-session'}) as draft, \
+             patch.object(server, 'execute_with_codex', return_value={'status':'finished',
+                 'result':json.dumps(self.plan())}) as plan, \
+             patch.object(server, 'apply_source_correction', wraps=server.apply_source_correction) as apply:
+            result = server.execute_source_correction(
+                'Use the correct contact method. Redraft it and save where it needs to be saved.',
+                'zendesk', {'ticket_id':ticket, 'request_id':'combined',
+                'ticket_draft_binding':original['draft_binding']}, progress, draft_first=True)
+        self.assertEqual([f.call_count for f in (form,draft,plan,apply)], [1,1,1,1])
+        self.assertIsNone(draft.call_args.kwargs['resume_thread'])
+        self.assertNotIn('obsolete-form',draft.call_args.args[0])
+        self.assertIn('Original synthetic reply',draft.call_args.args[0])
+        self.assertIn('Draft only: do not send',draft.call_args.args[0])
+        self.assertTrue(result['correction_save']['source_verified'])
+        self.assertEqual([e['data']['result'] for e in events if e.get('type')=='draft_ready'],[fresh])
+        self.assertEqual(chats.items[ticket]['session_id'],'retained-actions')
+        self.assertEqual(chats.items[ticket]['reply_check_sessions']['drafts-v4:project-native-v1:current'],'fresh-session')
+        self.assertEqual(chats.open(ticket)['turns'][-1]['text'],fresh)
+        self.assertIn('Keep the verified contact method.',owner.read_text())
+        self.assertTrue(self.catalog().snapshot('zendesk'))
+
+    def test_stale_selection_never_enters_draft_or_save(self):
+        self.seed_draft_first_ticket()
+        with patch.object(server, 'run_project') as draft, patch.object(server, 'execute_with_codex') as plan:
+            with self.assertRaisesRegex(ValueError, 'selected draft changed'):
+                server.execute_source_correction('Revise the reply and save it for future use.', 'zendesk',
+                    {'ticket_id':'5123456', 'request_id':'stale', 'ticket_draft_binding':{}}, draft_first=True)
+        draft.assert_not_called()
+        plan.assert_not_called()
+
+    def test_edit_during_preflight_invalidates_both_halves_of_correction(self):
+        self.seed_draft_first_ticket()
+        chats = server._ticket_chats
+        number = '5123456'
+        binding = chats.open(number)['draft_binding']
+        def edit(*args, **kwargs):
+            chats.save_draft(number, binding, 'customer-reply', 'Newer operator edit.', 'newer')
+        with patch.object(server, 'owning_source_catalog', side_effect=self.catalog), \
+             patch.object(server.zendesk_disposition, 'prepare', side_effect=edit), \
+             patch.object(server, 'run_project') as draft, patch.object(server, 'execute_with_codex') as plan:
+            with self.assertRaises(server.ticket_chats.TicketContextChanged):
+                server.execute_source_correction('Revise the reply and save it for future use.', 'zendesk',
+                    {'ticket_id':number, 'request_id':'changed', 'ticket_draft_binding':binding}, draft_first=True)
+        self.assertEqual(chats.open(number)['draft_binding']['request_id'],'newer')
+        draft.assert_not_called()
+        plan.assert_not_called()
 
     def test_conversational_internal_note_save_updates_and_retains_corrected_pair(self):
         fresh = self.seed_draft_first_ticket()

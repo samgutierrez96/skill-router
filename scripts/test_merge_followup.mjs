@@ -13,7 +13,7 @@ const context=()=>({stamp:'synthetic',subject:'Continuing synthetic conversation
     {id:600,status_category:'open',agent_label:'Open',active:true},{id:700,status_category:'solved',agent_label:'Solved',active:true}]},
   assignment:{available:true,current:{group_id:10,assignee_id:42},groups:[],users:[]},
   email:{allowed:true,to:[{id:43,name:'Jordan Example',email:'jordan@example.invalid'}],cc:[],followers:[]},sms:{allowed:false},incoming_id:99});
-let approval=null;
+let approval=null,solved=false;
 const fixture=createServer(async(req,res)=>{
   const path=new URL(req.url,'http://localhost').pathname;
   if(path.startsWith('/api/')){
@@ -26,16 +26,19 @@ const fixture=createServer(async(req,res)=>{
           row={status:'finished',state:'ready',approval_id:'a'.repeat(32),selection,expires_at:Date.now()/1000+600,
             follow_up:{state:'waiting_merge',destination_ticket_id:'5123457'},
             preview:{errors:[],source:{id:5123456,status:'open',requester_id:43,subject:'Source'},
-              target:{id:5123457,status:'open',requester_id:43,subject:'Destination'}}};
+              target:{id:5123457,status:solved?'solved':'open',requester_id:43,subject:'Destination'}}};
         }
       }else if(body.action==='submit'){mergeWrites++;row={...row,state:'pending'};}
-      else if(body.action==='verify')row={...row,state:'completed',follow_up:{...row.follow_up,state:'decision'},result:{
-        source_ticket_id:5123456,target_ticket_id:5123457,source_status:'closed',target_status:'open',private_reciprocal_notes_verified:true}};
-      else if(body.action==='followup'){
+      else if(body.action==='verify')row={...row,state:'completed',revision:3,needs_draft_pair:true,follow_up:{...row.follow_up,state:'decision'},result:{
+        source_ticket_id:5123456,target_ticket_id:5123457,source_status:'closed',target_status:solved?'solved':'open',private_reciprocal_notes_verified:true}};
+      else if(body.action==='followup'||body.action==='draft_pair'){
+        if(body.action==='draft_pair'){
+          assert.equal(body.source_ticket_id,'5123456');assert.equal(body.target_ticket_id,'5123457');assert.equal(body.revision,3);
+        }
         if(body.kind==='no_response')row={...row,follow_up:{...row.follow_up,state:'done_no_response',kind:body.kind,
           message:'Nothing additional sent or posted. Assignment and status were not changed.'}};
         else{
-          kind=body.kind;draftBuilds++;row={...row,follow_up:{...row.follow_up,state:'preparing',kind,request_id:'b'.repeat(32)}};
+          kind=body.kind||(solved?'internal_note':'customer_reply');draftBuilds++;row={...row,needs_draft_pair:false,revision:4,follow_up:{...row.follow_up,state:'preparing',kind,request_id:'b'.repeat(32)}};
           if(holdDraft)await new Promise(resolve=>{holdDraft.resolve=resolve;});
           row={...row,follow_up:{...row.follow_up,state:'ready',no_reply_recommended:noReply},
             followup_ticket_chat:{ticket_id:'5123457',turns:[{role:'assistant',status:'finished',request_id:'b'.repeat(32),
@@ -78,6 +81,12 @@ const fixture=createServer(async(req,res)=>{
         candidateTickets:[{ticket_id:'5123456',created_at:'2026-12-01T12:00:00Z'},{ticket_id:'5123457',created_at:'2026-12-02T12:00:00Z'}],
         getContext:()=>({ticket_id:ticket,context_version:'${'a'.repeat(20)}'}),getCurrentTicket:()=>ticket,
         getDraft:()=>({customer_reply:'Original unsent reply.',internal_note:'Original unsent note.'}),
+        canDraftAfterMerge:()=>window.autoDraft===true,getViewVersion:()=>version,
+        get onDraftPair(){return window.autoDraft?data=>TicketMerge.draftPair(data,{
+          getCurrentTicket:()=>ticket,getViewVersion:()=>version,canContinue:()=>true,
+          onChange:()=>{},onState:()=>{},onError:error=>{throw Error(error);},
+          onDraftReady:next=>openLegacyDraft(next,null)
+        }):null;},
         onComplete:data=>TicketMerge.followup(document.querySelector('#legacy-followup'),data,{getCurrentTicket:()=>ticket,onDraftReady:openLegacyDraft}),
         onState:()=>TicketSubmit.instance.refreshActions(),onDraftReady:openLegacyDraft});
         async function openLegacyDraft(data,kind){
@@ -138,6 +147,31 @@ try{
   await page.locator('[data-submit-approve]').click();
   await page.waitForFunction(()=>document.querySelector('[data-submit-status]')?.textContent.includes('Internal note confirmed'));
   assert.equal(submissions,1);assert.equal(requests.find(r=>r.path==='/api/zendesk-submit'&&r.body.action==='submit').body.selection.status,'unchanged');
+  for(const solvedDestination of [true,false]){
+    await reset();solved=solvedDestination;noReply=solved;await page.evaluate(()=>window.autoDraft=true);
+    await page.locator('[data-merge-open]').click();await page.locator('[data-merge-preview-button]').click();
+    await page.locator('[data-merge-ack]').check();
+    assert.equal(draftBuilds,0);
+    await page.locator('[data-merge-confirm]').click();
+    await page.waitForFunction(()=>ticket==='5123457'&&document.querySelector('[data-submit-prepare]:enabled'));
+    assert.equal(await page.locator('dialog[open]').count(),0);
+    await page.locator('[data-ticket-disposition]:visible').click();
+    assert.equal(requests.filter(req=>req.body.action==='draft_pair').length,1);
+    assert.equal(kind,solved?'internal_note':'customer_reply');
+    assert.equal(mergeWrites,1);assert.equal(draftBuilds,1);assert.equal(submissions,0);
+    assert.equal(await page.getByLabel('What to submit',{exact:true}).inputValue(),solved?'internal_note':'email_reply');
+  }
+  await reset();holdDraft={};await page.evaluate(()=>window.autoDraft=true);
+  await page.locator('[data-merge-open]').click();await page.locator('[data-merge-preview-button]').click();
+  await page.locator('[data-merge-ack]').check();await page.locator('[data-merge-confirm]').click();
+  await page.waitForFunction(()=>!document.querySelector('#ticket-merge-dialog'));
+  assert.equal(draftBuilds,1);
+  await page.evaluate(()=>{ticket='5123458';version++;});
+  const settled=page.waitForResponse(response=>response.url().endsWith('/api/zendesk-merge'));
+  holdDraft.resolve();await settled;
+  await page.waitForFunction(()=>TicketMerge.currentFor('5123456')?.follow_up?.state==='ready');
+  assert.equal(await page.evaluate(()=>ticket),'5123458');assert.equal(submissions,0);
+  assert.deepEqual(await page.evaluate(()=>changes),[]);
   assert.deepEqual(errors,[]);
   console.log('Post-merge buttons: no-response/no-action, retained drafts, hold until verified, one fresh draft, destination-only reply-and-solve, note-only unchanged status and exact final confirmation passed.');
 }finally{await browser.close();await new Promise(resolve=>fixture.close(resolve));}

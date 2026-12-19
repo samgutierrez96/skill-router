@@ -123,20 +123,19 @@ try{
       document.querySelector('#ticket-draft-context').open=false;
       draftReader.scrollTop=0;
     },{theme,noReply,id:ids[1]});
-    await page.waitForFunction(()=>document.querySelector('[data-ticket-status-summary]')?.textContent.includes('Processing time: 65.4s'));
+    await page.waitForFunction(()=>document.querySelector('#draft-navigation [data-draft-duration]')?.innerText==='65.4s');
     assert.equal(await page.locator('[data-ticket-draft-saved]').count(),0,'Exercise the ordinary first-draft path');
     assert.equal(await page.locator('#request-time').textContent(),'Processing time: 65.4s');
     assert.equal(await page.locator('#request-time').isVisible(),false,`${theme}/${width}/${noReply}: timing no longer occupies a separate row`);
-    assert.equal(await page.locator('[data-ticket-status-details]').evaluate(node=>node.open),false);
-    await page.locator('[data-ticket-status-details] > summary').click();
-    assert.match(await page.locator('[data-ticket-status-details]').innerText(),/Processing time: 65.4s/);
-    await page.locator('[data-ticket-status-details] > summary').click();
+    assert.equal(await page.locator('#draft-navigation [data-draft-duration]').isVisible(),true);
+    assert.equal(await page.locator('#output [data-ticket-status-summary]').count(),0);
+    assert.equal(await page.locator('[data-ticket-status-details]').isVisible(),false);
     assert.equal(await page.locator('#query').inputValue(),'Unsent fictional follow-up.');
   }
   await open(ids[0]);
   assert.equal(await page.locator('#request-time').innerText(),'Processing time unavailable for this saved draft.','Switching cannot retain the preceding ticket’s time');
   assert.equal(await page.locator('#request-time').isVisible(),false);
-  assert.match(await page.locator('[data-ticket-status-summary]').textContent(),/Processing time unavailable for this saved draft/);
+  assert.equal(await page.locator('#draft-navigation [data-draft-duration]').innerText(),'Time unavailable');
   await page.evaluate(()=>{chooseWorkspace('xa-notes');renderOutput('```\nFictional note.\n```','xa-notes');});
   await page.waitForFunction(()=>submittedRequest.parentNode.className==='conversation-body');
   assert.equal(await page.locator('#ticket-draft-context').isVisible(),false,'Other workflows restore their own request controls');

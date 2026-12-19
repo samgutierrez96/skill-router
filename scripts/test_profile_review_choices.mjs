@@ -35,6 +35,67 @@ try {
   const page=await browser.newPage();page.on('pageerror',error=>errors.push(error.message));
   const origin=`http://127.0.0.1:${server.address().port}`;
   await page.route('**/*',route=>route.request().url().startsWith(origin+'/')?route.continue():route.abort());
+  const ownership='Which email belongs to the caller?';
+  const emails=['alex@example.invalid','alex2@example.invalid'];
+  const comparison='**Profile comparison**\n\n'
+    +'- [Alex Example](https://opshub.example.invalid/customers/first): '+emails[0]+', 202-555-0110\n'
+    +'- [Jordan Example](https://opshub.example.invalid/customers/second) (property seller): '+emails[1]+', 202-555-0111, 202-555-0110\n\n'
+    +"Both profiles share the caller's number. Posting is pending.\n\n";
+  for(const mode of ['notes','task','escalation']) {
+    const result=comparison+(mode==='task'?ownership:'**'+ownership+'**');
+    const data={status:'partial',task_post_requested:true,result,needs_input:false,
+      ...(mode==='notes'?{route:'xa-notes',notes_chat:{...caller,needs_input:false,attention:true}}
+        :mode==='task'?{route:'agent-verification',task_route:'agent-verification',task_workflow_id:'saved-task'}
+        :{route:'xa-quick-slack',workflow_id:'saved-escalation',workflow:{stage:'blocked'}})};
+    const row={id:'comparison-'+mode,route:data.route,state:'finished',createdAt:10,updatedAt:20,
+      query:'Synthetic caller +1 202-555-0110',data};
+    savedRuns=[row];
+    const before=calls.length;
+    await page.goto(origin);await page.waitForFunction(id=>requestRuns().has(id),row.id);
+    await page.evaluate(id=>showRequest(id),row.id);
+    assert.equal(await page.locator('#workflow-question').isVisible(),true,mode+' restores the email prompt');
+    assert.equal(await page.locator('#workflow-question').textContent(),ownership);
+    assert.deepEqual(await page.locator('#workflow-buttons button').allTextContents(),emails);
+    assert.equal(await page.locator('.profile-snapshot-row').count(),2);
+    assert.match(await page.locator('.profile-snapshot-row').last().textContent(),/property seller.*202-555-0111[\s\S]*202-555-0110/);
+    const blocker=await page.locator('[data-workflow-blocker]').textContent();
+    assert.match(blocker,/Both profiles share the caller's number\. Posting is pending/);
+    assert.doesNotMatch(blocker,/Which email|example\.invalid|Profile comparison/i);
+    assert.equal(await page.locator('.original-question-response').getAttribute('open'),null);
+    assert.deepEqual(await page.evaluate(id=>requestRuns().get(id).data,row.id),data);
+    assert.equal(calls.length,before);
+    if(mode==='notes') {
+      await page.setViewportSize({width:1440,height:824});
+      const preview=await artifactPath('saved-email-choice.png');
+      await page.screenshot({path:preview,animations:'disabled'});
+      console.log('Saved review: '+preview);
+    }
+    await page.getByRole('button',{name:emails[1],exact:true}).click();
+    await page.waitForFunction(()=>runInFlight);
+    assert.equal(calls.length,before+1);
+    assert.equal(calls.at(-1).query,emails[1]);
+    if(mode==='notes') assert.equal(calls.at(-1).notes_chat_context.call_id,caller.call_id);
+    else if(mode==='task') assert.equal(calls.at(-1).task_workflow_id,'saved-task');
+    else assert.equal(calls.at(-1).workflow_id,'saved-escalation');
+    finish();await page.waitForFunction(()=>!runInFlight);
+  }
+  const unsafe=await page.evaluate(({comparison,ownership,emails})=>[
+    comparison.replace('Profile comparison','Previous contacts'),
+    comparison.replace(emails[0],emails[1]),
+    comparison.replace(emails[0],'No email'),
+    comparison.replace(emails[0],emails.join(', ')),
+    comparison.replace('/customers/first','/properties/first'),
+    comparison+'Which property is correct?\n\n',
+    comparison+'Do not use those addresses.\n\n',
+    '```\n'+comparison+'```\n',
+    comparison.split('\n').map(line=>'> '+line).join('\n')+'\n',
+  ].map(text=>profileEmailDecision(ownership,text+ownership)),{comparison,ownership,emails});
+  assert.ok(unsafe.every(value=>value===null),'Never select from incomplete, unrelated or ambiguous profile evidence');
+  const explicit='**'+ownership+'**\n\n- Use a different address\n- Not sure';
+  await page.evaluate(({comparison,explicit})=>displayRunResult({status:'partial',route:'xa-notes',
+    notes_chat:{id:'test',call_id:'test'},result:comparison+explicit},1),{comparison,explicit});
+  assert.deepEqual(await page.locator('#workflow-buttons button').allTextContents(),
+    ['Use a different address','Not sure'],'Explicit answers take priority over profile fields');
   for(const mode of ['notes','task','escalation']) {
     const data={status:'partial',needs_input:true,input_question:question,result,
       ...(mode==='notes'?{route:'xa-notes',notes_chat:caller}

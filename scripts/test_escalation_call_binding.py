@@ -128,6 +128,36 @@ class CallBindingTests(unittest.TestCase):
         other = flows.execute(self.query,lambda *args:{**parsed,'status':'finished','session_id':'other'},request_id='wrong-phone')
         self.assertEqual(flows.items[other['workflow_id']]['case_links'], [])
 
+    def test_other_shared_phone_profile_is_not_a_verified_recovery_target(self):
+        links = ['https://opshub.apps.opendoor.com/customers/00000000-0000-4000-8000-00000000004'+n for n in ('1','2')]
+        review = {'version':1,'request_id':'original','workflow_id':self.workflow_id,'route':'xa-quick-slack',
+            'records':[{'link':url,'phones':['202-555-0142']} for url in links]}
+        original = self.history.items['original']['data']
+        original.update(profile_review=review,workflow={'stage':'needs_input','question':'Who called?'})
+        self.history.start('choice','Regarding “Who called?”: Riley Example',
+            {'workflow_route':'xa-quick-slack','workflow_id':self.workflow_id})
+        self.history.finish('choice',{'status':'partial','workflow_id':self.workflow_id,'result':'Thread verified.'})
+        context = server.saved_escalation_context(self.workflow_id)
+        self.assertTrue(context['shared_caller_phone'])
+        flow = self.flows.items[self.workflow_id]
+        flow.update(mode='draft',state={'stage':'prepared'},case_links=[links[1]],case_identity=[links[1]])
+        calls = []
+        def check(*args):
+            calls.append(args)
+            return {'session_id':'fresh','status':'finished','result':'No sent reply verified.',
+                'escalation_evidence':{'customer_profiles':[{'uuid':links[1].split('/')[-1],
+                    'primaryPhoneNumber':{'number':{'value':'+12025550142'}}}]}}
+        self.flows.execute('Post it',check,workflow_id=self.workflow_id,action='post_note',request_id='check',
+            source_revision='new',provider_id='codex-'+server.PROJECT_NATIVE_MODE,saved_context=context)
+        self.assertEqual(calls[0][1:3],('post_note',None))
+        self.assertIn('Riley Example',calls[0][0])
+        self.assertNotIn(links[1],calls[0][0])
+        self.assertEqual(flow['unverified_profile_links'],[links[1]])
+        self.assertNotIn(links[1],escalations.retained_case_links(flow))
+        self.assertNotIn('posted_note',flow['state'])
+        review['records'][1]['phones']=['202-555-0143']
+        self.assertNotIn('shared_caller_phone',server.saved_escalation_context(self.workflow_id))
+
     def test_unsupported_claim_keeps_the_latest_reviewed_note_and_separate_blocker(self):
         revised = NOTE.replace('Offer status.', 'Current closing request.')
         self.flows.retain_reviewed_draft(self.workflow_id, revised, 'new')

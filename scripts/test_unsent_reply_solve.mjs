@@ -71,8 +71,8 @@ try{
   await page.addInitScript(()=>{window.initialSolved=true;});
   await page.goto(origin+'/');
   await page.locator('[data-ticket-reply-unsent]').waitFor();
-  assert.match(await page.locator('[data-ticket-reply-unsent]').innerText(),/Solved in Zendesk · customer reply not verified/);
-  assert.match(await page.locator('[data-ticket-reply-unsent]').innerText(),/missing receipt does not prove the reply was not sent/);
+  assert.match(await page.locator('[data-ticket-reply-unsent]').innerText(),/Solved in Zendesk · Current draft not verified/);
+  assert.match(await page.locator('[data-ticket-reply-unsent]').innerText(),/can’t confirm whether this draft was sent/);
   assert.equal(await page.locator('.ticket-submit-completed').count(),0,'Unsent reply blocks the completion state');
   assert.equal(await page.locator('[data-ticket-completion]').count(),0,'No Ticket-complete banner while the reply is unsent');
   assert.notEqual(await page.locator('#output').getAttribute('data-ticket-complete'),'true');
@@ -115,7 +115,7 @@ try{
   // survive every refresh, not just the submit callback.
   await page.evaluate(()=>{view.ticketStatus={status:'solved'};instance.refreshStatus();});
   await page.locator('[data-ticket-reply-unsent]').waitFor();
-  assert.match(await page.locator('[data-ticket-reply-unsent]').innerText(),/customer reply not verified/);
+  assert.match(await page.locator('[data-ticket-reply-unsent]').innerText(),/Current draft not verified/);
   assert.equal(await page.locator('.ticket-submit-completed').count(),0,'Solving without the reply is not completion');
   assert.equal(await page.locator('[data-submit-prepare]').isVisible(),true,'The reply can still be sent afterwards');
   assert.equal(count('submit'),2);

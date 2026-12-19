@@ -14,6 +14,7 @@ import time
 import uuid
 
 from merge_connector import MergeConnector, MergeConnectionChanged
+from reply_intent import reply_intent
 from zendesk_review import ReviewUnavailable, ticket_id
 
 
@@ -27,6 +28,26 @@ def choice(current, source, target, note, version):
         raise ReviewUnavailable('Open the saved ticket before reviewing its merge.')
     return {'ticket_id':current, 'source_ticket_id':source, 'target_ticket_id':target,
             'internal_note':note.strip(), 'context_version':version}
+
+
+def needs_draft_pair(row):
+    """Only unstarted handoffs and recognized pre-model refusals are recoverable."""
+    follow=row.get('follow_up') or {}
+    result=row.get('result') or {}
+    if (row.get('state')!='completed' or follow.get('draft_version')
+            or follow.get('submission_id') or follow.get('submission_state') or follow.get('retired_submission_ids')):
+        return False
+    if (follow.get('state')=='blocked' and not follow.get('note_access_checked')
+            and follow.get('message')=='Assigned elsewhere · Viewing only. Reply drafting is unavailable while another agent owns this ticket.'
+            and result.get('target_status') in {'new','open','pending','hold','solved'}
+            and follow.get('request_id') and (row.get('preview') or {}).get('target',{}).get('requester_id')):
+        return True
+    if follow.get('automatic_pair'):return False
+    if follow.get('state')=='decision':
+        return not follow.get('request_id')
+    target=row['selection']['target_ticket_id']
+    return (follow.get('state')=='blocked' and result.get('target_status')=='solved'
+            and follow.get('message')==f'The continuing ticket #{target} is Solved. Reopen that ticket with separate approval before preparing a fresh reply or internal note. Nothing was sent or reopened.')
 
 
 class MergeActions:
@@ -71,13 +92,16 @@ class MergeActions:
 
     @staticmethod
     def _public(row):
+        follow=row.get('follow_up') or {}
+        retained=(follow.get('retained_draft') or {}).get('customer_reply')
         return {'status':'finished', 'approval_id':row['id'], 'state':row['state'],
+                'needs_draft_pair':needs_draft_pair(row),
                 'revision':row.get('revision',0),
                 'selection':row['selection'], 'preview':row.get('preview'),
                 'result':row.get('result'), 'expires_at':row['created']+600,
                 **({'source_reopen_result':row['source_reopen_result']} if row.get('source_reopen_result') else {}),
-                **({'follow_up':{key:value for key,value in row['follow_up'].items()
-                    if key not in {'retained_draft'}}} if row.get('follow_up') else {}),
+                **({'follow_up':{**{key:value for key,value in follow.items() if key!='retained_draft'},
+                    **({'source_no_reply':True} if reply_intent(retained)['reason']=='no_reply' else {})}} if follow else {}),
                 'message':{'ready':'Review both tickets and the private note before confirming.',
                     'submitting':'Merge accepted locally; completion is not verified.',
                     'pending':'Zendesk is processing this merge. Check its result; do not submit again.',
@@ -392,8 +416,15 @@ class MergeActions:
     def assert_can_submit(self, number, submission_id=None, *, selection=None):
         held=self.gate(number,submission_id)
         if held:raise ReviewUnavailable(held['message'])
+        pending=self.latest_followup(number)
+        if pending and pending['follow_up'].get('assigned_note'):
+            follow=pending['follow_up']
+            if (not isinstance(selection,dict) or selection.get('mode')!='internal_note'
+                    or 'assignment' in selection or selection.get('attachment_ids')
+                    or submission_id and submission_id!=follow.get('submission_id')):
+                raise ReviewUnavailable('Review only the current private note and disposition. Customer replies and reassignment are unavailable.')
         if (isinstance(selection,dict) and selection.get('mode')=='fields_only'
-                and selection.get('status') in {'solved','closed'} and self.latest_followup(number)):
+                and selection.get('status') in {'solved','closed'} and pending):
             raise ReviewUnavailable('The merged conversation still needs its reply or internal note. Submit that message before solving, or explicitly choose no further response.')
 
     def latest_followup(self, number):

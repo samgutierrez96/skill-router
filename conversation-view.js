@@ -260,15 +260,35 @@
       }));
       for (const row of records.filter(row=>!row.url)) {
         const urls=new Set(matching.flatMap(value=>value.records.filter(old=>old.kind===row.kind&&old.url).map(old=>old.url)));
-        if (urls.size===1) row.url=[...urls][0];
+        if (urls.size!==1) continue;
+        const [url]=urls;
+        // Same person and address can span two different transactions.
+        // Don't reuse a prior tab link across a change in process side.
+        const tab = url.match(/\/flip\/[^/]+\/(acquisition|resale)$/)?.[1];
+        if (row.kind==='property' && tab && /\b(?:Acquisition|Resale)\b/i.test(facts['transaction side'] || '')
+            && !transactionSide(facts).toLowerCase().endsWith(tab)) continue;
+        row.url=url;
       }
     }
     return {records, facts};
   }
+  function transactionSide(facts) {
+    return (facts['transaction side'] || '').replace(/[,;]?\s*(?:confirmed|supplied) by operator\.?$/i, '').trim();
+  }
+  function acquisitionSide(facts) {
+    return /^(?:Seller\s*\/\s*)?Acquisition$/i.test(transactionSide(facts));
+  }
+  // Only saved Acquisition drafts used this offer-only fallback. Preserve
+  // other processes' own labels and evidence without reinterpreting them.
+  function limitedStageSource(facts) {
+    return acquisitionSide(facts)
+      && /\([^()]*\b(?:offer|engagement|overview|history|search result)\s+only\s*\)\s*\.?$/i.test(facts['current stage'] || '');
+  }
   function hasStageCheck(facts) {
     const stage = facts['current stage'], checked = facts['stage checked'];
     return typeof stage === 'string' && typeof checked === 'string' && Boolean(stage.trim() && checked.trim())
-      && !facts['stage palette conflict'] && !/not (?:re)?checked|unverified|unknown|previously|unavailable|not provided|not verified|conflict|historical|stale/i.test(stage + ' ' + checked);
+      && !limitedStageSource(facts) && !facts['stage palette conflict']
+      && !/not (?:re)?checked|unverified|unknown|previously|unavailable|not provided|not verified|conflict|historical|stale/i.test(stage + ' ' + checked);
   }
   function checkedStageProperty({records = [], facts = {}} = {}) {
     if (!hasStageCheck(facts)) return null;
@@ -308,7 +328,7 @@
     let scope = paletteKey(facts['stage tag scope']);
     let peType = paletteKey(facts['stage pe type']);
     if (peType === 'ASSESSSMENT') peType = 'ASSESSMENT'; // OpsHub filter enum spelling.
-    const acquisition = /^(?:Seller\s*\/\s*)?Acquisition$/i.test(facts['transaction side'] || '')
+    const acquisition = acquisitionSide(facts)
       && !/\/resale$/.test(property.url);
     const flipState = FLIP_HEADER_STATES.find(state => paletteKey(state.code) === paletteKey(stage));
     // Earlier drafts mislabeled these two *property header* values as Direct
@@ -325,6 +345,17 @@
       if (peType) scope = 'PROPERTIES';
       else if (/\/acquisition$/.test(property.url)) scope = 'ACQUISITION_HEADER';
       else if (acquisition && /^(?:Expired|(?:Sent[\s·,/—-]+)?(?:Estimated|Finalizing|Final|Accepted))$/i.test(stage.trim())) scope = 'ACQUISITION_HEADER';
+    }
+    // OpsHub's Temp Off Market flag is a separate pill, not a listing state.
+    // Saved drafts carry the listing profile; refreshes use the Resale header.
+    const listingSource = scope === 'PROPERTIES' && ['INVENTORY_LISTING','EXTERNAL_LISTING'].includes(peType);
+    const resaleHeader = !peType && (['RESALE_HEADER','FLIP'].includes(scope)
+      || !scope && /\/resale$/.test(property.url));
+    if ((listingSource || resaleHeader) && /^(?:Buyer\s*\/\s*)?Resale$/i.test(transactionSide(facts))
+        && !/\/acquisition$/.test(property.url)
+        && ['TEMP_OFF_MARKET','TEMPORARILY_OFF_MARKET'].includes(paletteKey(stage))) {
+      return {key:'temp-off-market',code:'TEMPORARILY_OFF_MARKET',label:'Temp Off Market',
+        color:'red',scope:'resale-header',profile:'RESALE_HEADER'};
     }
     const find = (states, label) => states.find(state => paletteKey(state.code) === paletteKey(label)
       || paletteKey(state.label) === paletteKey(label)
@@ -368,7 +399,60 @@
     });
     return roles.length && roles.every(role => role && role === roles[0]) ? roles[0] : 'Contact';
   }
+  function recordCopyButton(text, field) {
+    const button = node('button', null, 'ticket-record-copy');
+    button.type = 'button';
+    function show(state, title) {
+      button.dataset.state = state;
+      button.title = title;
+      button.setAttribute('aria-label', title);
+    }
+    const reset = () => show('idle', 'Copy ' + field);
+    reset();
+    let timer;
+    button.onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(text);
+        show('copied', 'Copied');
+      } catch {
+        show('failed', 'Copy failed. Select and copy the text manually.');
+      }
+      clearTimeout(timer);
+      timer = setTimeout(reset, 1600);
+    };
+    return button;
+  }
+  // Separate the live display from the saved context and any parallel link
+  // enrichment. Neither a repaint nor copying the draft commits a new check.
+  const stageViews = new WeakMap();
+  function showPropertyStage(section, result) {
+    if (!section?.dataset.recordContext || section.dataset.recordContextPreview) return;
+    const context = JSON.parse(section.dataset.recordContext);
+    // Keep the last successful live check during a retry instead of flashing
+    // the old draft's stage. A failed check never advances its timestamp.
+    const previous=stageViews.get(section)?.observation;
+    stageViews.set(section, previous && !result.observation ? {...result,observation:previous} : result);
+    paintRecordContext(section, context);
+  }
   function paintRecordContext(section, {records, facts}) {
+    const live = stageViews.get(section);
+    const contactLabel=recordContactLabel({records,facts});
+    const observed = live?.observation;
+    const properties = records.filter(row=>row.kind==='property');
+    const property = properties[0];
+    const base = url=>url.split('/flip/')[0];
+    const matched = observed && properties.length===1 && property.label===observed.property_label
+      && propertyRecordURL(observed.url) && (!property.url || base(property.url)===base(observed.url))
+      && typeof observed.stage==='string' && observed.stage && Number.isFinite(observed.checked_at);
+    if (matched) {
+      records = records.map(row=>row===property ? {...row,url:observed.url} : row);
+      // Old colors, evidence, namespace and check time belong to the old label.
+      facts = Object.fromEntries(Object.entries(facts).filter(([key])=>!key.startsWith('stage ')));
+      Object.assign(facts, {'transaction side':observed.side, 'current stage':observed.stage,
+        'stage tag scope':observed.scope, 'stage checked':new Date(observed.checked_at*1000)
+          .toLocaleString('en-US',{month:'short',day:'numeric',year:'numeric',hour:'numeric',minute:'2-digit',timeZoneName:'short'})});
+      if (observed.pe_type) facts['stage pe type']=observed.pe_type;
+    }
     section.replaceChildren();
     // The banner always renders, even with no retained records or facts, so an
     // unretained draft ("Link not provided") is visibly distinct from a draft
@@ -378,8 +462,9 @@
     const status = node('div', null, 'ticket-record-stage');
     // Role and property stage are separate facts. Quiet the operator/process
     // attribution, not freshness qualifiers or real verification blockers.
-    const side = (facts['transaction side'] || '').replace(/[,;]?\s*(?:confirmed|supplied) by operator\.?$/i, '').trim();
-    const stage = facts['current stage'] || 'Stage not provided';
+    const side = transactionSide(facts);
+    const limited = limitedStageSource(facts);
+    const stage = limited ? 'Stage unverified' : facts['current stage'] || 'Stage not provided';
     if (side) status.append(node('span', side, 'ticket-record-role'));
     const badge = node('span', stage, 'ticket-record-stage-value');
     badge.dataset.recorded = String(hasStageCheck(facts));
@@ -407,9 +492,10 @@
         badge.dataset.stageProfile = preset.profile;
         if (!preset.transport && stage.trim() === preset.code) badge.textContent = preset.label;
         badge.title = preset.scope === 'properties' ? 'OpsHub Properties · ' + preset.process
+          : preset.scope === 'resale-header' ? 'OpsHub Resale listing status.'
           : preset.scope === 'flip' ? 'OpsHub property flip status. Offer progress is not supplied by this label.'
           : 'OpsHub acquisition offer status.';
-      } else if (/^expired$/i.test(stage.trim()) && /^(?:Seller\s*\/\s*)?Acquisition$/i.test(side)
+      } else if (/^expired$/i.test(stage.trim()) && acquisitionSide(facts)
           && hasStageCheck(facts) && facts['stage tag'] === undefined && facts['stage pe type'] === undefined
           && (facts['stage tag scope'] === undefined || paletteKey(facts['stage tag scope']) === 'ACQUISITION_HEADER')) {
         // A retained label can keep its Expired chip without claiming a
@@ -422,33 +508,48 @@
       }
     }
     status.append(badge);
+    if (matched && observed.meaning) status.append(node('span',observed.meaning,'ticket-record-kind'));
     header.append(status);
     section.append(header);
     const links = node('div', null, 'ticket-record-links');
     for (const kind of ['customer', 'property']) {
       const group = node('div', null, 'ticket-record-link');
       group.dataset.recordKind = kind;
-      const label = kind === 'customer' ? recordContactLabel({records, facts}) : 'Property';
+      const label = kind === 'customer' ? contactLabel : 'Property';
       // A missing role is a visible evidence gap, never a guessed Seller/Agent.
       // Buyer is a supported business role too; property stage remains separate.
       group.append(node('span', kind==='customer'&&label==='Contact'?'Role not confirmed':label, 'ticket-record-label'));
       const rows = records.filter(row => row.kind === kind);
       if (rows.length) for (const row of rows) {
-        if (row.url) group.append(sourceLink(row.url, row.label + ' ↗'));
-        else group.append(node('span', row.label, 'ticket-record-value'),
-          node('span', facts['record lookup checked'] ? 'OpsHub link could not be verified' : 'Link not checked in this draft', 'ticket-record-missing'));
+        const line = node('div', null, 'ticket-record-line');
+        const value = row.url ? sourceLink(row.url, row.label + ' ↗') : node('span', row.label, 'ticket-record-value');
+        const field = kind === 'property' ? 'property address' : label.toLowerCase() + ' name';
+        line.append(value, recordCopyButton(row.label, field));
+        group.append(line);
+        if (!row.url) group.append(node('span', facts['record lookup checked'] ? 'OpsHub link could not be verified' : 'Link not checked in this draft', 'ticket-record-missing'));
       }
       else group.append(node('span', 'Link not provided in this draft', 'ticket-record-missing'));
       links.append(group);
     }
     section.append(links);
+    if (matched && observed.warning) section.append(node('p',observed.warning,'ticket-record-caption ticket-record-warning'));
+    if (!matched && /^Property status only\./i.test(facts['stage evidence'] || '')) {
+      section.append(node('p','Property status only. Requester not verified on this transaction.','ticket-record-caption ticket-record-warning'));
+    }
+    const notice = live?.blocker || (observed && !matched && 'The live result does not match this saved property.');
+    if (notice) section.append(node('p',notice,'ticket-record-caption ticket-record-warning'));
+    if (live?.pending) section.append(node('p','Checking current property status…','ticket-record-caption'));
     for (const blocker of Array.isArray(facts['record lookup blockers']) ? facts['record lookup blockers'] : []) {
       section.append(node('p', blocker, 'ticket-record-caption ticket-record-warning'));
     }
     // Evidence remains in the saved response/data, not repeated as banner prose.
     // A retained check time is never relabeled as a live/current verification.
+    if (limited) {
+      section.append(node('p', 'Limited evidence: ' + facts['current stage'], 'ticket-record-caption ticket-record-warning'));
+    }
     if (facts['stage checked']) {
-      const checked = node('p', 'Last checked: ' + facts['stage checked'], 'ticket-record-caption ticket-record-checked');
+      const prefix = live && !matched ? 'Saved check: ' : limited ? 'Evidence checked: ' : 'Last checked: ';
+      const checked = node('p', prefix + facts['stage checked'], 'ticket-record-caption ticket-record-checked');
       section.append(checked);
     }
     const evidence = facts['stage evidence'] || '';
@@ -702,7 +803,7 @@
       .catch(() => { delete section.dataset.recordContextFilled; return false; });
   }
   const api = {stamp, sourceURL, links, historyTurns, runTurns, renderHistory, renderSnapshot, recordContext, recordContactLabel, stageTagStyle, stageTagTone, stageTagDescriptor,
-    propertyStageProfiles:PROPERTY_STAGE_PROFILES, acquisitionHeaderStates:ACQUISITION_HEADER_STATES, renderRecordContext, renderRecordContextPreview, upgradeRecordLinks};
+    propertyStageProfiles:PROPERTY_STAGE_PROFILES, acquisitionHeaderStates:ACQUISITION_HEADER_STATES, renderRecordContext, renderRecordContextPreview, upgradeRecordLinks, showPropertyStage};
   if (typeof module !== 'undefined') module.exports = api;
   root.ConversationView = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

@@ -169,6 +169,19 @@ class BrowserPilotTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             app_server.AppServer('synthetic-codex','/synthetic/project',isolated_mcp_endpoints={'other':'https://outside.example.test'})
 
+    def test_inner_transport_disables_only_its_own_project_bridge(self):
+        import subprocess
+        for isolated in (False,True):
+            client=app_server.AppServer('synthetic-codex','/synthetic/project',
+                isolated_mcp_endpoints={'gumloop':'https://mcp.gumloop.com/gumloop/mcp'} if isolated else None)
+            with patch.object(app_server,'config_revision',return_value='fixture'), \
+                 patch.object(app_server.native_connection,'agent360_configured',return_value=False), \
+                 patch.object(app_server.zendesk_operator,'worker_overrides',return_value=[]), \
+                 patch.object(subprocess,'Popen',side_effect=RuntimeError('Fixture stops before process launch')) as launch:
+                with self.assertRaises(RuntimeError):client.ensure_started()
+                args=launch.call_args.args[0]
+                self.assertEqual('mcp_servers.zendesk_gumloop.enabled=false' in args,isolated)
+
     def test_per_tool_deadlines_are_bounded_and_do_not_change_other_tools(self):
         settings={'approvalPolicy':'never','approvalsReviewer':'user','sandbox':'danger-full-access'}
         client=app_server.AppServer('synthetic-codex','/synthetic/project')

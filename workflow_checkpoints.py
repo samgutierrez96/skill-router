@@ -22,7 +22,7 @@ def validate(value):
     return json.loads(encoded)
 
 
-def load(sources, save, context=None):
+def load(sources, save, context=None, *, dependency=None):
     """Load only a reconciled, explicitly inventoried owner entry point."""
     entries = [row for row in sources.values()
                if row['record'].get('runtime_role') == 'workflow-checkpoint-v1']
@@ -38,7 +38,8 @@ def load(sources, save, context=None):
     exec(compile(entry['text'], path, 'exec'), module.__dict__)
     observer = module.Observer({str(Path(name).relative_to(Path(path).parent)): row['text']
                                for name, row in sources.items()
-                               if Path(name).is_relative_to(Path(path).parent)}, context or {})
+                               if Path(name).is_relative_to(Path(path).parent)},
+                               {**(context or {}), 'dependency':dependency})
 
     thread_id = None
     def observe(event):

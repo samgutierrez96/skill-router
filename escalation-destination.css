@@ -6,6 +6,12 @@
 .escalation-destination select,.escalation-destination input { box-sizing:border-box; width:100%; min-height:44px; padding:9px 10px; border:1px solid var(--border-strong,#DEDAD7); border-radius:6px; background:var(--surface,#fff); color:var(--ink,#21201F); font:inherit; }
 .escalation-destination .destination-help { margin:8px 0 16px; color:var(--text-muted,#736D68); font-size:12px; }
 .escalation-destination [role="status"] { font-size:12px; margin-bottom:16px; }
+.escalation-destination [data-directory-status]:empty { display:none; }
+.escalation-destination [data-directory-options] .macro-heading { display:none; }
+#destination-option-list { position:relative; max-height:170px; overflow:auto; overscroll-behavior:contain; }
+#destination-option-list button { display:flex; flex-direction:column; align-items:flex-start; width:100%; text-align:left; overflow-wrap:anywhere; border:1px solid var(--border-strong,#dedad7); background:var(--surface,#fff); color:inherit; padding:6px 10px; margin:3px 0; font:inherit; }
+#destination-option-list small { color:var(--text-muted,#736d68); }
+#destination-option-list button:hover,#destination-option-list [aria-selected="true"] { background:var(--surface-hover,#faf8f7); color:var(--link-color,#0040e6); }
 .escalation-destination footer { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:10px; margin-top:24px; }
 .escalation-destination button { min-height:44px; border-radius:6px; padding:10px 15px; }
 .ticket-email-next { display:flex; align-items:center; flex-wrap:wrap; gap:12px 20px; padding:16px 18px; margin:12px 0; border:1px solid var(--border-strong,#DEDAD7); border-radius:8px; background:var(--surface-warm,#FAF8F7); }
@@ -33,6 +39,25 @@
 #workflow-panel[data-placement="overview"] .workflow-links { display:flex; flex-wrap:wrap; gap:6px 16px; margin:8px 0 0; }
 #workflow-panel[data-placement="overview"] .workflow-links a { font-size:12px; color:var(--link-color,#0040E6); }
 #workflow-panel[data-placement="overview"] #workflow-form { display:none; }
+/* Reuse the escalation overview for the draft and its later link check.
+   The optional link input is still the original guarded reply form. */
+#workflow-panel[data-placement="overview"]:is([data-draft-handoff="ready"],[data-draft-handoff="retry"]) > h2 {
+  min-width:0; overflow-wrap:anywhere; line-height:1.7;
+}
+#workflow-panel[data-placement="overview"] > h2 a { text-decoration:none; }
+#workflow-panel[data-placement="overview"] > h2 a:hover .channel-chip { text-decoration:underline; }
+#workflow-panel[data-placement="overview"]:is([data-draft-handoff="ready"],[data-draft-handoff="retry"]) #workflow-buttons {
+  justify-self:end; align-self:center;
+}
+#workflow-panel[data-placement="overview"][data-draft-handoff="ready"] #workflow-context:has(#workflow-message:empty):has(#workflow-links:empty) { display:none; }
+#workflow-panel[data-placement="overview"][data-draft-handoff="retry"] #workflow-context { grid-row:2; }
+#workflow-panel[data-placement="overview"][data-draft-handoff="retry"] #workflow-form:not([hidden]) {
+  grid-column:1 / -1; display:grid; margin:0; padding:0; border:0; box-shadow:none; background:transparent;
+}
+#workflow-panel[data-draft-handoff="retry"] #workflow-help,
+#workflow-panel[data-draft-handoff="retry"] #workflow-form:not(:has(details[open])) .workflow-submit-row { display:none; }
+#workflow-panel[data-draft-handoff="retry"] #workflow-answer-details summary { display:block; padding:0; }
+#workflow-panel[data-draft-handoff="retry"] #workflow-reply-status { grid-column:1 / -1; }
 .conversation-body > #workflow-panel[data-placement="overview"][data-layout="actions"] { position:sticky; top:0; z-index:4; box-shadow:0 3px 10px #0000000D; }
 .conversation-body > .ticket-email-next { margin:0 0 16px; padding:12px 16px; gap:8px 16px; }
 .conversation-body > .ticket-email-next button { min-height:40px; padding:8px 14px; border-radius:6px; font-size:13px; font-weight:500; }
@@ -48,11 +73,61 @@
   padding:10px 16px; gap:4px 16px;
 }
 #workflow-panel[data-placement="overview"][data-ticket-fields="true"] > h2::before { display:none; }
+.conversation-body > #workflow-panel[data-placement="overview"][data-layout="actions"][data-filed-blocked="true"] {
+  position:static; border-left:4px solid var(--error-text,#C34143); gap:8px 16px;
+}
+#workflow-panel[data-placement="overview"][data-filed-blocked="true"] > h2 { color:var(--error-text,#C34143); font-weight:600; }
+#workflow-panel[data-placement="overview"][data-filed-blocked="true"] #workflow-message {
+  display:block; white-space:pre-line; font-size:14px; line-height:1.6; color:var(--ink,#21201F);
+}
 #workflow-panel[data-placement="overview"][data-ticket-fields="true"] #workflow-context:has(#workflow-message[hidden]):has(#workflow-links:empty) { display:none; }
 #output .workflow-ticket-fields { align-items:start; gap:14px; }
 #output .workflow-ticket-fields:not(:has(> .copy-card:nth-child(3))) { grid-template-columns:minmax(0,1fr); }
 #output .workflow-ticket-fields .copy-card { gap:5px 16px; padding:16px 18px; box-shadow:none; }
 #output .workflow-ticket-fields pre { font-size:15px; line-height:1.65; }
+
+/* The filed handoff is one read-only form, with one value per row. */
+#output.multi:has(.workflow-ticket[data-reviewed-version]) { padding:0; border-radius:8px; }
+#output .workflow-ticket[data-reviewed-version] {
+  display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center;
+  margin:0; padding:18px 20px 0; column-gap:12px;
+}
+#output .workflow-ticket[data-reviewed-version] > h2 {
+  grid-column:1; min-height:0; margin:0; line-height:1.4; overflow-wrap:anywhere;
+}
+#output .workflow-ticket[data-reviewed-version] .workflow-ticket-expand {
+  position:static; grid-column:2; grid-row:1 / span 2; padding:6px 10px;
+}
+#output .workflow-ticket[data-reviewed-version] .workflow-ticket-destination {
+  grid-column:1; padding:0; margin:5px 0 0; border:0; background:none;
+}
+#output .workflow-ticket[data-reviewed-version] .workflow-ticket-fields {
+  grid-column:1 / -1; grid-template-columns:minmax(0,1fr); gap:0; margin-top:16px;
+}
+#output .workflow-ticket[data-reviewed-version] .copy-card {
+  padding:14px 0; border:0; border-top:1px solid var(--border-soft,#DEDAD7);
+  border-radius:0; background:none; gap:4px 16px;
+}
+#output .workflow-ticket[data-reviewed-version] .copy-card-header h2 {
+  font:500 13px/1.5 Graphik,'DM Sans',Inter,sans-serif; color:var(--text-muted,#736D68);
+}
+#output .workflow-ticket[data-reviewed-version] .copy { min-height:34px; min-width:70px; padding:6px 10px; }
+#output .workflow-ticket[data-reviewed-version] button.secondary {
+  background:transparent; color:var(--link-color,#0040E6); border:1px solid var(--border-strong,#DEDAD7);
+}
+#output .workflow-ticket[data-reviewed-version] button.secondary:hover {
+  background:var(--surface-raised,#ECE9E7); border-color:currentColor;
+}
+#output .workflow-ticket[data-reviewed-version] pre { font-size:14px; line-height:1.55; }
+#output .workflow-ticket[data-reviewed-version] .empty-field {
+  grid-column:1; grid-row:2; color:var(--text-muted,#736D68); font-size:14px;
+}
+@media(max-width:540px) {
+  #output .workflow-ticket[data-reviewed-version] { padding:14px 14px 0; }
+  #output .workflow-ticket[data-reviewed-version] .copy-card { gap:6px 8px; }
+  #output .workflow-ticket[data-reviewed-version] .workflow-ticket-destination { grid-column:1 / -1; }
+  #output .workflow-ticket[data-reviewed-version] .workflow-ticket-expand { grid-row:1; }
+}
 
 /* Dedicated copy-only space, separate from the reader and composer. One scroll
    surface; header, copy-all and Close never disappear below a long field. */

@@ -63,6 +63,42 @@ class EscalationReplyDraftTests(unittest.TestCase):
         self.assertIsNone(model.call_args.kwargs['resume_thread'])
         self.assertEqual(server._ticket_chats.items['5123457'], self.other)
 
+    def test_correction_after_automatic_reply_preserves_the_original_incoming_message(self):
+        store = server._ticket_chats
+        review = {'ticket_id':self.ticket,'requester_id':42,'incoming_id':101,'status':'open',
+                  'checked_at':1,'draft_allowed':True,
+                  'latest_customer_message':{'id':101,'author_id':42,'body':'Synthetic question.'}}
+        store.execute(self.ticket,server.ticket_chats.reply_check_query(self.ticket),lambda *_:{
+            'status':'finished','reply_check_draft':True,'ticket_review':review,'result':PAIR},
+            request_id='reviewed',reply_check=True,metadata={'review_incoming_id':101})
+        self.reference['context_version'] = store.open(self.ticket)['context_version']
+        server._chat_history.items['escalation']['ticketEscalation'] = dict(self.reference)
+        flow = copy.deepcopy(server._escalation_workflows.items)
+        revised = PAIR.replace('I have escalated the request for review.', 'Contact support@example.invalid.')
+        query = 'dont let them know we are unsure. provide the support email'
+        with patch.object(server, 'run_owned_project', side_effect=[
+                {'status':'finished','result':PAIR,'turn_submitted':True},
+                {'status':'finished','result':revised,'turn_submitted':True}]) as model, \
+             patch.object(server,'execute_with_codex',side_effect=AssertionError('No action session')), \
+             patch.object(server,'execute_source_correction',side_effect=AssertionError('No guidance save')), \
+             patch.object(server.zendesk_disposition,'prepare',return_value=None):
+            auto = self.draft()
+            self.assertEqual(auto['ticket_chat']['draft_incoming_id'],101)
+            self.assertFalse(server.source_save_requested(query,'zendesk',{'ticket_id':self.ticket}))
+            result = server.execute_ticket_chat(query,self.ticket,'wording',
+                exact_binding=auto['ticket_chat']['draft_binding'])
+            self.assertEqual(model.call_count,2)
+            self.assertIn('draft-edit',model.call_args.kwargs['runtime_scope'])
+            self.assertIn(URL,model.call_args.args[0])
+            self.assertTrue(result['draft_edit_draft'])
+            self.assertEqual(result['draft_update']['base_request_id'],auto['request_id'])
+            self.assertEqual(result['ticket_chat']['draft_incoming_id'],101)
+            self.assertEqual(result['ticket_chat']['turns'][-1]['text'],revised)
+            self.assertTrue(self.draft()['reused_attempt'])
+            self.assertEqual(model.call_count,2)
+        self.assertEqual(server._escalation_workflows.items,flow)
+        self.assertEqual(store.items['5123457'],self.other)
+
     def test_one_attempt_across_continuations_and_reloaded_history(self):
         with patch.object(server, 'execute_ticket_chat', return_value={'status':'finished', 'result':PAIR}) as draft:
             first = self.draft()

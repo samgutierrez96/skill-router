@@ -1,4 +1,6 @@
 """Read-only, batched ticket status for display; never execution evidence."""
+from contextlib import closing
+import sqlite3
 import time
 
 from zendesk_notes import DraftReadAPI, NoteAPI
@@ -6,6 +8,40 @@ from zendesk_review import ReviewUnavailable, ticket_id
 
 LABELS = {'new':'New', 'open':'Open', 'pending':'Pending', 'hold':'On hold',
           'solved':'Solved', 'closed':'Closed', 'deleted':'Deleted'}
+
+
+def add_prior_solve_times(result, journal):
+    """Backfill display times for handoffs first seen after a reopen.
+
+    Older confirmed submissions retain review creation (within five minutes
+    of submission), not the exact audit time. Never load bodies or use this
+    approximation as evidence of current status or permission to act.
+    """
+    targets = {item['ticket_id']:item for item in result['tickets']
+               if item.get('available') and item.get('ownership') == 'elsewhere'}
+    if not targets:
+        return
+    try:
+        if not journal.is_file() or journal.is_symlink():
+            return
+        placeholders = ','.join('?' for _ in targets)
+        with closing(sqlite3.connect(journal.resolve().as_uri()+'?mode=ro', uri=True, timeout=0.1)) as db:
+            times = db.execute(f"""
+                SELECT ticket_id, datetime(MAX(created), 'unixepoch')
+                FROM actions WHERE ticket_id IN ({placeholders}) AND state='confirmed'
+                  AND created > 0 AND created <= ? AND json_valid(data)
+                  AND json_extract(data,'$.ticket_id')=ticket_id
+                  AND json_extract(data,'$.kind')='submission-v1'
+                  AND json_extract(data,'$.state')='confirmed'
+                  AND json_extract(data,'$.ticket_update_verified')=1
+                  AND json_extract(data,'$.plan.status')='solved'
+                GROUP BY ticket_id
+            """, (*targets, time.time())).fetchall()
+        for number, stamp in times:
+            if stamp:
+                targets[number]['prior_solve_at'] = stamp.replace(' ', 'T') + 'Z'
+    except (OSError, sqlite3.Error):
+        pass  # An unavailable local hint must not mask live status.
 
 
 def _actor(api):
@@ -17,7 +53,7 @@ def _actor(api):
     return api._request('GET', '/api/v2/users/me.json').get('user')
 
 
-def draft_access(number, *, ticket=None, api_factory=None):
+def draft_access(number, *, ticket=None, api_factory=None, solved_note_requester=None):
     """Fresh, exact ownership check for drafting; no names, comments or writes."""
     number = ticket_id(number)
     unknown = {'ownership':'unknown', 'draft_allowed':False,
@@ -28,7 +64,11 @@ def draft_access(number, *, ticket=None, api_factory=None):
             ticket = api._request('GET', f'/api/v2/tickets/{number}.json').get('ticket')
         if not isinstance(ticket, dict) or ticket_id(ticket.get('id')) != number:
             return unknown
-        if ticket.get('status') not in {'new','open','pending','hold'}:
+        if solved_note_requester is not None:
+            if (type(solved_note_requester) is not int or solved_note_requester <= 0
+                    or ticket.get('requester_id') != solved_note_requester or ticket.get('status') != 'solved'):
+                return {**unknown,'draft_blocker':'The continuing ticket or requester changed. Review it again before drafting a note.'}
+        elif ticket.get('status') not in {'new','open','pending','hold'}:
             return {'ownership':'unknown', 'draft_allowed':False,
                     'draft_blocker':'This ticket is no longer active. No draft was started.'}
         owner = ticket.get('assignee_id')
@@ -42,8 +82,17 @@ def draft_access(number, *, ticket=None, api_factory=None):
                 or actor.get('suspended') is True):
             return unknown
         if owner != actor['id']:
-            return {'ownership':'elsewhere', 'draft_allowed':False,
-                    'draft_blocker':'Assigned elsewhere · Viewing only. Reply drafting is unavailable while another agent owns this ticket.'}
+            # Ownership is still reported. Only an active ticket can produce
+            # reply copy; the solved merge exception remains private-note only.
+            access={'ownership':'elsewhere', 'draft_allowed':solved_note_requester is None}
+            if not access['draft_allowed']:
+                access['draft_blocker']='Assigned elsewhere · Only a verified private note is available on this solved ticket.'
+            if (type(ticket.get('requester_id')) is int and ticket['requester_id']>0
+                    and type(ticket.get('group_id')) is int and ticket['group_id']>0
+                    and isinstance(ticket.get('updated_at'),str) and ticket['updated_at']):
+                access['note_assignment']={'ticket_id':number,'actor_id':actor['id'],
+                    **{key:ticket[key] for key in ('requester_id','assignee_id','group_id','status','updated_at')}}
+            return access
         return {'ownership':'yours', 'draft_allowed':True}
     except (ReviewUnavailable, TypeError, AttributeError):
         return unknown

@@ -32,11 +32,13 @@ const server=createServer(async(req,res)=>{
   else if(path==='/api/notes-chat')data.notes_chat=notes;
   else if(path==='/api/ticket-chats')Object.assign(data,{tickets:[ticket],ticket_chat:ticket});
   else if(path==='/api/runtime')Object.assign(data,{integration:'codex-project-runtime-v1',zendesk_project_native:true,
-    selected_chat_continuity:supported,ticket_escalation_request_boundary_v2:true});
+    selected_chat_continuity:supported,escalation_call_note:supported,ticket_escalation_request_boundary_v2:true});
   else if(path==='/api/zendesk-status')data.tickets=(body.ticket_ids||[]).map(ticket_id=>({ticket_id,status:'open',available:true,label:'Open'}));
   else if(path==='/api/run'){
     calls.push(body);await new Promise(resolve=>{release=resolve;});release=null;
-    Object.assign(data,{route:body.workflow_route,result:'Synthetic reply received. No external action performed.',
+    if(body.note_instead)Object.assign(data,{route:'xa-notes',notes_chat:{...notes,needs_input:false},
+      result:'Synthetic note.',post_receipt:{note_id:'synthetic-note'},post_status:'posted'});
+    else Object.assign(data,{route:body.workflow_route,result:'Synthetic reply received. No external action performed.',
       ...(body.workflow_id?{workflow_id:body.workflow_id,workflow:{stage:'prepared'}}
         :body.task_workflow_id?{task_workflow_id:body.task_workflow_id,task_route:'xa-admin-account-merge'}
         :{notes_chat:{...notes,needs_input:false}})});
@@ -132,6 +134,67 @@ try{
     await page.setViewportSize({width,height});await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);
     assert.equal(await shortcut.isVisible(),true);
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+  }
+  const pending=make('escalation','Can you confirm this is the buyer’s agent for this property?');
+  delete pending.data.ticket_escalation;
+  pending.data.result='An earlier request is on file. Slack and the OpsHub note are pending.\n\n'+pending.data.input_question;
+  const post=page.getByRole('button',{name:'Post note only',exact:true});
+  const start=calls.length;
+  await open(pending);
+  assert.deepEqual(await page.locator('#workflow-buttons button').allTextContents(),['Post note only']);
+  assert.equal(await page.locator('#workflow-reply').isVisible(),true);
+  const details="No need to escalate. I'll explain the existing instructions.";
+  await page.locator('#workflow-reply').fill(details);
+  await page.locator('#workflow-reply').press('Enter');
+  assert.equal(calls.length,start,'Cancellation alone does not post or escalate');
+  assert.match(await page.locator('#workflow-reply-status').innerText(),/Post note only/);
+  await page.locator('#query').fill('Separate unsent draft');
+  const old=await post.elementHandle();
+  await post.click();await old.evaluate(button=>button.click());
+  await settle();
+  assert.equal(calls.length,start+1);
+  assert.equal(calls.at(-1).query,'Post only the OpsHub note. Do not escalate.\n\n'+details);
+  assert.deepEqual(calls.at(-1).note_instead,{workflow_id:'synthetic-escalation',updated_at:20});
+  assert.equal(calls.at(-1).chat_binding.request_id,pending.id);
+  assert.equal(calls.at(-1).workflow_route,'xa-notes');
+  for(const key of ['workflow_id','escalation_mode','workflow_action','notes_chat_context','ticket_id'])
+    assert.equal(calls.at(-1)[key],undefined,key);
+  assert.equal(await page.locator('#query').inputValue(),'Separate unsent draft');
+  assert.equal(await post.count(),0);
+  await old.evaluate(button=>button.click());
+  const declined=make('escalation');
+  Object.assign(declined,{query:details,data:{route:'xa-quick-slack',workflow_id:'synthetic-escalation',
+    status:'partial',workflow:{stage:'uncertain'},result:'Understood. No Slack escalation or OpsHub note posted.'}});
+  await open(declined);
+  assert.equal(await post.isVisible(),true);
+  assert.equal(await page.getByText('Continue unfinished work',{exact:true}).count(),0);
+  assert.equal(calls.length,start+1);
+  await post.click();await settle();
+  assert.equal(calls.at(-1).query,'Post only the OpsHub note. Do not escalate.');
+  await open(pending);
+  await page.locator('#workflow-reply').fill('Yes, this is the buyer’s agent.');
+  await page.locator('#workflow-continue').click();await settle();
+  assert.equal(calls.at(-1).workflow_action,'reply');
+  assert.equal(calls.at(-1).note_instead,undefined);
+  await open(pending);
+  await page.locator('#query').fill(details);
+  await page.locator('#submit').click();
+  assert.equal(await page.locator('#workflow-reply').inputValue(),details);
+  assert.equal(calls.length,start+3);
+  await page.locator('#workflow-reply').fill('No need to escalate. Just post the note.');
+  await page.locator('#workflow-reply').press('Enter');await settle();
+  assert.equal(calls.at(-1).workflow_route,'xa-notes');
+  assert.equal(calls.at(-1).workflow_action,undefined);
+  supported=false;await open(pending);
+  await page.locator('#workflow-reply').fill(details);
+  await post.click();
+  await page.waitForFunction(()=>document.querySelector('#workflow-reply-status').textContent.includes('updated local service'));
+  assert.equal(calls.length,start+4);
+  assert.equal(await page.locator('#workflow-reply').inputValue(),details);
+  supported=true;
+  for(const row of [make('notes','What happened?'),make('task','What happened?'),make('escalation'),posted,
+      {...pending,data:{...pending.data,post_recovery_required:true}}]){
+    await open(row);assert.equal(await post.count(),0);
   }
   assert.deepEqual(errors,[]);
   console.log('PASS: typed structured replies in all retained workflows, scoped inline alternatives, independent questions after receipts, pinned reply discovery, ticket round-trip and separate unsent composers; isolated fixtures only.');
