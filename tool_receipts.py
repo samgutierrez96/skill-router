@@ -114,7 +114,10 @@ class Collector:
             usage = packet.get('usage')
             if not isinstance(session, str) or not session or not isinstance(usage, dict):
                 return
-            credits = usage.get('credits', usage.get('credits_used'))
+            # Gumloop reports the cumulative session charge as credit_cost.
+            # Do not add tool/flow subcounts or count the same wait twice.
+            credits = next((usage[k] for k in ('credit_cost','credits','credits_used')
+                            if _number(usage.get(k))), None)
             # A wait returns cumulative usage for the same interaction.
             self._costs[session] = credits if _number(credits) else None
         except (ValueError, TypeError, KeyError, IndexError, RecursionError):

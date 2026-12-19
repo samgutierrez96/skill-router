@@ -47,7 +47,7 @@ def bound_target(chats, request):
         if (not item or item['ticket_id'] != number or item.get('running')
                 or chats._context_version(item) != request['context_version']):
             raise ValueError('Ticket changed.')
-        draft = ticket_chats.latest_draft(item['turns'])
+        draft = ticket_chats.current_draft(item)
         if not draft or ticket_chats.draft_binding(number, draft) != request['draft_binding']:
             raise ValueError('Draft changed.')
         text = draft['text']
@@ -92,7 +92,13 @@ def acquisition(client, token, address_id, customer, rules):
     lead = _read(client, 'GetAcqOfferByFlipToken', token, 'sellDirect', 'getLead', 'lead')
     if not isinstance(lead, dict) or lead.get('token') != token or lead.get('isQualified') is not True:
         raise Gap('The current qualified Acquisition transaction could not be verified.')
-    offer_id = lead.get('latestOfferId')
+    # OpsHub exposes latestOffer { id, token }; older catalogs use latestOfferId.
+    # The detail query takes the ID, never the offer token or the flip token.
+    nested_id = links._at(lead, 'latestOffer', 'id')
+    flat_id = lead.get('latestOfferId')
+    if nested_id is not None and flat_id is not None and nested_id != flat_id:
+        raise Gap('OpsHub returned conflicting current Acquisition offer IDs.')
+    offer_id = nested_id if nested_id is not None else flat_id
     if not isinstance(offer_id, str) or not TOKEN.fullmatch(offer_id):
         raise Gap('OpsHub did not return the current Acquisition offer ID.')
     offer = _read(client, 'GetAcqSellDirectOffer', offer_id, 'privateSellDirect', 'getOffer', 'offer')

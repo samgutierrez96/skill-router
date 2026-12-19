@@ -254,8 +254,8 @@ try{
   await unsent.waitFor();
   assert.equal(await page.locator('.ticket-submit-completed').count(),0,'A solved ticket with an unsent sendable reply is not complete');
   assert.notEqual(await page.locator('#output').getAttribute('data-ticket-complete'),'true');
-  assert.match(await unsent.innerText(),/Solved in Zendesk · customer reply not verified/);
-  assert.match(await unsent.innerText(),/missing receipt does not prove the reply was not sent/);
+  assert.match(await unsent.innerText(),/Solved in Zendesk · Current draft not verified/);
+  assert.match(await unsent.innerText(),/can’t confirm whether this draft was sent/);
   assert.equal(await page.locator('[data-next-open]').isVisible(),false);
   assert.deepEqual(await page.evaluate(()=>TicketSubmit.instance.draftDeliveryState().confirmed),[],
     'A finished ticket does not establish delivery of an old saved draft');

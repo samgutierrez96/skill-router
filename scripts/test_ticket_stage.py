@@ -37,7 +37,8 @@ class StageTests(unittest.TestCase):
                          address=dict(street='123 Example St',city='Testville',state='CA',postalCode='90000'))
         self.flip = dict(id='new',hasQualifiedAcquisitionLead=True,property={'addressId':PROPERTY})
         self.legacy = False
-        self.lead = dict(token='new',isQualified=True,customerV2={'uuid':CUSTOMER},latestOfferId='latest')
+        self.lead = dict(token='new',isQualified=True,customerV2={'uuid':CUSTOMER},
+                         latestOffer={'id':'latest','token':'not-the-id'})
         self.offer = dict(id='latest',leadToken='new',address={'uuid':PROPERTY},isLatestOffer=True,
                           state='ACCEPTED',headlinePriceCents=123456789,offerDashboardUrl='private')
         self.listing = dict(listingId='listing',listingState='ACTIVE')
@@ -114,6 +115,34 @@ class StageTests(unittest.TestCase):
                 ('EXPIRED',dict(state='COMPLETED',finalizedHeadlinePriceCents=500),'Expired · Final')]:
             self.offer.update(state=state,underwriting=uw)
             self.assertEqual(self.refresh()['observation']['stage'],expected)
+
+    def test_ranked_expired_offer_is_property_only_for_an_unmatched_requester(self):
+        self.legacy = True
+        self.current['state'] = 'ACQ_EXPIRED'
+        self.lead.update(channel='AGENT_REQUEST', customerV2={'uuid':'other'}, customers=[{'uuid':'other'}])
+        self.offer.update(state='EXPIRED', underwriting=dict(state='COMPLETED', finalizedHeadlinePriceCents=500))
+        before = copy.deepcopy(self.item)
+        live = self.refresh()['observation']
+        self.assertEqual((live['side'], live['stage'], live['scope']),
+                         ('Acquisition', 'Expired · Final', 'acquisition-header'))
+        self.assertIn('Property status only', live['warning'])
+        self.assertEqual(self.calls, ['ListRankedFlipsByAddress','GetAcqOfferByFlipToken','GetAcqSellDirectOffer'])
+        self.assertEqual(self.item, before)
+
+    def test_flat_or_agreeing_offer_ids(self):
+        self.lead['latestOfferId'] = 'latest'
+        for nested in [True, False]:
+            if not nested:
+                self.lead.pop('latestOffer')
+            self.assertEqual(self.refresh()['observation']['warning'], '')
+
+    def test_invalid_or_conflicting_offer_references_stop_before_detail_read(self):
+        for fields in [{'latestOffer':None}, {'latestOffer':{'token':'latest'}},
+                       {'latestOffer':{'id':'bad/id'}}, {'latestOffer':{'id':123}},
+                       {'latestOfferId':'different'}, {'latestOfferId':['latest']}]:
+            with self.subTest(fields=fields), patch.dict(self.lead, fields):
+                self.assertIn('blocker', self.refresh())
+        self.assertNotIn('GetAcqSellDirectOffer', self.calls)
 
     def test_resale_replaces_past_acquisition(self):
         for state, expected in [('LISTED','Active'), ('RESALE_IN_CONTRACT','RESALE_IN_CONTRACT'), ('SOLD','SOLD')]:

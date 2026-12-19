@@ -12,6 +12,8 @@ from notes_corrections import body as note_body
 import chat_continuity
 import workflow_resume
 import workflow_switch
+import merge_progress
+import pending_note
 
 
 class ChatHistory:
@@ -61,6 +63,9 @@ class ChatHistory:
             if request_id in self.items:
                 raise ValueError('This request was already submitted. Open its saved conversation.')
             selected = chat_continuity.selected(self, payload['chat_binding']) if payload.get('chat_binding') else None
+            if selected and selected.get('route') == 'xa-notes' and not payload.get('workflow_switch'):
+                # A stale button must not even append a failed answer over the current decision.
+                pending_note.current(self, payload)
             if 'workflow_recheck_version' in payload:
                 workflow_resume.ticket_recheck_anchor(self,payload)
             flow = payload.get('workflow_id')
@@ -70,6 +75,16 @@ class ChatHistory:
                         for item in self.items.values() if (item.get('workflowId') or
                         (item.get('data') or {}).get('workflow_id')) == flow):
                     raise ValueError('The ticket destination changed. Reopen the latest saved escalation.')
+                protected = merge_progress.blocked_flow(self.items.values(),flow)
+                step = (payload.get('merge_ticket') or {}).get('step')
+                if protected and step in workflow_resume.FILED_STEPS:
+                    # The hold can predate a preview that no longer mentions it.
+                    payload['merge_ticket']['login_review'] = True
+                if step=='verify_fields' and not protected:
+                    raise ValueError('Reopen the remaining account review before checking the resolution.')
+                if (protected and step not in {'investigate','preview','verify_fields',*workflow_resume.FILED_STEPS}
+                        and payload.get('workflow_action') not in {'recheck','verify'}):
+                    raise merge_progress.LoginReviewRequired('A separate login is at risk. Review the remaining profile before further action. No merge or post was started.')
             handoff = None
             if selected and selected['route'] in {'xa-notes','xa-admin-account-merge'} and any(
                     row.get('stoppedCallContext') and chat_continuity.original_workflow(self, row)
@@ -311,6 +326,7 @@ class ChatHistory:
                 recovered = recover_format_error(row['query'], row.get('data') or {})
                 if recovered:
                     row.update(data=recovered, state='finished')
+            pending_note.restore(rows)
             for row in rows:
                 row['historyDisplayKey'] = self.display_key(row)
                 details = workflow_switch.failed_resume_details(row)

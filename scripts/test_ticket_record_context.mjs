@@ -253,6 +253,13 @@ try{
   assert.match(await panel.textContent(),/Limited evidence: EXPIRED/);
   assert.match(await panel.textContent(),/Acquisition header unavailable/);
   assert.equal(JSON.parse(await panel.getAttribute('data-record-context')).facts['current stage'],limitedLabel);
+  const propertyOnly=context.replace('Final offer ready','Expired · Final')
+    .replace(/Stage evidence:.*/, 'Stage evidence: Property status only. Requester not verified on this transaction. Current qualified Acquisition header.')
+    +'\nStage tag scope: acquisition-header';
+  await page.evaluate(text=>renderOutput(text,'zendesk'),pair+propertyOnly);
+  assert.equal(await panel.locator('.ticket-record-transport').textContent(),'Expired');
+  assert.equal(await stageBadge.textContent(),'Final');
+  assert.match(await panel.innerText(),/Property status only\. Requester not verified/);
   const verifiedContext=context.replace('Final offer ready','Accepted')
     .replace(/Stage evidence:.*/, 'Stage evidence: Current qualified Acquisition header Accepted. Overview Offered; previous offer EXPIRED.')
     +'\nStage tag scope: acquisition-header';
@@ -260,11 +267,33 @@ try{
   assert.equal(await stageBadge.textContent(),'Accepted');
   assert.equal(await stageBadge.getAttribute('data-stage-color'),'amber');
   assert.equal(await panel.locator('[data-record-kind="property"] a').getAttribute('href'),property);
-  assert.doesNotMatch(await panel.textContent(),/EXPIRED|Offered|unverified/i);
+  assert.doesNotMatch(await panel.textContent(),/EXPIRED|Offered|unverified|Property status only/i);
   assert.equal(await page.locator('#draft-panel-internal-note > pre').textContent(),note);
   const resaleURL=property.replace('/acquisition','/resale');
   const resaleContext=context.replace(property,resaleURL).replace('Seller / Acquisition','Resale')
     .replace(/Stage evidence:.*/, 'Stage evidence: Current Resale transaction. Previous Acquisition header Accepted.');
+  const offMarket=resaleContext.replace('Final offer ready','Temp Off Market')
+    .replace(/Stage evidence:.*/, 'Stage evidence: Property status only. Requester not verified on this transaction.')
+    +'\nStage tag scope: properties\nStage PE type: Inventory Listing';
+  for(const theme of ['light','dark']){
+    await page.evaluate(({text,theme})=>{
+      document.documentElement.dataset.theme=theme;
+      renderOutput(text,'zendesk');
+      ConversationView.showPropertyStage(output.querySelector('.ticket-record-context'),
+        {blocker:'The current Resale listing status is unavailable.'});
+    },{text:pair+offMarket,theme});
+    assert.equal(await stageBadge.textContent(),'Temp Off Market');
+    assert.equal(await stageBadge.getAttribute('data-stage-color'),'red');
+    assert.deepEqual(await stageBadge.evaluate(el=>{const css=getComputedStyle(el);return [css.color,css.backgroundColor];}),
+      await expectedHeaderColors(headerTokens.red,'dark'));
+    assert.equal(await stageBadge.evaluate(el=>getComputedStyle(el).borderColor),
+      theme==='dark'?'oklch(0.704 0.191 22.216 / 0.2)':'oklch(0.808 0.114 19.571 / 0.4)');
+    assert.match(await panel.innerText(),/Property status only/);
+    assert.match(await panel.innerText(),/listing status is unavailable/);
+    assert.match(await panel.innerText(),/Saved check: November 30/);
+    assert.equal(await page.locator('#draft-panel-customer-reply > pre').textContent(),reply);
+    assert.equal(await page.locator('#draft-panel-internal-note > pre').textContent(),note);
+  }
   for (const [label,scope,profile] of [
     ['In Contract','properties\nStage PE type: RESALE_BUYER_OFFER','RESALE_BUYER_OFFER'],
     ['Accepted','resale-header',null],

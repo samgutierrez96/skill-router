@@ -12,6 +12,11 @@ from notes_corrections import body as note_body
 from zendesk_review import ReadClient, ReviewUnavailable, decode_result
 
 
+def newest_contact_notes(customer):
+    return {'contextType':'CONTACT','contextIdentifiers':[customer], 'paginationRequest':{'first':20},
+            'orderings':[{'column':'CREATED_AT','isAscending':False}]}
+
+
 class NoteReadClient(ReadClient):
     def __init__(self, config_path=None, timeout=5):
         super().__init__(config_path, timeout, server_name='opshub')
@@ -35,11 +40,12 @@ class NoteReadClient(ReadClient):
                 or set(arguments) != {'operation_name', 'variables'}
                 or arguments['operation_name'] != 'SearchAcqNotes'
                 or not isinstance(variables, dict)
-                or set(variables) != {'contextType', 'contextIdentifiers'}
-                or variables['contextType'] != 'CONTACT'
+                or variables.get('contextType') != 'CONTACT'
                 or not isinstance(customers, list) or len(customers) != 1
                 or not isinstance(customers[0], str)
-                or not re.fullmatch(r'[A-Za-z0-9-]{1,200}', customers[0])):
+                or not re.fullmatch(r'[A-Za-z0-9-]{1,200}', customers[0])
+                or (set(variables) != {'contextType', 'contextIdentifiers'}
+                    and variables != newest_contact_notes(customers[0]))):
             raise ReviewUnavailable('OpsHub note confirmation permits one CONTACT note read only.')
         with self.lock:
             try:

@@ -162,14 +162,16 @@ class AutomaticMessageHTTPTests(unittest.TestCase):
         conn.request('GET', '/api/runtime')
         response = conn.getresponse()
         self.assertEqual(response.status, 200)
-        self.assertTrue(json.loads(response.read())['zendesk_plain_text_draft_boxes'])
+        runtime = json.loads(response.read())
+        self.assertTrue(runtime['zendesk_plain_text_draft_boxes'])
+        self.assertTrue(runtime['ticket_saved_auto_draft_revalidation'])
 
-    def request(self, payload, *, streaming=False):
+    def request(self, payload, *, streaming=False, path='/api/run'):
         conn = HTTPConnection('127.0.0.1',self.httpd.server_port,timeout=4)
         headers = {'Content-Type':'application/json'}
         if streaming:
             headers['Accept'] = 'application/x-ndjson'
-        conn.request('POST','/api/run',json.dumps(payload),headers)
+        conn.request('POST',path,json.dumps(payload),headers)
         response = conn.getresponse()
         body = response.read()
         data = next(json.loads(line)['data'] for line in body.splitlines()
@@ -298,6 +300,81 @@ class AutomaticMessageHTTPTests(unittest.TestCase):
             self.assertEqual(code,200)
             self.assertTrue(result['automatic_draft_skipped'])
             self.assertEqual(model.call_count,1)
+
+    def test_old_auto_draft_is_readable_without_retry_or_history_mutation(self):
+        number = '5123456'
+        handle = server.zendesk_review.snapshots.put(AutomaticMessageDraftTests.review(self))
+        payload = self.payload(zendesk_review_id=handle)
+        pair = '```\n[No reply recommended. Close ticket.]\n```\n\n```\nSynthetic payment #765432.\n```\n\nSynthetic appendix.'
+        old = 'The response did not match the required two-box draft format.'
+        with patch.object(server, '_zendesk_draft_issue', return_value=old), \
+                patch.object(server, 'run_owned_project', return_value={
+                    'status':'finished', 'turn_submitted':True, 'result':pair}):
+            _, failed = self.request(payload)
+            self.assertEqual(failed['status'], 'contract_error')
+        store = TicketChats(server._ticket_chats.path)
+        original = store.items[number]
+        before = (store.path.read_bytes(), server._chat_history.path.read_bytes())
+        with patch.object(server, '_ticket_chats', store), patch.object(server, 'run_owned_project') as model:
+            for _ in range(2):
+                _, history = self.request({'action':'list'}, path='/api/chat-history')
+                row, = history['runs']
+                chat, = history['ticket_history']
+                self.assertEqual(row['state'], 'finished')
+                self.assertTrue(row['data']['reply_check_draft'])
+                self.assertNotIn('recovered_from_format_error', row['data'])
+                self.assertNotIn('message', row['data'])
+                self.assertEqual(row['data']['result'], pair)
+                self.assertEqual(chat['turns'][-1]['text'], pair)
+                self.assertEqual(chat['turns'][-1]['status'], 'finished')
+                self.assertTrue(chat['turns'][-1]['reply_check_draft'])
+                self.assertEqual(chat['draft_incoming_id'], 101)
+                self.assertEqual(chat['draft_binding']['request_id'], payload['request_id'])
+                self.assertEqual(store.list()[0]['draft_binding'], chat['draft_binding'])
+                self.assertEqual(store.open(number)['turns'], chat['turns'])
+            self.assertEqual(before, (store.path.read_bytes(),server._chat_history.path.read_bytes()))
+            self.assertEqual(original['turns'][-1]['status'], 'contract_error')
+            self.assertEqual(len(original['turns']), 2)
+            for change in ({'id':'unrelated'}, {'ticketId':'5123457'}, {'query':'Check status.'}):
+                stale = {**server._chat_history.list()[0], **change}
+                server.ticket_chats.project_draft_history(stale, chat)
+                self.assertEqual(stale['state'], 'error')
+            for change in ('running','changed','incomplete','wrong-message','wrong-ticket','newer','action','mixed'):
+                with self.subTest(change=change):
+                    item = copy.deepcopy(original)
+                    req = item['requests'][payload['request_id']]
+                    if change == 'running': item['running'] = True
+                    if change == 'changed': item['turns'][-1]['text'] += ' different'
+                    if change == 'incomplete': req['response']['result'] = item['turns'][-1]['text'] = '```\nOne\n```'
+                    if change == 'wrong-message': req['metadata']['automatic_incoming_id'] = 102
+                    if change == 'wrong-ticket': req['response']['ticket_id'] = '5123457'
+                    if change == 'newer': item['turns'].append({'role':'user','text':'Later request'})
+                    if change == 'action': req['response']['recovery_required'] = True
+                    if change == 'mixed': req['metadata']['correction_requested'] = True
+                    self.assertIsNone(server.ticket_chats.current_draft(item))
+            edited = store.save_draft(number, chat['draft_binding'], 'internal-note', 'Updated synthetic note.', 'manual-edit')
+            self.assertTrue(edited['draft_saved'])
+            self.assertIn('Updated synthetic note.', store.open(number)['turns'][-1]['text'])
+            with self.assertRaises(ValueError):
+                store.save_draft(number, chat['draft_binding'], 'internal-note', 'Stale update.', 'stale-edit')
+            model.assert_not_called()
+
+    def test_numbered_payment_is_not_a_ticket_and_no_reply_is_saved_once(self):
+        handle = server.zendesk_review.snapshots.put(AutomaticMessageDraftTests.review(self))
+        payload = self.payload(zendesk_review_id=handle)
+        pair = '```\n[No reply recommended. Close ticket.]\n```\n\n```\nSynthetic payment #765432 received.\n```'
+        with patch.object(server, 'run_owned_project', return_value={'status':'finished','result':pair}) as model:
+            code, result = self.request(payload, streaming=True)
+            self.assertEqual(code, 200)
+            self.assertEqual(result['status'], 'finished')
+            self.assertTrue(result['reply_check_draft'])
+            restored = TicketChats(server._ticket_chats.path).open('5123456')
+            draft = server.ticket_chats.latest_draft(restored['turns'])
+            self.assertEqual((draft['text'], draft['incoming_id']), (pair, 101))
+            self.assertNotIn('post_receipt', result)
+            _, duplicate = self.request({**payload, 'request_id':'second-tab'})
+            self.assertTrue(duplicate['automatic_draft_skipped'])
+            self.assertEqual(model.call_count, 1)
 
     def test_text_labeled_automatic_draft_is_saved_once_in_both_transports(self):
         for streaming, reply in ((False, 'Synthetic customer reply.'),

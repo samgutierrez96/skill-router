@@ -50,12 +50,10 @@
       && (Array.isArray(ticket.customer_author_ids) && ticket.customer_author_ids.length
         ? ticket.customer_author_ids.includes(authorId) : authorId === ticket.requester_id));
     function draftBlocker(ticket) {
-      const status = ticketStatus(ticket?.ticket_id);
-      if (ticket?.ownership === 'elsewhere' || status?.ownership === 'elsewhere') {
-        const merge=root.TicketMerge?.currentFor(ticket?.ticket_id);
-        if(merge?.selection.target_ticket_id===ticket?.ticket_id&&merge?.follow_up?.assigned_note)
-          return 'Assigned elsewhere · Private note and disposition only. Customer replies are unavailable.';
-        return 'Assigned elsewhere · Viewing only. Reply drafting is unavailable while another agent owns this ticket.';
+      // A sidebar badge describes assignment, not the fresh draft decision.
+      if (ticket?.ownership === 'elsewhere' && ticket.draft_allowed !== true
+          && (ticket.draft_allowed === false || ticket.checked_at || ticket.latest_customer_message)) {
+        return ticket.draft_blocker || 'Assigned elsewhere · Viewing only. Refresh to verify drafting access.';
       }
       return ticket?.draft_allowed === false ? ticket.draft_blocker || 'Assignment could not be verified. Check Zendesk before drafting.' : '';
     }
@@ -815,9 +813,10 @@
         workspaceStatus.hidden = incoming?.dataset.ticketResolved === 'true'
           || !incoming?.hidden && incoming?.dataset.ticketId === current().ticket
           && incoming?.dataset.draftReady !== 'true';
-      } else if (workspaceStatus?.dataset.assignmentBlocker) {
+      } else if (workspaceStatus && (workspaceStatus.dataset.assignmentBlocker || !draftFailures.has(current().ticket))) {
         delete workspaceStatus.dataset.assignmentBlocker;
-        workspaceStatus.hidden = true; workspaceStatus.textContent = '';
+        if (!workspaceStatus.hidden) workspaceStatus.hidden = true;
+        if (workspaceStatus.textContent) workspaceStatus.textContent = '';
       }
       if (workspaceStatus && !currentBlocker && draftFailures.has(current().ticket) && !ticketBusy(current().ticket)) {
         workspaceStatus.textContent = draftFailures.get(current().ticket);
@@ -912,7 +911,17 @@
       const failed = !ready && data?.status !== 'cancelled';
       if (failed) {
         const reason = typeof data?.message === 'string' ? data.message.trim().slice(0, 1000) : '';
-        draftFailures.set(number, data?.draft_preflight_failed && data.turn_submitted === false
+        const formatError = data?.status === 'contract_error' && data.reply_check && !data.source_save_draft;
+        // Describe an explicit recommendation in a legacy failure, never
+        // infer that it became a valid draft or that the ticket was closed.
+        let formatMessage = 'Draft not saved. ' + reason;
+        if (formatError && (!reason || reason.startsWith('The response did not match the required two-box'))) {
+          formatMessage = /^\s*```(?:text)?[ \t]*\r?\n\[No reply recommended(?:\.[^\r\n\]]*)?\]\r?\n```/i.test(data.result || '')
+            ? 'Draft not saved. The original response recommended no customer reply.'
+            : 'Draft not saved. Review the original response before retrying.';
+        }
+        draftFailures.set(number, formatError ? formatMessage
+          : data?.draft_preflight_failed && data.turn_submitted === false
           ? 'Drafting did not start. ' + (reason || 'The ticket could not be verified.')
           : data?.status === 'timeout'
           ? 'Drafting timed out. Review the saved request below before continuing.'

@@ -253,7 +253,7 @@
   function withoutActionHandoffReminders(value) {
     // "Send manually" can omit the object, but still requires a Post it
     // instruction. Keep this grammar in sync with the execution guard.
-    const handoff = /(?<![\w])(?:please[ \t]+)?send[ \t]+(?:manually|(?:(?:the|this|that|your)[ \t]+)?(?:(?:existing|saved|pending)[ \t]+)?(?:Slack[ \t]+)?(?:draft|message|escalation|it)\b(?:[ \t]+manually)?)(?:[ \t]+(?:in|to)[ \t]+(?:Slack|[`"“]?#[A-Za-z0-9_-]+[`"”]?))?[ \t]*,?[ \t]+(?:then|and(?:[ \t]+then)?)[ \t]+(?:click|press|say|type)[ \t]+(?:the[ \t]+)?[`"“*_]*Post[ \t]+(?:it|(?:the[ \t]+)?(?:Ops[ \t]*Hub[ \t]+)?note)(?=[ \t`"”*_.,!?;:]|$)[`"”*_]*(?:[ \t]+button)?[.!]?/gi;
+    const handoff = /(?<![\w])(?:please[ \t]+)?send[ \t]+(?:manually|(?:(?:the|this|that|your)[ \t]+)?(?:(?:existing|saved|pending)[ \t]+)?(?:Slack[ \t]+)?(?:draft|message|escalation|it)\b(?:[ \t]+manually)?)(?:[ \t]+(?:in|to)[ \t]+(?:Slack|[`"“]?#[A-Za-z0-9_-]+[`"”]?))?[ \t]*,?[ \t]+(?:then|and(?:[ \t]+then)?)[ \t]+(?:click|press|say|type|reply(?:[ \t]+with)?)[ \t]+(?:the[ \t]+)?[`"“*_]*Post[ \t]+(?:it|(?:the[ \t]+)?(?:Ops[ \t]*Hub[ \t]+)?note)(?=[ \t`"”*_.,!?;:]|$)[`"”*_]*(?:[ \t]+button)?[.!]?/gi;
     return String(value || '').split('\n').map((line, index, lines) => {
       const following = lines.slice(index + 1).find(row => row.trim())?.trim() || '';
       return line.includes('?') || !/^(?:[-*•]|\d+[.)])[ \t]+/.test(following) ? line.replace(handoff,
@@ -274,6 +274,93 @@
     const answerable = withoutActionHandoffReminders(cleaned);
     return answerable !== cleaned ? inputQuestion(answerable) : cleaned;
   }
+  // Legacy copy-only replies have no draft receipt. Recognize a single
+  // explicitly linked reply, never a link found inside the copy or note.
+  function preparedThreadReply(data = {}) {
+    const state = data.workflow || {};
+    if (data.route !== 'xa-quick-slack' || !data.workflow_id || state.stage !== 'prepared'
+        || !['partial','finished'].includes(data.status) || state.workflow_ticket || state.ticket_preview
+        || state.ticket_fields_ready !== undefined || state.question || state.blocker_code
+        || state.draft_id || state.draft_handoff || state.note_id || state.posted_note || state.posted_notes?.length
+        || state.slack_send_confirmed || state.slack_url || state.unverified_notes?.length
+        || data.needs_input || data.input_question || data.display_reply_choices || data.blockers?.length
+        || data.recovery_required || data.source_refresh_required || data.post_recovery_required
+        || data.continuation_blocked || data.post_receipt || data.post_status || data.note_receipts?.length
+        || data.note_status?.state === 'confirmed' || data.post_completion_failure
+        || ['maintenance','review'].includes(data.response_kind)) return null;
+    const source = String(data.result || '').trim();
+    // A previous inventory-only hold is not an uncertain draft attempt.
+    // Only recognize the explicit no-call handoff with read-only receipts.
+    const reads = data.tool_receipts;
+    const held = data.draft_revision && reads?.truncated === false && reads.calls?.length
+      && reads.calls.every(call=>call.outcome==='completed' && /(?:^|\.)slack_read_thread$/.test(call.tool))
+      && /^\[Existing [\w#-]+ thread\]\([^)]+\) verified\.[^\n]*\n+\x60{3}/i.test(source)
+      && /\n```\s+I couldn['’]t independently check existing unsent drafts, so I held off on creating one to avoid duplication\. Nothing was sent or posted\.$/i.test(source);
+    if (data.draft_revision && !held) return null;
+    const match = held
+      ? /^\[Existing [\w#-]+ thread\]\((https:\/\/[a-z0-9.-]+\.slack\.com\/archives\/([CG][A-Z0-9]+)\/p\d{16})\) verified\.[^\n]*\n+```(?:text|plaintext)?\r?\n([\s\S]+?)\r?\n```\s+I couldn/i.exec(source)
+      : /^\[(?:\*\*)?Open (?:the )?(?:existing |original )?(?:[\w#-]+ )?thread(?: here)?(?:\*\*)?\]\((https:\/\/[a-z0-9.-]+\.slack\.com\/archives\/([CG][A-Z0-9]+)\/p\d{16})\)\s+Reply with:\s*```(?:text|plaintext)?[ \t]*\r?\n([\s\S]+?)\r?\n```$/i.exec(source);
+    if (!match || !match[3].trim() || match[3].includes('```') || !/^[CG][A-Z0-9]+$/.test(match[2])) return null;
+    return {thread:match[1],channelId:match[2],held:Boolean(held)};
+  }
+  function currentThreadReply(run, runs, preferences = {}) {
+    if (!run?.id || run.state !== 'finished' || run.route !== 'xa-quick-slack'
+        || !Number.isFinite(run.updatedAt) || !Number.isFinite(run.createdAt)
+        || !preparedThreadReply(run.data) || preferences[originalWorkflowId(run)]?.closed) return false;
+    const id = run.data.workflow_id;
+    if (run.workflowId && run.workflowId !== id) return false;
+    return !runs.some(other => {
+      if ((other.data?.workflow_id || other.workflowId) !== id) return false;
+      const data = other.data || {}, state = data.workflow || {};
+      return other.state === 'running' || other.id !== run.id && other.createdAt >= run.createdAt
+        || state.draft_id || state.slack_url || state.slack_send_confirmed || state.workflow_ticket
+        || state.posted_note || state.posted_notes?.length || state.note_id || state.unverified_notes?.length
+        || data.post_receipt || data.note_receipts?.length || data.note_status?.state === 'confirmed'
+        || ['posted','already_posted'].includes(data.post_status) || data.post_completion_failure?.write_attempted
+        || data.recovery_required || data.post_recovery_required || data.tool_receipts?.truncated
+        || data.tool_receipts?.calls?.some(call => /slack_send_message|create_customer_note|flip_note_add/i.test(call.tool));
+    });
+  }
+  // The operator may have sent a prepared reply manually. A stopped Post it
+  // followed by read-only checks can offer note-only verification again.
+  // Never turn the original thread link into a sent or posted receipt.
+  function threadPostRecovery(run, runs, preferences = {}) {
+    const id = run?.data?.workflow_id, origin = run && originalWorkflowId(run);
+    if (!id || run.route !== 'xa-quick-slack' || run.state !== 'finished' || !Number.isFinite(run.updatedAt)
+        || !['uncertain','blocked'].includes(run.data.workflow?.stage) || preferences[origin]?.closed) return null;
+    const rows = runs.filter(row => (row.data?.workflow_id || row.workflowId) === id)
+      .sort((a,b)=>a.createdAt-b.createdAt);
+    if (rows.at(-1)?.id !== run.id || rows.some((row,i)=>row.route !== run.route
+        || originalWorkflowId(row)!==origin || row.workflowId && row.workflowId!==id
+        || !Number.isFinite(row.createdAt) || i && row.createdAt<=rows[i-1].createdAt
+        || row.state==='running' || row.updatedAt>run.updatedAt)) return null;
+    const index = rows.findLastIndex(row=>preparedThreadReply(row.data));
+    if (index<0 || index>=rows.length-1 || !currentThreadReply(rows[index],rows.slice(0,index+1),preferences)) return null;
+    let requested = false;
+    for (const row of rows.slice(index+1)) {
+      const data=row.data||{}, state=data.workflow||{}, trace=data.tool_receipts;
+      if (data.workflow_id!==id || data.recovery_required || data.post_recovery_required || data.source_refresh_required
+          || data.continuation_blocked || data.unverified_action_report || data.post_completion_failure
+          || data.post_receipt || data.note_receipts?.length || data.post_status || data.note_status?.state==='confirmed'
+          || data.needs_input || data.input_question || data.display_reply_choices || state.question || inputQuestion(data.result)
+          || data.blockers?.length || ['maintenance','review'].includes(data.response_kind) || data.correction_save
+          || state.note_id || state.posted_note || state.posted_notes?.length || state.unverified_notes?.length
+          || state.draft_id || state.workflow_ticket || state.note_revision_pending || state.post_completion_version
+          || state.blocker_code && state.blocker_code!=='reported_blocker'
+          || trace?.truncated!==false || !Array.isArray(trace.calls)) return null;
+      const post = /^post (?:it|opshub note)[.!\s]*$/i.test(row.query||'');
+      if (post && row.state==='cancelled' && data.status==='cancelled' && data.request_started===false
+          && data.turn_submitted===false && !trace.calls.length) { requested=true; continue; }
+      if ((!post && !(requested && /^verify current escalation[.!\s]*$/i.test(row.query||'')))
+          || row.state!=='finished' || data.status!=='partial' || data.turn_submitted!==true
+          || !trace.calls.every(call=>call.server==='opendoor-opshub'
+            ? ['opshub_describe_action','opshub_search_actions','opshub_execute_action','opshub_whoami','flip_note_search'].includes(call.tool)
+            : ['slack','codex_apps'].includes(call.server) && /^(?:slack\.)?slack_(read_thread|search_public_and_private)$/.test(call.tool))
+          || !trace.calls.some(call=>call.tool==='flip_note_search' && call.outcome==='failed')) return null;
+      requested=true;
+    }
+    return {...preparedThreadReply(rows[index].data),postOnly:true,source:rows[index].id};
+  }
   function draftAction(data, requestId = data.request_id) {
     const state = data.workflow || {}, handoff = state.draft_handoff;
     if (handoff === undefined) return null; // Legacy response.
@@ -285,7 +372,9 @@
         || state.slack_send_confirmed || state.slack_url || data.note_receipts?.length || data.post_receipt
         || data.note_status?.state === 'confirmed' || data.recovery_required || data.post_recovery_required
         || data.continuation_blocked || data.post_completion_failure || data.source_refresh_required
-        || state.note_revision_pending || data.draft_revision || data.post_status
+        || state.note_revision_pending || data.post_status
+        || data.draft_revision && !(handoff.action === 'manual_send' && state.stage === 'drafted'
+          && state.draft_url && /^\d{10}\.\d{6}$/.test(state.draft_thread_ts || ''))
         || !['partial','finished','needs_input'].includes(data.status)
         || ['maintenance','review'].includes(data.response_kind)
         || state.blocker_code && !['mcp_externally_shared_channel_restricted','approval_rejected'].includes(state.blocker_code)
@@ -532,17 +621,23 @@
     return /^(?:(?:(?:remaining|available|your|next)\s+)?(?:choices|options):|(?:#{1,6}\s+)?remaining (?:decisions?|choices|options):?)$/i.test(
       String(value || '').replace(/\*\*|`/g, '').trim());
   }
-  function explicitChoiceMenu(value) {
+  function explicitChoiceMenu(value, allowQuestion = false) {
     const lines = value.trim().split('\n').map(line => line.trim()).filter(Boolean);
-    if (!explicitChoiceHeading(lines[0])) return false;
+    // A standalone question with its own list needs no opening-verb match.
+    // Mirror native_question. Don't turn quoted speech or links into prompts.
+    const heading = (lines[0] || '').replace(/\*\*|`/g, '').trim();
+    if (!explicitChoiceHeading(heading) && !(allowQuestion && /^[^?\n]+\?$/.test(heading)
+        && !/^[“"'‘>]|:\/\/|\b(?:said|asked|told|wrote|says|asks)\b/i.test(heading))) return false;
     const options = lines.slice(1).map(line => line.match(/^(?:[-*•]|\d+[.)])\s+([^?\r\n]{1,120})$/)?.[1]?.trim());
     return options.length >= 1 && options.length <= 6 && options.every(Boolean)
       && new Set(options.map(option => option.toLowerCase())).size === options.length;
   }
   function inputQuestion(value) {
-    const outside = withoutActionHandoffReminders(withoutManualFormReminders(value)
+    // Parse a copy: saved responses can have CRLF or multiple blank lines
+    // between the approval prompt and its answers. Mirror native_question.
+    const outside = withoutActionHandoffReminders(withoutManualFormReminders(String(value || '').replace(/\r\n/g, '\n'))
       .replace(/```[\s\S]*?(?:```|$)/g, '').replace(/^[ \t]*>[^\n]*/gm, ''));
-    const paragraphs = outside.trim().split(/\n[ \t]*\n/);
+    const paragraphs = outside.trim().split(/\n(?:[ \t]*\n)+/);
     const direct = /(?:^|[.!?,:][ \t]+|\n)[ \t]*(?:(?:[-*•]|\d+[.)])[ \t]+)?(?:which|what|who|where|when|how|should|would|could|can|may|will|do|does|did|is|are|was|were|have|has|had)\b[^\n?]*\?/i;
     const request = /(?:^|[.!?:][ \t]+|\n)[ \t]*(?:please[ \t]+)?(?:provide|enter|select|choose|confirm|clarify|specify|send|share|paste|tell me|let me know)\b[^\n]+/i;
     const groups = requestedFields(outside);
@@ -557,8 +652,8 @@
         index += 2;
         continue;
       }
-      const menu = explicitChoiceMenu(paragraphs[index])
-        || explicitChoiceMenu(paragraphs[index] + '\n' + (paragraphs[index + 1] || ''));
+      const menu = explicitChoiceMenu(paragraphs[index], true)
+        || explicitChoiceMenu(paragraphs[index] + '\n' + (paragraphs[index + 1] || ''), true);
       // Match bold prompts too, but retain the original paragraph for binding
       // explicit choices and saved replies. Keep parity with native_question.
       const prompt = paragraphs[index].replace(/\*\*/g, '');
@@ -799,12 +894,16 @@
         : 'The earlier note’s posting receipt does not confirm this edit. ')
         + 'The text below is a corrected draft only. No automatic retry will run.')};
   }
+  const mergeAgentField = /\bAdmin\b[^.!?\n]{0,35}\b(?:could not|couldn['’]t|cannot|can['’]t|failed to) (?:load|read|verify) (?:the )?agent (?:verification (?:details|status|field) for (?:the |this )?merge|status on the (?:selected|keeping) profile)\b/i;
   function mentionedWorkflows(value) {
     // Legacy history has no sub-workflow ledger. Index explicit references as
     // mentions ONLY; prose (including copyable notes) is never action evidence.
     const content = String(value || '').replace(/https?:\/\/\S+/g, '');
     const found = new Set();
-    for (const sentence of content.split(/[.!?\n]+/)) {
+    // Only recategorize a field check in an explicit merge context.
+    const indexed = /\b(?:merge|merged|merging)\b/i.test(content) ? content.replace(mergeAgentField,'account merge')
+      .replace(/\bagent verification status\b/gi,'agent status') : content;
+    for (const sentence of indexed.split(/[.!?\n]+/)) {
       if (/\b(?:do not|don't|never|did not|didn't|no need to)\s+(?:\w+\s+){0,2}(?:merge|escalate|verify)\b|\bno (?:account )?merge\b/i.test(sentence)) continue;
       if (/\b(?:accounts?|profiles?|customers?)\s+merg(?:e|es|ed|ing)\b|\bmerg(?:e|es|ed|ing)\b[^;\n]{0,65}\b(?:accounts?|profiles?|duplicates?)\b|\bduplicate (?:accounts?|profiles?)\b/i.test(sentence)) found.add('merges');
       if (/\bagent[ -]verification\b|\bverify (?:this |the |an? )?agent\b|\bagent(?: status)?\s*[:—-]?\s+(?:was |is |has been )?verified\b(?!\s+(?:info(?:rmation)?|details|identity|caller)\b)|\bAlfred (?:case|verification|review)\b/i.test(sentence)) found.add('verifications');
@@ -818,6 +917,20 @@
       if (/\bOpsHub (?:post.call )?note\b/i.test(sentence)) found.add('notes');
     }
     return [...found];
+  }
+  function accountProgress(run) {
+    const data=run?.data||{}, state=data.workflow||{}, proof=data.merge_progress;
+    if (run?.route!=='xa-quick-slack' || !data.workflow_id || !state.workflow_ticket
+        || state.ticket_fields_ready!==false || state.posted_note || data.post_receipt) return null;
+    const valid=proof?.version===1 && proof.request_id===run.id && proof.updated_at===run.updatedAt
+      && proof.workflow_id===data.workflow_id && proof.login_warning===true
+      && Number.isSafeInteger(proof.verified) && Number.isSafeInteger(proof.submitted)
+      && proof.verified>=0 && proof.verified<=proof.submitted;
+    const text=String(data.result||'').replace(/```[\s\S]*?(?:```|$)/g,'').replace(/^[ \t]*>[^\n]*/gm,'');
+    if (!valid && !state.login_review && !/\b(?:independent|separate|own) (?:account )?login\b|\b(?:disable|deactivate|block|prevent|lose|losing)\w*\b[^.!?\n]{0,65}\blogins?\b/i.test(text)) return null;
+    const verified=valid ? proof.verified : 0;
+    const prefix=verified ? verified+' '+(verified===1?'merge':'merges')+' verified · ' : '';
+    return {heading:prefix+'Login review needed',solePhone:valid && proof.sole_phone_match===true};
   }
   function workflowActivities(row) {
     const entries = new Map();
@@ -851,6 +964,8 @@
         if (receipts.posted || data.post_receipt || ['posted','already_posted'].includes(data.post_status) || taskNotePost(data)) add('notes', 'Posted', run.id, true);
         else if (kind === 'escalations' && !maintenance) add('notes', pending ? 'Pending · Review blocker' : 'Pending · Not posted', run.id);
         if (data.merge_receipt?.status === 'completed') add('merges', 'Completed (recorded receipt)', run.id, true);
+        else if (accountProgress(run)) add('merges', accountProgress(run).heading, run.id);
+        else if (pending && run.state === 'finished' && pending.mergeStopped) add('merges', 'Blocked before submission (reported)', run.id);
         if (kind === 'verifications' && data.workflow_checkpoint?.version === 1 && data.workflow_checkpoint.state === 'complete') {
           add('verifications', data.workflow_checkpoint.outcome === 'already_verified_after_merge'
             ? 'Fixed · Already verified after merge' : 'Verified outcome', run.id, true);
@@ -1061,7 +1176,7 @@
       && ['finished','partial','needs_input'].includes(data.status)
       && ['uncertain','blocked'].includes(state.stage)
       && !state.posted_note && !state.posted_notes?.length && !state.note_id
-      && !ticketNoteHistoryGap(data)
+      && !ticketNoteHistoryGap(data) && !accountProgress(run)
       && !state.slack_url && !state.slack_send_confirmed && !state.draft_id
       && !data.post_receipt && !data.note_receipts?.length
       && !['posted','already_posted'].includes(data.post_status) && data.note_status?.state !== 'confirmed'
@@ -1186,7 +1301,7 @@
     // A sentence about the note itself is excluded; note state has its own
     // labels below. This is presentation only and never grants an action.
     const upstream = /(?:^|\n|[.!]\s+)([A-Z][^.!?\n]{2,60}?)\s+(?:is|are|remains|stays)\s+blocked\b/.exec(outside);
-    const upstreamBlocked = upstream && !/\bnote\b/i.test(upstream[1]) ? upstream[1].trim() : '';
+    let upstreamBlocked = upstream && !/\bnote\b/i.test(upstream[1]) ? upstream[1].trim() : '';
     const reported = reportedBlocker(data);
     const documentationPending = (data.task_route || data.route) === 'agent-verification'
       && /\bIDV note\s*:[^\n.]{0,180}\b(?:pending|unconfirmed|not (?:posted|confirmed|verified))\b/i.test(outside);
@@ -1205,27 +1320,46 @@
     // Pending prerequisite/input is not evidence of an attempted, uncertain
     // post. This changes labels only; it does not settle any action or receipt.
     const postUncertain = /\b(?:posting|(?:OpsHub|IDV|XA) note)\b[^.!?\n]{0,60}\b(?:unconfirmed|uncertain|unavailable|unknown|not (?:confirmed|verified)|timed? out)\b/i.test(outside);
+    // Saved retries can report a failed Admin prerequisite without using
+    // "is blocked". This is a display hint, not a receipt or retry authority.
+    const mergeStopped = !posted && !authExpired && !reported?.auth && !historyGap && !unverifiedCompletion
+      && !data.merge_receipt && !data.recovery_required && !data.external_action_unconfirmed
+      && !postUncertain && !['uncertain','unknown','unconfirmed','unverified'].includes(data.post_status)
+      && !['uncertain','slack_sent','integration_blocked','approval_blocked'].includes(state.stage)
+      && !/\b(?:merge (?:was )?submitted|submitted (?:the )?merge|unconfirmed|uncertain|result unverified|already merged)\b/i.test(outside)
+      && (/\baccount merge (?:is )?blocked before submission\b/i.test(outside)
+        || mergeAgentField.test(outside) && /\b(?:merge|merged|merging)\b/i.test(outside)
+          && /\bno (?:accounts|profiles) (?:were |have been )?(?:changed|merged)\b/i.test(outside));
+    if (mergeStopped) upstreamBlocked = 'Account merge';
     const contactLabel = question && contactWorkflowLabel({...data,input_question:question});
     const waitingOn = pendingPost && !reportedNotPosted && reportedPending && !postUncertain && contactLabel
       && !authExpired && !reported?.auth && !upstreamBlocked && !unverifiedCompletion
       && !['uncertain','integration_blocked','approval_blocked','slack_sent'].includes(state.stage)
       ? contactLabel === 'Customer profile review' ? 'Profile review' : contactLabel : '';
-    if (!blocked && !question && !pendingPost) return null;
+    if (!blocked && !question && !pendingPost && !mergeStopped) return null;
     const slackCheck = posted && !question && !reported && !authExpired
       && ['integration_blocked','approval_blocked','uncertain'].includes(state.stage)
       && [undefined, '', 'mcp_externally_shared_channel_restricted', 'approval_rejected'].includes(state.blocker_code);
     const checkDraft = draftLinkPending(data);
-    const headline = checkDraft ? 'Slack message not verified · OpsHub note pending'
+    const noteEdit = data.route === 'xa-notes' && question && !posted && data.pending_note_edit;
+    const headline = data.revised_pending_draft && question && !posted ? 'Revised draft · Reply needed'
+      : noteEdit ? (noteEdit.changed ? 'Note updated locally' : 'Note unchanged') +
+        (pendingPost ? ' · Posting pending' : ' · Reply needed')
+      : checkDraft ? 'Slack message not verified · OpsHub note pending'
       : slackCheck ? 'OpsHub note posted · Slack verification pending'
       : authExpired ? 'Blocked — OpsHub connection expired'
       : reported?.auth ? 'Blocked — OpsHub connection expired (reported)'
       : historyGap ? 'OpsHub note pending · Duplicate check incomplete'
+      : mergeStopped ? 'Account merge blocked before submission' + (pendingPost ? ' · OpsHub note pending' : '')
       : upstreamBlocked && !posted ? 'Action required · ' + upstreamBlocked + ' blocked'
       : waitingOn ? 'OpsHub note pending · ' + waitingOn
       : pendingPost
       ? reportedNotPosted ? 'OpsHub note not posted (reported)' : 'OpsHub note posting not confirmed'
       : posted ? 'Action required · Earlier note posted' : 'Action required';
     return {headline, question, pendingPost, reportedNotPosted, waitingOn, blockedOn:upstreamBlocked,
+      ...(mergeStopped ? {mergeStopped:true} : {}),
+      ...(noteEdit ? {editApplied:noteEdit.changed, editNotice:noteEdit.changed
+        ? 'The note was revised without answering the question below.' : data.message} : {}),
       contactReview:contactReviewKind(data,question),
       ...(data.profile_review !== undefined ? {profileRecords:profileRecords(data)} : {}),
       detail:checkDraft ? outside.replace(state.question || inputQuestion(outside), data.draft_lookup === 'unavailable'
@@ -1289,6 +1423,7 @@
     if (correction && !correction.confirmed) return correction.headline;
     const pending = pendingOutcome({route:row.run?.route || (row.category === 'notes' ? 'xa-notes' : row.category === 'escalations' ? 'xa-quick-slack' : ''), ...data});
     if (draftLinkPending(data)) return 'Check Slack · Note pending';
+    if (pending?.mergeStopped && pending.pendingPost && !pending.question) return 'Account merge blocked · Note pending';
     if (pending?.blockedOn) return pending.blockedOn + ' blocked'
       + (pending.question ? ' · Reply needed' : ' · Review blocker');
     if (pending?.waitingOn) return pending.waitingOn + ' · Reply needed';
@@ -1463,11 +1598,18 @@
     return row.pinned ? 'Pinned' : waitingOnPerson(row) ? 'Waiting on you'
       : dateGroup(activityTime(row), now);
   }
+  function handedOff(row) {
+    // Display only. A retained handoff can keep a row out of our queue during
+    // a failed refresh, but never establishes live ownership or completion.
+    const ticket = row.ticketStatus;
+    return Boolean(row.ticketId && ticket?.ownership !== 'yours'
+      && (ticket?.ownership === 'elsewhere' || ticket?.handedOff));
+  }
   function needsResponse(row) {
     const reply = row.replyActivity;
     return Boolean(row.ticketId && reply?.available === true && reply.reply_received === true
       && Number.isSafeInteger(reply.incoming_id) && reply.incoming_id > 0
-      && row.handledReplyId !== reply.incoming_id && !ticketResolved(row));
+      && row.handledReplyId !== reply.incoming_id && !ticketResolved(row) && !handedOff(row));
   }
   function routeFor(row) {
     return row.run?.route || (row.category === 'notes' ? 'xa-notes'
@@ -1478,7 +1620,7 @@
     // customer, however old it is. Only a live read counts: the saved inbox
     // summary goes stale, and stale 'open' summaries are what used to hold
     // completed work down below them.
-    return ticketOpen(row);
+    return ticketOpen(row) && !handedOff(row);
   }
   function awaitingAnswer(row) {
     if (row.childQuestion) return true;
@@ -1510,8 +1652,9 @@
   }
   function replyDraftReady(row) {
     const id = row.replyActivity?.incoming_id;
-    // Only a draft bound to this exact message earns the ready label.
-    return Boolean(id && row.ticketTurns?.some(turn=>turn.incoming_id === id && ticketDraftBoxes(turn)));
+    // The editor opens the latest pair. An older match cannot make a
+    // superseding, unlinked revision ready for this message.
+    return Boolean(id && row.ticketTurns?.findLast(turn=>ticketDraftBoxes(turn))?.incoming_id === id);
   }
   function timestamp(value) {
     const stamp = typeof value === 'string' && /(?:Z|[+-]\d{2}:\d{2})$/.test(value) ? Date.parse(value) : NaN;
@@ -1519,6 +1662,13 @@
   }
   function activityTime(row) {
     if (!row.ticketId) return Number(row.updated) || 0;
+    if (handedOff(row)) {
+      // Later replies and assignment changes belong to the other agent.
+      // Older records may have only the saved conversation or inbox time.
+      return row.ticketStatus.lastSolvedAt || Number(row.ticketOpenedAt)
+        || timestamp(row.inboxSummary?.updated_at) || Number(row.updated)
+        || timestamp(row.ticketStatus.updatedAt) || 0;
+    }
     // This list is the advocate's own work log: the ticket's own Zendesk
     // activity — a message that just came in, the advocate's reply or the solve
     // itself — is the newest thing to work, however old the customer's message
@@ -1551,7 +1701,7 @@
   // Explicit pins lead, then the queue of everything waiting on a person:
   // verified unanswered customer messages first (longest wait first, so a
   // customer who has been waiting longest leads without a fresh reply being
-  // buried), then verified tickets Zendesk still assigns to an agent and
+  // buried), then active tickets not handed off to another agent and
   // questions this app asked, also longest wait first. Everything else follows
   // by its own activity time, including solved tickets, which sort at their
   // solve time instead of being pushed below active work. A resolved pill still
@@ -1777,6 +1927,11 @@
     const items = new Map();
     const checking = new Set();
     const storageKey = 'skill-router-ticket-status-display-v1';
+    function solveTime(item) {
+      const saved = item?.lastSolvedAt;
+      if (Number.isFinite(saved) && saved > 0 && saved <= now()) return saved;
+      return item?.status === 'solved' && !item.handedOff ? timestamp(item.updatedAt) : 0;
+    }
     // Tab-scoped display hints only. Restored values are always stale and must
     // never establish completion, ownership or authorization until reread.
     try {
@@ -1787,6 +1942,7 @@
             && Number.isFinite(item.checkedAt) && item.checkedAt <= now() && now() - item.checkedAt < 86400000) {
           items.set(id, {label:item.label, status:item.status, ownership:['yours','elsewhere','unassigned'].includes(item.ownership) ? item.ownership : 'unknown',
             updatedAt:timestamp(item.updatedAt) ? item.updatedAt : null,
+            lastSolvedAt:solveTime(item), handedOff:item.handedOff === true || item.ownership === 'elsewhere',
             checkedAt:item.checkedAt, stale:true, restored:true});
         }
       }
@@ -1795,7 +1951,8 @@
       try {
         const saved = [...items].filter(([,item]) => item.label)
           .sort((a,b) => b[1].checkedAt - a[1].checkedAt).slice(0,1000)
-          .map(([id,item]) => [id,{label:item.label,status:item.status,ownership:item.ownership,updatedAt:item.updatedAt,checkedAt:item.checkedAt}]);
+          .map(([id,item]) => [id,{label:item.label,status:item.status,ownership:item.ownership,updatedAt:item.updatedAt,
+            lastSolvedAt:item.lastSolvedAt,handedOff:item.handedOff,checkedAt:item.checkedAt}]);
         storage?.setItem(storageKey,JSON.stringify({version:1,items:saved}));
       } catch {}
     }
@@ -1832,10 +1989,17 @@
             for (const id of batch) {
               const item = received.get(id);
               const available = item?.available === true && typeof item.label === 'string' && item.label.trim();
+              const previous = items.get(id);
+              const updated = available && timestamp(item.updated_at) ? item.updated_at : null;
+              // A later solve by the other agent is not a return to our inbox.
+              const handedOff = available && ['yours','elsewhere'].includes(item.ownership)
+                ? item.ownership === 'elsewhere' : previous?.handedOff === true;
+              const lastSolvedAt = !handedOff && available && item.status === 'solved' && updated
+                ? timestamp(updated) : Math.max(solveTime(previous), timestamp(item?.prior_solve_at));
               items.set(id, {label:available ? item.label : null, status:available ? item.status : null,
                 ownership:available ? item.ownership : null,
                 assigneeName:available && typeof item.assignee_name === 'string' ? item.assignee_name : null,
-                updatedAt:available && timestamp(item.updated_at) ? item.updated_at : items.get(id)?.updatedAt,
+                updatedAt:updated || previous?.updatedAt, lastSolvedAt, handedOff,
                 unavailable:!available, stale:false, checkedAt:now()});
             }
           } catch (_) {
@@ -1859,6 +2023,7 @@
   api.canCheckNoteStatus = canCheckNoteStatus;
   api.pendingEscalationResume = pendingEscalationResume;
   api.ticketNoteHistoryGap = ticketNoteHistoryGap;
+  api.accountProgress = accountProgress;
   Object.assign(api, {declinesEscalation,canSwitchToNote});
   api.priorNotePost = priorNotePost;
   api.requestedFields = requestedFields;
@@ -1869,7 +2034,8 @@
   api.profileRecords = profileRecords;
   api.interruptedEscalationPost = interruptedEscalationPost;
   api.unattemptedEscalationPost = unattemptedEscalationPost;
-  Object.assign(api, {draftAction, draftLinkPending, canRetryDraftLink, slackDraftChannel, slackDraftDestination});
+  Object.assign(api, {draftAction, draftLinkPending, canRetryDraftLink, slackDraftChannel, slackDraftDestination,
+    preparedThreadReply, currentThreadReply, threadPostRecovery});
   api.settledEscalationSourceSave = settledEscalationSourceSave;
   Object.assign(api, {withoutManualFormReminders, workflowTicketHandoff, unresolvedRequirement, explicitChoiceHeading});
   Object.assign(api, {workflowNames, mentionedWorkflows, workflowActivities});

@@ -191,7 +191,13 @@ def prepare_preflight_retry(history, workflows, payload):
 
 
 TICKET_RECHECK_QUERY = 'Check the saved ticket and OpsHub records again without making changes.'
+FILED_STEPS = frozenset({'post_filed','check_filed','retry_filed','post_reviewed'})
 TICKET_STEPS = {
+    'post_reviewed':'Post the reviewed OpsHub note only. Leave account cleanup separate. Do not refile or change accounts.',
+    'retry_filed':'Check the existing ticket and post only the missing OpsHub note if verified. Do not refile or change accounts.',
+    'check_filed':'Check the filed ticket and remaining note blockers again. Read only. Do not post or make changes.',
+    'post_filed':'Post it. Verify the submitted workflow ticket and post only the missing OpsHub note.',
+    'verify_fields':'Review the remaining profile read-only. Prepare fields only if the separate accounts and contacts are already resolved. No merge, edit, send or post.',
     'investigate':'Investigate the interrupted Admin merge only. Read only.',
     'preview':'Preview the saved ticket fields only. Do not merge, submit or post.',
     'continue_merge':'Reconcile the stopped merge, finish only verified remaining account work and prepare the saved ticket fields. Do not submit or post.',
@@ -201,6 +207,12 @@ TICKET_STEPS = {
 def prepare_ticket_step(history, payload, directory):
     """Reuse the original reviewed destination, never accept replacement facts."""
     step = payload.get('ticket_step')
+    version = None
+    if step=='post_reviewed':
+        payload = dict(payload)
+        version = payload.pop('reviewed_version',None)
+        if not isinstance(version,str) or not re.fullmatch(r'[0-9a-f]{64}',version):
+            raise ValueError('Reopen the reviewed note before posting.')
     if (set(payload) != {'query','workflow_route','workflow_id','request_id','chat_binding','ticket_step','ticket_version'}
             or payload.get('workflow_route') != 'xa-quick-slack' or not isinstance(step,str)
             or step not in TICKET_STEPS or payload['query'] != TICKET_STEPS[step]
@@ -213,6 +225,8 @@ def prepare_ticket_step(history, payload, directory):
         if len(claims)!=1 or chat_continuity.original_workflow(history,claims[0]) != chat_continuity.original_workflow(history,row):
             raise ValueError('The original reviewed ticket could not be verified.')
         plan = copy.deepcopy(claims[0]['mergeTicket'])
+        if version:
+            plan['reviewed_version']=version
         form = directory.get('ticket_forms',{}).get(plan['channel']) or {}
         if (directory.get('source_verified') is not True or form.get('id') != plan['channel_id']
                 or form.get('fields',[]) != plan.get('fields',[])):
@@ -302,10 +316,21 @@ def ticket_recheck_anchor(history, payload):
                 or data.get('blockers')):
             raise ValueError('Reopen the original stopped call with its verified selections.')
         if step:
-            from escalations import recovery_menu, native_question
+            from escalations import recovery_menu, native_question, matching_ticket_fields
             prior = history.items.get(preparing['original_request_id'],{})
             original = prior.get('mergeTicket') or {}
             question = state.get('question') or data.get('input_question') or native_question(data.get('result') or '')
+            if step in FILED_STEPS and (state.get('ticket_preview') is not True or not state.get('workflow_ticket')
+                    or state.get('stage')!='blocked' or state.get('blocker_code')!='ticket_preparation_pending'
+                    or (row.get('ticketRecovery') or {}).get('step') not in {'preview',*FILED_STEPS}
+                    or (step!='post_filed') != bool(state.get('ticket_post_blocker'))
+                    or step in {'retry_filed','post_reviewed'} and (data.get('ticket_check_only') is not True
+                        or row['ticketRecovery']['step'] not in FILED_STEPS)
+                    or (row.get('ticketRecovery') or {}).get('original_request_id')!=preparing['original_request_id']
+                    or question or data.get('needs_input') or data.get('request_started') is False
+                    or state.get('draft_id') or state.get('post_completion_version') or state.get('unverified_notes')
+                    or not matching_ticket_fields(data.get('result') or '',preparing)):
+                raise ValueError('Reopen the latest complete ticket fields before posting. No note was submitted.')
             if (prior.get('workflowId') != flow or not original or state.get('ticket_fields_ready') is not False
                     or state.get('ticket_destination') != preparing['channel']
                     or state.get('ticket_channel_id') != preparing['channel_id']

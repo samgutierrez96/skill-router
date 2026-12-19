@@ -179,6 +179,8 @@ html[data-theme="dark"] #request-list .conversation-row:is([data-category="other
 .workflow-icon { display:inline-flex; flex:none; }
 .workflow-tag svg { display:block; flex:none; width:14px; height:14px; fill:none; stroke:currentColor; stroke-width:1.5; stroke-linecap:round; stroke-linejoin:round; }
 .conversation-time { flex:none; color:var(--text-muted,#57524E); font-size:10px; font-variant-numeric:tabular-nums; }
+#request-list .conversation-row[data-ticket="true"] .workflow-tag { flex-shrink:0; }
+#request-list .conversation-row[data-ticket="true"] .conversation-time { flex-shrink:1; white-space:normal; text-align:right; text-wrap:balance; }
 #request-list .conversation-title { color:var(--ink); }
 #request-list .conversation-row:not([data-ticket="true"]) .conversation-title { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; white-space:normal; overflow-wrap:anywhere; }
 #request-list .conversation-meta { margin-top:5px; font-size:10px; }

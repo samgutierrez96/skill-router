@@ -429,6 +429,70 @@ class CorrectionTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'no saved note'):
                 server.execute_source_correction('Correct the note.','xa-notes',payload,draft_first=True)
 
+    def pending_profile(self, note=OLD):
+        question = 'Which name should the merged profile use?\n- Alex Example\n- Jordan Example'
+        server._notes_chat.state.update(needs_input=True,post_requested=True)
+        server._chat_history.finish('before',dict(status='finished',route='xa-notes',
+            notes_chat={**self.chat,'needs_input':True}, needs_input=True, input_question=question,
+            result=(note+'\n\n' if note else '')+question, task_post_requested=True,
+            profile_review=dict(version=1,request_id='before',workflow_id='call',route='xa-notes',
+                question=question,records=[{'name':'Alex Example'},{'name':'Jordan Example'}])))
+        return question
+
+    def test_pending_profile_edit_retains_decision_and_rejects_stale_answer_before_insertion(self):
+        question = self.pending_profile()
+        result = self.corrected(query='Correct the note. I also explained the new process.',
+            text=NEW+'\n\nPosted. Which other profile should I choose?')
+        self.assertTrue(result['pending_note_edit']['changed'])
+        self.assertEqual(result['result'],NEW+'\n\n'+question)
+        self.assertEqual(result['input_question'],question)
+        self.assertTrue(result['task_post_requested'] and server._notes_chat.state['needs_input'])
+        self.assertFalse(self.planner_calls or self.gate.get('call'))
+        self.assertNotIn('post_receipt',result)
+        server.profile_evidence.attach(result,'xa-notes','change')
+        self.assertEqual(result['profile_review']['request_id'],'change')
+        self.assertEqual(len(result['profile_review']['records']),2)
+        with self.assertRaisesRegex(ValueError,'pending decision changed'):
+            server._chat_history.start('stale','Alex Example',{**self.payload,'request_id':'stale',
+                'chat_binding':{'request_id':'before','original_workflow_id':'notes:call'}})
+        self.assertNotIn('stale',server._chat_history.items)
+
+    def test_pending_profile_without_note_can_be_drafted_without_posting_or_answering(self):
+        question = self.pending_profile('')
+        result = self.corrected(query='I also told the agent how to get started. Draft only.')
+        self.assertEqual(result['result'],NEW+'\n\n'+question)
+        self.assertTrue(result['needs_input'])
+        self.assertFalse(result['task_post_requested'])
+        self.assertEqual(len(self.transport_calls),1)
+        self.assertFalse(self.planner_calls or self.gate.get('call'))
+
+    def test_unchanged_invalid_or_retargeted_edit_keeps_prior_note_and_question(self):
+        question = self.pending_profile()
+        for i,draft in enumerate([OLD,'No note.',NEW.replace('N/A','123 Example Lane',1)]):
+            with self.subTest(draft=draft):
+                self.payload['review_context_id'] = 'before' if not i else f'edit-{i-1}'
+                result = self.corrected(text=draft,query='I also mentioned the process.',request_id=f'edit-{i}')
+                self.assertFalse(result['pending_note_edit']['changed'])
+                self.assertEqual(result['result'],OLD+'\n\n'+question)
+                self.assertEqual(result['status'],'partial')
+                self.assertTrue(result['needs_input'])
+                self.assertFalse(self.planner_calls or self.gate.get('call'))
+
+    def test_saved_pending_selection_is_display_only_and_never_crosses_call_or_receipt(self):
+        question = self.pending_profile()
+        history = server._chat_history
+        history.start('change','I also explained the process.',self.payload)
+        history.finish('change',dict(route='xa-notes',status='partial',notes_chat=self.chat,
+            result=NEW+'\n\nMerge and posting still pending the name selection.',task_post_requested=True))
+        frozen = history.path.read_bytes()
+        self.assertEqual(history.list()[-1]['data']['input_question'],question)
+        self.assertNotIn('input_question',history.items['change']['data'])
+        self.assertEqual(history.path.read_bytes(),frozen)
+        for extra in ({'notes_chat':{**self.chat,'call_id':'other'}},{'post_receipt':self.original_receipt},
+                      {'merge_receipt':{'status':'completed'}},{'input_question':'New question?'}):
+            with patch.dict(history.items['change']['data'],extra):
+                self.assertNotEqual(history.list()[-1]['data'].get('input_question'),question)
+
     def test_combined_explicit_correction_and_post_runs_exact_transport_once(self):
         receipt={'note_id':'original-note','customer_url':TARGET,
                  'body_sha256':note_receipts.body_hash(notes_corrections.body(NEW))}

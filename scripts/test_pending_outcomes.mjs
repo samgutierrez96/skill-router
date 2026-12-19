@@ -57,6 +57,34 @@ assert.equal(History.pendingOutcome({route:'xa-notes',status:'partial',task_post
 assert.equal(History.pendingOutcome({route:'xa-notes',status:'finished',result:upstream,
   post_status:'posted',post_receipt:{note_id:'synthetic-posted'}}),null);
 
+const heldMerge = {...original, notes_chat:{...call,call_id:'merge-call',id:'merge-session'},
+  result:'Admin still couldn’t load the agent verification details for the merge. No profiles were changed. The note remains pending.'};
+const heldRun = {...runs[0],id:'held-merge',data:heldMerge};
+const beforeMerge = JSON.stringify(heldRun);
+for (const route of ['xa-notes','xa-quick-slack','xa-admin-account-merge']) {
+  const hint = History.pendingOutcome({...heldMerge,route});
+  assert.equal(hint.headline,'Account merge blocked before submission · OpsHub note pending');
+  assert.equal(hint.question,'');
+  assert.equal(hint.reportedNotPosted,false);
+}
+const heldRow = History.build([heldRun])[0];
+assert.equal(heldRow.status,'Account merge blocked · Note pending');
+assert.equal(History.filter([heldRow],'attention').length,1);
+assert.equal(History.filter([heldRow],'merges').length,1);
+assert.equal(heldRow.workflows.find(w=>w.category==='merges').confirmed,false);
+assert.equal(heldRow.workflows.some(w=>w.category==='verifications'),false);
+assert.equal(JSON.stringify(heldRun),beforeMerge);
+assert.equal(History.pendingOutcome({...heldMerge,result:'Admin could not verify the agent status on the selected profile. No accounts were merged.'}).mergeStopped,true);
+assert.equal(History.pendingOutcome({...heldMerge,result:'Account merge blocked before submission. Status unreadable.'}).mergeStopped,true);
+const statusOnly = 'Account merge blocked before submission. The Agent Verification Status for the keeping profile remains unreadable.';
+assert.deepEqual(History.mentionedWorkflows(statusOnly),['merges']);
+assert.ok(History.mentionedWorkflows(statusOnly+' Separate agent verification requested.').includes('verifications'));
+for (const override of [{result:'> '+heldMerge.result}, {post_receipt:{note_id:'synthetic'}},
+    {result:heldMerge.result+' Merge submitted; result unverified.'}, {workflow:{stage:'uncertain'}},
+    {result:heldMerge.result+' Posting outcome unknown.'}, {merge_receipt:{status:'completed'}},
+    {recovery_required:true}, {post_status:'uncertain'}, {response_kind:'maintenance'}]) {
+  assert.ok(!History.pendingOutcome({...heldMerge,...override})?.mergeStopped);
+}
 const calls = [];
 let complete;
 const files = new Set(['index.html','history-view.js','sidebar.js','sidebar.css','theme.js','theme.css','conversation-view.js','thread-rail.js']);
@@ -87,6 +115,10 @@ try {
   const page=await browser.newPage();const errors=[];page.on('pageerror',error=>errors.push(error.message));
   await page.goto(`http://127.0.0.1:${server.address().port}/`);
   await page.waitForFunction(()=>requestRuns().has('blocked'));
+  await page.evaluate(run=>{requestRuns().set(run.id,run);showRequest(run.id);},heldRun);
+  assert.match(await page.locator('[data-workflow-blocker]').textContent(),/Account merge blocked before submission · OpsHub note pending/);
+  assert.equal(await page.locator('#notes-badge').textContent(),'Review account merge');
+  assert.equal(calls.length,0,'Displaying a merge blocker never resumes the call');
   await page.evaluate(()=>showRequest('blocked'));
   const alert=page.locator('[data-workflow-blocker]');
   assert.equal(await alert.isVisible(),true);

@@ -140,14 +140,18 @@ class SourceSaveTests(unittest.TestCase):
     def test_destination_picker_reads_only_reconciled_registered_channel_directory(self):
         source = self.sources['xa-quick-slack']
         source.write_text('# Synthetic owner\n## Channel IDs\n- `#synthetic-a` `CTEST`\n'
-                          '- `#synthetic-b`\n- `#synthetic-a`\n## Directory\n`#not-a-destination`\n')
+                          '- `#synthetic-b`\n- `#synthetic-a`\n## Slack workflow-ticket channels\n'
+                          '- `#synthetic-b` already listed\n- `#synthetic-form` (`CFORM`)\n'
+                          'See also `#not-a-choice`\n## Directory\n- `#not-a-destination`\n\n'
+                          'Example Advisors:\n- Sydney\n  Sample `UFAKE111`; Morgan Example `WFAKE222`.\n\n'
+                          'Coverage:\n- Group `SFAKE123`\n\n## Examples\nSample:\n- Other Person `UFAKE333`.\n')
         destination = self.repository / 'skills/xa-quick-slack/SKILL.md'
         destination.write_text(source.read_text())
         inventory = json.loads(self.inventory.read_text())
         record = next(row for row in inventory['files'] if row['destination'] == 'skills/xa-quick-slack/SKILL.md')
         record['sha256'] = hashlib.sha256(source.read_bytes()).hexdigest()
         self.inventory.write_text(json.dumps(inventory))
-        expected = {'destinations':['#synthetic-a','#synthetic-b'], 'source_verified':True,
+        expected = {'destinations':['#synthetic-a','#synthetic-b','#synthetic-form'], 'source_verified':True,
                     'source_revision':record['sha256'], 'channel_labels':{'CTEST':'#synthetic-a'}}
         self.assertEqual(self.catalog().escalation_destinations(), expected)
         httpd = server.ThreadingHTTPServer(('127.0.0.1',0),server.Handler)
@@ -160,11 +164,17 @@ class SourceSaveTests(unittest.TestCase):
             response = connection.getresponse()
             self.assertEqual(response.status,200)
             self.assertEqual(json.loads(response.read()),expected)
+            connection.request('GET','/api/escalation-destinations',headers={'Sec-Fetch-Site':'same-origin'})
+            self.assertEqual(json.loads(connection.getresponse().read()),{**expected,'people':[
+                {'id':'UFAKE111','title':'Example Advisors','name':'Sydney Sample'},
+                {'id':'WFAKE222','title':'Example Advisors','name':'Morgan Example'}]})
+            connection.request('GET','/api/escalation-destinations',headers={'Sec-Fetch-Site':'cross-site'})
+            self.assertNotIn('people',json.loads(connection.getresponse().read()))
             destination.write_text('Conflicting canonical copy')
-            connection.request('GET','/api/escalation-destinations')
+            connection.request('GET','/api/escalation-destinations',headers={'Sec-Fetch-Site':'same-origin'})
             response = connection.getresponse()
             self.assertEqual(response.status,409)
-            self.assertNotIn('destinations',json.loads(response.read()))
+            self.assertFalse({'destinations','people'} & json.loads(response.read()).keys())
             connection.close()
         with self.assertRaisesRegex(ValueError,'Conflicting'):
             self.catalog().escalation_destinations()

@@ -126,7 +126,9 @@ try{
   assert.match(await page.locator('#output').textContent(),/Corrected supported note/);
   assert.match(await page.locator('#correction-receipt').innerText(),/Correction save blocked/);
   assert.match(await page.locator('#correction-receipt').textContent(),/Canonical inventory hash is stale/,'Stale source-save bookkeeping stays separate from the corrected drafts');
-  assert.equal(await page.locator('#correction-receipt').evaluate(el=>Boolean(el.compareDocumentPosition(document.querySelector('#output'))&Node.DOCUMENT_POSITION_FOLLOWING)),true,'Save blocker appears before the drafts');
+  assert.equal(await page.locator('#correction-receipt > details > summary').isVisible(),true,'The separate source blocker stays visible');
+  assert.equal(await page.locator('#correction-receipt').evaluate(el=>Boolean(el.compareDocumentPosition(document.querySelector('#output'))&Node.DOCUMENT_POSITION_PRECEDING)),true,'The current pair leads, followed by the source blocker');
+  assert.equal(await page.locator('#ticket-reply-needed').isVisible(),false,'A blocked guidance save does not hide the corrected draft');
   assert.equal(await page.locator('.composer-area #submitted-request').count(),0,'Expanded request cannot crowd the fixed composer');
   await page.keyboard.press('Escape');
   await page.setViewportSize({width:1463,height:697});

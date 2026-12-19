@@ -106,6 +106,46 @@ try{
     else assert.equal(calls.at(-1).task_workflow_id,data.task_workflow_id);
     complete();await page.waitForFunction(()=>!runInFlight);
   }
+  // Login loss and the hosted contact preview are separate decisions.
+  // Reopening either step is read-only; each answer keeps its original owner.
+  for (const mode of ['notes','merge','escalation']) {
+    for (const [stage,prompt,answers] of [
+      ['login','Should I disable the other login and complete this merge?',
+        ['Yes, disable that login and merge','No, leave both accounts unchanged']],
+      ['cleanup','Apply this contact cleanup to the surviving profile?',
+        ['Yes, apply this exact cleanup','No, leave the contacts unchanged']]
+    ]) {
+      const question=prompt+'\n\n'+answers.map(answer=>'- '+answer).join('\n');
+      const result=(stage==='login'?'Separate login would be disabled.':'Merge verified. Remove alternate@example.invalid only.')
+        +' Note pending.\n\n'+question;
+      const data={status:'partial',needs_input:true,input_question:question,result,
+        ...(mode==='notes'?{route:'xa-notes',notes_chat:caller,task_post_requested:true}
+          :mode==='escalation'?{route:'xa-quick-slack',workflow_id:'synthetic-escalation',workflow:{stage:'needs_input',question}}
+          :{route:'xa-admin-account-merge',task_route:'xa-admin-account-merge',task_workflow_id:'synthetic-merge'})};
+      const row={id:stage+'-'+mode,route:data.route,state:'finished',createdAt:10,updatedAt:20,
+        query:'Synthetic caller +1 202-555-0101',data};
+      runs=[row];
+      const before=calls.length;
+      await page.goto(origin);
+      await page.waitForFunction(id=>requestRuns().has(id),row.id);
+      await page.evaluate(id=>showRequest(id),row.id);
+      assert.deepEqual(await page.locator('#workflow-buttons button').allTextContents(),answers);
+      assert.equal(calls.length,before);
+      const submitted = page.waitForRequest(req=>req.url()===origin+'/api/run');
+      await page.locator('#workflow-buttons button').first().click();
+      if(await page.locator('#workflow-continue').isVisible() && calls.length===before
+          && !await page.evaluate(()=>runInFlight))await page.locator('#workflow-continue').click();
+      await page.waitForFunction(()=>runInFlight);
+      await submitted;
+      assert.equal(calls.length,before+1);
+      const reply=calls.at(-1);
+      assert.ok(reply.query.includes(answers[0]));
+      if(mode==='notes')assert.equal(reply.notes_chat_context.call_id,caller.call_id);
+      else if(mode==='escalation')assert.equal(reply.workflow_id,data.workflow_id);
+      else assert.equal(reply.task_workflow_id,data.task_workflow_id);
+      complete();await page.waitForFunction(()=>!runInFlight);
+    }
+  }
   // Unknown/partial layouts stay visible but safe links no longer leak syntax.
   const unsupported='Not posted. An incomplete comparison needs review.\n\n'
     +people.slice(0,2).map(p=>`- [${p.email}](${p.url})`).join('\n')

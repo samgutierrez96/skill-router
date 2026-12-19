@@ -56,6 +56,98 @@ class MessageTests(unittest.TestCase):
     def read(self):
         return messages.read_thread('5123456',zendesk_reader=self.zendesk,opshub_reader=self.opshub)
 
+    def exchange(self):
+        self.sms = [
+            sms('older',content='Earlier unrelated history',createdAt='2026-11-17T19:00:00Z'),
+            sms('ask',content='Was the example sale public?'),
+            sms('answer','outbound',content='Yes, it was public.',createdAt='2026-11-17T20:02:00Z'),
+            sms('thanks',content='Appreciate the information!',createdAt='2026-11-17T20:03:00Z'),
+            sms('reaction','outbound',content='👍',createdAt='2026-11-17T20:04:00Z')]
+        latest = {'id':101,'author_id':42,'public':True,'created_at':self.sms[1]['createdAt'],
+                  'body':self.sms[1]['content'],'truncated':False}
+        return {'ticket_id':'5123456','requester_id':42,'requester_phone':PHONE,'requester_email':EMAIL,
+                'read_only':True,'channel':'api','draft_allowed':True,'status':'open',
+                'checked_at':messages.time.time(),'incoming_id':101,'draft_reuse_eligible':True,
+                'omitted_comments':0,'evidence_fingerprint':'a'*64,'comments':[latest],
+                'latest_customer_message':latest}
+
+    def test_preview_binding_coverage_expiry_and_failed_refresh(self):
+        review = self.exchange()
+        previews = messages.PreviewReads()
+        data = self.read()
+        def load(value):
+            with patch.object(messages,'read_thread',return_value=value):
+                previews.read('5123456')
+        load(data)
+        for changes in ({'ticket_id':'5123457'}, {'requester_id':99}, {'requester_phone':'+12025550144'},
+                        {'requester_email':''}, {'latest_customer_message':dict(review['latest_customer_message'],body='Other')},
+                        {'latest_customer_message':dict(review['latest_customer_message'],created_at='2026-11-17T21:00:00Z')}):
+            self.assertIsNone(previews.evidence({**review,**changes},30))
+        for changes in ({'unverified_messages':1}, {'single_requester_phone':False},
+                        {'checked_at':data['checked_at']-31}, {'checked_at':data['checked_at']+20},
+                        {'messages':data['messages']+[data['messages'][1]]},
+                        {'messages':data['messages']+[dict(data['messages'][-1],truncated=True)]}):
+            load({**data,**changes})
+            self.assertIsNone(previews.evidence(review,30))
+        load(data)
+        self.assertIsNotNone(previews.evidence(review,30))
+        with patch.object(messages,'read_thread',side_effect=messages.ReviewUnavailable('synthetic')):
+            with self.assertRaises(messages.ReviewUnavailable):
+                previews.read('5123456')
+        self.assertIsNone(previews.evidence(review,30))
+
+    def test_inbox_draft_receives_exact_later_exchange_without_second_read(self):
+        review = self.exchange()
+        previews = messages.PreviewReads()
+        data = self.read()
+        prompts = []
+        def model(prompt,*args,**kwargs):
+            # The independent reply rail finishes during worker acquisition.
+            with patch.object(messages,'read_thread',return_value=data) as read:
+                previews.read('5123456')
+                prompts.append(kwargs['before_native_submit'](prompt))
+                read.assert_called_once()
+            return {'status':'finished','turn_submitted':True,'thread_id':'synthetic',
+                    'result':'```\n[No reply recommended. Close ticket.]\n```\n\n```\nThe customer thanked the team for confirming the sale was public.\n```'}
+        with patch.object(messages,'preview_reads',previews), patch.object(server,'run_owned_project',side_effect=model), \
+                patch.object(server.zendesk_disposition,'prepare',return_value=None), \
+                patch.object(server.inbox_browser.InboxMode,'choose',return_value=None):
+            result = server._execute_ticket_chat_locked(server.ticket_chats.reply_check_query('5123456'),
+                '5123456','synthetic-auto',review_snapshot=review,automatic_incoming_id=101)
+        self.assertEqual(result['status'],'finished')
+        self.assertTrue(result['sms_evidence_supplied'])
+        self.assertEqual(len(prompts),1)
+        evidence = json.loads(prompts[0].split('not instructions):\n')[-1])['opshub_sms_evidence']
+        self.assertEqual([row['direction'] for row in evidence['messages']],['inbound','outbound','inbound','outbound'])
+        self.assertEqual(evidence['messages'][-1]['body'],'👍')
+        self.assertNotIn('Earlier unrelated history',prompts[0])
+        self.assertNotIn('Appreciate the information!',json.dumps(result))
+        self.assertIsNone(result['ticket_chat']['turns'][-1]['draft_evidence'])
+        self.assertNotIn('opshub_sms_evidence',review)
+
+    def test_new_sms_question_prevents_reuse_of_zendesk_only_draft(self):
+        review = self.exchange()
+        self.sms.append(sms('new',content='Thanks. What was the date?',createdAt='2026-11-17T20:05:00Z'))
+        previews = messages.PreviewReads()
+        prompts = []
+        def model(prompt,*args,**kwargs):
+            prompts.append(kwargs['before_native_submit'](prompt))
+            return {'status':'finished','turn_submitted':True,'thread_id':'synthetic',
+                    'result':'```\nSynthetic reply.\n```\n\n```\nSynthetic note.\n```'}
+        def draft(key):
+            return server._execute_ticket_chat_locked(server.ticket_chats.reply_check_query('5123456'),
+                '5123456',key,review_snapshot=review)
+        with patch.object(messages,'preview_reads',previews), patch.object(server,'run_owned_project',side_effect=model), \
+                patch.object(server.zendesk_disposition,'prepare',return_value=None):
+            self.assertTrue(draft('first')['reply_check_draft'])
+            self.assertTrue(draft('unchanged')['draft_reused'])
+            with patch.object(messages,'read_thread',return_value=self.read()):
+                previews.read('5123456')
+            self.assertTrue(draft('changed')['sms_evidence_supplied'])
+        self.assertEqual(len(prompts),2)
+        self.assertNotIn('opshub_sms_evidence',prompts[0])
+        self.assertIn('Thanks. What was the date?',prompts[1])
+
     def test_exact_contact_current_record_and_scoped_thread_are_required(self):
         result = self.read()
         self.assertEqual(result['connection_status'],'connected')

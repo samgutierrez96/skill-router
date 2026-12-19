@@ -13,16 +13,23 @@ const privateOnly=kind==='internal_note';
 const elsewhere=process.env.MERGED_ASSIGNED_ELSEWHERE==='1';
 const sourceOnly=privateOnly&&!elsewhere;
 const solve=elsewhere&&process.env.MERGED_ACTIVE==='1';
-const destinationStatus=solve?'open':'solved';
+const delayed=process.env.MERGED_DELAYED;
+let release;
+const drafting=new Promise(resolve=>{release=resolve;});
+const destinationStatus=solve||delayed?'open':'solved';
 const ownership=elsewhere?'elsewhere':'yours';
 const assignee=elsewhere?77:42;
-const prepared=pair(privateOnly?'[Internal note only. Keep current status.]':'Prepared reply for the continuing ticket.','Prepared continuing-ticket note.');
+const prepared=pair(privateOnly&&!solve?'[Internal note only. Keep current status.]':'Prepared reply for the continuing ticket.','Prepared continuing-ticket note.');
 let revision=1,builds=0,writes=0,approval;
 const chats=[{ticket_id:source,updated:1,context_version:'source-version',running:false,
   turns:[{role:'user',text:'Original merge conversation.',at:1,request_id:'original'},
     {role:'assistant',text:original,status:'finished',at:2,request_id:'original'}]},
   {ticket_id:target,updated:2,context_version:'target-version',running:false,turns:[]},
   {ticket_id:other,updated:3,context_version:'unrelated-version',running:false,turns:[]}];
+if(delayed){
+  chats[1].turns.push({role:'assistant',status:'finished',text:pair('Old reply.','Old note.'),at:2,incoming_id:99,request_id:'old'});
+  chats[1].draft_binding={ticket_id:target,request_id:'old',draft_version:'old-version'};
+}
 let merge={status:'finished',approval_id:'a'.repeat(32),revision,state:'completed',needs_draft_pair:true,
   selection:{ticket_id:source,source_ticket_id:source,target_ticket_id:target,context_version:'source-version',internal_note:'Synthetic same conversation.'},
   follow_up:{state:privateOnly?'blocked':'decision',destination_ticket_id:target,source_no_reply:privateOnly,
@@ -34,7 +41,8 @@ const context=()=>({subject:'Synthetic continuing conversation',stamp:'synthetic
   schema:{form_id:10,form_name:'Synthetic',fields:[],conditions:[],statuses:[
     {id:600,status_category:'open',agent_label:'Open',active:true},{id:700,status_category:'solved',agent_label:'Solved',active:true}]},
   assignment:{available:true,current:{group_id:10,assignee_id:assignee},groups:[],users:[]},
-  email:{allowed:true,to:[{id:43,name:'Example Customer',email:'customer@example.invalid'}],cc:[],followers:[]},sms:{allowed:false}});
+  email:{allowed:true,to:[{id:43,name:'Example Customer',email:'customer@example.invalid'}],cc:[],followers:[]},
+  sms:delayed==='dialog'?{allowed:true,route:'opendoor_webhook',to:'+12025550109',sender:'+12025550108',service_actor_id:99}:{allowed:false}});
 const fixture=createServer(async(req,res)=>{
   const path=new URL(req.url,'http://localhost').pathname;
   if(path.startsWith('/api/')){
@@ -46,21 +54,35 @@ const fixture=createServer(async(req,res)=>{
     else if(path==='/api/notes-chat')data.notes_chat={id:'synthetic',ready:true};
     else if(path==='/api/zendesk-status')data.tickets=body.ticket_ids.map(ticket_id=>({ticket_id,status:ticket_id===source?'closed':writes?'solved':destinationStatus,label:ticket_id===source?'Closed':solve&&!writes?'Open':'Solved',ownership,available:true}));
     else if(path==='/api/zendesk-review'){
-      if(body.action==='read')data.ticket={ticket_id:body.ticket_id,status:destinationStatus,channel:'email',requester_id:43,ownership,draft_allowed:!elsewhere,
+      if(body.action==='read')data.ticket={ticket_id:body.ticket_id,status:destinationStatus,channel:'email',requester_id:43,ownership,draft_allowed:!elsewhere||solve,
         checked_at:Date.now()/1000,incoming_id:99,latest_customer_message:{id:99,author_id:43,body:'Synthetic customer question.'}};
       else data.tickets=[];
     }else if(path==='/api/zendesk-merge'){
       assert.equal(body.ticket_id,source);assert.equal(body.approval_id,merge.approval_id);
+      if(delayed==='disconnect'&&body.action==='followup_status'){
+        res.setHeader('Content-Type','application/json');res.end(JSON.stringify(merge));return;
+      }
       assert.equal(body.action,'draft_pair','A recovered verified merge is never repeated or rechecked');
       assert.equal(body.source_ticket_id,source);assert.equal(body.target_ticket_id,target);
       assert.equal(body.revision,revision);assert.equal(builds++,0);
-      chats[1].turns=[{role:'assistant',status:'finished',text:prepared,at:3,incoming_id:99,request_id:'b'.repeat(32)}];
+      if(delayed){
+        merge={...merge,needs_draft_pair:false,revision:++revision,follow_up:{state:'preparing',automatic_pair:true,request_id:'b'.repeat(32)}};
+        await drafting;
+      }
+      chats[1].turns.push({role:'assistant',status:'finished',text:prepared,at:3,incoming_id:99,reply_check:true,reply_check_draft:true,request_id:'b'.repeat(32)});
       const draft_version=createHash('sha256').update('b'.repeat(32)+'\0'+prepared).digest('hex');
       chats[1].draft_binding={ticket_id:target,request_id:'b'.repeat(32),draft_version};
       chats[1].updated=3;merge={...merge,needs_draft_pair:false,revision:++revision,follow_up:{...merge.follow_up,state:'ready',automatic_pair:true,kind,request_id:'b'.repeat(32)}};
       merge.follow_up.draft_version=draft_version;merge.follow_up.private_only=privateOnly;
       merge.follow_up.assigned_note=elsewhere;
+      if(elsewhere)merge.follow_up.message=solve?'Reply drafted for reference. Only the private note can be submitted.'
+        :'Internal note ready for review. Assignment stays unchanged.';
       data={...merge,followup_ticket_chat:chats[1]};
+      if(delayed==='disconnect'){
+        // Headers arrived, but the response body was lost after the server saved it.
+        res.writeHead(200,{'Content-Type':'application/json','Content-Length':100});
+        res.write('{"status":',()=>res.destroy());return;
+      }
     }else if(path==='/api/zendesk-submit'){
       if(body.action==='options')Object.assign(data,{ticket_id:body.ticket_id,context:context(),saved_actions:[],values:{},
         system_values:{status:destinationStatus,custom_status_id:solve?600:700,assignee_id:assignee,group_id:10},merge_state:merge,merge_followup:merge});
@@ -97,10 +119,65 @@ try{
   assert.equal(await page.locator('.conversation-row').count(),2,'Source and continuing ticket are one retained conversation');
   assert.equal(builds,0);assert.equal(writes,0,'Listing the saved merge is inert');
   await page.locator(`[data-conversation-key="ticket:${sourceOnly?source:target}"] .conversation-open`).click();
+  if(delayed){
+    const notice=page.locator('[data-ticket-merge-result]');
+    const review=page.locator('[data-submit-prepare]');
+    await notice.locator('progress').waitFor();
+    assert.match(await page.locator('[data-ticket-status-summary]').innerText(),/Updating merged drafts/);
+    assert.equal(await review.isDisabled(),true);
+    assert.match(await page.locator('#draft-panel-customer-reply').innerText(),/Old reply/);
+    if(delayed==='dialog'){
+      await page.locator('[data-ticket-disposition]:visible').click();
+      const dialog=page.locator('#ticket-disposition');
+      await dialog.locator('progress').waitFor();
+      await page.getByLabel('Ticket status',{exact:true}).selectOption('unchanged');
+      await page.waitForFunction(()=>/0:0[1-9]/.test(document.querySelector('#ticket-disposition [data-merge-clock]')?.textContent));
+      assert.match(await dialog.innerText(),/Review paused until/);
+      assert.equal(await review.isDisabled(),true);
+      release();
+      await page.waitForFunction(()=>document.querySelector('#ticket-disposition[open] [data-submit-pending]')?.textContent.includes('Updated drafts loaded'));
+      await page.locator('#ticket-disposition [data-submit-prepare]:enabled').waitFor();
+      assert.equal(await page.getByLabel('Ticket status',{exact:true}).inputValue(),'unchanged');
+      assert.equal(await page.locator('[data-merge-clock]').count(),0);
+      assert.equal(await page.getByLabel('What to submit',{exact:true}).inputValue(),'sms_reply');
+      await page.locator('[data-disposition-close]').click();
+    }else if(delayed==='disconnect'){
+      release();
+      const check=notice.getByRole('button',{name:'Check draft result'});
+      await check.waitFor();
+      assert.equal(await review.isDisabled(),true);
+      assert.equal(await notice.locator('progress').count(),0);
+      await check.click();
+    }else{
+      await page.evaluate(()=>{input.value='Keep this unsent request';input.dispatchEvent(new Event('input'));});
+      release();
+      const open=notice.getByRole('button',{name:'Open updated drafts'});
+      await open.waitFor();
+      assert.equal(await review.isDisabled(),true);
+      assert.match(await page.locator('#draft-panel-customer-reply').innerText(),/Old reply/);
+      assert.equal(await page.evaluate(()=>input.value),'Keep this unsent request');
+      await page.evaluate(()=>{input.value='';input.dispatchEvent(new Event('input'));});
+      await open.click();
+    }
+    await page.locator('[data-submit-prepare]:enabled').waitFor();
+    assert.match(await page.locator('#draft-panel-customer-reply').innerText(),/Prepared reply/);
+    assert.equal(calls.some(call=>['prepare','submit'].includes(call.body.action)),false);
+    assert.equal(builds,1);
+    await review.click();
+    await page.locator('[data-submit-approve]').waitFor();
+    assert.equal(approval.body,'Prepared reply for the continuing ticket.');
+    assert.equal(writes,0);
+    await page.getByRole('button',{name:'Close submission review'}).click();
+  }
   await page.waitForFunction(()=>activeTicket==='5123457'&&document.querySelector('#output').textContent.includes('Prepared continuing-ticket note.'));
   assert.equal(await page.locator('[data-merge-followup-choice],dialog[open]').count(),0);
   if(privateOnly){
     await page.locator('[data-submit-prepare]:enabled').waitFor();
+    if(solve){
+      assert.match(await page.locator('#draft-panel-customer-reply').innerText(),/Prepared reply/);
+      assert.match(await page.locator('[data-ticket-merge-result]').innerText(),/Reply drafted for reference/);
+      await page.locator('#draft-tab-internal-note').click();
+    }
     await page.locator('#draft-panel-internal-note').waitFor({state:'visible'});
     const proof=await artifactPath('automatic-internal-note.png');
     await page.screenshot({path:proof,animations:'disabled'});console.log('Synthetic private note:',proof);

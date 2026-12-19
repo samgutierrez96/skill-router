@@ -17,6 +17,12 @@ const ticketRow = history => rows({},history).find(row=>row.ticketId==='5123458'
 assert.equal(History.replyDraftReady(ticketRow([{ticket_id:'5123458',turns:[draft]}])),true);
 assert.equal(History.needsResponse(ticketRow([{ticket_id:'5123458',turns:[draft]}])),true,'Drafting is not handling');
 assert.equal(History.replyDraftReady(ticketRow([{ticket_id:'5123458',turns:[{...draft,incoming_id:99}]}])),false);
+for (const incoming_id of [null, 99, 102]) {
+  const revision = {...draft,incoming_id,text:draft.text.replace('Synthetic draft','Revised draft')};
+  const answer = {role:'assistant',status:'finished',text:'A context answer.'};
+  assert.equal(History.replyDraftReady(ticketRow([{ticket_id:'5123458',turns:[draft,revision,answer]}])),
+    incoming_id === 102, 'Only the latest pair can make the current message ready');
+}
 assert.equal(History.needsResponse(rows({'ticket:5123458':{handledReplyId:102}}).find(row=>row.ticketId==='5123458')),false);
 activities['5123458'] = activity(103);
 assert.equal(History.needsResponse(rows({'ticket:5123458':{handledReplyId:102}}).find(row=>row.ticketId==='5123458')),true,'A new reply supersedes an old handled marker');

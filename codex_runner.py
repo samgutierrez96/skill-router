@@ -9,6 +9,7 @@ import time
 import threading
 import app_server
 import note_receipts
+import opshub_evidence
 import hqi_receipts
 import incident_receipts
 import escalation_receipts
@@ -155,6 +156,8 @@ def parse_events(stdout):
                 if item.get("phase") != "commentary":
                     messages.append(item.get("text", ""))
             elif item.get("type") == "mcp_tool_call":
+                original_call = item
+                item = opshub_evidence.for_readers(original_call)
                 candidates.observe(item)
                 evidence = escalation_receipts.from_item(item)
                 if evidence.get("posted_note"):
@@ -168,6 +171,13 @@ def parse_events(stdout):
                     escalation_evidence.setdefault('sent_slack_urls', []).extend(evidence['sent_slack_urls'])
                 if evidence.get('slack_message_keys'):
                     escalation_evidence.setdefault('slack_message_keys', []).extend(evidence['slack_message_keys'])
+                    # Only a validated thread read binds its parent. A channel
+                    # listing or a reply in the thread cannot verify a filing.
+                    if item.get('tool') in {'slack_read_thread', 'slack.slack_read_thread'}:
+                        args = item['arguments']
+                        parent = args['channel_id'] + '/p' + args['message_ts'].replace('.', '')
+                        if parent in evidence['slack_message_keys']:
+                            escalation_evidence.setdefault('slack_thread_parents', []).append(parent)
                 if evidence.get('case_links'):
                     escalation_evidence.setdefault('case_links', []).extend(evidence['case_links'])
                 if evidence.get('customer_profiles'):
@@ -191,12 +201,13 @@ def parse_events(stdout):
                     note_updates.append(update)
                 # Propagate fixed failure codes even when the model's final
                 # response mistakenly asks for another yes. Never expose payloads.
+                item = original_call
                 tool_result = json.dumps(item.get("result", {}))
                 if "mcp_externally_shared_channel_restricted" in tool_result:
                     blockers.append("slack_channel_restricted")
                 if "This action was rejected due to unacceptable risk." in tool_result:
                     blockers.append("approval_rejected")
-                if item.get('server') == 'opshub' and re.search(
+                if item.get('server') in ('opshub', opshub_evidence.HOSTED) and re.search(
                         r'Auth redirect \(302\)|_rbac_oauth2.{0,80}(?:expired|invalid)', tool_result, re.I):
                     blockers.append('opshub_auth_expired')
                 calls.append({"server": item.get("server"), "tool": item.get("tool"),
@@ -340,6 +351,8 @@ def activity_label(event):
                 args = json.loads(args)
             except ValueError:
                 args = {}
+        if item.get("server") == opshub_evidence.HOSTED and tool == "flip_note_add":
+            return "Posting the OpsHub note"
         if tool.endswith("call_operation") and isinstance(args, dict) and args.get("operation_name") == "CreateCustomerNote":
             return "Posting the OpsHub note"
         return "Running a workflow tool"

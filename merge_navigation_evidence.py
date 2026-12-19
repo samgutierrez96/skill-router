@@ -74,7 +74,7 @@ def navigation_tail(events, thread, row):
     return {key:before[key] for key in ('state','section','target')}
 
 
-def read(thread, row, project, *, root=None):
+def archive_projection(thread, project, project_events, *, root=None):
     if not isinstance(thread,str) or not re.fullmatch(r'[a-f0-9]{8}-[a-f0-9]{4}-7[a-f0-9]{3}-[a-f0-9]{4}-[a-f0-9]{12}',thread):
         return None
     if root is None:
@@ -92,6 +92,10 @@ def read(thread, row, project, *, root=None):
             if (meta['type']!='session_meta' or meta['payload']['id']!=thread
                     or Path(meta['payload']['cwd']).resolve()!=project.resolve()):
                 return None
-            return navigation_tail((json.loads(line) for line in source if line.strip()),thread,row)
+            return project_events((json.loads(line) for line in source if line.strip()))
     except (ValueError,KeyError,OSError,StopIteration,TypeError,AttributeError,IndexError,OverflowError):
         return None
+
+
+def read(thread, row, project, *, root=None):
+    return archive_projection(thread, project, lambda events:navigation_tail(events, thread, row), root=root)

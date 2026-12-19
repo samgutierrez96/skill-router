@@ -1,5 +1,19 @@
 # Context-aware OpsHub status palettes
 
+## Temp Off Market, December 17, 2026
+
+At `opendoor-labs/code` commit `7cae2e4629fa43604e921f2dec896948e6fb1dd1`,
+`js/packages/opshub/src/features/Flip/components/FlipHeader/FlipHeader.tsx`
+renders Temp Off Market as a separate red pill. Under the same source root,
+`shared/utils/statusBadgeClass.ts` uses red-400 text in both themes, red-500
+at 10% fill and a red-300/40 light or red-400/20 dark border. This exception
+does not change other red badges or the Properties state inventory.
+
+Match the checked Resale label (Temp Off Market or Temporarily Off Market)
+on inventory/external listing records and Resale or flip headers. Keep the
+original evidence, label, freshness and lookup warnings. A failed refresh
+does not become a successful status check because the saved badge is red.
+
 ## Expired acquisition badge, December 14, 2026
 
 Router deliberately uses the existing red badge for Expired in both themes

@@ -39,6 +39,9 @@
       const checking=candidates.find(row=>row.hasAttribute('data-ticket-reply-checking'));
       const saved=candidates.find(row=>row.hasAttribute('data-ticket-draft-saved')||row.hasAttribute('data-ticket-generated-draft-status'));
       const merge=candidates.find(row=>row.hasAttribute('data-ticket-merge-result'));
+      const followState=output.querySelector('[data-ticket-merge-result] [data-merge-followup]')?.dataset.mergeFollowupState;
+      const updateLabel={pending:'Draft update pending',updating:'Updating merged drafts',preparing:'Waiting for merged drafts',saved:'Updated drafts saved',
+        draft_unconfirmed:'Draft update unconfirmed',blocked:'Draft update blocked'}[followState];
       // A recorded SMS from a different incoming message is not the status
       // of this draft. Keep the send guard visible and the full receipt below.
       const priorSMS=submission?.hasAttribute('data-earlier-sms')&&!status;
@@ -46,6 +49,7 @@
       const heading=lead?.querySelector('strong,h2,h3');
       let title=text(heading)||(lead?text(lead):'Drafts ready');
       if(merge&&lead===merge)title='Merge verified';
+      if(updateLabel&&!submission&&!local&&!status&&!checking)title=updateLabel;
       let detail=lead&&heading?[...lead.querySelectorAll('p:not([data-draft-processing-time])')].map(text).filter(Boolean).join(' '):'';
       if(status&&status!==lead)title=text(status.querySelector('h2'))+' · '+title;
       if(priorSMS)detail+=(detail?' ':'')+'Verify the earlier SMS before sending. Its handoff is unconfirmed.';
@@ -57,7 +61,7 @@
       if(merge&&lead===merge)history.push(text(merge));
       // A revised draft owns its duration, including an explicit unavailable
       // result. Only first drafts use the shared request timer.
-      const timing=text(saved?.querySelector('[data-draft-processing-time]'))||(!timer.hidden?text(timer):'');
+      const timing=updateLabel?'':text(saved?.querySelector('[data-draft-processing-time]'))||(!timer.hidden?text(timer):'');
       const seconds=timing.match(/^Processing time: (\d+(?:\.\d+)?s)$/)?.[1];
       const timeLabel=seconds||(timing.startsWith('Processing time unavailable')?'Time unavailable':timing);
       if(duration.textContent!==timeLabel)duration.textContent=timeLabel;

@@ -98,10 +98,13 @@ class Followup:
                 follow.update(private_only=True,assigned_note=True)
             intent=reply_intent(boxes[0])
             if follow.get('automatic_pair'):
-                follow['kind']=intent['kind']
+                # The handoff tracks the action to review, not reference copy.
+                follow['kind']='internal_note' if follow.get('assigned_note') else intent['kind']
             follow.update(state='ready',no_reply_recommended=intent['reason']=='no_reply',
                 draft_version=hashlib.sha256((follow['request_id']+'\0'+outcome['result']).encode()).hexdigest(),
-                message='Internal note ready for review. Assignment stays unchanged.' if follow.get('assigned_note')
+                message='Reply drafted for reference. Only the private note can be submitted. Assignment stays unchanged.'
+                        if follow.get('assigned_note') and intent['kind']=='customer_reply'
+                        else 'Internal note ready for review. Assignment stays unchanged.' if follow.get('assigned_note')
                         else 'Customer reply drafted. Reopening needs separate approval. Only a private note can be posted while Solved.'
                         if follow.get('private_only') and follow.get('kind')=='customer_reply'
                         else 'Private note ready for review. The continuing ticket stays Solved.' if follow.get('private_only')

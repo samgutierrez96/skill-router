@@ -36,4 +36,28 @@ for(const [label,edit] of [
   assert.equal(History.interruptedEscalationPost(rows[2],rows),false,label);
 }
 assert.equal(JSON.stringify(records),before,'Projection never rewrites evidence');
-console.log('PASS: interrupted note continuation only for its latest original workflow, no write attempt, complete retained note and confirmed draft; uncertain/posting/identity/stale guards retained.');
+const manual=structuredClone(records);
+manual.forEach(r=>{r.updatedAt=r.createdAt+.1;});
+Object.assign(manual[0].data,{workflow:{stage:'prepared'},status:'partial',
+  result:'[Open the existing Example thread here](https://example.slack.com/archives/CTEST/p1234567890123456)\n\nReply with:\n\n```text\nScheduling issue.\n```'});
+Object.assign(manual[1].data,{request_started:false,tool_receipts:{truncated:false,calls:[]}});
+Object.assign(manual[2].data,{turn_submitted:true,tool_receipts:{truncated:false,calls:[
+  {server:'opendoor-opshub',tool:'flip_note_search',outcome:'failed'}]}});
+const retry=(rows,prefs)=>History.threadPostRecovery(rows[2],rows,prefs);
+assert.equal(retry(manual).postOnly,true);
+assert.equal(retry(manual,{['workflow:'+workflow]:{closed:true}}),null);
+for(const [label,edit] of [
+  ['attempted',r=>r[1].data.turn_submitted=true],
+  ['unbound origin',r=>r[0].origin_workflow_id='workflow:other'],
+  ['incomplete trace',r=>r[2].data.tool_receipts.truncated=true],
+  ['uncertain write',r=>r[2].data.tool_receipts.calls.push({server:'opendoor-opshub',tool:'flip_note_add'})],
+  ['not a failed lookup',r=>r[2].data.tool_receipts.calls[0].outcome='completed'],
+  ['note already confirmed',r=>r[2].data.note_status={state:'confirmed'}],
+  ['pending caller',r=>r[2].data.workflow.question='Who called?'],
+  ['new turn',r=>r.push(row('later',4,{},'Correction'))],
+  ['different task',r=>r[2].query='Send a new message'],
+  ['existing receipt',r=>r[0].data.note_receipts=[{note_id:'receipt'}]]
+]){
+  const rows=structuredClone(manual);edit(rows);assert.equal(retry(rows),null,label);
+}
+console.log('PASS: interrupted note recovery for confirmed drafts and manually sent replies; unsafe, stale and duplicate continuations blocked.');

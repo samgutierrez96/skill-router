@@ -379,6 +379,13 @@ html[data-theme="dark"] {
   display:inline-flex; padding:3px 8px; border:1px solid var(--attention-border);
   border-radius:6px; color:var(--attention-heading); font-size:11px;
 }
+:is(#output, #workflow-review-outcome) [data-workflow-blocker][data-local-note-edit] {
+  --attention-heading:var(--channel-ink);
+  --attention-border:var(--channel-border);
+  --attention-accent:var(--channel-border);
+  --attention-surface:var(--channel-surface);
+}
+#output [data-local-note-edit] > strong::before { display:none; }
 #workflow-panel[data-profile-review="true"] #workflow-review-outcome .workflow-detail-reason {
   padding:8px 11px; border-left:2px solid var(--border-strong,#DEDAD7);
   border-radius:0 6px 6px 0; background:var(--surface-warm,#FAF8F7);

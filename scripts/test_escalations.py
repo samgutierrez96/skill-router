@@ -567,6 +567,26 @@ class EscalationTests(unittest.TestCase):
         self.assertEqual(duplicate["status"], "error")
         self.assertEqual(len(calls), 2)
 
+    def test_plain_name_after_profile_answer_can_retain_a_blocked_send_draft(self):
+        query = '202-555-0123\n123 Example Lane\nAgent called to discuss their final offer. escalate to Avery Example.'
+        flows = escalations.Workflows()
+        calls = []
+        def run(*args):
+            calls.append(args[:3])
+            if len(calls) == 1:
+                return {'status':'finished', 'session_id':'example-session',
+                        'result':'Which primary email should I keep?\n- first@example.invalid\n- second@example.invalid'}
+            return {'status':'finished', 'session_id':'example-session', 'result':'Draft saved. Slack blocked sending.',
+                    'blockers':['slack_channel_restricted'], 'escalation_evidence':{'draft':{'draft_id':'example-draft'}}}
+        first = flows.execute(query, run, project_native=True, request_id='plain-name')
+        self.assertEqual(first['workflow']['stage'], 'needs_input')
+        reply = flows.execute('first@example.invalid', run, project_native=True,
+                              workflow_id=first['workflow_id'], action='reply', request_id='profile-choice')
+        self.assertEqual(calls, [(query, 'send_and_post', None),
+                                 ('first@example.invalid', 'send_and_post', 'example-session')])
+        self.assertEqual(reply['workflow']['draft_id'], 'example-draft')
+        self.assertFalse(reply['workflow'].get('slack_url') or reply['workflow'].get('posted_note'))
+
     def test_native_email_choice_without_state_marker_retains_continuation(self):
         question = 'Caller has two profiles. Which email should remain primary: **primary@example.invalid** or **alternate@example.invalid**?'
         for response in (

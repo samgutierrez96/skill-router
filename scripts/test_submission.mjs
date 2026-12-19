@@ -44,7 +44,7 @@ const context = vm.createContext({
   requestAnimationFrame() {return 0;},
   form: { addEventListener: (_, handler) => { submitRequest = handler; } },
   input: { value: 'Ticket #5124277', focus() {} },
-  submittedRequest: {}, submittedText: {}, workState: {}, workStage: {}, workDetail: {}, workTime: {},
+  submittedRequest: {}, submittedText: {}, workState: element(), workStage: {}, workDetail: {}, workTime: {},
   runDetails: {}, runBreakdown: {}, runActivity: {replaceChildren() {}, append() {}},
   escalationMode: {value:'send_and_post'}, workflowMode:{value:'auto'}, routeStatus:{},
   workflowPanel:element(), workflowPanelBody:element(), updateWorkflowScrollHint() {}, workflowHeading:element(), workflowMessage:element(),

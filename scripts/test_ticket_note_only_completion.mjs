@@ -71,7 +71,7 @@ try{
   await unsent.waitFor();
   await page.waitForFunction(()=>document.querySelector('#ticket-note-status')?.dataset.state==='confirmed');
   assert.equal(await page.locator('.ticket-submit-completed').count(),0,'A solved ticket with the saved reply unsent is not complete');
-  assert.match(await unsent.innerText(),/Solved in Zendesk · customer reply not verified/);
+  assert.match(await unsent.innerText(),/Solved in Zendesk · Current draft not verified/);
   assert.match(await notePanel.innerText(),/✓ OpsHub note verified/);
   assert.match(await row.innerText(),/OpsHub note.*Verified in OpsHub/s);
   assert.equal(await row.locator('[data-workflow="escalations"]').count(),0);
@@ -83,11 +83,11 @@ try{
     'A posted OpsHub note and Solved status never invent a customer-send or internal-note receipt');
   await page.locator('#query').fill('Preserve my unsent follow-up.');
   assert.equal(await page.locator('#output .copy-card pre').first().textContent(),reply);
-  assert.match(await unsent.innerText(),/missing receipt does not prove the reply was not sent/);
+  assert.match(await unsent.innerText(),/can’t confirm whether this draft was sent/);
   assert.equal(await page.locator('#query').inputValue(),'Preserve my unsent follow-up.');
   const refresh=()=>page.evaluate(()=>refreshTicketStatuses(true));
   ticketStatus='closed';await refresh();
-  assert.match(await unsent.innerText(),/Closed in Zendesk · customer reply not verified/);
+  assert.match(await unsent.innerText(),/Closed in Zendesk · Current draft not verified/);
   assert.equal(await page.locator('#escalation-controls').isVisible(),false);
   await page.evaluate(()=>{selectedXaRoute='xa-quick-slack';syncWorkspace();});
   assert.equal(await page.locator('#escalation-controls').isVisible(),true,

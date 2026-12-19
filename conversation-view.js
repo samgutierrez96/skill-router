@@ -346,6 +346,17 @@
       else if (/\/acquisition$/.test(property.url)) scope = 'ACQUISITION_HEADER';
       else if (acquisition && /^(?:Expired|(?:Sent[\s·,/—-]+)?(?:Estimated|Finalizing|Final|Accepted))$/i.test(stage.trim())) scope = 'ACQUISITION_HEADER';
     }
+    // OpsHub's Temp Off Market flag is a separate pill, not a listing state.
+    // Saved drafts carry the listing profile; refreshes use the Resale header.
+    const listingSource = scope === 'PROPERTIES' && ['INVENTORY_LISTING','EXTERNAL_LISTING'].includes(peType);
+    const resaleHeader = !peType && (['RESALE_HEADER','FLIP'].includes(scope)
+      || !scope && /\/resale$/.test(property.url));
+    if ((listingSource || resaleHeader) && /^(?:Buyer\s*\/\s*)?Resale$/i.test(transactionSide(facts))
+        && !/\/acquisition$/.test(property.url)
+        && ['TEMP_OFF_MARKET','TEMPORARILY_OFF_MARKET'].includes(paletteKey(stage))) {
+      return {key:'temp-off-market',code:'TEMPORARILY_OFF_MARKET',label:'Temp Off Market',
+        color:'red',scope:'resale-header',profile:'RESALE_HEADER'};
+    }
     const find = (states, label) => states.find(state => paletteKey(state.code) === paletteKey(label)
       || paletteKey(state.label) === paletteKey(label)
       || state.legacy && paletteKey(state.label + ' (legacy)') === paletteKey(label));
@@ -481,6 +492,7 @@
         badge.dataset.stageProfile = preset.profile;
         if (!preset.transport && stage.trim() === preset.code) badge.textContent = preset.label;
         badge.title = preset.scope === 'properties' ? 'OpsHub Properties · ' + preset.process
+          : preset.scope === 'resale-header' ? 'OpsHub Resale listing status.'
           : preset.scope === 'flip' ? 'OpsHub property flip status. Offer progress is not supplied by this label.'
           : 'OpsHub acquisition offer status.';
       } else if (/^expired$/i.test(stage.trim()) && acquisitionSide(facts)
@@ -521,6 +533,9 @@
     }
     section.append(links);
     if (matched && observed.warning) section.append(node('p',observed.warning,'ticket-record-caption ticket-record-warning'));
+    if (!matched && /^Property status only\./i.test(facts['stage evidence'] || '')) {
+      section.append(node('p','Property status only. Requester not verified on this transaction.','ticket-record-caption ticket-record-warning'));
+    }
     const notice = live?.blocker || (observed && !matched && 'The live result does not match this saved property.');
     if (notice) section.append(node('p',notice,'ticket-record-caption ticket-record-warning'));
     if (live?.pending) section.append(node('p','Checking current property status…','ticket-record-caption'));

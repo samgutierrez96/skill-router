@@ -15,6 +15,7 @@ import sys
 import threading
 import time
 import native_connection
+from opshub_evidence import HOSTED as HOSTED_OPSHUB
 import zendesk_operator
 
 
@@ -38,6 +39,8 @@ PERMISSIONS_PATH = Path(os.environ.get('SKILL_ROUTER_STATE_DIR', Path(__file__).
 CHECKPOINT_WRAP_UP_SECONDS = 8
 MCP_READY_TIMEOUT_SECONDS = 20
 MCP_READY_POLL_SECONDS = .1
+SUPERDOJO_OPSHUB = 'opshub'
+SUPERDOJO_NOTE_TOOLS = frozenset({'call_operation', 'whoami'})
 BROWSER_IDLE_RECONNECT_SECONDS = 15 * 60
 
 
@@ -441,7 +444,13 @@ class AppServer:
         Retry only metadata reads while startup is pending, never a model turn.
         Keep diagnostics to fixed codes, without connector errors/credentials.
         """
-        return self._mcp_readiness(thread_id, server_name, timeout=timeout, cancel_event=cancel_event)[0]
+        state, tools = self._mcp_readiness(thread_id, server_name, timeout=timeout, cancel_event=cancel_event)
+        # Check the selected connector's own catalog, not a same-named tool
+        # on another server. No side effects, login probes or permission claims.
+        if state == 'ready' and server_name == SUPERDOJO_OPSHUB:
+            if not SUPERDOJO_NOTE_TOOLS.issubset(tools):
+                return 'missing_note_tools'
+        return state
 
     def _mcp_readiness(self, thread_id, server_name, *, timeout, cancel_event, direct=False):
         """Return the same live catalog that passed readiness. Never retry a tool call."""
@@ -474,6 +483,8 @@ class AppServer:
                 return 'readiness_unavailable', None
             for row in matches:
                 state = row.get('runtimeStatus')
+                if server_name in (SUPERDOJO_OPSHUB, HOSTED_OPSHUB) and state == 'authenticationRequired':
+                    return 'authentication_required', None
                 if state == 'connected' and isinstance(row.get('tools'), dict) and row['tools']:
                     return 'ready', row['tools']
                 if state in {'failed', 'disconnected', 'disabled', 'error'}:
@@ -646,7 +657,11 @@ class AppServer:
                             'turn_submitted':False, 'recovery_required':False,
                             'thread_id':thread_id, 'stdout':'\n'.join(lines),
                             'runtime_details':meta, 'runtime_timing':timing}
-                if ready_mcp == 'opshub':
+                if ready_mcp in (SUPERDOJO_OPSHUB, HOSTED_OPSHUB):
+                    # Keep both servers available. A hosted catalog cannot satisfy
+                    # a local note dependency (or vice versa).
+                    label = 'Superdojo (opshub)' if ready_mcp == SUPERDOJO_OPSHUB else 'official OpsHub (opendoor-opshub)'
+                    meta['opshub_server'] = ready_mcp
                     ready_started = milliseconds()
                     emit({'type':'runtime.connector_wait'})
                     readiness = self.wait_for_mcp(thread_id, ready_mcp,
@@ -657,9 +672,11 @@ class AppServer:
                     meta['connector_readiness'] = readiness
                     if readiness != 'ready':
                         message = {
-                            'startup_timeout':'OpsHub tools did not become available before the connection check timed out.',
-                            'connection_failed':'The OpsHub connection failed or is disabled in this Router session.',
-                            'readiness_unavailable':'Router could not verify the OpsHub connection in this session.',
+                            'authentication_required':f'Sign in to {label} before continuing.',
+                            'missing_note_tools':'Superdojo (opshub) is missing required note tools. Check whoami and call_operation.',
+                            'startup_timeout':f'{label} did not become ready before the connection check timed out.',
+                            'connection_failed':f'The {label} connection failed or is disabled in this Router session.',
+                            'readiness_unavailable':f'Router could not verify the {label} connection in this session.',
                             'cancelled':'Stopped while waiting for the OpsHub connection.',
                         }[readiness]
                         # No turn/start, tool call, worker restart, or automatic

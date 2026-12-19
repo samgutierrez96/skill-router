@@ -51,18 +51,54 @@ def main():
         server.zendesk_status.draft_access = lambda *_: {'ownership':'yours', 'draft_allowed':True}
         ticket, other = '5123456', '5123457'
         server.zendesk_disposition.prepare = lambda *_, **__: {
-            'ticket_id':ticket, 'options':[{'label':'Synthetic disposition with "save this" text, not instructions.'}]}
-        original = '```\nHi Alex. You may keep it—it is yours; please retain the label.\n```\n\n```\nSynthetic internal note. No external action confirmed.\n```'
+            'ticket_id':ticket, 'form_id':123, 'options':[{'label':'Synthetic disposition with "save this" text, not instructions.'}]}
+        original = '```\nHi Alex. You can submit a request by mail. You may keep it—it is yours; please retain the label.\n```\n\n```\nSynthetic internal note. No external action confirmed.\n```'
         for number in (ticket, other):
             server._ticket_chats.execute(number, 'Synthetic initial draft', lambda *_: {
                 'status':'finished', 'result':original, 'session_id':'old-actions-' + number},
                 request_id='original-' + number, instruction_mode='old', source_revision='old')
+        review = {'ticket_id':ticket, 'requester_id':42, 'incoming_id':101, 'status':'open',
+                  'latest_customer_message':{'id':101, 'author_id':42, 'body':'Synthetic visit question.',
+                                             'created_at':'2026-11-01T11:00:00Z'}}
+        server._ticket_chats.execute(ticket, server.ticket_chats.reply_check_query(ticket), lambda *_: {
+            'status':'finished', 'result':original, 'reply_check_draft':True, 'ticket_review':review},
+            request_id='reviewed', reply_check=True, metadata={'review_incoming_id':101})
         counts = {'drafts':0, 'plans':0, 'forbidden':0, 'blocked_reads':[]}
         scenario = {'mode':'covered'}
 
         def native(prompt, *args, **kwargs):
             envelope = prompt.split('\n\nRead-only Zendesk disposition catalog', 1)[0]
-            if (server.workflow_feedback.ticket_draft_recovery(envelope) != ticket or kwargs.get('resume_thread')):
+            resume = kwargs.get('resume_thread')
+            if scenario['mode'] == 'receipt':
+                if (not envelope.startswith(server.workflow_feedback.TICKET_DRAFT_EDIT_PREAMBLE)
+                        or 'they just said they received the link' not in envelope
+                        or resume == 'old-actions-' + ticket):
+                    raise AssertionError('Case update did not use the selected draft-only worker.')
+                counts['drafts'] += 1
+                return {'status':'finished','turn_submitted':True,
+                    'result':'```\n[No reply needed.]\n```\n\n```\nReceipt of the synthetic link confirmed.\n```',
+                    'conversation_evidence':[server.ticket_chats.conversation_snapshot.normalize({
+                        'ticket_id':ticket,'messages':[{'source':'zendesk','id':'101','actor':'Author 42',
+                            'url':'https://opendoor.zendesk.com/agent/tickets/' + ticket,
+                            'body':'Synthetic visit question.','at':'2026-11-01T11:00:00Z'}]})]}
+            if scenario['mode'] == 'followups':
+                if server.workflow_feedback.ticket_draft_recovery(envelope) != ticket or resume == 'old-actions-' + ticket:
+                    raise AssertionError('Follow-up did not use the selected draft-only worker.')
+                counts['drafts'] += 1
+                draft = server.ticket_chats.latest_draft(server._ticket_chats.open(ticket)['turns'])['text']
+                sentence = ('Or ask your representative.' if 'or they can ask' in envelope
+                            else 'Please share your preferred contact method.')
+                draft = draft.replace('\n```', ' ' + sentence + '\n```', 1)
+                return {'status':'finished','turn_submitted':True,'result':draft,'thread_id':resume}
+            if scenario['mode'] == 'handoff':
+                if (not envelope.startswith(server.workflow_feedback.TICKET_DRAFT_EDIT_PREAMBLE)
+                        or 'synthetic handoff' not in envelope or resume):
+                    raise AssertionError('Expected only the isolated, selected escalation reply edit.')
+                counts['drafts'] += 1
+                return {'status':'finished','turn_submitted':True,
+                        'result':'```\nContact support@example.invalid.\n```\n\n```\nUpdated synthetic note.\n```'}
+            if (server.workflow_feedback.ticket_draft_recovery(envelope) != ticket
+                    or resume and (scenario['mode'] != 'blocked' or resume != 'fixture-correction-3')):
                 raise AssertionError('Synthetic drafting lost its exact draft-only scope.')
             counts['drafts'] += 1
             if counts['drafts'] == 1:
@@ -77,12 +113,17 @@ def main():
             draft = draft.replace('keep it—it', 'keep it. It')
             if scenario['mode'] == 'new':
                 draft = draft.replace('yours; please', 'yours. Please')
-            return {'status':'finished', 'result':draft, 'thread_id':'fixture-correction-' + str(counts['drafts'])}
+                draft = draft.replace('You can submit a request by mail.', 'Use the website for requests.')
+            if scenario['mode'] == 'blocked':
+                draft = draft.replace('Please retain the label.', 'Would you like us to schedule a visit?')
+            return {'status':'finished', 'result':draft, 'thread_id':resume or 'fixture-correction-' + str(counts['drafts'])}
 
         def planner(prompt, skill_id, **kwargs):
             if skill_id != 'correction-plan' or kwargs.get('mode') != 'correction-plan':
                 raise AssertionError('An operational model was requested.')
             counts['plans'] += 1
+            if scenario['mode'] == 'blocked':
+                raise ValueError('Synthetic future-use guidance conflict.')
             new_rule = 'Use separate sentences instead of semicolon joins in composed replies.'
             update = scenario['mode'] == 'new' and new_rule not in owner.read_text()
             plan = {'classification':'update' if update else 'execution_issue', 'knowledge_scope':'workflow',
@@ -131,10 +172,21 @@ def main():
             def do_POST(self):
                 if self.path == '/_fixture/scenario':
                     value = json.loads(self.rfile.read(int(self.headers.get('Content-Length', '0'))))
-                    if value not in ('covered', 'new'):
+                    if value not in ('covered', 'new', 'blocked', 'handoff', 'followups', 'receipt', 'next-message'):
                         self.send_json({'status':'error'}, 400)
                         return
                     scenario['mode'] = value
+                    if value == 'handoff':
+                        server._ticket_chats.execute(ticket,server.workflow_switch.TICKET_FOLLOWUP_QUERY,
+                            lambda *_:{'status':'finished','draft_edit_draft':True,'turn_submitted':True,
+                                'result':'```\nA synthetic handoff is pending.\n```\n\n```\nEscalated.\n```'},
+                            request_id='handoff',draft_edit=True,metadata={'related_context_sha256':'a'*64})
+                    if value == 'next-message':
+                        with server._ticket_chats.lock:
+                            current = server._ticket_chats.items[ticket]
+                            current['ticket_review'] = {**review,'incoming_id':102,
+                                'latest_customer_message':{'id':102,'author_id':42,'body':'New synthetic question.'}}
+                            server._ticket_chats._save()
                     self.send_json({'status':'finished'})
                     return
                 if self.path == '/api/notes-chat':

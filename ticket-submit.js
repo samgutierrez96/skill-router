@@ -104,26 +104,58 @@
       return (editor&&!editor.hidden?editor.value:target?.querySelector('pre')?.textContent||'').replace(/\r\n/g,'\n');
     };
     const usableReply=()=>replyIntent(draftText(0)).kind==='customer_reply';
-    function recordedReply(){
+    function publicReplyEvidence({includeAssignee=false}={}){
       // Fresh connector evidence only, never the rendered rail, an OpsHub
       // mirror, related-ticket history or a saved/model-authored preview.
       // This verifies a public comment, not delivery or an attachment receipt.
-      const view=current(),ticket=view.conversationEvidence,anchor=replyIncomingId();
+      const ticket=current().conversationEvidence,latest=ticket?.latest_customer_message;
       if(!selected(boundView)||!options||!ticket||ticket.ticket_id!==boundView.ticket
           ||ticket.read_only!==true||!Number.isFinite(ticket.checked_at)||ticket.checked_at<=0
-          ||!Number.isSafeInteger(anchor)||anchor<=0||ticket.latest_customer_message?.id!==anchor
-          ||!options.delivery_deferred&&options.context.incoming_id!=null&&options.context.incoming_id!==anchor
+          ||!Number.isSafeInteger(latest?.id)||latest.id<=0
+          ||!Number.isSafeInteger(ticket.requester_id)||ticket.requester_id<=0
           ||ticket.requester_id!==options.context.requester?.id
           ||!Number.isSafeInteger(options.context.actor?.id)||options.context.actor.id<=0)return null;
       const customerIds=ticket.customer_author_ids?.length?ticket.customer_author_ids:[ticket.requester_id];
-      if(!customerIds.includes(ticket.latest_customer_message.author_id)||customerIds.includes(options.context.actor.id))return null;
-      const at=Date.parse(ticket.latest_customer_message.created_at);
+      if(!Array.isArray(customerIds)||!customerIds.includes(latest.author_id)||customerIds.includes(options.context.actor.id))return null;
+      const at=Date.parse(latest.created_at);
       if(!Number.isFinite(at))return null;
-      const text=value=>String(value??'').replace(/\r\n?/g,'\n').trim();
-      const match=(Array.isArray(ticket.comments)?ticket.comments:[]).find(comment=>comment.public===true&&!comment.truncated
-        &&Number.isSafeInteger(comment.id)&&comment.id>anchor&&comment.author_id===options.context.actor.id
-        &&Date.parse(comment.created_at)>=at&&text(comment.body)&&text(comment.body)===text(draftText(0)));
+      const authors=new Set([options.context.actor.id]);
+      const assignee=options.system_values?.assignee_id??options.context.assignment?.current?.assignee_id;
+      if(includeAssignee&&Number.isSafeInteger(assignee)&&assignee>0&&!customerIds.includes(assignee))authors.add(assignee);
+      const replies=(Array.isArray(ticket.comments)?ticket.comments:[]).filter(comment=>comment?.public===true&&!comment.truncated
+        &&!comment.history_ticket_id&&(!comment.source||comment.source==='zendesk')
+        &&Number.isSafeInteger(comment.id)&&comment.id>0&&authors.has(comment.author_id)
+        &&typeof comment.body==='string'&&comment.body.trim()
+        &&(comment.id>latest.id&&Date.parse(comment.created_at)>=at
+          ||comment.id<latest.id&&Date.parse(comment.created_at)<=at));
+      return {ticket,latest,replies};
+    }
+    const replyText=value=>String(value??'').replace(/\r\n?/g,'\n').trim();
+    function recordedReply(){
+      const evidence=publicReplyEvidence(),anchor=replyIncomingId();
+      if(!evidence||evidence.latest.id!==anchor
+          ||!options.delivery_deferred&&options.context.incoming_id!=null&&options.context.incoming_id!==anchor)return null;
+      const match=evidence.replies.find(comment=>comment.id>anchor&&replyText(comment.body)===replyText(draftText(0)));
       return match?{mode:options.context.sms?.applicable?'sms_reply':'email_reply',source:'zendesk_readback',comment_id:match.id}:null;
+    }
+    // History is display-only. A real public reply may precede a follow-up
+    // or use different wording. Neither is a receipt for the current draft.
+    function replyHistory(){
+      const evidence=publicReplyEvidence();
+      const comment=evidence?.replies.reduce((last,row)=>!last||row.id>last.id?row:last,null);
+      if(comment){
+        const when=new Date(comment.created_at).toLocaleString([], {month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
+        return {when,followedUp:comment.id<evidence.latest.id,different:replyText(comment.body)!==replyText(draftText(0))};
+      }
+      // The conversation preview is bounded. A verified comment can also be
+      // known from the journal, which has no authoritative send timestamp.
+      const actor=options?.context.actor?.id,requester=options?.context.requester?.id;
+      if(!Number.isSafeInteger(actor)||actor<=0||!Number.isSafeInteger(requester)||requester<=0||actor===requester)return null;
+      const receipt=savedActions.find(row=>row.ticket_id===boundView.ticket&&row.state==='confirmed'
+        &&isReply(row.mode)&&row.public===true&&row.ticket_update_verified===true
+        &&Number.isSafeInteger(row.comment_id)&&row.comment_id>0
+        &&row.context?.actor?.id===actor&&row.context?.requester?.id===requester);
+      return receipt?{different:replyText(receipt.selection?.body??receipt.body)!==replyText(draftText(0))}:null;
     }
     const reviewedNoteInstead=()=>{
       const follow=root.TicketMerge?.currentFor(boundView?.ticket)?.follow_up;
@@ -134,6 +166,19 @@
           &&row.ticket_id===boundView.ticket&&row.mode==='internal_note'&&row.approval_id===follow.submission_id&&row.body===draftText(1));
     };
     const replyNeedsVerification=()=>usableReply()&&!sentReply()&&!reviewedNoteInstead();
+    // Ticket resolution is separate from delivery of this exact draft. Only
+    // the completion view can use an assignee's response or different wording.
+    function draftBlocksCompletion(){
+      if(!replyNeedsVerification())return false;
+      const view=current();
+      if(!receiptsLoaded||pendingAction()||view.staleDraft||view.draftHasEdits
+          ||output.querySelector('[data-unsaved-draft="true"],[data-edit-save-pending="true"],.copy-card textarea:not([hidden])')
+          ||mergeHold()||root.TicketMerge?.pendingFor(boundView.ticket))return true;
+      const evidence=publicReplyEvidence({includeAssignee:true});
+      if(!evidence||!['solved','closed'].includes(evidence.ticket.status)
+          ||evidence.ticket.incoming_id!=null)return true;
+      return !evidence.replies.some(comment=>comment.id>evidence.latest.id);
+    }
     const replyCheckPending=()=>replyNeedsVerification()&&!pendingAction()
       &&(!receiptsLoaded||optionsLoading||!options&&Boolean(optionsError));
     // Outbound delivery and ticket disposition are independent. An unavailable
@@ -273,7 +318,7 @@
           &&row.context&&row.plan&&(row.mode==='fields_only'||(row.selection?.body??row.body)===draftText(isReply(row.mode)?0:1)));
         if(receipt)show(receipt,boundView);
         else panel.querySelector('[data-submit-status]').textContent=preserve
-          ?'The saved customer reply is not verified. Check this ticket’s recorded replies before reviewing another send.'
+          ?'Check the Zendesk thread before sending this draft.'
           :'Load the current ticket details before making any further changes.';
       }
     }
@@ -302,17 +347,14 @@
       const text=`Ticket #${boundView.ticket} · ${label} in Zendesk. No further submission is needed.`;
       const detail=banner.querySelector('[role="status"] p');if(detail.textContent!==text)detail.textContent=text;
       const history=banner.querySelector('.ticket-completion-history');
-      const historyText='Previous drafts are kept for reference. '+(replyNeedsVerification()
-        ?'Sending of the saved reply draft is not verified. ':'')
-        +'Ticket status does not confirm that a draft was sent, a note was posted or a merge was performed.';
+      const historyText=replyNeedsVerification()
+        ?'Zendesk shows a public reply after the latest customer message. The draft below is for reference. Router has not confirmed that this exact draft was sent.'
+        :'Previous drafts are kept for reference. Ticket status does not confirm that a draft was sent, a note was posted or a merge was performed.';
       if(history.textContent!==historyText)history.textContent=historyText;
       output.dataset.ticketComplete='true';
     }
-    // A solved/closed Zendesk status never proves the saved customer reply
-    // was sent. While the current reply draft is unverified, this blocker stays
-    // visible above the copyable draft instead of the completion state, and
-    // the ticket keeps its submit path. It clears only when the reply send
-    // is verified or the draft no longer asks for a customer reply.
+    // Status alone cannot settle an unanswered draft. Keep the draft visible
+    // until there is evidence of an answer or no public reply is needed.
     function unsentReplyNotice(category){
       let banner=output.querySelector('[data-ticket-reply-unsent]');
       let checking=output.querySelector('[data-ticket-reply-checking]');
@@ -330,13 +372,21 @@
       }
       checking?.remove();
       if(!banner){
-        banner=make('section');banner.className='ticket-completion ticket-completion-unsent';banner.setAttribute('role','alert');
+        banner=make('section');banner.className='ticket-completion';
         banner.append(make('h2'),make('p'));output.prepend(banner);
       }
       banner.dataset.ticketReplyUnsent=boundView.ticket;
       const label=category==='closed'?'Closed':'Solved';
-      const title=`\u26a0 ${label} in Zendesk \u00b7 customer reply not verified`;
-      const text=`Ticket #${boundView.ticket} is ${label} in Zendesk. Router has not verified a matching public reply for this draft. Check this ticket’s recorded replies before reviewing another send. A missing receipt does not prove the reply was not sent.`;
+      const history=replyHistory();
+      banner.classList.toggle('ticket-completion-unsent',!history);
+      banner.toggleAttribute('data-ticket-reply-history',Boolean(history));
+      banner.setAttribute('role',history?'status':'alert');
+      const title=history?`${label} in Zendesk · You already replied`:`⚠ ${label} in Zendesk · Current draft not verified`;
+      const recorded=history?`Zendesk recorded your public reply${history.when?' on '+history.when:''}.`:'';
+      const text=history?recorded+(history.followedUp?' The customer followed up.':'')
+        +(history.different?' This draft has different wording.':' Router can’t confirm this draft for the current message.')
+        +' Check the thread before sending anything else.'
+        :`Router can’t confirm whether this draft was sent on ticket #${boundView.ticket}. Check the Zendesk thread before sending another reply.`;
       const heading=banner.querySelector('h2'),detail=banner.querySelector('p');
       if(heading.textContent!==title)heading.textContent=title;
       if(detail.textContent!==text)detail.textContent=text;
@@ -351,9 +401,7 @@
       // Explicit stale/unavailable cache results still take precedence.
       const ticket=current().ticketStatus||(options?{status:options.context.ticket_status}:null);
       const resolved=Boolean(ticket&&!ticket.stale&&!ticket.unavailable&&['solved','closed'].includes(ticket.status));
-      // An unsent current customer reply keeps a solved/closed ticket out of
-      // the completion state; the missing send stays an open action here.
-      const withheld=resolved&&replyNeedsVerification();
+      const withheld=resolved&&draftBlocksCompletion();
       // A newly resolved status still retires a review prepared against the
       // old state, even while the unsent reply blocks completion. A ready
       // approval prepared after that status is the recovery send itself.
@@ -381,7 +429,7 @@
       if(completed){
         const ticket=current().ticketStatus;
         const category=ticket&&!ticket.stale&&!ticket.unavailable?ticket.status:options?.context.ticket_status;
-        if(['solved','closed'].includes(category)&&!replyNeedsVerification())completion(true,category);
+        if(['solved','closed'].includes(category)&&!draftBlocksCompletion())completion(true,category);
       }
       // Report the independently verified ticket status even when the saved
       // write still needs verification. Do not mark that write complete, hide
@@ -482,8 +530,11 @@
       dispositionButton.disabled=busy;
       dispositionButton.textContent='Disposition';
       const hint=panel.querySelector('[data-submit-pending]');
-      hint.hidden=completed||(!blocked&&!view.sourceSaving);
-      hint.textContent=held?held.message:view.staleDraft?'A new customer reply arrived. Draft a reply to the new message before reviewing a submission.':blocked?'Your draft is still being updated. You can choose ticket options now; review becomes available when the draft is ready.'
+      const updated=panel.dataset.mergedDraft===view.draftRequestId&&Boolean(view.draftRequestId);
+      hint.hidden=completed||(!blocked&&!view.sourceSaving&&!updated);
+      if(held?.progressId)root.TicketMerge.progress(hint,held.progressId);
+      else hint.textContent=held?held.message:view.staleDraft?'A new customer reply arrived. Draft a reply to the new message before reviewing a submission.':blocked?'Your draft is still being updated. You can choose ticket options now; review becomes available when the draft is ready.'
+        :updated&&!view.sourceSaving?'Updated drafts loaded. Review the new text before submitting. Nothing was sent.'
         :'Future-use save continues separately. You can review and submit this draft now.';
       for(const control of panel.querySelectorAll('[data-submit-options] select,[data-submit-options] input,[data-submit-options] textarea')){
         if(optionsLoading){
@@ -1039,7 +1090,7 @@
       if(!panel||!selected(view)||result.ticket_id!==view.ticket)return;
       if(result.state==='resolved'){
         if(pendingAction())return;
-        const withheld=replyNeedsVerification();
+        const withheld=draftBlocksCompletion();
         if(withheld){approval=null;closeReview();}
         completion(!withheld,result.ticket_status,withheld);
         unsentReplyNotice(withheld?result.ticket_status:null);
@@ -1065,7 +1116,7 @@
         if(options&&mode!=='fields_only'&&sentAction(mode)){mode='fields_only';renderOptions();}
         const currentStatus=result.current_ticket_status||result.plan?.status;
         if(live&&['solved','closed'].includes(currentStatus)){
-          const withheld=replyNeedsVerification();
+          const withheld=draftBlocksCompletion();
           completion(!withheld,currentStatus);
           unsentReplyNotice(withheld?currentStatus:null);
         }
@@ -1214,7 +1265,7 @@
       const check=deliveryCheck;
       if(!currentDeliveryCheck(check)||!options.delivery_deferred||deliveryLoading||optionsLoading
           ||busy||approval?.state==='ready'||pendingAction()||document.hidden
-          ||completed&&!replyNeedsVerification()||check.timer!=null
+          ||completed||check.timer!=null
           ||!check.result&&(check.blocked||check.attempts>=2))return;
       check.timer=root.setTimeout(()=>{
         check.timer=null;
@@ -1238,7 +1289,7 @@
     }
     async function loadDelivery(automatic=false){
       if(!options||deliveryLoading||busy||approval?.state==='ready'||pendingAction()
-          ||completed&&!replyNeedsVerification()||!selected(boundView))return;
+          ||completed||!selected(boundView))return;
       const view=current(),target=panel,generation=optionsGeneration,original=options;
       if(!currentDeliveryCheck(deliveryCheck))deliveryCheck={view,target,generation,original,attempts:0,retryAt:0,timer:null,result:null,blocked:false};
       const check=deliveryCheck;
@@ -1335,14 +1386,14 @@
         const pending=pendingAction();
         if(pending)show(pending,view);
         else if(['solved','closed'].includes(data.context.ticket_status)){
-          const withheld=replyNeedsVerification();
+          const withheld=draftBlocksCompletion();
           // Preserve the just-loaded options while the current reply is
           // unsent, so this load can finish the send instead of completing.
           completion(!withheld,data.context.ticket_status,withheld);
           unsentReplyNotice(withheld?data.context.ticket_status:null);
         }
         onOptions(data);
-        if(data.delivery_deferred&&(!completed||replyNeedsVerification()))void loadDelivery(true);
+        if(data.delivery_deferred&&!completed)void loadDelivery(true);
         return true;
       }catch(error){if(selected(view)&&panel===target){
         optionsError=error.message;
@@ -1451,11 +1502,21 @@
       }catch(error){if(selected(view)&&panel===target&&!receiptsLoaded)receiptsError=error.message;}
       finally{if(selected(view)&&panel===target){receiptsLoading=false;refreshStatus();refreshActions();}}
     }
-    function attach(){
+    function attach(merge){
       const view=current(),cards=output.querySelectorAll('.copy-card');
       const next=view.route==='zendesk'&&view.ticket&&view.renderedTicket===view.ticket
         &&cards[0]?.dataset.deliverable==='customer-reply'&&cards[1]?.dataset.deliverable==='internal-note'?cards[1]:null;
       if(next===card&&panel?.isConnected&&selected(boundView))return;
+      // Only a verified replacement in this exact view can keep the form.
+      // Retire the old approval and refresh details with identity checks.
+      if(next&&panel?.isConnected&&selected(boundView)&&merge?.follow_up?.automatic_pair
+          &&merge.selection.target_ticket_id===view.ticket&&merge.follow_up.state==='ready'
+          &&merge.follow_up.request_id===view.draftRequestId&&merge.follow_up.draft_version===view.draftVersion
+          &&root.TicketMerge.currentFor(view.ticket)?.approval_id===merge.approval_id){
+        card=next;boundView=view;panel.dataset.mergedDraft=view.draftRequestId;
+        pendingMergeRefresh=merge.approval_id;
+        invalidate();return;
+      }
       output.querySelector('[data-ticket-completion]')?.remove();delete output.dataset.ticketComplete;delete output.dataset.showCompletedDrafts;
       output.querySelector('[data-ticket-reply-unsent]')?.remove();
       output.querySelector('[data-ticket-reply-checking]')?.remove();

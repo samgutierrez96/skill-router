@@ -282,7 +282,7 @@ class ServerHandoffTests(unittest.TestCase):
             def reader(name,params):
                 return {'ticket':copy.deepcopy(api.ticket)} if name=='get_ticket' else {'comments':[]}
             result=original_read(number,reader,**kwargs)
-            self.assertFalse(result['ticket']['draft_allowed'])
+            self.assertEqual(result['ticket']['draft_allowed'],status!='solved')
             if changed:api.ticket['assignee_id']=88
             return result
         original_read=server.zendesk_review.read_ticket
@@ -298,7 +298,11 @@ class ServerHandoffTests(unittest.TestCase):
             self.assertEqual(ready['follow_up']['state'],'ready',ready['follow_up'])
             self.assertTrue(ready['follow_up']['assigned_note'])
             self.assertTrue(ready['follow_up']['private_only'])
-            self.assertNotIn('Fresh destination customer reply.',ready['followup_ticket_chat']['turns'][-1]['text'])
+            self.assertEqual('Fresh destination customer reply.' in ready['followup_ticket_chat']['turns'][-1]['text'],status!='solved')
+            if status=='open':
+                self.assertEqual(ready['follow_up']['kind'],'internal_note')
+                self.assertIn('for reference',ready['follow_up']['message'])
+                self.assertIn('Only the note is eligible',model.call_args.args[0])
             server.merge_followups().choose(ident,CURRENT,None,automatic=auto)
             self.assertEqual(model.call_count,1)
         actions=server.zendesk_submit.TicketActions(server.STATE_ROOT/'zendesk-note-actions.sqlite3',lambda:api)

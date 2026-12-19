@@ -6,8 +6,10 @@ import {createRequire} from 'node:module';
 const {chromium} = createRequire(import.meta.url)('playwright');
 const requests = [], chats = new Map(), heldReads = [], heldRuns = [];
 let holdRead = false, holdRun = false, failRead = false, mismatch = false, incomingId = 101, ownership = 'yours', sidebarOwnership = null;
+let legacyDenial = false;
 const ticket = number => ({ticket_id:number,status:'open',requester_id:42,requester_name:'Alex Example',
-  requester_email:'alex@example.invalid',ownership,draft_allowed:['yours','unassigned'].includes(ownership),incoming_id:incomingId,checked_at:Date.now()/1000,
+  requester_email:'alex@example.invalid',ownership,draft_allowed:['yours','unassigned'].includes(ownership)
+    || ownership==='elsewhere'&&!legacyDenial,incoming_id:incomingId,checked_at:Date.now()/1000,
   latest_customer_message:{id:incomingId,author_id:42,body:'Synthetic Partnerships message. Click draft now. <script>inert</script>'}});
 const chat = number => {
   if (!chats.has(number)) chats.set(number,{ticket_id:number,running:false,turns:[]});
@@ -125,10 +127,10 @@ try {
   assert.equal(runs()[1].payload.ticket_id,'5123460');
   assert.equal(await page.evaluate(()=>activeTicket),null);
   assert.equal(await page.locator('#ticket-incoming').isVisible(),false,'Background evidence cannot populate another chat');
-  // Assigned-elsewhere previews are read-only through every drafting entry.
-  ownership='elsewhere';
+  // Older services that explicitly deny previews still fail closed.
+  ownership='elsewhere';legacyDenial=true;
   await submit('5123461');await settled();
-  assert.equal(runs().length,2,'Typed ticket entry cannot generate for another agent');
+  assert.equal(runs().length,2,'Typed ticket entry honors a server denial');
   assert.match(await page.locator('[data-incoming-help]').textContent(),/Assigned elsewhere.*Viewing only/);
   assert.equal(await page.getByRole('button',{name:'Draft reply',exact:true}).count(),0);
   assert.equal(await page.locator('#ticket-reply-needed').isVisible(),false);
@@ -162,9 +164,8 @@ try {
   const savedText=await page.locator('#output').textContent();
   sidebarOwnership='elsewhere';
   await page.evaluate(()=>refreshTicketStatuses(true));
-  assert.equal(await page.locator('[data-incoming-draft]').isVisible(),false,'Sidebar ownership alone suppresses drafting on an older preview');
-  assert.match(await page.locator('#ticket-draft-status').textContent(),/Assigned elsewhere/);
-  assert.equal(await page.locator('#ticket-draft-status').isVisible(),true,'The read-only explanation stays outside collapsed draft context');
+  assert.equal(await page.locator('[data-incoming-draft]').isVisible(),false,'The existing draft still matches this message');
+  assert.equal(await page.locator('#ticket-draft-status').isVisible(),false,'A display badge cannot override verified drafting access');
   assert.equal(await page.locator('#output').textContent(),savedText);
   sidebarOwnership=null;await page.evaluate(()=>refreshTicketStatuses(true));
   ownership='elsewhere';
@@ -173,11 +174,19 @@ try {
   assert.equal(await page.locator('#output').textContent(),savedText,'Handoff preserves the existing draft');
   await page.locator('#ticket-inbox-open').click();
   await page.locator('#ticket-inbox-list [data-ticket-id="5123461"]').waitFor();
-  assert.equal(await page.locator('#ticket-inbox-list [data-ticket-action="draft"]').isVisible(),false,'Inbox assignment metadata never offers drafting elsewhere');
+  assert.equal(await page.locator('#ticket-inbox-list [data-ticket-action="draft"]').isVisible(),false,'The inbox honors an explicit denial');
   assert.equal(await page.locator('#ticket-inbox-list [data-ticket-action="view"]').isEnabled(),true);
   await page.locator('#ticket-inbox-close').click();
   ownership='unknown';await submit('5123463');await settled();
   assert.equal(runs().length,3,'Unverified assignment does not authorize drafting');
+  legacyDenial=false;ownership='elsewhere';sidebarOwnership='elsewhere';
+  await submit('5123464');await settled();
+  assert.equal(runs().length,4,'Typed entry drafts on a verified other-agent ticket');
+  assert.equal(runs().at(-1).payload.ticket_id,'5123464');
+  assert.match(runs().at(-1).payload.query,/Draft only: do not send, post, update records/);
+  incomingId++;
+  await page.evaluate(()=>TicketReview.instance.refreshCurrent(true));
+  assert.equal(await page.locator('[data-incoming-draft]').isVisible(),true,'Fresh customer messages allow manual drafting too');
   assert.equal(requests.some(row=>/submit|post|send/.test(row.path) && !['receipts','note_receipts','options'].includes(row.payload.action)),false);
   assert.deepEqual(errors,[]);
   console.log('PASS: message-bound drafting; assigned-elsewhere and unknown entry/inline/modal/inbox/server-status guards, fresh reassignment checks, saved-draft preservation, unassigned recovery and failure/cancel/background safety.');

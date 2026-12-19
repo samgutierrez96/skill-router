@@ -6,6 +6,7 @@
     if(className)value.className=className; return value;
   }
   const savedFlows=new Map();
+  const lostDraftResponses=new Set();
   const acceptedStates=['submitting','pending','unconfirmed','completed','reopening','reopen_unconfirmed'];
   function remember(data){
     if(!data?.approval_id||!data.follow_up||!data.selection)return;
@@ -29,6 +30,7 @@
         savedFlows.set(row.approval_id,{...row,state:'dismissed',follow_up:{...row.follow_up,state:'cancelled'}});
     }
     savedFlows.set(data.approval_id,data);
+    if(data.state==='completed'&&!data.needs_draft_pair)lostDraftResponses.delete(data.approval_id);
   }
   function completedFor(number,source,target){
     return [...savedFlows.values()].reverse().find(data=>data.state==='completed'
@@ -57,7 +59,7 @@
     [data.selection.source_ticket_id,data.selection.target_ticket_id].includes(String(number)));}
   function pendingFor(number){const data=currentFor(number);return data?.follow_up
     &&!['done','done_no_response','cancelled'].includes(data.follow_up.state)?data:null;}
-  function gateFor(number){
+  function gateFor(number,display){
     let known=false;
     for(const data of savedFlows.values()){
       const selection=data.selection,follow=data.follow_up;
@@ -67,6 +69,17 @@
       if(data.state==='ready'&&Date.now()/1000>data.expires_at)continue;
       if(data.state==='completed'&&String(number)===selection.source_ticket_id)
         return {message:'This source was merged. Continue on #'+selection.target_ticket_id+'.'};
+      if(data.state==='completed'){
+        if(pairs.has(data.approval_id))
+          return {progressId:data.approval_id,message:'Review paused until the updated reply and internal note are on screen.'};
+        if(lostDraftResponses.has(data.approval_id))
+          return {message:'Draft update unconfirmed. Use Check draft result in the merge notice before reviewing.'};
+        if(follow.state==='preparing')return {message:'Merge verified. Waiting for the updated drafts. Check draft result in the merge notice.'};
+        if(['draft_unconfirmed','submission_unconfirmed','blocked'].includes(follow.state)&&!data.needs_draft_pair)
+          return {message:follow.message||'Check the merge result before reviewing a submission.'};
+        if(display?.approvalId===data.approval_id&&display.waiting)
+          return {message:'Updated drafts saved. Review is paused because the previous draft is still displayed. Open the updated drafts in the merge notice.'};
+      }
       if(data.state==='completed'&&['decision','ready','done_no_response','done'].includes(follow.state))continue;
       return {message:'Finish the merge and its follow-up choice before reviewing a submission. Continue on #'+selection.target_ticket_id+'.'};
     }
@@ -97,6 +110,26 @@
   }
   const drafting=new Set();
   const pairs=new Map();
+  // Elapsed time measures this request, never the duration of the previous draft.
+  // Use a local clock only. A timer tick must not start another request.
+  function progress(host,id){
+    const pair=pairs.get(id);
+    if(!pair||host.querySelector('[data-merge-clock]')?.dataset.mergeClock===id)return;
+    const label=node('strong','Merge verified. Updating reply and internal note');
+    const clock=node('span');clock.dataset.mergeClock=id;clock.setAttribute('aria-hidden','true');
+    const meter=node('progress');meter.setAttribute('aria-label','Updating merged drafts');
+    const line=node('span',null,'merge-draft-progress');
+    line.append(label,clock,meter);host.replaceChildren(line);
+    const tick=()=>{
+      const seconds=Math.floor((Date.now()-pair.started)/1000);
+      clock.textContent=Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0');
+    };
+    tick();
+    const timer=root.setInterval(()=>{
+      if(!clock.isConnected||pairs.get(id)!==pair){root.clearInterval(timer);return;}
+      tick();
+    },1000);
+  }
   async function draftPair(data,options){
     const {approval_id:id,selection:s,follow_up:stage}=data;
     const owner=options.getCurrentTicket(),version=options.getViewVersion();
@@ -109,17 +142,20 @@
         return;
       }
       if(!pairs.has(id)){
-        if(!data.needs_draft_pair||!Number.isSafeInteger(data.revision))return;
+        if(lostDraftResponses.has(id)||!data.needs_draft_pair||!Number.isSafeInteger(data.revision))return;
         // Server claims the exact receipt revision once, even across tabs.
         const request=send(options.apiBase,{action:'draft_pair',ticket_id:s.ticket_id,approval_id:id,
           source_ticket_id:s.source_ticket_id,target_ticket_id:s.target_ticket_id,revision:data.revision});
-        pairs.set(id,request.finally(()=>pairs.delete(id)));
+        pairs.set(id,{started:Date.now(),request:request.catch(error=>{
+          if(savedFlows.get(id)?.needs_draft_pair)lostDraftResponses.add(id);
+          throw error;
+        }).finally(()=>pairs.delete(id))});
       }
       options.onChange(data);
-      const next=await pairs.get(id);
+      const next=await pairs.get(id).request;
       if(!selected()||currentFor(owner)?.revision!==next.revision)return;
       options.onState(next);
-      if(next.follow_up?.state==='ready'&&options.canContinue())await options.onDraftReady(next);
+      if(next.follow_up?.state==='ready'&&options.canContinue(next))await options.onDraftReady(next);
     }catch(error){if(selected())options.onError(error.message);}
   }
   async function prepareDestination(data,options,kind){
@@ -154,23 +190,39 @@
     const noteOnly=stage.private_only||stage.no_reply_recommended||solved&&stage.state!=='ready';
     const oldBlock=solved&&stage.state==='blocked'&&stage.message?.includes('before preparing a fresh reply or internal note');
     if(pairs.has(data.approval_id)){
-      host.append(node('p','Updating the customer reply and internal note on #'+target+'…'));return;
+      host.dataset.mergeFollowupState='updating';
+      progress(host,data.approval_id);
+      host.append(node('p','Review is paused until the new drafts are displayed. Nothing is being sent.'));return;
     }
     if(options.automatic&&stage.state==='blocked'&&!data.needs_draft_pair){
       host.append(node('p',stage.message||'Destination drafting is blocked. Check ticket access and current work.'));return;
     }
-    if(options.automatic&&data.needs_draft_pair){
+    const lost=lostDraftResponses.has(data.approval_id);
+    if(options.automatic&&data.needs_draft_pair&&!lost){
+      host.dataset.mergeFollowupState='pending';
       host.append(node('p','Draft update pending. Save any edits and finish active work before continuing.'));return;
     }
     if(options.automatic&&stage.state==='ready'){
       if(current!==target)host.append(node('p','Updated drafts saved on #'+target+'. Open the continuing conversation to review them.'));
-      else if(stage.private_only&&stage.kind==='customer_reply')host.append(node('p',stage.message));
+      else if(options.display?.waiting){
+        host.dataset.mergeFollowupState='saved';
+        host.append(node('p','Updated drafts saved. The previous draft is still displayed. Finish any edits before switching.'));
+        const open=node('button','Open updated drafts');open.type='button';open.className='secondary';
+        open.addEventListener('click',()=>{if(selected())options.openSaved?.(data);});
+        host.append(open);
+      }
+      else if(stage.private_only&&stage.message&&(stage.kind==='customer_reply'
+          ||stage.assigned_note&&stage.request_id===options.draftRequestId))host.append(node('p',stage.message));
+      else if(stage.request_id&&options.draftRequestId===stage.request_id)
+        host.append(node('p',stage.private_only?'Updated private note ready for review.':'Updated drafts ready for review.'));
       return;
     }
     if(drafting.has(data.approval_id)){
       host.append(node('p','Preparing '+(solved?'a private note':'drafts')+' on #'+target+'. Nothing has been submitted.'));return;
     }
-    const summary=solved&&(stage.state==='decision'||oldBlock||stage.state==='done_no_response')
+    if(lost)host.dataset.mergeFollowupState='draft_unconfirmed';
+    const summary=lost?'Draft update unconfirmed. Check the saved result without repeating the merge.'
+      :solved&&(stage.state==='decision'||oldBlock||stage.state==='done_no_response')
       ?'Ticket #'+target+' stays Solved. '+(stage.source_no_reply?'No customer reply recommended. ':'')+'You can add a private note without reopening.'
       :stage.message||'Prepare a reply or internal note here. Nothing has been sent.';
     host.append(node('p',summary));
@@ -185,12 +237,13 @@
       status.textContent=kind==='no_response'?'Saving the no-response choice locally…':'Refreshing the destination draft only. Nothing is being sent or posted…';
       try{
         const result=await send(options.apiBase,{action,ticket_id:data.selection.ticket_id,approval_id:data.approval_id,...(kind?{kind}:{})});
-        if(!selected())return;
+        if(!selected()||currentFor(current)?.approval_id!==data.approval_id||savedFlows.get(data.approval_id)?.revision!==result.revision)return;
+        if(action==='followup_status')lostDraftResponses.delete(data.approval_id);
         options.onState?.(result);
         const ready=result.follow_up?.state==='ready';
         const effectiveKind=kind || result.follow_up?.kind;
         if(ready&&effectiveKind!=='no_response')
-          await options.onDraftReady?.(result,effectiveKind);
+          await options.onDraftReady?.(result,options.automatic&&result.follow_up.automatic_pair?null:effectiveKind);
         if(host.isConnected){if(options.onChange)options.onChange(result);else followup(host,result,options);}
       }catch(error){if(host.isConnected)status.textContent=error.message;}
       finally{busy=false;if(host.isConnected)for(const button of buttons.querySelectorAll('button'))button.disabled=false;}
@@ -199,7 +252,7 @@
       const control=node('button',text);control.type='button';control.dataset.mergeFollowupChoice=kind || 'status';
       control.addEventListener('click',()=>choose(action,kind));buttons.append(control);
     }
-    if(['preparing','draft_unconfirmed'].includes(stage.state)){
+    if(lost||['preparing','draft_unconfirmed'].includes(stage.state)){
       button('Check draft result',null,'followup_status');return;
     }
     if(stage.state==='submission_unconfirmed'){
@@ -593,5 +646,5 @@
     else if(options.canUseReview?.()===false)message.textContent='The updated merge flow is saved locally but needs an idle Skill Router restart. No ticket action was started.';
     else if(options.canUseFollowup?.()===false)message.textContent='The button-driven follow-up update needs an idle Skill Router restart before use. No ticket action was started.';
   }
-  root.TicketMerge={mount,followup,draftPair,gateFor,remember,completedFor,completedReviewFor,reviewCompleted,verified,receipts,currentFor,pendingFor};
+  root.TicketMerge={mount,followup,draftPair,progress,gateFor,remember,completedFor,completedReviewFor,reviewCompleted,verified,receipts,currentFor,pendingFor};
 })(window);

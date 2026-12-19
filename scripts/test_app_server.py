@@ -928,10 +928,10 @@ class PersistentTransportTests(unittest.TestCase):
         actual, calls = client.call, []
         replies = iter([
             {'data':[]},
-            {'data':[{'name':'unrelated','runtimeStatus':'connected','tools':{'other':{}}}]},
+            {'data':[{'name':'opendoor-opshub','runtimeStatus':'connected','tools':{'flip_note_add':{}}}]},
             {'data':[{'name':'opshub','runtimeStatus':'starting','tools':{}}]},
             {'data':[{'name':'opshub','runtimeStatus':'connected','tools':{}}]},
-            {'data':[{'name':'opshub','runtimeStatus':'connected','tools':{'call_operation':{}}}]},
+            {'data':[{'name':'opshub','runtimeStatus':'connected','tools':{'whoami':{},'call_operation':{}}}]},
         ])
         def call(method, params, **kwargs):
             calls.append((method, params))
@@ -944,6 +944,7 @@ class PersistentTransportTests(unittest.TestCase):
             result = client.run('Synthetic note. Post it.', ready_mcp='opshub', retain_session=True, project_native=True)
         self.assertNotIn('status', result)
         self.assertEqual(result['runtime_details']['connector_readiness'], 'ready')
+        self.assertEqual(result['runtime_details']['opshub_server'], 'opshub')
         self.assertIn('connector_ready_ms', result['runtime_timing'])
         methods = [method for method, _ in calls]
         self.assertEqual(methods.count('mcpServerStatus/list'), 5)
@@ -955,6 +956,9 @@ class PersistentTransportTests(unittest.TestCase):
 
     def test_opshub_failed_startup_is_preflight_only_and_retains_worker_and_thread(self):
         scenarios = [
+            ('missing_note_tools', {'data':[{'name':'opshub','runtimeStatus':'connected','tools':{'whoami':{}}}]}),
+            ('missing_note_tools', {'data':[{'name':'opshub','runtimeStatus':'connected','tools':{'call_operation':{}}}]}),
+            ('authentication_required', {'data':[{'name':'opshub','runtimeStatus':'authenticationRequired','tools':{}}]}),
             ('startup_timeout', {'data':[]}),
             ('startup_timeout', {'data':[{'name':'opshub','runtimeStatus':'connected','tools':{}}]}),
             ('startup_timeout', {'data':None}),
@@ -988,13 +992,25 @@ class PersistentTransportTests(unittest.TestCase):
                 self.assertIsNone(worker.poll())
                 self.assertTrue(all(call.args[0] not in {'turn/start','turn/interrupt','mcpServer/tool/call'} for call in calls.call_args_list))
                 # A later explicit request rechecks readiness, not a background replay.
-                ready={'data':[{'name':'opshub','runtimeStatus':'connected','tools':{'call_operation':{}}}]}
+                ready={'data':[{'name':'opshub','runtimeStatus':'connected','tools':{'whoami':{},'call_operation':{}}}]}
                 with patch.object(client,'call',side_effect=lambda method, params, **kwargs:
                         ready if method=='mcpServerStatus/list' else actual(method,params,**kwargs)):
                     finished=client.run('Synthetic explicit continuation', ready_mcp='opshub',
                         resume_thread=first['thread_id'], retain_session=True)
                 self.assertNotIn('status', finished)
                 self.assertEqual(json.loads(codex_runner.parse_events(finished['stdout'])['result'])['history'], ['Synthetic preparation'])
+
+    def test_hosted_readiness_stays_separate_from_superdojo(self):
+        client = app_server.AppServer('/fixture/codex', self.workspace)
+        self.addCleanup(client.close)
+        with patch.object(client, 'call', wraps=client.call) as calls:
+            response = client.run('Synthetic hosted read', ready_mcp='opendoor-opshub',
+                                  project_native=True, retain_session=True)
+        self.assertEqual(response['runtime_details']['opshub_server'], 'opendoor-opshub')
+        self.assertEqual([c.args[1]['serverName'] for c in calls.call_args_list
+                          if c.args[0]=='mcpServerStatus/list'], ['opendoor-opshub'])
+        self.assertNotIn('mcpServer/tool/call', [c.args[0] for c in calls.call_args_list])
+        self.assertEqual(sum(c.args[0]=='turn/start' for c in calls.call_args_list),1)
 
     def test_opshub_wait_cancellation_and_request_timeout_never_start_a_turn(self):
         for cancel in (False, True):

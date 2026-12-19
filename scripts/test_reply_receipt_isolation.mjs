@@ -54,7 +54,7 @@ try{
   const page=await browser.newPage();page.on('pageerror',error=>errors.push(error.message));
   await page.route('**/*',route=>route.request().url().startsWith(origin+'/')?route.continue():route.abort());
   await page.goto(origin);await page.waitForFunction(()=>document.querySelector('[data-submit-load]')?.textContent==='Refresh details');
-  assert.match(await page.locator('[data-ticket-reply-unsent]').innerText(),/reply not verified/,
+  assert.match(await page.locator('[data-ticket-reply-unsent]').innerText(),/Current draft not verified/,
     'Missing local evidence must not claim that a manual reply was never sent');
   assert.doesNotMatch(await page.locator('[data-ticket-reply-unsent]').innerText(),/never sent|Send it from/);
 
@@ -94,19 +94,46 @@ try{
 
   // Same body on an unrelated ticket, an old inbound, private/truncated text,
   // a customer author or an unknown actor must never suppress the warning.
-  for(const invalid of [evidence(first),{...evidence(),latest_customer_message:{...inbound,id:29}},
+  for(const invalid of [evidence(first),{...evidence(),read_only:false},{...evidence(),checked_at:0},
     {...evidence(),comments:[{...outbound,public:false}]},
     {...evidence(),comments:[{...outbound,truncated:true}]},
     {...evidence(),comments:[{...outbound,author_id:42}]},
     {...evidence(),comments:[{...outbound,author_id:99}]},
     {...evidence(),comments:[{...outbound,created_at:'2026-12-10T15:00:00Z'}]},
-    {...evidence(),comments:[{...outbound,body:reply+' Different.'}]},
     {...evidence(),requester_id:99},null]){
     await page.evaluate(value=>{view.conversationEvidence=value;instance.refreshStatus();},invalid);
     await page.locator('[data-ticket-reply-unsent]').waitFor();
+    assert.equal(await page.locator('[data-ticket-reply-history]').count(),0);
     assert.equal(await page.locator('[data-ticket-completion]').count(),0);
     assert.deepEqual(await page.evaluate(()=>instance.draftDeliveryState().confirmed),[]);
   }
+  // A public response is real history, not a receipt for a different draft.
+  for(const [value,expected] of [
+    [{...evidence(),latest_customer_message:{...inbound,id:29}},/can’t confirm this draft/],
+    [{...evidence(),comments:[{...outbound,body:reply+' Different.'}]},/different wording/],
+    [{...evidence(),comments:[{...outbound,id:28,created_at:'2026-12-10T15:01:00Z'}]},/customer followed up/]
+  ]){
+    await page.evaluate(value=>{view.conversationEvidence=value;instance.refreshStatus();},value);
+    const notice=page.locator('[data-ticket-reply-history]');
+    assert.match(await notice.innerText(),expected);
+    if(value.comments[0].id>30)assert.doesNotMatch(await notice.innerText(),/customer followed up/);
+    assert.equal(await page.locator('[data-ticket-completion]').count(),0);
+    assert.deepEqual(await page.evaluate(()=>instance.draftDeliveryState().confirmed),[]);
+  }
+  // An earlier verified Router comment outside the short preview still counts
+  // as history, but only for the same operator, ticket and requester.
+  const prior={...pending,ticket_id:second,state:'confirmed',public:true,mode:'email_reply',
+    context:{...context(second),incoming_id:20},selection:{mode:'email_reply',body:'Earlier response.'},
+    body:'Earlier response.',delivery_state:'notification_recorded',blocker:''};
+  for(const row of [prior,{...prior,ticket_id:first},{...prior,public:false},{...prior,ticket_update_verified:false},
+    {...prior,context:{...prior.context,requester:{id:77}}},{...prior,context:{...prior.context,actor:{id:77}}}]){
+    rows=[row];
+    await page.evaluate(()=>{view={...view,version:view.version+1,conversationEvidence:null};instance.attach();});
+    await page.locator('[data-ticket-reply-unsent]').waitFor();
+    assert.equal(await page.locator('[data-ticket-reply-history]').count(),Number(row===prior));
+    assert.deepEqual(await page.evaluate(()=>instance.draftDeliveryState().confirmed),[]);
+  }
+  rows=[];
   await page.evaluate(value=>{view.conversationEvidence=value;instance.refreshStatus();},evidence());
   await page.locator('.ticket-submit-completed').waitFor();
 

@@ -94,8 +94,9 @@ class EscalationLatencyTests(unittest.TestCase):
                 response = self.execute(query, request_id=f'wait-answer-{index}',
                     workflow_id=first['workflow_id'], workflow_action=action)
                 self.assertEqual(run.call_count, 2, 'One checked turn per explicit request only')
-                self.assertTrue(all(call.kwargs.get('ready_mcp') == 'opshub'
-                                    for call in run.call_args_list))
+                self.assertEqual(run.call_args_list[0].kwargs['ready_mcp'], 'opshub')
+                expected = 'opendoor-opshub' if action in {'draft', 'verify', 'recheck'} else 'opshub'
+                self.assertEqual(run.call_args_list[1].kwargs['ready_mcp'], expected)
                 self.assertEqual(run.call_args.kwargs['resume_thread'],
                                  None if action == 'verify' else 'native-session-one')
                 self.assertEqual(response['workflow_id'], first['workflow_id'])
@@ -117,6 +118,8 @@ class EscalationLatencyTests(unittest.TestCase):
             self.assertTrue(run.call_args.kwargs['attach_source'])
             self.assertEqual(run.call_args.kwargs['reasoning_effort'], 'low')
             self.assertEqual(run.call_args.args[0], 'Synthetic draft only.')
+            self.assertEqual(run.call_args.kwargs.get('ready_mcp'), 'opendoor-opshub')
+            server.execute_with_codex('Synthetic caller, escalate to Alex Example.', 'xa-quick-slack')
             self.assertEqual(run.call_args.kwargs.get('ready_mcp'), 'opshub')
             server.execute_with_codex('Synthetic Zendesk request.', 'zendesk')
             self.assertEqual(run.call_args.kwargs.get('ready_mcp'), 'zendesk')

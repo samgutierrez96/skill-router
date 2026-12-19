@@ -268,7 +268,7 @@ class CredentialTests(unittest.TestCase):
             settings.write_text('{"enabled":true}')
             with self.assertRaises(transport.ReviewSignInRequired):transport.api_credentials()
 
-    def test_disabling_token_restores_session_ownership_and_drafting_without_restart(self):
+    def test_disabling_token_restores_session_ownership_without_changing_draft_access(self):
         from zendesk_status import draft_access, read_statuses
 
         self.fixture()
@@ -304,7 +304,7 @@ class CredentialTests(unittest.TestCase):
             os.environ['SKILL_ROUTER_MCP_CONFIG']=str(config)
             before=read_statuses(['5123456'])['tickets'][0]
             self.assertEqual(before['ownership'],'elsewhere')
-            self.assertFalse(draft_access('5123456')['draft_allowed'])
+            self.assertTrue(draft_access('5123456')['draft_allowed'])
 
             # The same imported code must reread the switch for the next request.
             settings.write_text('{"enabled":false}')

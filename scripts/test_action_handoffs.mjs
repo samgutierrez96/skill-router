@@ -8,7 +8,8 @@ const reminder = 'Draft in #synthetic-escalations — not sent. The connector bl
 const expanded = 'The pending Slack draft is still blocked from connector sending by the previously confirmed channel restriction. Please send the existing draft in #synthetic-escalations, then say `Post it` so I can locate the sent message and complete the OpsHub note.';
 const formatted = 'Profile contact cleanup is verified. The connector rejected sending to #synthetic-escalations. A draft is saved in the existing thread, not sent. Send it, then click **Post it**. The OpsHub note remains unposted.';
 const manual = 'Draft ready in [#synthetic](https://example.invalid/archives/C123). Slack blocked automatic sending. Send manually, then click **Post it** to complete the OpsHub note.';
-const handoffs = [reminder, expanded, formatted, manual,
+const reply = 'Send the draft manually, then reply **Post it** to complete the OpsHub note.';
+const handoffs = [reminder, expanded, formatted, manual, reply, reply.replace('reply','reply with'),
   'Send it, then click __Post it__.', 'Send it, then click **`Post it`**.',
   'Send the saved Slack message in `#synthetic-escalations`, then click “Post it”.',
   'Please send your pending draft manually in Slack, then type Post it.'];
@@ -58,6 +59,7 @@ for (const text of ['```\n'+expanded+'\n```', '> '+expanded,
 const {chromium} = createRequire(import.meta.url)('playwright');
 let runs = [], complete;
 let linkRetry = true;
+let callerGuard = false;
 const actions = [];
 const assets = new Set(['index.html','history-view.js','sidebar.js','sidebar.css','theme.js','theme.css','conversation-view.js','thread-rail.js']);
 const server = createServer(async (req,res) => {
@@ -78,7 +80,8 @@ const server = createServer(async (req,res) => {
     }
     res.end(JSON.stringify({status:'finished', ...(path==='/api/chat-history' ? {runs,preferences:{},ticket_history:[]}
       : path==='/api/notes-chat' ? {notes_chat:call} : {tickets:[],zendesk_project_native:true,
-          selected_chat_continuity:true,escalation_draft_link_retry:true,escalation_draft_channel_lookup:linkRetry})}));
+          selected_chat_continuity:true,escalation_draft_link_retry:true,escalation_draft_channel_lookup:linkRetry,
+          integration:'codex-project-runtime-v1',escalation_shared_phone_guard:callerGuard})}));
     return;
   }
   const file=path==='/' ? 'index.html' : path.slice(1);
@@ -126,6 +129,96 @@ try {
     const open=async()=>{await page.goto(origin);await page.waitForFunction(()=>requestRuns().has('repeated'));
       await page.evaluate(()=>{document.documentElement.dataset.theme='dark';showRequest('repeated')});};
     const post=page.getByRole('button',{name:'Post it',exact:true});
+    const threadUrl=draft.draft_url+'/p1234567890123456';
+    const prepared=member('preview',5,{status:'partial',has_note:false,workflow:{stage:'prepared'},
+      result:'[**Open the existing Example thread here**]('+threadUrl+')\n\nReply with:\n\n```text\nThe seller reported a scheduling issue.\n```'});
+    for(const edit of [d=>d.workflow.draft_id='other',d=>d.workflow.workflow_ticket=true,d=>d.needs_input=true,
+        d=>d.workflow.stage='uncertain',d=>d.recovery_required=true,d=>d.workflow.slack_send_confirmed=true,
+        d=>d.result+='\nBlocked: unverified caller',d=>d.result=d.result.replace('example.slack.com','example.invalid'),
+        d=>d.result+='\n'+d.result]) {
+      const unsafe=structuredClone(prepared);edit(unsafe.data);
+      assert.equal(History.preparedThreadReply(unsafe.data),null);
+    }
+    assert.equal(History.currentThreadReply(prepared,[prepared,first]),false);
+    const prior=member('previous',2,{tool_receipts:{calls:[{tool:'slack.slack_send_message_draft'}]}});
+    assert.equal(History.currentThreadReply(prepared,[prior,prepared]),false);
+    const inventoryHold = structuredClone(prepared);
+    Object.assign(inventoryHold.data,{draft_revision:true,tool_receipts:{truncated:false,
+      calls:[{tool:'slack.slack_read_thread',outcome:'completed'}]},
+      result:'[Existing Example thread]('+threadUrl+') verified. No matching update.\n\n```text\nOriginal wording.\n```\n\n'
+        +"I couldn't independently check existing unsent drafts, so I held off on creating one to avoid duplication. Nothing was sent or posted."});
+    assert.equal(History.preparedThreadReply(inventoryHold.data).held,true);
+    const attempted = structuredClone(inventoryHold);
+    attempted.data.tool_receipts.calls.push({tool:'slack.slack_send_message_draft',outcome:'failed'});
+    assert.equal(History.preparedThreadReply(attempted.data),null);
+    const create=page.getByRole('button',{name:'Create Slack draft',exact:true});
+    const openPreview=async(row=prepared)=>{
+      runs=[row];await page.goto(origin);
+      await page.waitForFunction(()=>requestRuns().has('preview'),null,{timeout:3000});
+      await page.evaluate(()=>showRequest('preview'));
+      await page.locator('#workflow-heading').getByText('#synthetic-escalations').waitFor({timeout:3000});
+    };
+    await openPreview();
+    assert.equal(await page.locator('#workflow-heading a').getAttribute('href'),threadUrl);
+    assert.equal(await create.isVisible(),true);
+    assert.equal(await post.isVisible(),true);
+    assert.equal(await page.locator('[data-workflow-blocker]').count(),0);
+    assert.equal(await page.locator('[data-card-type="slack-message"] pre').innerText(),'The seller reported a scheduling issue.');
+    assert.equal(actions.length,0);
+    const previewPath=await artifactPath('prepared-thread.png');
+    await page.locator('.conversation-body').screenshot({path:previewPath});console.log('Preview: '+previewPath);
+    runs=[prepared,first];
+    await create.click();
+    await page.waitForFunction(()=>document.querySelector('#workflow-reply-status').textContent.includes('latest escalation'),null,{timeout:3000});
+    assert.equal(actions.length,0);
+    // Simulate an older service, then an idle upgrade with the same tab open.
+    // Capability changes must never replay a blocked click.
+    const comparison=member('comparison',1,{profile_review:{records:[{},{}]}});
+    runs=[comparison,inventoryHold];
+    await page.goto(origin);
+    await page.waitForFunction(()=>requestRuns().has('preview'),null,{timeout:3000});
+    await page.evaluate(()=>showRequest('preview'));
+    assert.equal(await post.isDisabled(),true);
+    assert.equal(await create.isDisabled(),true);
+    assert.match(await page.locator('#workflow-reply-status').innerText(),/multiple profiles/);
+    callerGuard=true;
+    await page.evaluate(()=>refreshRuntimeCapabilities());
+    assert.equal(await post.isEnabled(),true);
+    assert.equal(await page.locator('#workflow-reply-status').isVisible(),false);
+    assert.equal(actions.length,0);
+    callerGuard=false;
+    await post.click();
+    await page.waitForFunction(()=>document.querySelector('[data-workflow-action="post_note"]').disabled,null,{timeout:3000});
+    assert.equal(actions.length,0);
+    callerGuard=true;
+    await page.evaluate(()=>refreshRuntimeCapabilities());
+    await post.click();
+    await page.waitForFunction(()=>runInFlight,null,{timeout:3000});
+    assert.equal(actions.length,1);
+    assert.equal(actions[0].workflow_action,'post_note');
+    assert.equal(actions[0].chat_binding.request_id,'preview');
+    complete();await page.waitForFunction(()=>!runInFlight);
+    actions.length=0;
+    for (const [button,action] of [[create,'reply'],[post,'post_note']]) {
+      await openPreview(action==='reply'?inventoryHold:prepared);
+      if (action==='reply') {
+        await page.getByRole('button',{name:'Edit Slack message draft'}).click();
+        await page.getByRole('textbox',{name:'Edit Slack message'}).fill('Please assign a different agent instead of Taylor Example.');
+      }
+      await button.evaluate(node=>{node.click();node.click()});
+      await page.waitForFunction(()=>runInFlight,null,{timeout:3000});
+      assert.equal(actions.length,1);
+      assert.equal(actions[0].workflow_id,workflow);
+      assert.equal(actions[0].workflow_action,action);
+      assert.equal(actions[0].chat_binding.request_id,'preview');
+      if (action==='reply') {
+        assert.match(actions[0].query,/unsent thread reply/);
+        assert.match(actions[0].query,/different agent instead of Taylor Example/);
+        assert.doesNotMatch(actions[0].query,/check for a prior draft|Original wording/i);
+      }
+      complete();await page.waitForFunction(()=>!runInFlight);
+      actions.length=0;
+    }
     runs=[first];await page.goto(origin);
     await page.waitForFunction(()=>requestRuns().has('draft'));
     await page.evaluate(()=>showRequest('draft'));
@@ -153,6 +246,31 @@ try {
     await checkNotice('ready');
     assert.match(await page.locator('#workflow-panel').innerText(),/Drafts & sent/);
     assert.equal(actions.length,0);
+    // The service projects a recovered receipt without changing the original
+    // public result. Completed cleanup must not supplant the draft overview.
+    const recovered=structuredClone(first);
+    recovered.data.result=note+'\n\nBoth accounts merged and contact cleanup verified.\n\nDraft saved in [#synthetic]('
+      +draft.draft_url+'). The Slack connector blocked automatic sending.\n\n'+reply;
+    Object.assign(recovered.data.workflow,{stage:'integration_blocked',question:'',message:'',
+      blocker_code:state.blocker_code,draft_handoff:{version:1,workflow_id:workflow,request_id:'draft',
+        action:'manual_send',channel:'#synthetic',question:'',...draft}});
+    runs=[recovered];await page.goto(origin);
+    await page.waitForFunction(()=>requestRuns().has('draft'));
+    await page.evaluate(()=>showRequest('draft'));
+    assert.equal(await page.locator('#workflow-heading .channel-chip').innerText(),'#synthetic');
+    assert.equal(await page.locator('#workflow-heading a').getAttribute('href'),draft.draft_url);
+    assert.equal(await page.locator('#workflow-panel').getAttribute('data-placement'),'overview');
+    assert.deepEqual(await page.locator('#workflow-buttons button').allTextContents(),['Post it']);
+    assert.equal(await post.isEnabled(),true);
+    assert.equal(actions.length,0);
+    await post.click();
+    await page.waitForFunction(()=>runInFlight);
+    assert.equal(actions.length,1);
+    assert.equal(actions[0].workflow_action,'post_note');
+    assert.equal(actions[0].workflow_id,workflow);
+    assert.equal(actions[0].chat_binding.request_id,'draft');
+    complete();await page.waitForFunction(()=>!runInFlight);
+    actions.length=0;
     const parent = draft.draft_url+'/p1234567890123456';
     const threaded = structuredClone(first);
     const notice = 'Slack restricted automatic sending. Draft saved in the [existing thread]('+parent+'), not sent.';
@@ -167,7 +285,13 @@ try {
     fresh.data.workflow.draft_thread_ts='1234567890.123456';
     fresh.data.result='Draft saved.';
     assert.equal(History.slackDraftDestination({...threaded.data,workflow:{...draft,draft_thread_ts:''}}).thread,'');
-    for (const run of [threaded,fresh]) {
+    const revised=structuredClone(fresh);
+    revised.data.draft_revision=true;
+    revised.data.workflow.draft_handoff={version:1,workflow_id:workflow,request_id:revised.id,
+      action:'manual_send',channel:'#synthetic-escalations',question:'',...draft};
+    assert.equal(History.draftAction(revised.data,revised.id),'manual_send');
+    assert.equal(History.draftAction(revised.data,'other'),'blocked');
+    for (const run of [threaded,fresh,revised]) {
       runs=[run];await page.goto(origin);
       await page.waitForFunction(()=>requestRuns().has('draft'));
       await page.evaluate(()=>showRequest('draft'));
@@ -179,6 +303,19 @@ try {
       assert.equal(actions.length,0);
       assert.equal(await page.evaluate(()=>JSON.stringify(requestRuns().get('draft').data)),JSON.stringify(run.data));
     }
+    // An independent CONTACT blocker must not hide a verified thread draft
+    // or turn it into delivery or an instruction to post.
+    const held = structuredClone(fresh);
+    Object.assign(held.data.workflow,{stage:'blocked',blocker_code:'reported_blocker',
+      message:'Contact cleanup is blocked. The note remains unposted.'});
+    held.data.result=note+'\n\nDraft saved, not sent. Contact cleanup is blocked.';
+    runs=[held];await page.goto(origin);
+    await page.waitForFunction(()=>requestRuns().has('draft'));
+    await page.evaluate(()=>showRequest('draft'));
+    assert.equal(await page.locator('#workflow-links a').first().getAttribute('href',{timeout:3000}),parent);
+    assert.match(await page.locator('#workflow-heading').textContent(),/attention/i);
+    assert.equal(await post.count(),0);
+    assert.equal(actions.length,0);
     // Once the server has classified the pending fact, wording is display
     // only. Do not consult legacy wording again or borrow a different draft.
     for(const q of ['Please paste the link to the sent Slack message.','Could you share the Slack permalink?',

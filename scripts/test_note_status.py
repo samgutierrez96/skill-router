@@ -51,6 +51,27 @@ class ReadTests(unittest.TestCase):
     def check(self, **kwargs):
         return note_status.check(NOTE, QUERY, self.started, reader=self.reader, **kwargs)
 
+    def test_filed_call_window_does_not_require_unrelated_older_pages(self):
+        rows=[{'contextIdentifier':CUSTOMER,'id':str(i),
+               'createdAt':datetime.fromtimestamp(self.started-120-i,timezone.utc).isoformat()}
+              for i in range(20)]
+        def check(values, **flags):
+            def read(name, args):
+                self.assertEqual(name,'call_operation')
+                self.assertEqual(args,{'operation_name':'SearchAcqNotes','variables':{
+                    'contextType':'CONTACT','contextIdentifiers':[CUSTOMER],
+                    'paginationRequest':{'first':20},'orderings':[{'column':'CREATED_AT','isAscending':False}]}})
+                return {'notes':{'searchNotes':{'notes':values,'numResults':315}},**flags}
+            return note_status.no_notes_since_call(CUSTOMER,self.started,read)
+        self.assertTrue(check(rows))
+        self.assertFalse(check(rows, truncated=True))
+        self.assertFalse(check(rows[:-1]))
+        self.assertFalse(check(rows[::-1]))
+        for change in ({'contextIdentifier':OTHER},{'contextType':'WEB_FLIP'},{'id':'1'},
+                       {'createdAt':'bad'},{'createdAt':self.notes[0]['createdAt']}):
+            self.assertFalse(check([{**rows[0],**change},*rows[1:]]))
+        self.assertFalse(note_status.no_notes_since_call(CUSTOMER,None,self.fail))
+
     def test_missing_create_receipt_is_recovered_from_exact_current_customer_body_and_call_time(self):
         result = self.check()
         self.assertEqual(result['state'], 'confirmed')
@@ -287,6 +308,27 @@ class RecoveryTests(ReadTests):
         self.assertFalse(self.chat.state['post_requested']); self.assertFalse(self.chat.state['needs_input'])
         self.assertEqual(server._chat_history.items['original']['data']['result'],NOTE)
         self.assertEqual(self.chat.state['post_receipts'][0]['call_id'],'saved-call')
+
+    def test_preparation_blocker_before_first_note_is_not_a_missing_correction(self):
+        rows=server._chat_history.items
+        rows['original']['data']['result']='Which primary email should we keep?'
+        rows['lookup']['data'].update(status='partial',needs_input=False,input_question='',
+            result='Admin could not read the status. Merge not submitted. The note remains pending.')
+        before=copy.deepcopy(rows)
+        result=self.recover()
+        self.assertEqual(result['state'],'not_prepared')
+        self.assertTrue(result['read_only'])
+        self.assertEqual(result['request_id'],'lookup')
+        self.assertEqual(result['expected_updated_at'],self.version)
+        self.assertEqual(rows,before)
+        self.assertTrue(self.chat.state['attention'])
+        with patch.dict(rows['lookup']['data'], result='Posting attempted. No receipt returned.'), self.assertRaises(ValueError):
+            self.recover()
+        for evidence in ({'post_status':'unconfirmed'}, {'note_receipts':[{'note_id':'incomplete'}]},
+                         {'note_correction':{'state':'ready'}}):
+            with self.subTest(evidence=evidence), patch.dict(rows['original']['data'],evidence), self.assertRaises(ValueError):
+                self.recover()
+        self.assertEqual(self.calls,[])
 
     def test_posted_note_without_retained_text_confirms_from_its_receipt(self):
         # The exact failure from the saved call: the posted note's text is no

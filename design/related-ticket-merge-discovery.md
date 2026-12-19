@@ -1,5 +1,24 @@
 # Related-ticket merge-review discovery
 
+## Post-merge progress and review, December 17, 2026
+
+The merge notice and Disposition share an elapsed clock for the single
+automatic draft request. The tab summary suppresses the earlier draft's
+ready label and duration during the update. The clock does not poll or
+estimate completion. A dropped response leaves review on hold with
+**Check draft result** for the existing handoff.
+
+On the same continuing ticket, a matching request, approval revision and
+draft binding allow both cards to refresh in place with Disposition open.
+Old approvals are retired. The existing form refresh preserves compatible
+choices and rechecks identity. An unsent request or draft edit keeps the
+old view intact with **Open updated drafts** and a review hold. Opening
+the saved result does not regenerate, submit or repeat a merge.
+
+Run `scripts/test_merged_ticket_thread.mjs` with `MERGED_DELAYED=dialog`,
+`MERGED_DELAYED=composer` and `MERGED_DELAYED=disconnect` to exercise a
+delayed SMS draft, retained input and recovery after a lost response.
+
 ## Private notes on another agent's continuing ticket, December 14, 2026
 
 An exact verified merge can refresh the private note and show Disposition

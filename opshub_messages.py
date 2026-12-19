@@ -4,9 +4,11 @@ No model, persistent message cache, sends, posts, profile merges or task writes.
 Customer matches come from current ticket contacts, never names or message prose.
 """
 import atexit
+import copy
 from datetime import datetime
 import json
 import re
+import threading
 import time
 
 from zendesk_review import ReadClient, ReviewUnavailable, ReviewSignInRequired, decode_result, ticket_id
@@ -157,6 +159,65 @@ def _stamp(value):
         return None
 
 
+class PreviewReads:
+    """Reuse only server-read SMS, never browser-supplied rows or display grouping."""
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.items = {}
+
+    def read(self, number):
+        number = ticket_id(number)
+        token = object()
+        with self.lock:
+            # A failed or overlapping refresh must not resurrect an older read.
+            self.items.pop(number, None)
+            while len(self.items) >= 20:
+                self.items.pop(next(iter(self.items)))
+            self.items[number] = (token, None)
+        data = read_thread(number)
+        with self.lock:
+            if self.items.get(number) == (token, None) and data.get('connection_status') == 'connected':
+                self.items[number] = (token, copy.deepcopy(data))
+        return data
+
+    def evidence(self, review, max_age):
+        number = review['ticket_id']
+        with self.lock:
+            _, data = self.items.get(number, (None, None))
+            if not data or not 0 <= time.time() - data['checked_at'] <= max_age:
+                return None
+        phone = _phone(review.get('requester_phone'))
+        if (not phone or data['ticket_id'] != number or data['requester_id'] != review['requester_id']
+                or data['requester_phone'] != phone or data['requester_email'] != _email(review.get('requester_email'))
+                or not data['single_requester_phone'] or data['unverified_messages'] or not data['messages']
+                or any(row['truncated'] or not row['body'].strip() for row in data['messages'])):
+            return None
+        latest = review['latest_customer_message']
+        stamp = _stamp(latest.get('created_at'))
+        if stamp is None:
+            return None
+        # Require a unique mirror of the actual incoming message. Only hand off
+        # that exchange, not unrelated older history for the same customer.
+        matches = [i for i, row in enumerate(data['messages']) if row['direction'] == 'inbound'
+                   and row['body'].strip() == latest['body'].strip()
+                   and abs(_stamp(row['created_at']) - stamp) <= 60]
+        if len(matches) != 1:
+            return None
+        start = matches[0]
+        rows = data['messages'][start:]
+        if len(rows) < 2 or any(_stamp(a['created_at']) >= _stamp(b['created_at'])
+                                for a, b in zip(rows, rows[1:])):
+            return None
+        return {'ticket_id':number, 'requester_id':data['requester_id'], 'incoming_id':review['incoming_id'],
+                'customer_id':data['customer_id'], 'checked_at':data['checked_at'],
+                'valid_until':data['checked_at'] + max_age, 'read_only':True,
+                'coverage':'Exact inbound and subsequent verified SMS only; earlier history and other channels excluded.',
+                'messages':copy.deepcopy(rows)}
+
+
+preview_reads = PreviewReads()
+
+
 def read_thread(number, *, zendesk_reader=None, opshub_reader=None):
     import zendesk_review
     number = ticket_id(number)
@@ -220,6 +281,7 @@ def read_thread(number, *, zendesk_reader=None, opshub_reader=None):
     if not _complete(data) or not isinstance(rows, list):
         raise ReviewUnavailable('OpsHub did not return a complete SMS response. No messages were connected.')
     messages, seen, skipped = [], set(), 0
+    same_phone = True
     for row in rows:
         if not isinstance(row, dict):
             skipped += 1; continue
@@ -235,7 +297,9 @@ def read_thread(number, *, zendesk_reader=None, opshub_reader=None):
                 or not isinstance(row.get('content'), (str, type(None)))):
             skipped += 1; continue
         if identity in seen:
+            same_phone = False
             continue
+        same_phone = same_phone and counterparty == phone
         seen.add(identity)
         body = row.get('content') or ''
         sender = _at(row, 'internalUser' if direction == 'outbound' else 'customer', 'fullName')
@@ -255,4 +319,5 @@ def read_thread(number, *, zendesk_reader=None, opshub_reader=None):
     bounded.reverse()
     return {**base, 'checked_at':time.time(), 'connection_status':'connected', 'customer_id':customer_id, 'messages':bounded,
         'omitted_messages':total-len(bounded), 'unverified_messages':skipped,
+        'single_requester_phone':same_phone,
         'message':'OpsHub SMS history connected by verified requester contact. Read-only; drafts are unchanged.'}

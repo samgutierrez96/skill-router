@@ -17,9 +17,70 @@ FORMATTED_HANDOFF = ('Profile contact cleanup is verified. The connector rejecte
 MANUAL_HANDOFF = ('Draft ready in [#synthetic](https://example.invalid/archives/C123). '
                   'Slack blocked automatic sending. Send manually, then click **Post it** '
                   'to complete the OpsHub note.')
+REPLY = 'Send the draft manually, then reply **Post it** to complete the OpsHub note.'
+DRAFT = {'draft_id':'synthetic-draft','draft_url':'https://example.slack.com/archives/CTEST'}
+PUBLIC = ('Both accounts merged and contact cleanup verified.\n\nDraft saved in [#synthetic]('
+          + DRAFT['draft_url'] + '). The Slack connector blocked automatic sending.\n\n' + REPLY)
 
 
 class ActionHandoffTests(unittest.TestCase):
+    def test_reply_post_it_new_and_saved_receipts(self):
+        import server
+        from test_support import isolate_app_state
+        from test_escalation_saved_completion import native, URL
+        isolate_app_state(self)
+        flows = server._escalation_workflows
+        result = flows.execute('Synthetic escalation',lambda *args:{
+            'status':'finished','session_id':'synthetic-session','result':PUBLIC,
+            'blockers':['slack_channel_restricted'],'escalation_evidence':{'draft':DRAFT}},
+            requested='send_and_post',request_id='draft')
+        handle = result['workflow_id']
+        state = result['workflow']
+        self.assertEqual(state['draft_handoff']['action'],'manual_send')
+        self.assertEqual(state['draft_handoff']['channel'],'#synthetic')
+        # Emulate the original v1 decision on disk, including its frozen question.
+        state.update(stage='needs_input',question=REPLY,message='Choose an answer to continue the original request.')
+        state['draft_handoff'].update(action='input_required',question=REPLY)
+        flows._save()
+        server._chat_history.start('draft','Synthetic escalation',{'workflow_route':'xa-quick-slack'})
+        server._chat_history.finish('draft',{**result,'route':'xa-quick-slack'})
+        row = server._chat_history.list()[0]
+        before = copy.deepcopy(row)
+        view = escalations.reply_draft_view(row)
+        self.assertEqual(view['workflow']['draft_handoff']['action'],'manual_send')
+        self.assertEqual(view['workflow']['draft_handoff']['channel'],'#synthetic')
+        self.assertEqual(view['workflow']['stage'],'integration_blocked')
+        self.assertFalse(view['workflow']['question'])
+        self.assertEqual(row,before)
+        for change in ({'result':PUBLIC+'\n\nWhich caller?'},{'input_question':'Confirm the caller.'},
+                       {'result':PUBLIC.replace(REPLY,'> '+REPLY)},{'result':PUBLIC+'\n- Yes\n- No'},
+                       {'workflow_id':'different'},{'blockers':['opshub_auth_expired']},
+                       {'post_recovery_required':True},{'post_receipt':{'note_id':'existing'}},
+                       {'workflow':{**state,'draft_id':'changed'}},{'workflow':{**state,'workflow_ticket':True}}):
+            other={**row,'data':{**row['data'],**change}}
+            self.assertIs(escalations.reply_draft_view(other),other['data'],change)
+        saved=server.saved_escalation_context(handle)
+        self.assertEqual(server._chat_history.list()[0],before)
+        reopened=escalations.Workflows(flows.path)
+        calls=[]
+        def finish(*args):
+            calls.append(args)
+            return {**native(),'status':'finished','session_id':'synthetic-checked'}
+        stale={**saved,'turns':[*saved['turns'],{'request_id':'newer'}]}
+        self.assertTrue(reopened.execute('Post OpsHub note',finish,workflow_id=handle,action='post_note',
+            request_id='stale',saved_context=stale)['post_recovery_required'])
+        self.assertEqual(calls,[])
+        for req in ('post','post','again'):
+            done=reopened.execute('Post OpsHub note',finish,workflow_id=handle,action='post_note',
+                                  request_id=req,saved_context=saved)
+            if req=='post':
+                self.assertEqual(done['workflow']['stage'],'complete')
+                self.assertEqual(done['workflow']['slack_url'],URL)
+        self.assertEqual(len(calls),1)
+        self.assertEqual(calls[0][1],'post_note')
+        self.assertIn('do not send Slack',calls[0][0])
+        self.assertIn('Post only the missing matching note',calls[0][0])
+
     def test_server_handoff_survives_wording_changes_and_rejects_other_decisions(self):
         for index, question in enumerate(('Please paste the link to the sent Slack message.',
                         'Could you share the Slack permalink?', 'Which customer called?',
@@ -99,7 +160,7 @@ class ActionHandoffTests(unittest.TestCase):
                 self.assertEqual(len(calls),1)
 
     def test_named_channel_handoffs_are_not_missing_facts(self):
-        for text in (HANDOFF, FORMATTED_HANDOFF, MANUAL_HANDOFF,
+        for text in (HANDOFF, FORMATTED_HANDOFF, MANUAL_HANDOFF, PUBLIC, REPLY.replace('reply','reply with'),
                      'Send it, then click __Post it__.',
                      'Send it, then click **`Post it`**.',
                      'Send the saved Slack message in `#synthetic-escalations`, then click “Post it”.',

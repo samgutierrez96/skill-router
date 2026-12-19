@@ -1,5 +1,7 @@
 """Retained fictional draft edits, no live providers or action tools."""
 import copy
+import re
+from pathlib import Path
 import unittest
 import escalations
 import server
@@ -12,6 +14,43 @@ CORRECTION = ("ok we need to fix the slack message and note. seller called to di
 
 
 class DraftRevisionTests(unittest.TestCase):
+    def test_thread_preview_button_refreshes_owner_and_only_requests_a_draft(self):
+        html = (Path(__file__).resolve().parents[1] / 'index.html').read_text()
+        query = re.search(r"const command = create \? '([^']+)' : '';", html)[1]
+        payload = {'workflow_id':'synthetic-flow','workflow_action':'reply'}
+        self.assertFalse(server.source_save_requested(query,'xa-quick-slack',payload))
+        self.assertFalse(server.workflow_feedback.is_operator_feedback(query))
+        self.assertFalse(server.workflow_feedback.is_process_review(query))
+        self.assertFalse(escalations.is_repost_request(query))
+        for confirmed in (False, True):
+            flows = escalations.Workflows()
+            first = flows.execute('Find the existing thread',lambda *_:result('prepared'),
+                                  request_id='original',source_revision='old')
+            parent = 'https://example.slack.com/archives/CTEST/p1234567890123456'
+            saved = {'workflow_id':first['workflow_id'],'turns':[
+                {'query':'Synthetic call 202-555-0142','request_id':'caller'},
+                {'query':'Find the existing thread','result':parent,'request_id':'original'}]}
+            calls = []
+            def prepare(*args):
+                calls.append(args)
+                evidence = {'draft':{'draft_id':'fixture','draft_thread_ts':'1234567890.123456',
+                    'draft_url':parent.rsplit('/',1)[0]}} if confirmed else {}
+                return {'status':'finished','session_id':'fresh','result':'Thread reply prepared.',
+                        'escalation_evidence':evidence}
+            response = flows.execute(query,prepare,workflow_id=first['workflow_id'],action='reply',
+                request_id='create',source_revision='new',saved_context=saved)
+            self.assertEqual(len(calls),1)
+            self.assertEqual(calls[0][1:3],('draft',None))
+            self.assertIn(parent,calls[0][0])
+            self.assertIn('202-555-0142',calls[0][0])
+            self.assertIn('Do not send Slack',calls[0][0])
+            state = response['workflow']
+            self.assertEqual(bool(state.get('draft_id')),confirmed)
+            if confirmed:
+                self.assertEqual(state['draft_handoff']['action'],'manual_send')
+                self.assertEqual(state['draft_thread_ts'],'1234567890.123456')
+            self.assertFalse(state.get('slack_send_confirmed') or state.get('posted_note'))
+
     def test_current_draft_request_does_not_open_future_source_save(self):
         payload = {'workflow_id':'synthetic-flow', 'workflow_action':'reply'}
         for query in (CORRECTION, 'Revise this note and Slack draft. Make the wording clearer.'):
