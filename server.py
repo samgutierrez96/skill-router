@@ -25,6 +25,8 @@ import escalations
 import escalation_completion
 import slack_directory
 import filed_note
+import hosted_notes
+import saved_note_actions
 import run_metrics
 import inbox_browser
 import tool_receipts
@@ -310,9 +312,7 @@ def browser_runtime_sources():
 
 def escalation_readiness(mode):
     """Select startup dependency only. The escalation owner controls all tool calls."""
-    if mode in ('draft', 'verify', 'recheck'):
-        return app_server.HOSTED_OPSHUB
-    return app_server.SUPERDOJO_OPSHUB
+    return app_server.HOSTED_OPSHUB
 
 
 def lookup_runtime_sources(*, include_references=False, draft_lookup=False):
@@ -523,6 +523,28 @@ def ticket_instruction_write(query, *, correction_requested=False, edited_exampl
     return workflow_feedback.is_source_correction(text, has_workflow_context=True)
 
 
+def confirmed_call_post_for_observation(data, query):
+    """Only a completed ordinary Call Notes post, never a correction or replay."""
+    chat = data.get('notes_chat') or {}
+    posted = data.get('post_receipt')
+    if (data.get('task_post_requested') is not True or data.get('post_status') != 'posted'
+            or (data.get('correction_save') or {}).get('model_edit_observed') is not False
+            or not chat.get('id') or not chat.get('call_id') or chat.get('running')
+            or chat.get('attention') or chat.get('needs_input')
+            or any(data.get(key) for key in ('note_correction', 'note_updates', 'note_action',
+                'needs_input', 'input_question', 'blockers', 'unverified_notes', 'recovery_required',
+                'post_recovery_required', 'continuation_blocked', 'output_warning', 'pending_note_edit'))
+            or workflow_feedback.is_notes_correction(query) or workflow_feedback.is_note_repost_command(query)
+            or re.search(r'\bsave\b', workflow_feedback.operator_text(query))):
+        return False
+    # The exact CONTACT receipt must belong to the one saved note and target.
+    # A post label, earlier posted version or success prose alone is insufficient.
+    body = note_status.saved_note(data.get('result'))
+    return bool(body and isinstance(posted, dict) and data.get('note_receipts') == [posted]
+        and posted.get('customer_url') == data.get('post_link')
+        and note_receipts.matching(body, [posted]))
+
+
 def source_observation_projection(data, query, route, cache=None):
     """Separate an independently reconciled edit from a requested save, read-only.
 
@@ -531,6 +553,8 @@ def source_observation_projection(data, query, route, cache=None):
     and only after current owner/canonical/hash verification succeeds.
     """
     receipt = data.get('correction_save') or {}
+    if receipt.get('status') != 'blocked':
+        return data
     paths = receipt.get('paths') or []
     post_only = route == 'xa-quick-slack' and bool(re.fullmatch(
         r'(?i)\s*(?:please\s+)?post\s+(?:it|(?:the\s+)?opshub\s+note)(?:\s+please)?[.!\s]*', str(query or '')))
@@ -538,13 +562,17 @@ def source_observation_projection(data, query, route, cache=None):
         and (data.get('note_status') or {}).get('version') == 1
         and data['note_status'].get('state') == 'confirmed' and data.get('post_receipt'))
     if (not (data.get('status') == 'finished' or checked_post) or not query or route not in source_catalog.ROUTES
-            or not (post_only or re.search(r'(?i)\bdraft[ -]only\b', workflow_feedback.operator_text(str(query))))
             or data.get('response_kind') in {'maintenance', 'review'}
             or ticket_instruction_write(query) or data.get('source_save_draft')
             or data.get('source_refresh_required') or receipt.get('model_edit_observed')
-            or receipt.get('status') != 'blocked' or not isinstance(paths, list) or not paths
+            or not isinstance(paths, list) or not paths
             or any(not isinstance(name, str) for name in paths)
             or 'Source changes cannot be attributed to this completed, authorized correction.' not in receipt.get('message', '')):
+        return data
+    if route == 'xa-notes' and (data.get('task_post_requested') or data.get('post_status') or data.get('post_receipt')):
+        if not confirmed_call_post_for_observation(data, query):
+            return data
+    elif not (post_only or re.search(r'(?i)\bdraft[ -]only\b', workflow_feedback.operator_text(str(query)))):
         return data
     cache = {} if cache is None else cache
     if route not in cache:
@@ -571,6 +599,11 @@ def history_source_observation(row, cache=None):
     an edited/consumed draft and search URLs never establish delivery.
     """
     data = row.get('data') or {}
+    if row.get('route') == 'xa-notes' and data.get('post_status'):
+        chat = data.get('notes_chat') or {}
+        if (row.get('state') != 'finished' or data.get('route') != 'xa-notes'
+                or row.get('notesCallId') != chat.get('call_id') or row.get('notesChatId') != chat.get('id')):
+            return data
     projected = source_observation_projection(data, row.get('query'), row.get('route'), cache)
     if projected is data or row.get('route') != 'xa-quick-slack' or data.get('status') != 'partial':
         return projected
@@ -2258,6 +2291,12 @@ def execute_corrected_notes_post(query, payload, gate_state):
     repost = bool(workflow_feedback.is_note_repost_command(query) and (
         gate_state.get('state') in {'ready','not_submitted'} or
         (gate_state.get('state') == 'posted' and gate_state.get('receipt'))))
+    retired = {row['data']['note_deletion']['note_id'] for row in records
+               if (row.get('data') or {}).get('note_deletion')}
+    if not repost and (gate_state.get('receipt') or {}).get('note_id') in retired:
+        correction['message'] = 'This note was deleted. No action was repeated.'
+        correction['posted'] = False
+        return {**base,'status':'partial','message':correction['message']}
     if gate_state.get('state') == 'posted' and gate_state.get('receipt') and not repost:
         receipt = gate_state['receipt']
         correction['message'] = message('This exact corrected note was already posted and verified.')
@@ -2285,7 +2324,7 @@ def execute_corrected_notes_post(query, payload, gate_state):
     originals = {}
     for row in records:
         candidate = (row.get('data') or {}).get('post_receipt') or {}
-        if note_receipts.matching((row.get('data') or {}).get('result',''), [candidate]):
+        if candidate.get('note_id') not in retired and note_receipts.matching((row.get('data') or {}).get('result',''), [candidate]):
             originals[candidate['note_id']] = candidate
     if not repost and len(originals) != 1:
         correction['message'] = message('More than one original note is recorded for this call. Verify which note to update; nothing was changed.')
@@ -2352,6 +2391,10 @@ def execute_corrected_notes_post(query, payload, gate_state):
         posted = {'status':'finished','note_receipts':[existing]} if existing else execute_with_codex(
             '', 'xa-notes-post', mode='opshub-post', query=original, note=notes_corrections.body(text),
             payload={'corrected_note':True,'customer_url':target,'body_sha256':gate_state['body_sha256'],
+                     'binding':[call_id, gate_state.get('request_id')], 'post_request_id':request_id,
+                     'approval':gate_state.get('hosted_preview') if (
+                         gate_state.get('post_request_id') != request_id
+                         and re.fullmatch(r'update the note[.!]?', query.strip(), re.I)) else None,
                      **({'update_receipt':update_receipt} if update_receipt else {}),
                      **({'explicit_repost':True} if repost else {})})
         receipt = note_receipts.matching(text,posted.get('note_receipts',[]))
@@ -2371,7 +2414,8 @@ def execute_corrected_notes_post(query, payload, gate_state):
     failure_detail = notes_corrections.UPDATE_FAILURE_MESSAGES.get(failure_code, '')
     if failure_detail:
         correction['failure_code'] = failure_code
-    state = gate.finish_post(call_id,request_id,receipt,preflight_error=preflight)
+    state = gate.finish_post(call_id,request_id,receipt,preflight_error=preflight,
+                             preview=posted.get("hosted_preview") if preflight else None)
     if receipt:
         correction.update(state=state['state'],posted=True,message=message(
             'Original OpsHub note updated and verified.' if update_receipt else 'This exact corrected note was posted and verified.'))
@@ -2450,7 +2494,7 @@ def saved_notes_context(chat_id, call_id, *, exclude_request_id=None):
         'turns':[{'request_id':row['id'], 'query':row.get('query', ''), 'state':row.get('state'),
                   'response':{key:copy.deepcopy(value) for key,value in (row.get('data') or {}).items()
                       if key in {'result','message','status','post_status','post_receipt','note_receipts',
-                          'note_updates','hqi_receipts','conversation_evidence','escalation_evidence','needs_input',
+                          'note_updates','note_action','note_deletion','hqi_receipts','conversation_evidence','escalation_evidence','needs_input',
                           'input_question','blockers','correction_save','note_correction','workflow_checkpoint'}}}
                  for row in records]}
     if len(json.dumps(context)) > 100000:
@@ -2465,6 +2509,12 @@ def saved_notes_context(chat_id, call_id, *, exclude_request_id=None):
         if receipt and data.get('post_status') in {'posted','already_posted'}:
             receipts.append({'call_id':call_id, **receipt})
             post_requested = False
+        if data.get('note_deletion'):
+            receipts = [r for r in receipts if r['note_id'] != data['note_deletion']['note_id']]
+        if data.get('response_kind')=='note_action' and data.get('note_action')=='updated':
+            for updated in data.get('note_receipts',[]):
+                receipts = [r for r in receipts if r['note_id'] != updated['note_id']]
+                receipts.append({'call_id':call_id, **updated})
     return context, records, post_requested, receipts
 
 
@@ -2554,7 +2604,7 @@ def execute_notes_chat(query, payload, on_progress=None, *, handoff=None, call_o
             dispatch_checkpoint=lambda:_chat_history.mark_notes_execution(payload.get('request_id'),chat.state['id'],call_id),
             reasoning_effort=notes_chat.WORKFLOW_REASONING_EFFORT,
             project_native=True, timeout=900 if post else 240, on_progress=on_progress,
-            **({'ready_mcp':app_server.SUPERDOJO_OPSHUB} if post else {}),
+            **({'ready_mcp':app_server.HOSTED_OPSHUB} if post else {}),
             runtime_scope='notes:' + chat.state['id'] + (':'+call_id if chat.state.get('shared_call_recovery') else ''),
             retain_session=True, resume_thread=thread_id,
             **({'attach_source':True} if not thread_id or refresh else {}),
@@ -2675,10 +2725,13 @@ def execute_notes_chat(query, payload, on_progress=None, *, handoff=None, call_o
     post = bool(payload.get('note_instead')) or is_explicit_xa_post(query)
     if not post and payload.get('notes_action') == 'follow_up' and not re.search(r"\b(?:draft only|do not post|don't post|never post|cancel)\b", query, re.I):
         post = False if edited and decision['data'].get('task_post_requested') is False else None
-    return chat.execute(query, revision, run, chat_id=payload.get('notes_chat_id'),
+    response = chat.execute(query, revision, run, chat_id=payload.get('notes_chat_id'),
         call_id=payload.get('notes_call_id'), action=payload.get('notes_action'),
         request_id=payload.get('request_id'), post_requested=post, verification_only=verification_only,
         refresh_instructions=True)
+    # Only now has the session validated the thread and bound the post receipt.
+    # An instruction refresh may have finished after the earlier source check.
+    return source_observation_projection(response, query, 'xa-notes')
 
 
 def call_note_handoff(payload):
@@ -4277,45 +4330,6 @@ Follow Up Link:
 ```"""
 
 
-def build_opshub_post_prompt(query: str, note: str) -> str:
-    return f"""Post this completed XA post-call note to the caller's OpsHub customer page.
-
-Follow the XA post workflow exactly:
-1. Use `list_customers` with the caller phone, email, or name from the shorthand
-   when supplied. The caller is the posting target, not the property owner.
-2. Use `get_customer_profile` for the matched caller UUID when the shorthand has
-   no street, or use the matched property's address token when a street was given.
-3. Use `list_properties` only when the current profile does not provide an
-   address token. Do not guess between multiple current properties.
-4. Fill Property Address from the current property on the caller's profile.
-   Fill Follow Up Link in the note with the property page:
-   `https://opshub.apps.opendoor.com/property/{{address_token}}`.
-   This is separate from the returned customer-page link below.
-5. Call `whoami` and then `call_operation` with exactly:
-   operation_name: `CreateCustomerNote`
-   variables.contextType: `CONTACT`
-   variables.contextIdentifier: the caller customer UUID as a string
-   variables.body: the complete five-field note
-   variables.createdByToken: the token from `whoami`
-
-Never use `create_acq_note` or `log_status_note`; those write to the wrong
-record. If the caller or property cannot be resolved confidently, do not post.
-
-Original shorthand:
-{query}
-
-Completed note:
-{note}
-
-After posting, return the updated five-field note in one fenced code block,
-followed by exactly one line:
-POSTED: <brief confirmation> LINK: <full OpsHub customer URL where the note was posted>
-If posting is not safe or cannot be completed, return the original note in one
-fenced code block followed by:
-NOT POSTED: <brief reason>
-"""
-
-
 def is_explicit_xa_post(query: str) -> bool:
     return workflow_feedback.is_note_post_command(query)
 
@@ -4324,10 +4338,13 @@ def same_call_note_update_requested(query, call_id):
     """An edit command may reuse only a verified original in this selected call."""
     if not call_id or not workflow_feedback.is_note_update_command(query):
         return False
-    return any(note_receipts.matching((row.get('data') or {}).get('result',''),
-                    [(row.get('data') or {}).get('post_receipt') or {}])
-               for row in _chat_history.list()
-               if _chat_history.conversation_key(row) == 'notes:' + call_id)
+    rows = [row for row in _chat_history.list()
+            if _chat_history.conversation_key(row) == 'notes:' + call_id]
+    retired = {row['data']['note_deletion']['note_id'] for row in rows
+               if (row.get('data') or {}).get('note_deletion')}
+    return any(note_receipts.matching((row.get('data') or {}).get('result',''), [receipt])
+               for row in rows if (receipt := (row.get('data') or {}).get('post_receipt'))
+               and receipt.get('note_id') not in retired)
 
 
 def escalation_source_blocker(error, workflow_id=None):
@@ -4344,6 +4361,8 @@ def escalation_source_blocker(error, workflow_id=None):
 def execute_with_codex(prompt: str, skill_id: str, *, mode: str | None = None, query: str = "", note: str = "", payload: dict | None = None, on_progress=None, escalation_mode="draft",
                        workflow_id=None, workflow_action=None, request_id=None, task_workflow_id=None, handoff_context=None, completion_version=None, resume_request=False, merge_ticket=None) -> dict:
     global _worker
+    if mode == 'opshub-post':
+        return hosted_notes.corrected(note, payload or {}, getattr(request_context, 'cancel_event', None))
     if mode is None and skill_id == "xa-notes" and (request_id or task_workflow_id):
         item = next(entry for entry in load_registry() if entry["id"] == skill_id)
         def run_notes(text, session_id, *, workflow_id):
@@ -4596,7 +4615,7 @@ never invent tool results. Keep all approval and connector restrictions in force
         if skill_id == 'xa-quick-slack':
             startup['ready_mcp'] = escalation_readiness(escalations.choose_mode(query or prompt))
         elif skill_id == 'xa-notes' and is_explicit_xa_post(query or prompt):
-            startup['ready_mcp'] = app_server.SUPERDOJO_OPSHUB
+            startup['ready_mcp'] = app_server.HOSTED_OPSHUB
         return run_owned_project(query or prompt, workflow_workspace(skill_id), resolve_source(item["source"]), owner_route=skill_id,
                            project_native=True, on_progress=on_progress,
                            **({'reasoning_effort':notes_chat.WORKFLOW_REASONING_EFFORT} if skill_id == 'xa-notes' else {}),
@@ -4615,18 +4634,18 @@ never invent tool results. Keep all approval and connector restrictions in force
                     stderr=subprocess.DEVNULL, text=True, bufsize=1, env=worker_env,
                 )
             connector_profiles = {
-                "xa-notes": ["opshub", "browser-mcp"] if is_explicit_xa_post(query) else [],
-                "xa-notes-post": ["opshub"],
-                "xa-admin-account-merge": ["opshub", "browser-mcp"],
-                "escalation": [] if re.search(r"\b(?:draft|write|prepare)\b", prompt.lower()) else ["slack", "glean", "opshub"],
+                "xa-notes": [app_server.HOSTED_OPSHUB, "browser-mcp"] if is_explicit_xa_post(query) else [],
+                "xa-notes-post": [app_server.HOSTED_OPSHUB],
+                "xa-admin-account-merge": [app_server.HOSTED_OPSHUB, "browser-mcp"],
+                "escalation": [] if re.search(r"\b(?:draft|write|prepare)\b", prompt.lower()) else ["slack", "glean", app_server.HOSTED_OPSHUB],
                 # XA Slack drafts may need OpsHub/browser lookups for the
                 # required property and customer links. This is read-only;
                 # posting remains unavailable until a Slack connector exists.
-                "xa-quick-slack": ["opshub", "browser-mcp", "slack"],
+                "xa-quick-slack": [app_server.HOSTED_OPSHUB, "browser-mcp", "slack"],
                 # Zendesk is the authoritative ticket source. Keep the other
                 # read-only sources available for the documented fallback
                 # chain, but do not omit the Zendesk MCP itself.
-                "zendesk": ["zendesk", "glean", "browser-mcp", "opshub", "slack"],
+                "zendesk": ["zendesk", "glean", "browser-mcp", app_server.HOSTED_OPSHUB, "slack"],
             }
             _worker.stdin.write(json.dumps({
                 "prompt": prompt,
@@ -4773,7 +4792,7 @@ class Handler(SimpleHTTPRequestHandler):
                             "escalation_blocked_recipient_revision": True,
                             "escalation_receipt_backed_completion": True,
                             "escalation_saved_receipt_recovery": True,
-                            "escalation_direct_post_completion": True,
+                            "escalation_direct_post_completion": False,
                             "escalation_same_chat_corrections": True,
                             "ticket_runtime_isolation": True,
                             "ticket_writer_handoff_reaped": True,
@@ -5717,6 +5736,18 @@ class Handler(SimpleHTTPRequestHandler):
                     self.send_run_event({"type": "progress", "label": "Choosing your workflow", "elapsed_ms": 0})
                 transfer = _chat_history.start(request_id, query, payload, **({'call_origin':call_origin} if call_note else {}))
                 history_started = True
+                # Bound, exact posted-note commands use the same narrow transport
+                # across saved workflows, never a draft save or a workflow replay.
+                change = saved_note_actions.selected_command(_chat_history, payload, query)
+                if change:
+                    response = saved_note_actions.execute(_chat_history, payload, change,
+                        control['event'], workflow_source_revision)
+                    response['history_updated_at'] = _chat_history.finish(request_id, response)
+                    if streaming:
+                        self.send_run_event({'type':'result','data':response})
+                    else:
+                        self.send_json(response)
+                    return
                 routing_started = time.perf_counter()
                 results = search(query)
                 selected = results[0]

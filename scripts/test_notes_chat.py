@@ -160,7 +160,7 @@ class NotesChatTests(unittest.TestCase):
             self.assertNotIn('post_receipt', first)
             options = run.call_args.kwargs
             self.assertTrue(options['attach_source'])
-            self.assertEqual(options['ready_mcp'], 'opshub')
+            self.assertEqual(options['ready_mcp'], 'opendoor-opshub')
             merge = next(row for row in server.load_registry() if row['id'] == 'xa-admin-account-merge')
             self.assertEqual(options['native_refresh_sources'], (server.resolve_source(merge['source']),))
             caller = first['notes_chat']['call_id']
@@ -169,7 +169,7 @@ class NotesChatTests(unittest.TestCase):
                 'notes_action':'follow_up', 'request_id':'synthetic-merge-answer'})
             self.assertEqual(run.call_count, 2)
             self.assertEqual(run.call_args.kwargs['resume_thread'], 'synthetic-cold')
-            self.assertEqual(run.call_args.kwargs['ready_mcp'], 'opshub', 'Retained posting answers also wait for tools')
+            self.assertEqual(run.call_args.kwargs['ready_mcp'], 'opendoor-opshub', 'Retained posting answers also wait for tools')
             self.assertNotIn('attach_source', run.call_args.kwargs)
             self.assertNotIn('native_refresh_sources', run.call_args.kwargs)
             self.assertEqual(response['notes_chat']['call_id'], caller)

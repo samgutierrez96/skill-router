@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "reviewed_on": "2026-12-18",
+  "reviewed_on": "2026-12-22",
   "route": "xa-quick-slack",
   "scope": "Topic and action-stage wording only; no recipients, channels, policy timelines or completed-action evidence",
   "sections": [
@@ -8,19 +8,19 @@
       "id": "runtime-topics",
       "source_role": "registered-runtime",
       "heading": "## Note patterns and routing",
-      "sha256": "ed4a4c962f7bf61947bcab3523ef3ea95402ad939b863c687a400f46d605021e"
+      "sha256": "41c179fefd267362434b2e9d16759080983b2e0666c58361e3006cfe6ebd0a46"
     },
     {
       "id": "runtime-commands",
       "source_role": "registered-runtime",
       "heading": "## Workflow commands — updated 2026-11-12",
-      "sha256": "34f8b86f1bc5d367e8411cd2c828f7bccce5e00f5cd3627c32b1a1d173444fb4"
+      "sha256": "4cd979760327e6fea6955778f84baf44660a8c8c875900a79a5f142949b995dd"
     },
     {
       "id": "runtime-drafts",
       "source_role": "registered-runtime",
       "heading": "## Draft safety",
-      "sha256": "9e2520bb63a0017687cebc8dbc8b51e324cfd63118314b15b29ead4818e40110"
+      "sha256": "82cfb6940a1d89c9fef1f04dc28f4133dc2f54c47a2506713d2df432daf75dfa"
     },
     {
       "id": "runtime-vendor",

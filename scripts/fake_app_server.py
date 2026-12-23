@@ -100,7 +100,7 @@ for line in sys.stdin:
         result = {}
     elif method == 'mcpServerStatus/list':
         tools = {'codex_apps':{'slack.slack_search_public_and_private':{}}, 'opshub':{'call_operation':{}, 'whoami':{}},
-                 'opendoor-opshub':{'opshub_execute_action':{}, 'flip_note_add':{}}}
+                 'opendoor-opshub':{'opshub_execute_action':{}, 'flip_note_add':{}, 'opshub_execute_mutation':{}, 'opshub_describe_action':{}}}
         name = params.get('serverName')
         result = {'data':[{'name':name, 'runtimeStatus':'connected','tools':tools.get(name,{})}]
                   if name in ('opshub', 'opendoor-opshub') or os.environ.get('FAKE_APP_SERVER_DIRECT_TOOLS') == '1' else [], 'nextCursor':None}

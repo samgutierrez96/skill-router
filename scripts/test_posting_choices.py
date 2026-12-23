@@ -363,23 +363,27 @@ class PostingChoiceTests(unittest.TestCase):
         version=note.digest(path.read_text())
         calls=[]
         def call(namespace,tool,args):
-            calls.append(args.get('operation_name',tool))
+            calls.append(args.get('id',tool))
             if tool=='slack.slack_read_thread':
                 data={'slack_data':dict(channel_id=chan,message_ts=stamp,ok=True,schema_version=1,
                     messages=[dict(ts=stamp,thread_ts=stamp,text='ticket',message_reference='slack:'+chan+':'+stamp+':'+stamp)])}
-            elif tool=='whoami':
-                data={'session':{'web':{'userSession':{'human':dict(email=operator,token='fixture')}}}}
-            elif args['operation_name']=='GetRespondToSmsCustomer':
+            elif args.get('id')=='get-current-human':
+                data={'webHuman':{'getCurrentHuman':{'human':dict(email=operator,token='fixture')}}}
+            elif args.get('id')=='get-customer':
                 data={'customerService':{'get':{'customer':dict(uuid=uid,firstName='Alex',lastName='Example',
                     primaryEmail={'address':{'value':email}},primaryPhoneNumber={'number':{'value':phone}})}}}
-            elif args['operation_name']=='SearchAcqNotes':
+            elif args.get('id')=='search-acq-notes':
                 data={'notes':{'searchNotes':{'numResults':0,'notes':[]}}}
             else:
-                self.assertEqual(args['operation_name'],'CreateCustomerNote')
-                self.assertEqual(args['variables'],dict(contextType='CONTACT',contextIdentifier=uid,body=body,createdByToken='fixture'))
+                self.assertEqual(tool,'flip_note_add')
+                self.assertRegex(args['idempotencyKey'],r'^[a-f0-9]{64}$')
+                self.assertEqual(args,dict(contextType='CONTACT',contextIdentifier=uid,body=body,idempotencyKey=args['idempotencyKey']))
                 if lost:
                     raise TimeoutError()
-                data={'notes':{'createNote':{'note':{'id':'synthetic-verified'}}}}
+                data={'id':'synthetic-verified','contextType':'CONTACT','contextIdentifier':uid,'body':body}
+            if namespace!='codex_apps':
+                self.assertEqual(namespace,'opendoor-opshub')
+                data={'environment':'production','tool':tool,'data':data}
             return {'content':[{'type':'text','text':json.dumps(data)}]}
         @contextmanager
         def direct(thread,*args,**options):
@@ -396,7 +400,7 @@ class PostingChoiceTests(unittest.TestCase):
             self.assertEqual(send('inject',{**packet,'reviewed_version':version,'body':'new'})['status'],'error')
             self.assertEqual(calls,[])
             result=send('reviewed',{**packet,'reviewed_version':version})
-            self.assertEqual(calls,['slack.slack_read_thread','whoami','GetRespondToSmsCustomer','SearchAcqNotes','CreateCustomerNote'],result)
+            self.assertEqual(calls,['slack.slack_read_thread','get-current-human','get-customer','search-acq-notes','flip_note_add'],result)
             if lost:
                 self.assertTrue(result['post_recovery_required'])
                 self.assertNotIn('posted_note',result['workflow'])

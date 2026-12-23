@@ -1,3 +1,46 @@
+# Saved OpsHub note actions, December 22, 2026
+
+In a selected Call Notes, Escalations, Zendesk, Merge or Verification chat
+with a verified CONTACT receipt, use `Delete the posted OpsHub note` or
+`Edit the posted OpsHub note: replace "Monday" with "Tuesday"`. Add
+`#<note ID>` immediately after "note" to distinguish multiple posted notes.
+This exact wording shortcut is for text changes, not record or link changes.
+The shared skills own scope and permissions; this path never enters a draft,
+Slack, booking, account or browser workflow. The existing new-note and
+natural-language Call Notes correction paths remain separate.
+
+Review the full preview and confirm that specific action within ten minutes
+or cancel. A generic reply does not approve it. A changed note, incomplete
+deletion coverage, stale conversation or missing permission stops the action.
+A completed write needs a matching readback. The saved receipt remains
+historical after deletion. No automated retry. This shortcut uses the existing
+full-access direct tool setting only and never changes it. Test with
+`python3 scripts/safe_checks.py unittest test_saved_note_actions` and the
+isolated `scripts/test_notes_post_continuity.mjs` fixture. Activation requires
+an approved idle restart and page refresh.
+
+# Official customer-note receipts, December 22, 2026
+
+The receipt reader also recognizes confirmed `create-customer-note` results
+from the official generated mutation. A preview, missing ID, conflicting
+target, failure or non-production result cannot confirm a saved note.
+Synthetic tests compare this result with the direct append path and keep
+the actual tool name in the trace. Reads and submissions use the official connection only.
+An approved idle restart is required to load the reader.
+
+# Confirmed Call Notes during instruction updates, December 22, 2026
+
+An independent instruction change during a normal Call Notes post belongs in
+collapsed audit details, not the attention queue. Both completion and saved
+history require the exact note body, target and single posting receipt, a
+finished call, and matching registered sources, canonical copies and inventory
+hashes. A requested correction, observed model edit, missing evidence or
+unresolved blocker stays visible. Reopening history does not rewrite the
+original warning, check a live record or repeat the post.
+
+Covered by the isolated source catalog and post/source display tests. Activate
+with an approved idle service restart and a page refresh.
+
 # Pre-submit account merge blockers, December 18, 2026
 
 Saved calls that report an Admin merge field check stopped before submission
@@ -30,33 +73,25 @@ change with an approved idle restart and refresh the page for the sidebar.
 Isolated coverage: ticket chat tests, correction pipeline, source save
 outcomes, reply priority and live-message auto-draft fixtures.
 
-# Temporary OpsHub connector routing, December 18, 2026
+# Official OpsHub connector routing, December 22, 2026
 
-Keep both configured MCPs available. The inventory-selected opshub-context
-owner maps covered work to official `opendoor-opshub` and remaining authorized
-XA gaps to Superdojo `opshub`. Router checks the named dependency, not permissions.
-Native Notes posts and send-and-post escalations wait for the local catalog's
-`whoami` and `call_operation` before dispatch. Draft, verify and recheck
-escalation modes retain hosted readiness. Ordinary Notes still skip preflight;
-Zendesk keeps its own startup and on-demand shared instructions. The other
-connector remains available to the owning workflow for independent operations.
-No browser probe, cross-provider retry or workflow replay is part of startup.
-If a required connector is unavailable, repair that connection before an
-explicit continuation. Never use one connection to bypass a refusal on the other.
+Use only opendoor-opshub for OpsHub. The shared opshub-context skill owns
+operation selection; Router waits for its official catalog, not an alternate
+server. Native drafts retain their existing no-read paths. The Zendesk
+connection, Admin merges, Alfred verification, external scheduling, Agent 360
+and the limited Gumloop pilot stay separate.
 
-After hosted XA note permissions and saved readback are verified, change the
-owning skill mapping and the posting startup dependency together. Keep direct
-legacy receipt paths bound until their own migration is verified.
-
-`opshub_evidence.py` projects only known production MCP envelopes for the
-existing profile, note, escalation and HQI evidence readers. Raw traces keep
-the actual connector and tool names. Preview, partial or mismatched evidence
-cannot confirm an action. Existing local direct readers, bound legacy shortcut
-sessions and the older SDK path still depend on the local connector. Keep its
-configuration separate. Do not remap a stdio client to a hosted URL or replay
-pending actions. Activation of transport changes requires a separately
-authorized restart. Test offline with
-`python3 scripts/safe_checks.py unittest test_opshub_hosted test_app_server test_escalation_latency`.
+Direct reads run in isolated ephemeral read-only scopes, with no model turn.
+Older reader operation labels and stored receipts are compatibility data, not
+external tool names. Never use a second provider on refusal, incomplete
+evidence or an uncertain outcome. Report role-restricted work orders as a gap.
+For explicitly requested new CONTACT notes use flip_note_add, bound to the
+verified caller, final body and an opaque request-specific idempotency key.
+No second confirmation. A draft is not permission. Check Slack delivery before
+using its final link. Retain caller and duplicate checks and durable receipts.
+Generated edits and contact changes still require approval after preview.
+No automatic replay or alternate write on denial or an uncertain result.
+Load backend changes only at an approved idle restart.
 
 # Matched SMS context for Zendesk drafts, December 18, 2026
 

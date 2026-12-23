@@ -53,7 +53,8 @@ class CompletionTests(unittest.TestCase):
                              {'_dry_run':True,'would_execute':{'operation':'CreateCustomerNote','variables':variables}})
         self.adapter.observe(self.draft)
         self.adapter.observe(self.preview)
-        self.snapshot = self.adapter.prepare(response())
+        self.assertIsNone(self.adapter.prepare(response()))
+        self.snapshot = self.adapter.observer.prepare(response())  # historical fixture only
         self.assertIsNotNone(self.snapshot)
         self.calls = []
 
@@ -70,15 +71,27 @@ class CompletionTests(unittest.TestCase):
             return self.search()
         return content({'notes':{'createNote':{'note':{'id':'synthetic-note'}}}})
 
+    def simulate_reviewed(self, snapshot, call, before, done):
+        # Synthetic approval transport exercises the retained journal and receipt
+        # paths only. Production sends old drafts to the checked owner.
+        def reviewed(args, url):
+            before(args, url)
+            data = self.owner.data(call('opendoor-opshub','opshub_execute_mutation',{**args,'confirmed':True}))
+            try:
+                return data['notes']['createNote']['note']['id']
+            except (TypeError,KeyError):
+                return None
+        return self.owner.complete(snapshot, call, reviewed, done)
+
     def test_complete_uses_one_search_one_post_and_returns_actual_receipt(self):
         writes, receipts = [], []
-        result = self.owner.complete(self.snapshot, self.call, lambda args,url:writes.append(args), lambda *args:receipts.append(args))
+        result = self.simulate_reviewed(self.snapshot, self.call, lambda args,url:writes.append(args), lambda *args:receipts.append(args))
         self.assertEqual(len(self.calls), 2)
         self.assertEqual(len(writes), 1)
         self.assertEqual(len(receipts), 1)
         self.assertEqual(result['execution_mode'], 'direct-post-completion')
         posted = self.calls[1][2]
-        self.assertFalse(posted['dry_run'])
+        self.assertTrue(posted['confirmed'])
         self.assertEqual(posted['variables']['contextIdentifier'], 'synthetic-caller')
         self.assertIn('Solution Offered: Escalated to Synthetic Advisor.', posted['variables']['body'])
         self.assertTrue(posted['variables']['body'].endswith(PROPERTY))
@@ -94,26 +107,15 @@ class CompletionTests(unittest.TestCase):
                                    (BODY,url,CUSTOMER)]:
             with self.assertRaises(ValueError):self.adapter.posted_body(original,link,prop)
 
-    def test_adapter_reports_safe_failure_phase_without_connector_payloads(self):
-        for phase in ('connector_access', 'saved_note_check', 'slack_verification', 'note_submission'):
-            with self.subTest(phase=phase), patch.object(escalation_completion.shutil, 'which', return_value='/fixture/codex'), \
-                    patch.object(app_server, 'client_lease') as lease:
-                client = lease.return_value.__enter__.return_value
-                invoke = client.direct_tools.return_value.__enter__.return_value
-                item = self.item()
-                if phase == 'connector_access':
-                    client.direct_tools.side_effect = ValueError('PRIVATE-PAYLOAD')
-                elif phase == 'saved_note_check':
-                    item['post_completion']['body'] += ' Changed body'
-                else:
-                    invoke.side_effect = (ValueError('PRIVATE-PAYLOAD') if phase == 'slack_verification'
-                                          else [self.search(), ValueError('PRIVATE-PAYLOAD')])
-                with self.assertRaises(escalation_completion.CompletionBlocked) as raised:
-                    self.adapter.post(item, lambda *args:None, lambda *args:None)
-                self.assertEqual(raised.exception.phase, phase)
-                self.assertEqual(raised.exception.checked_fallback,
-                                 phase in {'saved_note_check', 'slack_verification'})
-                self.assertNotIn('PRIVATE-PAYLOAD', str(raised.exception))
+    def test_historical_dry_run_cannot_submit_even_under_full_access(self):
+        item=self.item()
+        item['post_completion']['body']+=' altered'
+        with patch.object(app_server,'client_lease') as lease, patch.object(escalation_completion.shutil,'which',return_value='fake'):
+            with self.assertRaises(escalation_completion.CompletionBlocked) as raised:
+                self.adapter.post(item,lambda *a:self.fail('journaled'),lambda *a:self.fail('posted'))
+            self.assertEqual(raised.exception.phase,'saved_note_check')
+            self.assertTrue(raised.exception.checked_fallback)
+            lease.return_value.__enter__.return_value.direct_tools.return_value.__enter__.return_value.assert_not_called()
 
     def test_draft_or_preview_alone_never_establishes_post_readiness(self):
         for events in ([], [self.draft], [self.preview]):
@@ -212,7 +214,7 @@ class CompletionTests(unittest.TestCase):
     def test_stale_body_or_snapshot_does_not_even_search(self):
         for snapshot in ({**self.snapshot,'body':BODY+' edited'}, {**self.snapshot,'created':time.time()-1801},
                          {**self.snapshot,'customer_uuid':'wrong-customer'}, {**self.snapshot,'channel_id':'COTHER'}):
-            with self.assertRaises(ValueError):self.owner.complete(snapshot,self.call,lambda *a:None,lambda *a:None)
+            with self.assertRaises(ValueError):self.simulate_reviewed(snapshot,self.call,lambda *a:None,lambda *a:None)
         self.assertFalse(self.calls)
 
     def prepared_workflow(self, path=None, *, origin='prepare',channel_url=None):
@@ -248,7 +250,7 @@ class CompletionTests(unittest.TestCase):
                 self.assertIn('do not send Slack', query)
                 self.assertEqual(mode, 'post_note')
                 self.assertIsNone(session)
-                return {**self.owner.complete(self.snapshot, self.call, lambda *a:None, lambda *a:None),
+                return {**self.simulate_reviewed(self.snapshot, self.call, lambda *a:None, lambda *a:None),
                         'session_id':'checked-thread'}
             with patch.object(escalation_completion.shutil, 'which', return_value='/fixture/codex'), \
                     patch.object(app_server, 'client_lease') as lease:
@@ -260,7 +262,7 @@ class CompletionTests(unittest.TestCase):
                 self.assertNotIn('saved note could not be completed directly', done['result'])
                 self.assertEqual(len(checked), 1)
                 self.assertEqual(invoke.call_count, 1, 'No direct post after the unmatched search')
-                self.assertEqual(sum(call[0]=='opshub' for call in self.calls), 1)
+                self.assertEqual(sum(call[0]=='opendoor-opshub' for call in self.calls), 1)
                 self.assertEqual(self.finish(flows, first, runner=runner), done, 'Same request is idempotent')
                 reopened = escalations.Workflows(path)
                 self.assertEqual(self.finish(reopened, first, request='stale')['status'], 'needs_input')
@@ -333,7 +335,7 @@ class CompletionTests(unittest.TestCase):
                 self.assertNotIn(url,flows.items[handle]['slack_urls'])
                 def verification(server_name,tool,args):
                     return found if server_name=='codex_apps' else self.call(server_name,tool,args)
-                return {**self.owner.complete(self.snapshot,verification,lambda *a:None,lambda *a:None),
+                return {**self.simulate_reviewed(self.snapshot,verification,lambda *a:None,lambda *a:None),
                         'session_id':'checked-again'}
             done=click('check-2',checked)
             self.assertEqual(seen,[('post_note',None)])
@@ -486,16 +488,17 @@ class CompletionTests(unittest.TestCase):
         self.assertTrue(blocked['post_recovery_required'])
         self.assertNotIn('post_completion_attempt', flows.items[first['workflow_id']])
 
-    def test_failed_write_never_starts_checked_continuation(self):
+    def test_old_preview_never_grants_post_even_with_exact_sent_link(self):
         flows, first = self.prepared_workflow()
         with patch.object(escalation_completion.shutil, 'which', return_value='/fixture/codex'), \
                 patch.object(app_server, 'client_lease') as lease:
-            invoke = lease.return_value.__enter__.return_value.direct_tools.return_value.__enter__.return_value
-            invoke.side_effect = [self.search(), TimeoutError('Synthetic lost write response')]
-            blocked = self.finish(flows, first)
-        self.assertTrue(blocked['post_recovery_required'])
-        self.assertEqual(invoke.call_count, 2)
-        self.assertEqual(flows.items[first['workflow_id']]['post_completion_attempt']['state'], 'submitting')
+            client=lease.return_value.__enter__.return_value
+            invoke = client.direct_tools.return_value.__enter__.return_value
+            invoke.return_value = self.search()
+            self.finish(flows,first,runner=lambda *a: {'status':'needs_input','result':'Review this note?'})
+            self.assertEqual(invoke.call_count,1)
+            self.assertEqual(client.direct_tools.call_args.args[1],{('codex_apps','slack.slack_search_public_and_private')})
+            self.assertNotIn('post_completion_attempt',flows.items[first['workflow_id']])
 
     def test_button_and_typed_post_keep_original_case_through_server_fallback(self):
         for action in ('post_note', 'reply'):
@@ -512,7 +515,7 @@ class CompletionTests(unittest.TestCase):
                 server._chat_history.finish(unrelated_id, {'status':'finished', 'workflow_id':'other-workflow',
                                                         'result':'Unrelated unsent work.'})
                 unrelated = copy.deepcopy(server._chat_history.items[unrelated_id])
-                completed = {**self.owner.complete(self.snapshot, self.call, lambda *a:None, lambda *a:None),
+                completed = {**self.simulate_reviewed(self.snapshot, self.call, lambda *a:None, lambda *a:None),
                              'thread_id':'checked-thread'}
                 with patch.object(server, '_escalation_workflows', flows), \
                         patch.object(server, 'workflow_source_revision', return_value='synthetic-revision'), \
@@ -542,18 +545,18 @@ class CompletionTests(unittest.TestCase):
             flows, first = self.prepared_workflow(path)
             def direct(item,before,confirmed):
                 def invoke(namespace,tool,args):
-                    if namespace=='opshub':
+                    if namespace=='opendoor-opshub':
                         saved=json.loads(path.read_text())['items'][first['workflow_id']]
                         self.assertEqual(saved['post_completion_attempt']['state'],'submitting')
                     return self.call(namespace,tool,args)
-                return self.owner.complete(item['post_completion'],invoke,before,confirmed)
+                return self.simulate_reviewed(item['post_completion'],invoke,before,confirmed)
             with patch.object(self.adapter,'post',side_effect=direct):
                 done=self.finish(flows,first)
             self.assertEqual(done['workflow']['stage'],'complete')
             reopened=escalations.Workflows(path)
             duplicate=self.finish(reopened,first,request='another-post')
             self.assertEqual(duplicate['status'],'error')
-            self.assertEqual(sum(call[0]=='opshub' for call in self.calls),1)
+            self.assertEqual(sum(call[0]=='opendoor-opshub' for call in self.calls),1)
             self.assertNotIn('SYNTHETIC-OPERATOR',json.dumps(done))
             saved=json.loads(path.read_text())
             saved['items'][first['workflow_id']]['running']=True
@@ -569,7 +572,7 @@ class CompletionTests(unittest.TestCase):
                     self.calls.append((namespace,tool,copy.deepcopy(args)))
                     if namespace=='codex_apps':return self.search()
                     raise TimeoutError()
-                return self.owner.complete(item['post_completion'],invoke,before,confirmed)
+                return self.simulate_reviewed(item['post_completion'],invoke,before,confirmed)
             with patch.object(self.adapter,'post',side_effect=uncertain) as post:
                 done=self.finish(flows,first)
                 self.assertNotEqual(done['workflow']['stage'],'complete')
@@ -648,8 +651,8 @@ class CompletionTests(unittest.TestCase):
             def invoke(namespace,tool,args):
                 calls.append(tool)
                 return self.search() if namespace=='codex_apps' else content(value)
-            with self.assertRaises(ValueError):self.owner.complete(self.snapshot,invoke,lambda *a:None,lambda *a:self.fail('No receipt'))
-            self.assertEqual(calls.count('call_operation'),1)
+            with self.assertRaises(ValueError):self.simulate_reviewed(self.snapshot,invoke,lambda *a:None,lambda *a:self.fail('No receipt'))
+            self.assertEqual(calls.count('opshub_execute_mutation'),1)
 
 
 if __name__ == '__main__':

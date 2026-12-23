@@ -11,7 +11,8 @@ import re
 import threading
 import time
 
-from zendesk_review import ReadClient, ReviewUnavailable, ReviewSignInRequired, decode_result, ticket_id
+from hosted_opshub import ReadClient
+from zendesk_review import ReviewUnavailable, ReviewSignInRequired, decode_result, ticket_id
 
 
 def _message_error_text(result):
@@ -108,7 +109,7 @@ def _complete(value):
 
 class MessageReadClient(ReadClient):
     def __init__(self, config_path=None, timeout=25):
-        super().__init__(config_path, timeout, server_name='opshub')
+        super().__init__(config_path, timeout)
 
     def call(self, name, arguments):
         allowed = False

@@ -789,6 +789,73 @@ class SourceSaveTests(unittest.TestCase):
         self.assertTrue(done['workflow']['posted_note'])
         self.assertTrue(done['workflow']['slack_url'])
 
+    def call_post_warning(self):
+        from test_note_receipts import NOTE, item
+        receipt = server.note_receipts.from_item(item())
+        return {'id':'synthetic-post', 'route':'xa-notes', 'state':'finished',
+            'notesChatId':'synthetic-session', 'notesCallId':'synthetic-call',
+            'query':'202-555-0123\nSeller called about next steps. Answered their question. Post it.',
+            'data':{'route':'xa-notes', 'status':'finished', 'task_post_requested':True,
+                'notes_chat':{'id':'synthetic-session', 'call_id':'synthetic-call', 'attention':False},
+                'result':NOTE + '\nPosted to OpsHub.', 'post_status':'posted', 'post_receipt':receipt,
+                'post_link':receipt['customer_url'], 'note_receipts':[receipt.copy()],
+                'instruction_refresh_pending':True, 'correction_save':{'status':'blocked',
+                    'paths':[str(self.sources['xa-notes'])], 'source_verified':False,
+                    'model_edit_observed':False, 'message':'Source changes cannot be attributed to this completed, authorized correction.'}}}
+
+    def test_call_post_after_instruction_refresh_separates_warning_once_receipt_is_bound(self):
+        row = self.call_post_warning()
+        server._notes_chat.prepare('synthetic-revision', lambda _: {
+            'status':'finished', 'result':'Ready when you are.', 'thread_id':'synthetic-thread'})
+        state = server._notes_chat.public()
+        native = {'status':'error', 'source_refresh_required':True, 'recovery_required':True,
+            'thread_id':'synthetic-thread', 'result':row['data']['result'],
+            'note_receipts':row['data']['note_receipts'], 'correction_save':row['data']['correction_save']}
+        with patch.object(server, 'owning_source_catalog', side_effect=self.catalog), \
+                patch.object(server, 'notes_revision', return_value='synthetic-revision'), \
+                patch.object(server, 'run_owned_project', return_value=native) as model:
+            result = server.execute_notes_chat(row['query'], {'notes_chat_id':state['id'],
+                'notes_call_id':state['call_id'], 'notes_action':'new_call', 'request_id':row['id']})
+        model.assert_called_once()
+        self.assertEqual(result['status'], 'finished')
+        self.assertEqual(result['post_receipt'], row['data']['post_receipt'])
+        self.assertEqual(result['post_status'], 'posted')
+        self.assertTrue(result['instruction_refresh_pending'])
+        self.assertFalse(result['notes_chat']['attention'])
+        self.assertNotIn('correction_save', result)
+        self.assertEqual(result['source_observation']['original_warning'], native['correction_save'])
+
+    def test_call_post_history_requires_bound_receipt_and_independent_verified_sources(self):
+        row = self.call_post_warning()
+        original = copy.deepcopy(row)
+        with patch.object(server, 'owning_source_catalog', side_effect=self.catalog), \
+                patch.object(server, 'run_project', side_effect=AssertionError('No model action')), \
+                patch.object(server.note_status.client, 'call', side_effect=AssertionError('No live lookup')):
+            projected = server.history_source_observation(row)
+            self.assertNotIn('correction_save', projected)
+            self.assertEqual(projected['source_observation']['kind'], 'independent_update')
+            self.assertEqual(projected['source_observation']['original_warning'], row['data']['correction_save'])
+            self.assertEqual(row, original)
+            for change in ({'state':'running'}, {'notesCallId':'other'}, {'notesChatId':'other'},
+                           {'query':'Save this correction and post it'}, {'query':'Post the corrected note'},
+                           {'query':'Seller called. Post it and save this for future calls.'}):
+                self.assertIs(server.history_source_observation({**row, **change}), row['data'])
+            data = row['data']
+            for change in ({'post_receipt':None}, {'post_status':'unconfirmed'}, {'post_link':'other'},
+                    {'task_post_requested':False}, {'note_receipts':[]}, {'result':data['result'].replace('Seller','Buyer')},
+                    {'note_receipts':[dict(data['post_receipt'], note_id='another')]},
+                    {'note_receipts':data['note_receipts'] * 2}, {'status':'partial'}, {'needs_input':True},
+                    {'note_correction':{'state':'unresolved'}}, {'blockers':['pending']}, {'recovery_required':True},
+                    {'source_refresh_required':True}, {'response_kind':'maintenance'},
+                    {'correction_save':dict(data['correction_save'], model_edit_observed=True)},
+                    {'correction_save':dict(data['correction_save'], message='Different failure')},
+                    {'correction_save':dict(data['correction_save'], paths=['unregistered'])}):
+                with self.subTest(change=change):
+                    changed = {**data, **change}
+                    self.assertIs(server.history_source_observation({**row, 'data':changed}), changed)
+            self.sources['xa-notes'].write_text('Unreconciled local edit.')
+            self.assertIs(server.history_source_observation(row), data)
+
     def saved_post_source_warning(self):
         from test_note_receipts import BODY
         slack = 'https://example.slack.com/archives/CSYNTHETIC/p1234567890123456'

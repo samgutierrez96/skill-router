@@ -35,6 +35,16 @@ const server=createServer(async(req,res)=>{
         review_conversation_key:'notes:original-call',post_status:'posted',
         post_receipt:{note_id:'synthetic-note',customer_url:'https://opshub.apps.opendoor.com/customers/synthetic'},
         note_correction:{state:'posted',posted:true,message:'Synthetic exact note posted and verified.'}};
+      if (payload.query === 'Delete the posted OpsHub note') {
+        const question='Confirm this deletion within 10 minutes?\n- Confirm note deletion\n- Cancel note deletion';
+        data={status:'finished',route:'xa-notes',response_kind:'note_action',notes_chat:call,
+          result:'Preview only: deletion. Nothing changed.\nCurrent note:\nSynthetic saved note.\n\n'+question,
+          needs_input:true,input_question:question,note_preview:{key:'synthetic'}};
+      } else if (payload.query === 'Confirm note deletion') {
+        data={status:'finished',route:'xa-notes',response_kind:'note_action',notes_chat:call,
+          note_action:'deleted',note_deletion:{note_id:'synthetic-note',customer_url:'https://opshub.apps.opendoor.com/customers/synthetic'},
+          result:'Deleted OpsHub note #synthetic-note and verified its removal.'};
+      }
       runs.push({id:payload.request_id,route:'xa-notes',state:'finished',query:payload.query,
         createdAt:Date.now(),updatedAt:Date.now(),data});
     }
@@ -79,6 +89,22 @@ try{
   assert.equal(await page.evaluate(()=>conversationRows().length),1);
   await page.reload();await page.waitForFunction(()=>requestRuns().has('failed'));
   assert.equal(calls.length,2,'Reload after editing never replays it');
+  await page.evaluate(id=>showRequest(id),calls[1].request_id);
+  await page.locator('#query').fill('Delete the posted OpsHub note');
+  await page.locator('#query').press('Enter');
+  const confirm = page.getByRole('button',{name:'Confirm note deletion',exact:true});
+  await confirm.waitFor({timeout:4000});
+  assert.ok(await page.getByText(/Current note:.*Synthetic saved note/s).first().isVisible());
+  assert.equal(calls.length,3);
+  assert.equal(calls[2].chat_binding.request_id,calls[1].request_id);
+  await confirm.click({timeout:3000});
+  await page.waitForFunction(()=>!runInFlight);
+  assert.equal(calls.length,4);
+  assert.equal(calls[3].query,'Confirm note deletion');
+  assert.equal(calls[3].chat_binding.request_id,calls[2].request_id);
+  assert.deepEqual(calls[3].notes_chat_context,{id:call.id,call_id:call.call_id,action:'follow_up'});
+  await page.reload();await page.waitForFunction(()=>requestRuns().has('failed'));
+  assert.equal(calls.length,4,'No replay after a deletion');
   assert.deepEqual(errors,[]);
   console.log('PASS: failed saved-note identity, unrelated active caller, exact post wording, one sidebar row before/during/after submit and reload; no live actions.');
 }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}

@@ -7,7 +7,8 @@ import atexit
 import json
 import re
 
-from zendesk_review import ReadClient, ReviewUnavailable, decode_result
+from hosted_opshub import ReadClient
+from zendesk_review import ReviewUnavailable, decode_result
 
 
 OPERATIONS = {
@@ -49,7 +50,7 @@ def validate(name, arguments):
 
 class RecordReadClient(ReadClient):
     def __init__(self):
-        super().__init__(server_name='opshub')
+        super().__init__()
 
     def call(self, name, arguments):
         # Validate again at the actual transport boundary, before connection.

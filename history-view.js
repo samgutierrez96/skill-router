@@ -801,6 +801,8 @@
     });
     if (!source) return null;
     const after = members.slice(members.indexOf(source)+1);
+    if (after.some(item => item.data?.note_deletion?.note_id === source.data.post_receipt.note_id
+      && item.data.note_deletion.customer_url === source.data.post_receipt.customer_url)) return null;
     const earlier = after.some(item => item.data?.note_correction && item.data.note_correction.state !== 'posted'
       || item.data?.draft_edit_draft || /Property Address:/.test(item.data?.result || '')
         && item.data.result !== source.data.result);
@@ -832,6 +834,13 @@
   function noteWorkflowChecks(row) {
     if (!['notes','escalations','verifications','merges'].includes(row.category)) return [];
     const data = row.run?.data || {};
+    if (data.response_kind === 'note_action') {
+      if (data.note_action === 'deleted' && data.note_deletion?.note_id)
+        return [{action:'note-deleted', label:'OpsHub note deleted'}];
+      if (data.note_action === 'updated' && data.note_receipts?.length === 1)
+        return [{action:'note', label:'OpsHub note updated'}];
+      return [];
+    }
     const observation = noteObservation(row.run);
     if (observation?.state === 'confirmed') {
       const source = [...(row.runs || [])].filter(run => run.id !== row.run.id && run.data?.response_kind !== 'local_completion')
@@ -1100,6 +1109,7 @@
   }
   function canCheckNoteStatus(run, runs = [], preferences = {}) {
     const data = run?.data || {};
+    if (data.response_kind === 'note_action') return false;
     if (settledEscalationSourceSave({route:run?.route,...data})) return false;
     if (data.request_started === false && data.recovery_action === 'new_call') return false;
     const handledTarget = handledNoteTarget(run, runs, preferences);

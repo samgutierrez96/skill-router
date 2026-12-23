@@ -39,8 +39,7 @@ PERMISSIONS_PATH = Path(os.environ.get('SKILL_ROUTER_STATE_DIR', Path(__file__).
 CHECKPOINT_WRAP_UP_SECONDS = 8
 MCP_READY_TIMEOUT_SECONDS = 20
 MCP_READY_POLL_SECONDS = .1
-SUPERDOJO_OPSHUB = 'opshub'
-SUPERDOJO_NOTE_TOOLS = frozenset({'call_operation', 'whoami'})
+HOSTED_NOTE_TOOLS = frozenset({'opshub_execute_action', 'flip_note_add'})
 BROWSER_IDLE_RECONNECT_SECONDS = 15 * 60
 
 
@@ -358,7 +357,7 @@ class AppServer:
             return True
         self.close()
         self._events = queue.Queue()
-        command = [self.binary, "app-server", "--stdio"]
+        command = [self.binary, "app-server", "--stdio", "-c", "mcp_servers.opshub.enabled=false"]
         for name, url in self._isolated_mcp_endpoints.items():
             # Explicit pilot instance only. Never edit shared client settings,
             # production routing, permissions or an operational worker.
@@ -447,8 +446,8 @@ class AppServer:
         state, tools = self._mcp_readiness(thread_id, server_name, timeout=timeout, cancel_event=cancel_event)
         # Check the selected connector's own catalog, not a same-named tool
         # on another server. No side effects, login probes or permission claims.
-        if state == 'ready' and server_name == SUPERDOJO_OPSHUB:
-            if not SUPERDOJO_NOTE_TOOLS.issubset(tools):
+        if state == 'ready' and server_name == HOSTED_OPSHUB:
+            if not HOSTED_NOTE_TOOLS.issubset(tools):
                 return 'missing_note_tools'
         return state
 
@@ -483,7 +482,7 @@ class AppServer:
                 return 'readiness_unavailable', None
             for row in matches:
                 state = row.get('runtimeStatus')
-                if server_name in (SUPERDOJO_OPSHUB, HOSTED_OPSHUB) and state == 'authenticationRequired':
+                if server_name == HOSTED_OPSHUB and state == 'authenticationRequired':
                     return 'authentication_required', None
                 if state == 'connected' and isinstance(row.get('tools'), dict) and row['tools']:
                     return 'ready', row['tools']
@@ -657,10 +656,8 @@ class AppServer:
                             'turn_submitted':False, 'recovery_required':False,
                             'thread_id':thread_id, 'stdout':'\n'.join(lines),
                             'runtime_details':meta, 'runtime_timing':timing}
-                if ready_mcp in (SUPERDOJO_OPSHUB, HOSTED_OPSHUB):
-                    # Keep both servers available. A hosted catalog cannot satisfy
-                    # a local note dependency (or vice versa).
-                    label = 'Superdojo (opshub)' if ready_mcp == SUPERDOJO_OPSHUB else 'official OpsHub (opendoor-opshub)'
+                if ready_mcp == HOSTED_OPSHUB:
+                    label = 'official OpsHub (opendoor-opshub)'
                     meta['opshub_server'] = ready_mcp
                     ready_started = milliseconds()
                     emit({'type':'runtime.connector_wait'})
@@ -673,7 +670,7 @@ class AppServer:
                     if readiness != 'ready':
                         message = {
                             'authentication_required':f'Sign in to {label} before continuing.',
-                            'missing_note_tools':'Superdojo (opshub) is missing required note tools. Check whoami and call_operation.',
+                            'missing_note_tools':'Official OpsHub is missing the caller lookup or direct note tool.',
                             'startup_timeout':f'{label} did not become ready before the connection check timed out.',
                             'connection_failed':f'The {label} connection failed or is disabled in this Router session.',
                             'readiness_unavailable':f'Router could not verify the {label} connection in this session.',

@@ -9,7 +9,8 @@ import time
 
 import note_receipts
 from notes_corrections import body as note_body
-from zendesk_review import ReadClient, ReviewUnavailable, decode_result
+from hosted_opshub import ReadClient
+from zendesk_review import ReviewUnavailable, decode_result
 
 
 def newest_contact_notes(customer):
@@ -19,18 +20,7 @@ def newest_contact_notes(customer):
 
 class NoteReadClient(ReadClient):
     def __init__(self, config_path=None, timeout=5):
-        super().__init__(config_path, timeout, server_name='opshub')
-
-    def _rpc(self, method, params):
-        # The configured launcher can need longer for a cold connection than
-        # the actual note read. Keep warm reads short without aborting startup.
-        read_timeout = self.timeout
-        if method == 'initialize':
-            self.timeout = max(25, read_timeout)
-        try:
-            return super()._rpc(method, params)
-        finally:
-            self.timeout = read_timeout
+        super().__init__(config_path, timeout)
 
     def call(self, name, arguments):
         # A closed operation AND variable shape, checked before any connection.

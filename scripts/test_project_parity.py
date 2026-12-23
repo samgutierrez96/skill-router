@@ -71,7 +71,7 @@ class ProjectParityTests(unittest.TestCase):
             with self.subTest(query=query), patch.object(server,'run_owned_project',
                     return_value={'status':'finished','result':'Synthetic draft'}) as native:
                 server.execute_with_codex(query,'xa-notes',query=query)
-                self.assertEqual(native.call_args.kwargs.get('ready_mcp'), 'opshub' if required else None)
+                self.assertEqual(native.call_args.kwargs.get('ready_mcp'), 'opendoor-opshub' if required else None)
                 self.assertEqual(native.call_args.kwargs.get('reasoning_effort'), 'low')
 
     def test_unrecognized_dictation_defaults_to_xa_note(self):

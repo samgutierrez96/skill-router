@@ -36,7 +36,7 @@ class EscalationLatencyTests(unittest.TestCase):
             self.assertIsNone(initial.kwargs['resume_thread'])
             self.assertTrue(initial.kwargs['attach_source'])
             self.assertEqual(initial.kwargs['reasoning_effort'], 'low')
-            self.assertEqual(initial.kwargs.get('ready_mcp'), 'opshub')
+            self.assertEqual(initial.kwargs.get('ready_mcp'), 'opendoor-opshub')
             self.assertTrue(initial.kwargs['project_native'])
             self.assertNotIn('native_refresh_sources', initial.kwargs)
             self.assertNotIn('adapter_context', initial.kwargs)
@@ -55,7 +55,7 @@ class EscalationLatencyTests(unittest.TestCase):
             self.assertEqual(continued.args[0], answer)
             self.assertEqual(continued.kwargs['resume_thread'], 'synthetic-escalation')
             self.assertEqual(continued.kwargs['reasoning_effort'], 'low')
-            self.assertEqual(continued.kwargs.get('ready_mcp'), 'opshub')
+            self.assertEqual(continued.kwargs.get('ready_mcp'), 'opendoor-opshub')
             self.assertFalse(continued.kwargs.get('attach_source', False))
             self.assertNotIn('native_refresh_sources', continued.kwargs)
             self.assertNotIn('posted_note', second['workflow'])
@@ -94,8 +94,8 @@ class EscalationLatencyTests(unittest.TestCase):
                 response = self.execute(query, request_id=f'wait-answer-{index}',
                     workflow_id=first['workflow_id'], workflow_action=action)
                 self.assertEqual(run.call_count, 2, 'One checked turn per explicit request only')
-                self.assertEqual(run.call_args_list[0].kwargs['ready_mcp'], 'opshub')
-                expected = 'opendoor-opshub' if action in {'draft', 'verify', 'recheck'} else 'opshub'
+                self.assertEqual(run.call_args_list[0].kwargs['ready_mcp'], 'opendoor-opshub')
+                expected = 'opendoor-opshub'
                 self.assertEqual(run.call_args_list[1].kwargs['ready_mcp'], expected)
                 self.assertEqual(run.call_args.kwargs['resume_thread'],
                                  None if action == 'verify' else 'native-session-one')
@@ -120,7 +120,7 @@ class EscalationLatencyTests(unittest.TestCase):
             self.assertEqual(run.call_args.args[0], 'Synthetic draft only.')
             self.assertEqual(run.call_args.kwargs.get('ready_mcp'), 'opendoor-opshub')
             server.execute_with_codex('Synthetic caller, escalate to Alex Example.', 'xa-quick-slack')
-            self.assertEqual(run.call_args.kwargs.get('ready_mcp'), 'opshub')
+            self.assertEqual(run.call_args.kwargs.get('ready_mcp'), 'opendoor-opshub')
             server.execute_with_codex('Synthetic Zendesk request.', 'zendesk')
             self.assertEqual(run.call_args.kwargs.get('ready_mcp'), 'zendesk')
             self.assertNotIn('reasoning_effort', run.call_args.kwargs)

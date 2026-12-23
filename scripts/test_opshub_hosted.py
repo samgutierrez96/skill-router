@@ -27,6 +27,42 @@ class HostedEvidenceTests(unittest.TestCase):
         self.assertEqual(value['trace'][0]['server'],'opendoor-opshub')
         self.assertNotIn('Synthetic note',json.dumps(value['trace']))
 
+    def test_confirmed_generated_contact_create_matches_direct_receipt(self):
+        variables = {k: self.args[k] for k in ('contextType','contextIdentifier','body')}
+        args = {'id':'create-customer-note', 'variables':variables, 'confirmed':True}
+        data = {'notes':{'createNote':{'note':{'id':'one'}}}}
+        direct = parsed('flip_note_add',self.args,{'id':'one'})
+        value = parsed('opshub_execute_mutation',args,data)
+        for key in ('note_receipts','note_bodies','escalation_evidence'):
+            self.assertEqual(value[key], direct[key])
+        self.assertEqual(value['trace'][0]['tool'],'opshub_execute_mutation')
+        self.assertEqual(value['trace'][0]['server'],'opendoor-opshub')
+        self.assertFalse(value['note_updates'])
+        self.assertNotIn(variables['body'],json.dumps(value['trace']))
+
+    def test_generated_create_rejects_preview_failure_and_target_conflict(self):
+        variables = {k: self.args[k] for k in ('contextType','contextIdentifier','body')}
+        args = {'id':'create-customer-note','variables':variables,'confirmed':True}
+        def result(**changes):
+            return {'notes':{'createNote':{'note':{'id':'one',**changes}}}}
+        for confirmation in (False, None, 'true', 1):
+            value = parsed('opshub_execute_mutation',{**args,'confirmed':confirmation},result())
+            self.assertFalse(value['note_receipts'])
+            self.assertNotIn('note_targets',value['escalation_evidence'])
+        for invalid in [result(id=''),result(contextIdentifier='caller-2'),result(body='other'),
+                        result(contextType='WEB_FLIP'),{**result(),'nothingChanged':True},
+                        {**result(),'status':'preview_only'},{**result(),'errors':['denied']},
+                        {'notes':{'createNote':{'note':None}}},None]:
+            value = parsed('opshub_execute_mutation',args,invalid)
+            self.assertFalse(value['note_receipts'])
+            self.assertFalse(value['escalation_evidence']['posted_notes'])
+            self.assertEqual(len(value['escalation_evidence']['note_targets']),1)
+        for options in ({'environment':'staging'},{'status':'failed'},{'server':'other'}):
+            self.assertFalse(parsed('opshub_execute_mutation',args,result(),**options)['note_receipts'])
+        self.assertFalse(parsed('opshub_execute_action',args,result())['note_receipts'])
+        other = {**args,'variables':{**variables,'contextType':'WEB_FLIP'}}
+        self.assertFalse(parsed('opshub_execute_mutation',other,result())['note_receipts'])
+
     def test_failed_attempt_retains_target_without_receipt(self):
         value = parsed('flip_note_add',self.args,{'id':'one'},status='failed')
         self.assertFalse(value['note_receipts'])

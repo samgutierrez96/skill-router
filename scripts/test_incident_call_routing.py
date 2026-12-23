@@ -63,7 +63,7 @@ class IncidentCallRoutingTests(unittest.TestCase):
                                             if row['id'] == 'xa-notes'))
         self.assertEqual(run.call_args.args[2], source)
         self.assertTrue(run.call_args.kwargs['project_native'])
-        self.assertEqual(run.call_args.kwargs.get('ready_mcp'), 'opshub')
+        self.assertEqual(run.call_args.kwargs.get('ready_mcp'), 'opendoor-opshub')
 
     def test_http_auto_dispatch_keeps_exact_request_in_owning_notes_workflow(self):
         query = CALL + ' post i t'

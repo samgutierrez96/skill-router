@@ -43,7 +43,9 @@ class Completion:
         return None  # Preparation is never an external-action checkpoint.
 
     def prepare(self, response):
-        return self.observer.prepare(response) if self.observer else None
+        # No draft can preview the final sent-message permalink. New work
+        # goes through the approval-aware owner, not the old draft shortcut.
+        return None
 
     def posted_body(self, body, slack_url, property_url):
         """Use the verified owner's pure formatter; never start completion."""
@@ -131,32 +133,29 @@ class Completion:
         return {'status':'searched','candidates':sorted(links)},collector.receipt()
 
     def post(self, item, before_write, confirmed):
-        started = time.perf_counter()
-        binary = os.environ.get('SKILL_ROUTER_CODEX_BIN') or shutil.which('codex')
-        if not binary:
-            raise ValueError('The connector runtime is unavailable. Nothing was posted.')
+        # Historical draft snapshots are never authorization for a final
+        # body with a different permalink. Verify only Slack, then make
+        # the owner recheck the current case and preview before submission.
         cancel = getattr(request_context, 'cancel_event', None)
-        allowed = {('codex_apps','slack.slack_search_public_and_private'), ('opshub','call_operation')}
+        binary = os.environ.get('SKILL_ROUTER_CODEX_BIN') or shutil.which('codex')
+        if not binary or cancel and cancel.is_set():
+            raise CompletionBlocked('connector_access')
         phase = 'connector_access'
         try:
             with app_server.client_lease(binary, self.workspace, cancel_event=cancel) as client:
-                if client is None:
-                    raise ValueError('Stopped before connector access.')
+                allowed = {('codex_apps','slack.slack_search_public_and_private')}
                 with client.direct_tools(item['session_id'], allowed, cancel, wait_for_startup=True) as call:
                     phase = 'saved_note_check'
-                    def invoke(server, tool, arguments):
+                    def lookup(server, tool, args):
                         nonlocal phase
-                        phase = 'slack_verification' if server == 'codex_apps' else 'note_submission'
-                        return call(server, tool, arguments)
-                    response = self.owner.complete(item['post_completion'], invoke, before_write, confirmed)
+                        phase = 'slack_verification'
+                        return call(server, tool, args)
+                    def require_preview(*_):
+                        raise CompletionBlocked('saved_note_check', checked_fallback=True)
+                    self.owner.complete(item['post_completion'],lookup,require_preview,require_preview)
         except Exception as error:
-            # A pending catalog isn't an access denial. Only the typed discovery
-            # failure before entering direct_tools can take the checked path.
-            if phase == 'connector_access' and isinstance(error, app_server.DirectToolsNotReady):
+            if isinstance(error,app_server.DirectToolsNotReady):
                 phase = 'connector_discovery'
-            raise CompletionBlocked(phase, checked_fallback=(
-                phase in {'connector_discovery', 'saved_note_check', 'slack_verification'}
-                and not (cancel is not None and cancel.is_set()))) from None
-        response['durationMs'] = round((time.perf_counter() - started) * 1000)
-        response['runtime_timing'] = {'completed_ms':response['durationMs'], 'model_turns':0}
-        return response
+            raise CompletionBlocked(phase,checked_fallback=phase!='connector_access'
+                and not (cancel and cancel.is_set())) from None
+        raise CompletionBlocked('saved_note_check')

@@ -2,14 +2,16 @@
 import json
 
 HOSTED = 'opendoor-opshub'
-MUTATIONS = {'update-customer-note': 'UpdateCustomerNote',
+MUTATIONS = {'create-customer-note': 'CreateCustomerNote',
+             'update-customer-note': 'UpdateCustomerNote',
              'start-triage-process': 'StartTriageProcess'}
 PROFILES = ('get-customer', 'get-respond-to-sms-customer')
 
 
 def _failed(value):
     return (not isinstance(value, dict) or value.get('ok') is False
-            or value.get('status') in ('preview', 'failed', 'error', 'rejected', 'needs_input')
+            or value.get('nothingChanged')
+            or value.get('status') in ('preview', 'preview_only', 'failed', 'error', 'rejected', 'needs_input')
             or any(value.get(k) for k in ('error', 'errors', 'isError', 'preview', 'truncated',
                                           '_error', '_dry_run', 'dry_run', 'gate', 'sessionExpired')))
 
@@ -56,6 +58,14 @@ def for_readers(item):
     elif tool == 'flip_note_search' and data and isinstance(data.get('notes'), list):
         operation, variables = 'SearchFlipNotes', args
         data = {'notes': {'searchNotes': {'notes': data['notes']}}}
+    elif (tool == 'opshub_execute_action' and args.get('id') in ('search-acq-notes','search-customer-notes')
+          and isinstance(variables, dict) and variables.get('contextType') == 'CONTACT'
+          and isinstance(variables.get('contextIdentifiers'), list) and data):
+        operation = 'SearchAcqNotes'
+    elif (tool == 'opshub_execute_action' and args.get('id') == 'search-customers'
+          and isinstance(variables, dict) and isinstance(variables.get('queryString'), str) and data):
+        return {**item, 'server':'opshub', 'tool':'list_customers',
+                'result':{'content':[{'type':'text','text':json.dumps(data)}]}}
     elif (tool == 'opshub_execute_action' and args.get('id') in PROFILES
           and isinstance(variables, dict) and isinstance(variables.get('uuid'), str)):
         operation = 'GetRespondToSmsCustomer'
@@ -63,6 +73,15 @@ def for_readers(item):
           and isinstance(args.get('id'), str) and args['id'] in MUTATIONS
           and isinstance(variables, dict)):
         operation = MUTATIONS[args['id']]
+        if operation == 'CreateCustomerNote':
+            # As with the direct append, retain an attempted CONTACT target on
+            # failure. Only a matching returned note can prove the write.
+            variables = {k: variables.get(k) for k in ('contextType', 'contextIdentifier', 'body')}
+            notes = data.get('notes') if data else None
+            create = notes.get('createNote') if not _failed(notes) else None
+            note = create.get('note') if not _failed(create) else None
+            if _failed(note) or any(k in note and note[k] != v for k, v in variables.items()):
+                data = None
     else:
         return item
     result = ({'content': [{'type': 'text', 'text': json.dumps(data)}]}

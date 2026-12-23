@@ -16,7 +16,7 @@ ORIGIN = 'https://opshub.apps.opendoor.com'
 VOCABULARY = 'skills/opshub-context/references/transaction-status.json'
 TOKEN = re.compile(r'[a-zA-Z0-9-]{1,100}')
 PROPERTY = re.compile(re.escape(ORIGIN) + r'/property/([a-zA-Z0-9-]+)(?:/flip/[a-zA-Z0-9-]+(?:/(?:acquisition|resale|reno|hold|seller-listings))?)?')
-OPERATIONS = {'GetPrimaryFlipForAddress': 'addressId', 'GetFlip': 'id',
+OPERATIONS = {'GetPrimaryFlipForAddress': 'addressId', 'ListFlipsForAddress': 'addressId',
               'ListRankedFlipsByAddress': 'addressToken',
               'GetAcqOfferByFlipToken': 'flipToken', 'GetAcqSellDirectOffer': 'offerId',
               'GetResaleListing': 'flipToken'}
@@ -32,7 +32,7 @@ class StageClient(links.LinkReadClient):
         if operation not in OPERATIONS or not isinstance(value, str) or not TOKEN.fullmatch(value):
             raise ValueError('Invalid stage read.')
         variables = {OPERATIONS[operation]: value}
-        if operation in ('GetPrimaryFlipForAddress', 'GetFlip'):
+        if operation == 'GetPrimaryFlipForAddress':
             variables = {'input': variables}
         args = {'operation_name': operation, 'variables': variables, 'dry_run': True}
         with self.lock:
@@ -137,11 +137,12 @@ def primary_transaction(client, address_id, address):
             or links._address_key(parts) != links._address_key(links.split_address(address))
             or actual.get('unitNumber') and str(actual['unitNumber']).lower() not in parts[0].lower().split()):
         raise Gap('The saved address does not match the current property.')
-    flip = _read(client, 'GetFlip', token, 'flip')
-    if (not isinstance(flip, dict) or flip.get('id') != token or links._at(flip, 'property', 'addressId') != address_id
-            or flip.get('hasQualifiedAcquisitionLead') is not True):
+    rows = _read(client, 'ListFlipsForAddress', address_id, 'rows')
+    current = [r for r in rows if r.get('id') == token]
+    if (len(current) != 1 or current[0].get('hasQualifiedAcquisitionLead') is not True
+            or links._at(current[0], 'property','addressId') != address_id):
         raise Gap('The current transaction did not verify as qualified for this property.')
-    return address_id, token, flip.get('state')
+    return address_id, token, current[0].get('state')
 
 
 def ranked_transaction(client, address, saved_id):
@@ -168,12 +169,7 @@ def ranked_transaction(client, address, saved_id):
 def observe(client, target, rules):
     address, saved_id, customer = target
     if saved_id:
-        try:
-            address_id, token, state = primary_transaction(client, saved_id, address)
-        except ReviewUnavailable:
-            # Older catalogs lack the primary navigation operations. Do not
-            # fall back on a mismatch, negative qualification or ambiguity.
-            address_id, token, state = ranked_transaction(client, address, saved_id)
+        address_id, token, state = primary_transaction(client, saved_id, address)
     else:
         address_id, token, state = ranked_transaction(client, address, saved_id)
     state = rules['navigation_states'].get(state, state)

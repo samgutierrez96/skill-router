@@ -8,7 +8,8 @@ return an explicit blocker instead of a guessed link.
 """
 import re
 
-from zendesk_review import ReadClient, ReviewUnavailable, decode_result
+from hosted_opshub import ReadClient
+from zendesk_review import ReviewUnavailable, decode_result
 
 
 def _uuid(value):
@@ -96,7 +97,7 @@ def side_from_engagements(engagements):
 
 class LinkReadClient(ReadClient):
     def __init__(self, config_path=None, timeout=20):
-        super().__init__(config_path, timeout, server_name='opshub')
+        super().__init__(config_path, timeout)
 
     def call(self, name, arguments):
         allowed = False
@@ -205,8 +206,8 @@ def _customer_link(reader, email, phone, customer_uuid=''):
             exact = _email(row.get('email')) == email
         else:
             phones = row.get('phone_numbers')
-            values = re.split(r'[,;|\n]', phones) if isinstance(phones, str) else (phones if isinstance(phones, list) else [])
-            exact = any(_phone(item) == phone for item in values if isinstance(item, str))
+            from opshub_messages import _search_phone_matches
+            exact = _search_phone_matches(phones, phone)
         if exact:
             name = str(row.get('full_name') or row.get('email') or 'Customer record')[:150]
             matches[row['uuid']] = {'uuid': row['uuid'], 'label': name,

@@ -10,8 +10,8 @@ import re
 import shutil
 
 import app_server
+import hosted_notes
 import escalation_receipts
-import note_receipts
 import note_status
 import opshub_messages as contacts
 from codex_runner import request_context
@@ -65,7 +65,8 @@ def load(root, row, review, session, started):
         if (body.splitlines()[0].removeprefix('Property Address: ') not in data['result']
                 or not body.endswith('Follow Up Link: '+'\n\n'.join([*urls,doc['property']]))):
             return None
-        return {**doc,'version':digest(raw),'url':urls[0]}
+        version = digest(raw)
+        return {**doc,'version':version,'url':urls[0]}
     except (OSError,ValueError,KeyError,IndexError,TypeError,AttributeError):
         return None
 
@@ -74,7 +75,7 @@ def post(completion, session, review, started, doc, guard, before_write, confirm
     """No model fallback or retries. Journal the only permitted write first."""
     cancel = getattr(request_context,'cancel_event',None)
     binary = os.environ.get('SKILL_ROUTER_CODEX_BIN') or shutil.which('codex')
-    allowed = {('codex_apps','slack.slack_read_thread'),('opshub','whoami'),('opshub','call_operation')}
+    allowed = {('codex_apps','slack.slack_read_thread')} | hosted_notes.APPEND_TOOLS
     if not binary or app_server.permission_settings()['approvalPolicy']!='never':
         raise Blocked('The current session cannot post a reviewed note directly.')
     guard()
@@ -97,12 +98,15 @@ def submit(owner, call, review, started, doc, guard, before_write, confirmed):
         if (response.get('isError') or key not in evidence.get('slack_message_keys',[])
                 or digest(data['slack_data']['messages'][0]['text'])!=ticket['sha256']):
             raise Blocked('A submitted Slack ticket could not be matched to the reviewed note.')
-    human = contacts._at(owner.data(call('opshub','whoami',{})),'session','web','userSession','human')
+    human = hosted_notes.operator(call)
     if (not human or digest(contacts._email(human.get('email')))!=doc['operator_hash']
             or not re.fullmatch(r'[A-Za-z0-9_-]{1,200}',human.get('token') or '')):
         raise Blocked('The current OpsHub operator could not be verified.')
     def read(name,args):
-        return owner.data(call('opshub',name,args))
+        if name != 'call_operation' or args.get('operation_name') not in ('GetRespondToSmsCustomer','SearchAcqNotes'):
+            raise Blocked('Unexpected note verification request.')
+        action = 'get-customer' if args['operation_name']=='GetRespondToSmsCustomer' else 'search-acq-notes'
+        return hosted_notes.query(call, action, args['variables'])
     profile = read('call_operation',{'operation_name':'GetRespondToSmsCustomer','variables':{'uuid':uid}})
     current = contacts._at(profile,'customerService','get','customer')
     if (not current or not contacts._complete(profile) or current.get('uuid')!=uid
@@ -112,15 +116,9 @@ def submit(owner, call, review, started, doc, guard, before_write, confirmed):
         raise Blocked('The verified caller or primary contacts changed.')
     if not note_status.no_notes_since_call(uid,started,read):
         raise Blocked('Newer notes or incomplete evidence require a duplicate check.')
-    args = {'operation_name':'CreateCustomerNote','dry_run':False,'variables':{
-        'contextType':'CONTACT','contextIdentifier':uid,'body':body,'createdByToken':human['token']}}
     guard()
-    before_write(args,doc['url'])
-    result = call('opshub','call_operation',args)
-    receipt = note_receipts.from_item({'type':'mcp_tool_call','server':'opshub','tool':'call_operation',
-        'status':'completed','arguments':args,'result':result})
-    if not receipt:
-        raise ValueError('The note outcome is unconfirmed. Verify before retrying.')
+    before_write({'variables':{'contextType':'CONTACT','contextIdentifier':uid,'body':body}},doc['url'])
+    receipt = hosted_notes.append(call,uid,body,['reviewed-filing',doc['version']])
     receipt['body']=body
     response = {'status':'finished','execution_mode':'direct-post-completion',
                 'result':'```\n'+body+'\n```\n\nOpsHub note posted. Account cleanup remains separate.',

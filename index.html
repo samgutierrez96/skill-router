@@ -2617,7 +2617,7 @@
       }
 
       function acceptNotesResponse(data, query) {
-        if (!data.notes_chat) return;
+        if (!data.notes_chat || data.response_kind === 'note_action') return;
         notesChat = data.notes_chat;
         notesAction = data.note_correction || data.response_kind === 'maintenance' || notesChat.needs_input || notesChat.attention ? 'follow_up' : 'new_call';
         if (notesHistoryId !== notesChat.id) {
@@ -4527,6 +4527,24 @@
         workflowForm.dataset.structuredFields = 'false';
         workflowForm.dataset.choiceButtons = 'false';
         workflowContinue.disabled = runInFlight;
+        if (data.response_kind === 'note_action') {
+          activeWorkflow = data.needs_input ? (data.ticket_id ? 'ticket:' + data.ticket_id :
+            data.task_workflow_id ? 'task:' + data.task_workflow_id : data.workflow_id || 'notes') : null;
+          workflowPanel.hidden = workflowForm.hidden = !activeWorkflow;
+          workflowButtons.replaceChildren(); workflowLinks.replaceChildren();
+          if (activeWorkflow) {
+            workflowHeading.textContent = 'Review OpsHub note';
+            workflowMessage.textContent = 'Only the selected note will change.';
+            workflowQuestion.textContent = data.input_question;
+            workflowReply.value = '';
+            workflowReply.placeholder = 'Confirm or cancel this preview';
+            workflowContinue.textContent = 'Submit answer';
+            workflowHelp.textContent = 'A changed note requires a new preview.';
+            if (data.notes_chat) notesAction = 'follow_up';
+            renderReplyChoices(data.input_question, activeWorkflow, data.notes_chat || null);
+          }
+          return;
+        }
         const pending = HistoryView.pendingOutcome(data);
         workflowPanel.dataset.contactReview = pending?.contactReview || '';
         if ((data.notes_chat || data.task_workflow_id) && pending && !pending.question) {
@@ -7991,6 +8009,23 @@
             submittedRequest.open = false;
             return;
           }
+          if (data.response_kind === 'note_action') {
+            renderWorkflow(data);
+            const result = document.createElement('pre');
+            result.style.whiteSpace = 'pre-wrap';
+            result.style.overflowWrap = 'anywhere';
+            result.textContent = data.needs_input && data.result.endsWith(data.input_question)
+              ? data.result.slice(0, -data.input_question.length).trimEnd() : data.result;
+            output.className = 'output visible';
+            if (data.ticket_id && output.querySelector('.copy-card')) {
+              output.querySelectorAll('[data-note-change],[data-draft-pending]').forEach(node=>node.remove());
+              result.dataset.noteChange = 'true';
+              output.prepend(result);
+            } else output.replaceChildren(result);
+            status.textContent = data.needs_input ? 'Preview only. Review the note before confirming.' : data.message || data.result.split('\n')[0];
+            submittedRequest.open = false;
+            return;
+          }
           if (data.route === 'zendesk' && data.ticket_id) {
             const chat = ticketChatFor(data);
             const matches = [...requestRuns().values()].filter(item=>item.ticketId === data.ticket_id
@@ -9729,6 +9764,10 @@
         }
         if (!retryPayload && !action && /^(?:ready)[.!\s]*$/i.test(query) && !selectedXaRoute && ['auto','xa-notes'].includes(workflowMode.value)) {
           input.value = ''; saveComposerDraft(); return prepareNotes(false);
+        }
+        if (!retryPayload && action === 'reply' && activeWorkflow?.startsWith('ticket:')) {
+          if (activeWorkflow !== 'ticket:' + activeTicket) return;
+          action = null;
         }
         const ticketContext = retryPayload ? (retryPayload.ticket_id ? {ticket_id:retryPayload.ticket_id} : {}) : action === null ? ticketPayload(query) : {};
         if (ticketContext.ticket_id && isTicketActionRequest(query) && !ticketIncidentActionsAvailable) {

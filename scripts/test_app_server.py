@@ -410,7 +410,7 @@ class PersistentTransportTests(unittest.TestCase):
         self.assertEqual(resumed['thread_id'], first['thread_id'])
         self.assertEqual(self.popen.call_count, 2)
         for call in self.popen.call_args_list:
-            self.assertEqual(call.args[0], ['/fixture/codex', 'app-server', '--stdio',
+            self.assertEqual(call.args[0], ['/fixture/codex', 'app-server', '--stdio', '-c', 'mcp_servers.opshub.enabled=false',
                 '--disable', 'browser_use', '--disable', 'computer_use',
                 '-c', 'plugins.browser@openai-bundled.enabled=false',
                 '-c', 'plugins.chrome@openai-bundled.enabled=false',
@@ -422,7 +422,7 @@ class PersistentTransportTests(unittest.TestCase):
     def test_non_agent360_runtime_keeps_existing_native_configuration(self):
         with patch.object(app_server.native_connection, 'agent360_configured', return_value=False):
             app_server.get_client('/fixture/codex', self.workspace).run('Synthetic request')
-        self.assertEqual(self.popen.call_args.args[0], ['/fixture/codex', 'app-server', '--stdio'])
+        self.assertEqual(self.popen.call_args.args[0], ['/fixture/codex', 'app-server', '--stdio', '-c', 'mcp_servers.opshub.enabled=false'])
 
     def test_native_authoritative_source_attached_once_without_changing_request(self):
         with app_server.client_lease('/fixture/codex', self.workspace) as client:
@@ -928,23 +928,23 @@ class PersistentTransportTests(unittest.TestCase):
         actual, calls = client.call, []
         replies = iter([
             {'data':[]},
-            {'data':[{'name':'opendoor-opshub','runtimeStatus':'connected','tools':{'flip_note_add':{}}}]},
-            {'data':[{'name':'opshub','runtimeStatus':'starting','tools':{}}]},
-            {'data':[{'name':'opshub','runtimeStatus':'connected','tools':{}}]},
-            {'data':[{'name':'opshub','runtimeStatus':'connected','tools':{'whoami':{},'call_operation':{}}}]},
+            {'data':[{'name':'opshub','runtimeStatus':'connected','tools':{'flip_note_add':{}}}]},
+            {'data':[{'name':'opendoor-opshub','runtimeStatus':'starting','tools':{}}]},
+            {'data':[{'name':'opendoor-opshub','runtimeStatus':'connected','tools':{}}]},
+            {'data':[{'name':'opendoor-opshub','runtimeStatus':'connected','tools':{name:{} for name in app_server.HOSTED_NOTE_TOOLS}}]},
         ])
         def call(method, params, **kwargs):
             calls.append((method, params))
             if method == 'mcpServerStatus/list':
                 self.assertEqual(params['threadId'], next(iter(client._loaded)))
-                self.assertEqual(params['serverName'], 'opshub')
+                self.assertEqual(params['serverName'], 'opendoor-opshub')
                 return next(replies)
             return actual(method, params, **kwargs)
         with patch.object(client, 'call', side_effect=call), patch.object(app_server,'MCP_READY_POLL_SECONDS',.001):
-            result = client.run('Synthetic note. Post it.', ready_mcp='opshub', retain_session=True, project_native=True)
+            result = client.run('Synthetic note. Post it.', ready_mcp='opendoor-opshub', retain_session=True, project_native=True)
         self.assertNotIn('status', result)
         self.assertEqual(result['runtime_details']['connector_readiness'], 'ready')
-        self.assertEqual(result['runtime_details']['opshub_server'], 'opshub')
+        self.assertEqual(result['runtime_details']['opshub_server'], 'opendoor-opshub')
         self.assertIn('connector_ready_ms', result['runtime_timing'])
         methods = [method for method, _ in calls]
         self.assertEqual(methods.count('mcpServerStatus/list'), 5)
@@ -956,13 +956,13 @@ class PersistentTransportTests(unittest.TestCase):
 
     def test_opshub_failed_startup_is_preflight_only_and_retains_worker_and_thread(self):
         scenarios = [
-            ('missing_note_tools', {'data':[{'name':'opshub','runtimeStatus':'connected','tools':{'whoami':{}}}]}),
-            ('missing_note_tools', {'data':[{'name':'opshub','runtimeStatus':'connected','tools':{'call_operation':{}}}]}),
-            ('authentication_required', {'data':[{'name':'opshub','runtimeStatus':'authenticationRequired','tools':{}}]}),
+            ('missing_note_tools', {'data':[{'name':'opendoor-opshub','runtimeStatus':'connected','tools':{'opshub_execute_action':{},'opshub_describe_action':{}}}]}),
+            ('missing_note_tools', {'data':[{'name':'opendoor-opshub','runtimeStatus':'connected','tools':{'flip_note_add':{}}}]}),
+            ('authentication_required', {'data':[{'name':'opendoor-opshub','runtimeStatus':'authenticationRequired','tools':{}}]}),
             ('startup_timeout', {'data':[]}),
-            ('startup_timeout', {'data':[{'name':'opshub','runtimeStatus':'connected','tools':{}}]}),
+            ('startup_timeout', {'data':[{'name':'opendoor-opshub','runtimeStatus':'connected','tools':{}}]}),
             ('startup_timeout', {'data':None}),
-            ('connection_failed', {'data':[{'name':'opshub','runtimeStatus':'failed','tools':{}}]}),
+            ('connection_failed', {'data':[{'name':'opendoor-opshub','runtimeStatus':'failed','tools':{}}]}),
             ('readiness_unavailable', app_server.RpcError('Synthetic private diagnostic')),
         ]
         for code, reply in scenarios:
@@ -980,7 +980,7 @@ class PersistentTransportTests(unittest.TestCase):
                 with patch.object(client, 'call', side_effect=call) as calls, \
                      patch.object(app_server,'MCP_READY_TIMEOUT_SECONDS',.01), \
                      patch.object(app_server,'MCP_READY_POLL_SECONDS',.001):
-                    blocked = client.run('Synthetic post', ready_mcp='opshub',
+                    blocked = client.run('Synthetic post', ready_mcp='opendoor-opshub',
                         resume_thread=first['thread_id'], retain_session=True)
                 self.assertEqual(blocked['runtime_details']['connector_readiness'], code)
                 self.assertFalse(blocked['turn_submitted'])
@@ -992,10 +992,10 @@ class PersistentTransportTests(unittest.TestCase):
                 self.assertIsNone(worker.poll())
                 self.assertTrue(all(call.args[0] not in {'turn/start','turn/interrupt','mcpServer/tool/call'} for call in calls.call_args_list))
                 # A later explicit request rechecks readiness, not a background replay.
-                ready={'data':[{'name':'opshub','runtimeStatus':'connected','tools':{'whoami':{},'call_operation':{}}}]}
+                ready={'data':[{'name':'opendoor-opshub','runtimeStatus':'connected','tools':{name:{} for name in app_server.HOSTED_NOTE_TOOLS}}]}
                 with patch.object(client,'call',side_effect=lambda method, params, **kwargs:
                         ready if method=='mcpServerStatus/list' else actual(method,params,**kwargs)):
-                    finished=client.run('Synthetic explicit continuation', ready_mcp='opshub',
+                    finished=client.run('Synthetic explicit continuation', ready_mcp='opendoor-opshub',
                         resume_thread=first['thread_id'], retain_session=True)
                 self.assertNotIn('status', finished)
                 self.assertEqual(json.loads(codex_runner.parse_events(finished['stdout'])['result'])['history'], ['Synthetic preparation'])
@@ -1024,7 +1024,7 @@ class PersistentTransportTests(unittest.TestCase):
                         return {'data':[]}
                     return actual(method,params,**kwargs)
                 with patch.object(client,'call',side_effect=call) as calls:
-                    result=client.run('Synthetic post',ready_mcp='opshub',retain_session=True,
+                    result=client.run('Synthetic post',ready_mcp='opendoor-opshub',retain_session=True,
                         cancel_event=event,timeout=2 if cancel else .03)
                 self.assertFalse(result['turn_submitted'])
                 self.assertEqual(result['status'], 'cancelled' if cancel else 'error')
@@ -1033,7 +1033,7 @@ class PersistentTransportTests(unittest.TestCase):
     def test_opshub_preflight_reaches_adapter_without_false_action_uncertainty(self):
         with patch.object(app_server.AppServer,'wait_for_mcp',return_value='connection_failed'):
             result=codex_runner.run_project('Synthetic post',self.workspace,self.source,
-                ready_mcp='opshub',project_native=True,retain_session=True)
+                ready_mcp='opendoor-opshub',project_native=True,retain_session=True)
         self.assertFalse(result['request_started'])
         self.assertFalse(result['turn_submitted'])
         self.assertFalse(result['recovery_required'])

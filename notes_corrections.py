@@ -113,11 +113,12 @@ class Gate:
                 return dict(row)
             if (row.get('state') not in {'ready','not_submitted'} and not (repost and row.get('state') == 'posted' and row.get('receipt'))) or not value or row.get('body_sha256') != note_receipts.body_hash(value):
                 raise ValueError('The current correction is unresolved, superseded, or its post is unconfirmed. No note was posted.')
+            row.pop('hosted_preview', None)
             row.update(state='submitting', post_request_id=request_id)
             self._write(state)  # Persist before a connector can mutate anything.
             return dict(row)
 
-    def finish_post(self, call_id, request_id, receipt=None, *, preflight_error=None):
+    def finish_post(self, call_id, request_id, receipt=None, *, preflight_error=None, preview=None):
         with LOCK:
             state = self._read()
             row = state.get(call_id, {})
@@ -126,6 +127,8 @@ class Gate:
             row.update(state='posted' if receipt else 'not_submitted' if preflight_error in PREFLIGHT_ERRORS else 'unconfirmed')
             if preflight_error in PREFLIGHT_ERRORS and not receipt:
                 row['preflight_error'] = preflight_error
+                if preflight_error == 'update_preview' and preview:
+                    row['hosted_preview'] = preview
             if receipt:
                 row['receipt'] = receipt
             self._write(state)

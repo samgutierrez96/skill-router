@@ -66,7 +66,7 @@ class StageTests(unittest.TestCase):
                 raise stage.ReviewUnavailable('Missing primary query')
             variables, data = {
                 'GetPrimaryFlipForAddress':({'input':{'addressId':PROPERTY}},{'property':self.prop}),
-                'GetFlip':({'input':{'id':'new'}},{'flip':{'state':self.current['state'],**self.flip}}),
+                'ListFlipsForAddress':({'addressId':PROPERTY},{'rows':[{'state':self.current['state'],**self.flip}]}),
                 'ListRankedFlipsByAddress':({'addressToken':PROPERTY},{'webFlip':{'listRankedFlipsForAddress':{'rankedFlips':self.rows}}}),
                 'GetAcqOfferByFlipToken':({'flipToken':'new'},{'sellDirect':{'getLead':{'lead':self.lead}}}),
                 'GetAcqSellDirectOffer':({'offerId':'latest'},{'privateSellDirect':{'getOffer':{'offer':self.offer}}}),
@@ -89,7 +89,7 @@ class StageTests(unittest.TestCase):
         self.assertNotIn('123456789',json.dumps(data))
         self.assertNotIn('private',json.dumps(data))
         self.assertEqual(self.item,before)
-        self.assertEqual(self.calls,['GetPrimaryFlipForAddress','GetFlip','GetAcqOfferByFlipToken','GetAcqSellDirectOffer'])
+        self.assertEqual(self.calls,['GetPrimaryFlipForAddress','ListFlipsForAddress','GetAcqOfferByFlipToken','GetAcqSellDirectOffer'])
 
     def test_primary_conflict_stops_without_switching_to_another_source(self):
         for row,key,value in [(self.prop,'addressId',CUSTOMER),(self.prop,'primaryFlip',None),
@@ -102,12 +102,12 @@ class StageTests(unittest.TestCase):
 
     def test_older_catalog_and_address_only_drafts(self):
         self.legacy=True
-        self.assertEqual(self.refresh()['observation']['stage'],'Accepted')
+        self.assertIn('blocker', self.refresh())
         self.legacy=False
         self.item['turns'][-1]['text']=DRAFT.replace(f'[{ADDRESS}]({URL})',ADDRESS)
         self.request=self.binding()
         self.assertEqual(self.refresh()['observation']['stage'],'Accepted')
-        self.assertEqual(self.calls.count('ListRankedFlipsByAddress'),2)
+        self.assertEqual(self.calls.count('ListRankedFlipsByAddress'),1)
 
     def test_progress_and_real_expiration(self):
         for state, uw, expected in [('SENT',None,'Sent · Estimated'),
@@ -117,7 +117,8 @@ class StageTests(unittest.TestCase):
             self.assertEqual(self.refresh()['observation']['stage'],expected)
 
     def test_ranked_expired_offer_is_property_only_for_an_unmatched_requester(self):
-        self.legacy = True
+        self.item['turns'][-1]['text']=DRAFT.replace(f'[{ADDRESS}]({URL})',ADDRESS)
+        self.request=self.binding()
         self.current['state'] = 'ACQ_EXPIRED'
         self.lead.update(channel='AGENT_REQUEST', customerV2={'uuid':'other'}, customers=[{'uuid':'other'}])
         self.offer.update(state='EXPIRED', underwriting=dict(state='COMPLETED', finalizedHeadlinePriceCents=500))
