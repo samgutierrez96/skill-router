@@ -373,6 +373,7 @@ if (prewarmEnabled) getAgent(["opendoor-opshub", "browser-mcp", "slack"]).catch(
 // Authentication failures remain non-fatal and are surfaced on the request.
 if (prewarmEnabled) getAgent(["zendesk", "glean", "browser-mcp", "opendoor-opshub"]).catch(() => null);
 if (prewarmEnabled) getAgent(["zendesk"]).catch(() => null);
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
 for await (const line of rl) {
   if (!line.trim()) continue;
   try {

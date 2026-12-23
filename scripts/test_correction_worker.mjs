@@ -16,7 +16,18 @@ try {
   if(priorModel===undefined) delete process.env.SKILL_ROUTER_MODEL;
   else process.env.SKILL_ROUTER_MODEL=priorModel;
 }
-const startup=source.slice(source.indexOf('const prewarmEnabled ='),source.indexOf('for await (const line of rl)'));
+const startup=source.slice(source.indexOf('const prewarmEnabled ='),source.indexOf('const rl ='));
+// Run the actual stdin loop without importing the SDK or starting an agent.
+const replies=[];
+const input=(await import('node:stream')).Readable.from(['\r\n{"mode":"opshub-post"}\r\n']);
+const loop=source.slice(source.indexOf('const rl ='));
+await vm.runInNewContext('(async()=>{'+loop+'\n})()',{
+  agents:new Map(),
+  readline:await import('node:readline'),process:{stdin:input,stdout:{write:s=>replies.push(JSON.parse(s))}}
+});
+assert.equal(replies.length,1);
+assert.equal(replies[0].post_attempted,false);
+assert.equal(replies[0].status,'error');
 for(const [setting,expected] of [['0',0],['1',4],[undefined,4]]) {
   const calls=[],writes=[];
   const context=vm.createContext({process:{env:{SKILL_ROUTER_WORKER_PREWARM:setting,SKILL_ROUTER_OPSHUB_READY_FILE:'/synthetic/ready'}},

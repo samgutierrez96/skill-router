@@ -13,6 +13,13 @@ const runs=[{id:'running-a',route:'xa-notes',state:'running',createdAt:now-20000
 runs[1].data.response_kind='notes_preflight';
 runs[1].data.setup_error='Synthetic local instruction verification is unavailable.';
 const original=JSON.stringify(runs);
+async function waitForRetry(count) {
+  // Rendering the running state can precede the synthetic server's receipt.
+  const deadline=performance.now()+3000;
+  while(calls.length<count && performance.now()<deadline)
+    await new Promise(resolve=>setTimeout(resolve,10));
+  assert.equal(calls.length,count,'Exactly one request per authorized fixture retry');
+}
 let finish,supported=true,runtimeGate=null,releaseRuntime,historyMissing=false,historyGate=null,releaseHistory,rejectNext=false;
 const server=createServer(async(req,res)=>{
   const path=new URL(req.url,'http://localhost').pathname;
@@ -76,6 +83,7 @@ try{
   const retry=await page.locator('#retry-request').elementHandle();
   await retry.click();
   await page.waitForFunction(()=>[...requestRuns().values()].filter(run=>run.state==='running').length===2,{},{timeout:3000});
+  await waitForRetry(1);
   assert.equal(calls.length,1,'The failed caller starts its own request instead of opening running caller A');
   assert.deepEqual(calls[0].notes_startup_retry,{request_id:'failed-b',updated_at:runs[1].updatedAt});
   assert.deepEqual(calls[0].chat_binding,{request_id:'failed-b',original_workflow_id:'notes:failed-b'});
@@ -93,6 +101,7 @@ try{
   await page.evaluate(()=>showRequest('failed-b'));
   await page.locator('#query').fill('retry');await page.locator('#submit').click();
   await page.waitForFunction(()=>[...requestRuns().values()].filter(run=>run.state==='running').length===2);
+  await waitForRetry(2);
   assert.equal(calls.length,2,'Typed retry uses the same saved-request path');
   assert.equal(calls[1].notes_startup_retry.request_id,'failed-b');
   assert.equal(await page.locator('#query').inputValue(),'','Only the submitted retry command is consumed');
@@ -132,6 +141,7 @@ try{
   await page.locator('#query').fill('Keep this unsent note wording');
   await page.locator('#retry-request').click();
   await page.waitForFunction(()=>[...requestRuns().values()].filter(run=>run.state==='running').length===2,{},{timeout:2000});
+  await waitForRetry(3);
   assert.equal(calls.length,3,'A client-owned failure without a version still retries its exact saved request');
   assert.deepEqual(calls[2].notes_startup_retry,{request_id:'failed-b',updated_at:runs[1].updatedAt});
   assert.equal(await page.locator('#query').inputValue(),'Keep this unsent note wording');
@@ -158,6 +168,7 @@ try{
   await page.evaluate(()=>{showRequest('failed-b');requestRuns().get('failed-b').updatedAt=Date.now()+50000;});
   await page.locator('#retry-request').click();
   await page.waitForFunction(()=>[...requestRuns().values()].filter(run=>run.state==='running').length===2);
+  await waitForRetry(4);
   assert.equal(calls.length,4,'A finite local fallback timestamp is not treated as the saved version');
   assert.deepEqual(calls[3].notes_startup_retry,{request_id:'failed-b',updated_at:runs[1].updatedAt});
   finish();await page.waitForFunction(()=>!runInFlight);
@@ -175,7 +186,7 @@ try{
   await page.locator('#query').fill('Keep the original note recovery wording');
   await page.locator('#retry-request').click();
   await page.waitForFunction(()=>[...requestRuns().values()].filter(run=>run.state==='running').length===2);
-  assert.equal(calls.length,6);
+  await waitForRetry(6);
   assert.equal(calls[5].notes_startup_retry.request_id,'failed-b');
   assert.equal(calls[5].chat_binding.request_id,'failed-b','Never send a client-only rejected child as the selected server request');
   assert.equal(calls[5].chat_binding.original_workflow_id,'notes:failed-b');
@@ -194,6 +205,7 @@ try{
   assert.equal(await page.locator('#retry-request').textContent(),'Try note again','Legacy Verify rejection chains recover their original unstarted note');
   await page.locator('#retry-request').click();
   await page.waitForFunction(()=>[...requestRuns().values()].filter(run=>run.state==='running').length===2);
+  await waitForRetry(7);
   assert.equal(calls.at(-1).notes_startup_retry.request_id,'failed-b');
   assert.equal(calls.at(-1).chat_binding.request_id,'failed-b','A rejected verification never becomes the server anchor');
   finish();await page.waitForFunction(()=>!runInFlight);

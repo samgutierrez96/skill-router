@@ -29,6 +29,38 @@ REFERENCE_WARNING = re.compile(
 )
 
 
+def reviewed_support_spans(filename, content):
+    """Only the two published referral fields of the reviewed Notes template."""
+    if filename != 'call-wording.json':
+        return set()
+    try:
+        data = json.loads(content)
+        if data.get('format') != 1 or data['source']['route'] != 'xa-notes':
+            return set()
+        entry, = (e for e in data['entries'] if e.get('id') == 'd5401f2c9dd4d10d')
+        context = entry['context']
+        digest = '7f78d91aa4a795bbd525838900bc21cf8af9099c36cbb88f7177d8a93b394667'
+        if (entry['title'] != 'Rental scam (rental scam, rsv)'
+                or entry['section_sha256'] != digest or hashlib.sha256(context.encode()).hexdigest() != digest):
+            return set()
+        referral = context.split('Solution Offered: Provided ')[-1].split('\n')[0]
+        if entry['wording'] != ['Provided ' + referral]:
+            return set()
+        spans = set()
+        for value in (context, entry['wording'][0]):
+            encoded = json.dumps(value, ensure_ascii=False)
+            if content.count(encoded) != 1:
+                return set()
+            match, = PHONE.finditer(encoded)
+            if re.sub(r'\D', '', match[0]) != '8883527075':
+                return set()
+            offset = content.index(encoded)
+            spans.add((offset + match.start(), offset + match.end()))
+        return spans
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return set()
+
+
 def reviewed_reference_phone_spans(filename, content):
     """Allow only the exact reviewed warning inside its hashed JSON context.
 
@@ -67,7 +99,7 @@ def reviewed_reference_phone_spans(filename, content):
 
 
 def nonfictional_phone_matches(filename, content):
-    allowed = reviewed_reference_phone_spans(filename, content)
+    allowed = reviewed_reference_phone_spans(filename, content) | reviewed_support_spans(filename, content)
     return [match for match in PHONE.finditer(content)
             if re.sub(r'\D', '', match[0])[-10:][3:6] != '555'
             and match.span() not in allowed]

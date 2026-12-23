@@ -1,3 +1,19 @@
+# December 23, 2026 | Official OpsHub integration
+
+The December 16, 18 and 22 updates use the official OpsHub connector for
+supported reads and authorized note actions. Keep local drafts local, preserve
+receipt checks and use separate previews and confirmations for edits and
+deletions. A denied or uncertain operation is not a browser fallback.
+
+Restored the older worker's input reader with a provider-free startup test.
+Ticket routing tests cover stopped switches and retries. Directory completion
+may read a name, never submit the draft. The compact ticket composer retains
+reading room; opening an inline custom answer reveals its submit row. Docked
+questions and inline reviews use their respective scroll containers.
+The publication guard recognizes only two exact, hash-pinned support-line
+references in the verified Notes template. Other occurrences remain blocked.
+No deployment, restart, customer action or change to private training data.
+
 # Evening publication validation, December 14, 2026
 
 Reviewed the completed canonical application changes in an isolated checkout

@@ -61,6 +61,14 @@ let runs = [], complete;
 let linkRetry = true;
 let callerGuard = false;
 const actions = [];
+// The client enters its busy state before the loopback server receives the
+// body. Wait for that receipt, then still assert the exact request count.
+async function waitForAction() {
+  const deadline=performance.now()+3000;
+  while(!actions.length && performance.now()<deadline)
+    await new Promise(resolve=>setTimeout(resolve,10));
+  assert.equal(actions.length,1);
+}
 const assets = new Set(['index.html','history-view.js','sidebar.js','sidebar.css','theme.js','theme.css','conversation-view.js','thread-rail.js']);
 const server = createServer(async (req,res) => {
   const path = new URL(req.url,'http://localhost').pathname;
@@ -194,7 +202,7 @@ try {
     await page.evaluate(()=>refreshRuntimeCapabilities());
     await post.click();
     await page.waitForFunction(()=>runInFlight,null,{timeout:3000});
-    assert.equal(actions.length,1);
+    await waitForAction();
     assert.equal(actions[0].workflow_action,'post_note');
     assert.equal(actions[0].chat_binding.request_id,'preview');
     complete();await page.waitForFunction(()=>!runInFlight);
@@ -207,7 +215,7 @@ try {
       }
       await button.evaluate(node=>{node.click();node.click()});
       await page.waitForFunction(()=>runInFlight,null,{timeout:3000});
-      assert.equal(actions.length,1);
+      await waitForAction();
       assert.equal(actions[0].workflow_id,workflow);
       assert.equal(actions[0].workflow_action,action);
       assert.equal(actions[0].chat_binding.request_id,'preview');
@@ -265,7 +273,7 @@ try {
     assert.equal(actions.length,0);
     await post.click();
     await page.waitForFunction(()=>runInFlight);
-    assert.equal(actions.length,1);
+    await waitForAction();
     assert.equal(actions[0].workflow_action,'post_note');
     assert.equal(actions[0].workflow_id,workflow);
     assert.equal(actions[0].chat_binding.request_id,'draft');

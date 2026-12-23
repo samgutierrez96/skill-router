@@ -1,5 +1,6 @@
 """Publication phone checks use synthetic input; no customer or service access."""
 import hashlib
+from pathlib import Path
 import json
 import unittest
 
@@ -24,6 +25,21 @@ def reference():
 class PublicationPhoneTests(unittest.TestCase):
     def flagged(self, data, filename='call-wording.json'):
         return nonfictional_phone_matches(filename, json.dumps(data, indent=2, ensure_ascii=False))
+
+    def test_only_reviewed_support_template_and_its_exact_quoted_wording(self):
+        data = json.loads((Path(__file__).resolve().parents[1] / 'call-wording.json').read_text())
+        entry, = (e for e in data['entries'] if e['id'] == 'd5401f2c9dd4d10d')
+        data['entries'] = [entry]
+        self.assertEqual(self.flagged(data), [])
+        self.assertEqual(len(self.flagged(data, 'other.json')), 2)
+        self.assertEqual(len(self.flagged(dict(data, caller=formatted('8883527075')))), 1)
+        self.assertEqual(len(self.flagged(dict(data, entries=[entry, entry]))), 4)
+        entry['wording'][0] += ' changed'
+        self.assertEqual(len(self.flagged(data)), 2)
+        entry['wording'][0] = entry['wording'][0][:-8]
+        entry['context'] += ' changed'
+        entry['section_sha256'] = hashlib.sha256(entry['context'].encode()).hexdigest()
+        self.assertEqual(len(self.flagged(data)), 2)
 
     def test_exact_reviewed_business_warning_is_not_a_caller_fixture(self):
         self.assertEqual(self.flagged(reference()), [])

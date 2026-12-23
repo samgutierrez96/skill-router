@@ -628,6 +628,8 @@
       .composer-area > .photo-panel[open] { grid-column:1 / -1; }
       /* Keep the ticket input and help in the same slots during loading,
          message review and draft review. The optional dock grows above them. */
+      .workspace:has(#ticket-header-link:not([hidden])) > .composer-area,
+      .composer-area:has(> .ticket-submit-dock) { padding-block:7px; }
       .composer-area:has(> .ticket-submit-dock) > .ticket-submit-dock { order:1; }
       .workspace:has(#ticket-header-link:not([hidden])) > .composer-area > .search,
       .composer-area:has(> .ticket-submit-dock) > .search { order:2; }
@@ -4256,6 +4258,17 @@
 
       const workflowPanelBody = document.querySelector('#workflow-panel-body');
       const workflowScrollHint = document.querySelector('#workflow-scroll-hint');
+      document.querySelector('#workflow-answer-details > summary').addEventListener('click', event => {
+        const details = event.currentTarget.parentElement;
+        if (details.open || workflowPanel.dataset.placement !== 'inline') return;
+        const guard = workflowForm.replyGuard;
+        requestAnimationFrame(() => {
+          if (details.open && !workflowPanel.hidden && guard && guard === workflowForm.replyGuard
+              && workflowPanel.dataset.placement === 'inline') {
+            workflowForm.scrollIntoView({block:'nearest',behavior:'instant'});
+          }
+        });
+      });
       function updateWorkflowScrollHint() {
         const scrolls = workflowPanel.dataset.layout === 'reply'
           && workflowPanelBody.scrollHeight > workflowPanelBody.clientHeight + 12;

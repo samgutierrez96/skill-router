@@ -138,6 +138,7 @@ try {
         assert.equal(await page.locator('#workflow-continue').isVisible(),false,'Single choices need no extra submit');
         assert.equal(await page.locator('#workflow-reply').isVisible(),false,'Custom answers start collapsed');
         await page.locator('#workflow-answer-details summary').click();
+        await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
         assert.equal(await visible('#workflow-continue'),true,`${theme} ${width}×${height} ${extra.route}: typed-answer submit needs no scroll`);
         assert.equal(await visible('#workflow-reply'),true,'Custom answers stay available');
         if(width>=900) {
@@ -152,8 +153,18 @@ try {
           const extra=document.createElement('p');extra.textContent='Synthetic additional context. '.repeat(150);
           document.querySelector('#workflow-panel-body').append(extra);
         });
-        await page.locator('#workflow-panel-body').evaluate(el=>el.scrollTop=el.scrollHeight);
-        assert.equal(await visible('#workflow-continue'),true,'Submit stays visible after a long single question scrolls');
+        const placement=await page.locator('#workflow-panel').getAttribute('data-placement');
+        if(placement==='inline'){
+          // Compact reviews have one reader, not a nested scrollbox. The
+          // form follows the question instead of floating over the choices.
+          assert.equal(await page.locator('.conversation-body > #workflow-panel').count(),1);
+          assert.equal(await page.locator('#workflow-panel-body').evaluate(el=>el.scrollHeight<=el.clientHeight+1),true);
+          await page.locator('#workflow-continue').scrollIntoViewIfNeeded();
+        }else{
+          assert.equal(placement,'dock');
+          await page.locator('#workflow-panel-body').evaluate(el=>el.scrollTop=el.scrollHeight);
+        }
+        assert.equal(await visible('#workflow-continue'),true,'Submit is reachable and unobscured after long question content');
         assert.equal(await visible('#workflow-reply'),true);
         assert.equal(await page.locator('#workflow-reply').inputValue(),'Synthetic unsent answer');
         assert.equal(await page.locator('#workflow-panel').evaluate(el=>el.scrollHeight<=el.clientHeight),true,'No outer-card clipping');
