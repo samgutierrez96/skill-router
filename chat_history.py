@@ -11,6 +11,9 @@ from workflow_feedback import is_correction_introduction, is_notes_context_follo
 from notes_corrections import body as note_body
 import chat_continuity
 import workflow_resume
+import workflow_switch
+import merge_progress
+import pending_note
 
 
 class ChatHistory:
@@ -55,15 +58,54 @@ class ChatHistory:
             if os.path.exists(temporary):
                 os.unlink(temporary)
 
-    def start(self, request_id, query, payload):
+    def start(self, request_id, query, payload, *, call_origin=None):
         with self.lock:
             if request_id in self.items:
                 raise ValueError('This request was already submitted. Open its saved conversation.')
             selected = chat_continuity.selected(self, payload['chat_binding']) if payload.get('chat_binding') else None
+            if selected and selected.get('route') == 'xa-notes' and not payload.get('workflow_switch'):
+                # A stale button must not even append a failed answer over the current decision.
+                pending_note.current(self, payload)
+            if 'workflow_recheck_version' in payload:
+                workflow_resume.ticket_recheck_anchor(self,payload)
+            flow = payload.get('workflow_id')
+            if flow and any(item.get('mergeTicket') and item.get('workflowId') == flow for item in self.items.values()):
+                if not selected or any(item.get('id') != selected['id'] and (
+                        item.get('state') == 'running' or item['createdAt'] > selected['createdAt'])
+                        for item in self.items.values() if (item.get('workflowId') or
+                        (item.get('data') or {}).get('workflow_id')) == flow):
+                    raise ValueError('The ticket destination changed. Reopen the latest saved escalation.')
+                protected = merge_progress.blocked_flow(self.items.values(),flow)
+                step = (payload.get('merge_ticket') or {}).get('step')
+                if protected and step in workflow_resume.FILED_STEPS:
+                    # The hold can predate a preview that no longer mentions it.
+                    payload['merge_ticket']['login_review'] = True
+                if step=='verify_fields' and not protected:
+                    raise ValueError('Reopen the remaining account review before checking the resolution.')
+                if (protected and step not in {'investigate','preview','verify_fields',*workflow_resume.FILED_STEPS}
+                        and payload.get('workflow_action') not in {'recheck','verify'}):
+                    raise merge_progress.LoginReviewRequired('A separate login is at risk. Review the remaining profile before further action. No merge or post was started.')
+            handoff = None
+            if selected and selected['route'] in {'xa-notes','xa-admin-account-merge'} and any(
+                    row.get('stoppedCallContext') and chat_continuity.original_workflow(self, row)
+                    == chat_continuity.original_workflow(self, selected) for row in self.items.values()):
+                raise ValueError('This stopped call moved to Escalations. Open the saved escalation to continue.')
+            if payload.get('note_instead') is not None:
+                # Revalidate under the insertion lock. Only one tab may transfer this call.
+                workflow_resume.note_instead_anchor(self, payload)
+            elif payload.get('workflow_id') and any(
+                    (row.get('noteInstead') or {}).get('workflow_id') == payload['workflow_id']
+                    for row in self.items.values()):
+                raise ValueError('This escalation moved to Call Notes. Open the latest note to continue.')
             if payload.get('workflow_resume') is not None:
                 anchor, _ = workflow_resume.resume_anchor(self, payload['workflow_resume'])
-                if (not selected or selected['id'] != anchor['id'] or payload.get('new_chat')
-                        or payload.get('workflow_route') != ((anchor.get('data') or {}).get('route') or anchor['route'])):
+                if not selected or selected['id'] != anchor['id'] or payload.get('new_chat'):
+                    raise ValueError('The original saved workflow changed. No continuation was started.')
+                if payload.get('resume_target') == 'escalation_draft':
+                    if payload.get('workflow_route') != 'xa-quick-slack' or payload.get('escalation_mode') != 'draft':
+                        raise ValueError('A stopped call can only transfer as an escalation draft.')
+                    handoff = workflow_switch.stopped_handoff(self, anchor)
+                elif payload.get('workflow_route') != ((anchor.get('data') or {}).get('route') or anchor['route']):
                     raise ValueError('The original saved workflow changed. No continuation was started.')
             correction_retry = payload.get('notes_correction_retry')
             if correction_retry is not None:
@@ -101,6 +143,14 @@ class ChatHistory:
                 self.items[request_id]['notesChatId'] = context['id']
             if selected:
                 self.items[request_id]['origin_workflow_id'] = chat_continuity.original_workflow(self, selected)
+            if payload.get('merge_ticket'):
+                field = 'ticketRecovery' if payload['merge_ticket'].get('step') else 'mergeTicket'
+                self.items[request_id][field] = copy.deepcopy(payload['merge_ticket'])
+            if handoff:
+                self.items[request_id].update(workflowSwitch=handoff[0], stoppedCallContext=json.loads(handoff[1]))
+            if payload.get('note_instead') is not None:
+                self.items[request_id]['noteInstead'] = {**payload['note_instead'],'request_id':selected['id'],
+                                                         **(call_origin or {})}
             if payload.get('escalation_mode') in {'draft', 'post_note', 'send_and_post'}:
                 self.items[request_id]['escalationMode'] = payload['escalation_mode']
             if retry is not None:
@@ -119,6 +169,7 @@ class ChatHistory:
                 # Display lineage only. Never copy the anchor's execution handles.
                 self.items[request_id]['displayParentKey'] = self.display_key(anchor)
             self._save()
+            return handoff
 
     @staticmethod
     def notes_startup_failure(item, message):
@@ -248,6 +299,7 @@ class ChatHistory:
             # session only from the same caller, never the last active session.
             sessions = {}
             for row in rows:
+                row.pop('stoppedCallContext', None)  # Server-only frozen recovery evidence.
                 recovery = row.get('notesRecovery')
                 if recovery:
                     row.update(notesCallId=recovery['call_id'],notesChatId=recovery['id'])
@@ -274,8 +326,18 @@ class ChatHistory:
                 recovered = recover_format_error(row['query'], row.get('data') or {})
                 if recovered:
                     row.update(data=recovered, state='finished')
+            pending_note.restore(rows)
             for row in rows:
                 row['historyDisplayKey'] = self.display_key(row)
+                details = workflow_switch.failed_resume_details(row)
+                if details:
+                    try:
+                        anchor, _ = workflow_resume.resume_anchor(self, {'request_id':row['id'],'updated_at':row['updatedAt']})
+                        workflow_switch.stopped_handoff(self, anchor)
+                    except ValueError:
+                        pass
+                    else:
+                        row['stoppedEscalationDetails'] = details
                 display = row.get('replyChoiceDisplay')
                 if display:
                     data = row.get('data') or {}

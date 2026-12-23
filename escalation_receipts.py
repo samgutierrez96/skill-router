@@ -224,6 +224,11 @@ def from_item(item):
                 link = data.get('channel_link', '')
                 if isinstance(link, str) and re.fullmatch(r'https://[a-zA-Z0-9.-]+\.slack\.com/archives/[A-Z0-9]+', link):
                     draft['draft_url'] = link
+                    # A draft reply points to the parent, never a sent message.
+                    # An explicit empty value prevents legacy text inference.
+                    parent = args.get('thread_ts')
+                    draft['draft_thread_ts'] = (parent if args.get('channel_id') == link.rsplit('/', 1)[1]
+                        and isinstance(parent, str) and re.fullmatch(r'[0-9]{10}\.[0-9]{6}', parent) else '')
                 evidence = {'draft':draft}
                 if identity:
                     evidence['case_links'] = identity

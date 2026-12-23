@@ -35,6 +35,10 @@ readline.createInterface({input:process.stdin,terminal:false}).on('line',line=>{
   if(value.type==='mcp_result') {
     const waiting=pending.get(value.id);if(!waiting)return;
     pending.delete(value.id);
-    value.failed?waiting.reject(Error(value.reason || 'Configured MCP call failed; reconcile original submission')):waiting.resolve(value.result);
+    if(value.failed){
+      const error=Error(value.reason || 'Configured MCP call failed; reconcile original submission');
+      if(value.status_timeout===true)error.code='STATUS_TIMEOUT';
+      waiting.reject(error);
+    }else waiting.resolve(value.result);
   } else queue=queue.then(()=>command(value));
 });

@@ -5,7 +5,7 @@
     "route": "xa-notes",
     "label": "XA Post Call Notes",
     "path": "Documents/ChatGPT Work/XA Post Call Notes/skills/xa-notes/SKILL.md",
-    "sha256": "374c34904a4a403c1a614128c92bfe7c079ceb7bca70bf4ab50f54f960eb0ffe"
+    "sha256": "d0962d0280959036c9d503ff0d62e3f0d3ade0c86c58284d828a15d34eab37fd"
   },
   "entries": [
     {
@@ -99,25 +99,25 @@
       "title": "Placing an offer — buyer (place an offer, making an offer)",
       "section": "PART 6 — Standing answers",
       "aliases": [],
-      "context": "The complete eligible-state list is pending Sam's confirmation (October 23,\n2026). Do not infer statewide eligibility from an individual call.\n\nWhere direct buyer submission is available, find the home at `opendoor.com/buy` or `opendoor.com/homes` and submit from its listing. In special instances, a buyer will encounter a traditional listing there and be instructed to submit an offer through `homes@opendoor.com` or contact a licensed agent to place the offer; follow that listing's instructions. Some locations require a licensed agent, including Georgia under the separately saved October 22 guidance; confirm the location's path when unknown rather than assuming all other states allow direct submission. This offer-submission guidance does not change touring/access rules.\n\nBuyer offer guidance is `opendoor.com/buy` or `opendoor.com/homes`: find the home\nand follow its listing instructions where direct submission is available. Keep\nthe location and traditional-listing exceptions above. `opendoor.com/makeoffer`\nis for agents.\n\nUse the applicable standing line only when it reflects advice actually given:\n\n> Let the buyer know they need to work with a licensed agent to place an offer\n> on the property in Georgia.\n\n> Explained to the buyer to go to opendoor.com/buy, find the home, and submit\n> an offer from the listing.\n\nDo not add either as a completed action when the XA only escalated the question.",
+      "context": "The complete eligible-state list is pending Sam's confirmation (October 23,\n2026). Do not infer statewide eligibility from an individual call.\n\nWhere direct buyer submission is available, find the home at `opendoor.com/buy` or `opendoor.com/homes` and submit from its listing. The offer portal is for licensed agents only. Do not give buyers portal links or email submission instructions. Do not assume representation or direct submission availability. Some locations require a licensed agent, including Georgia under the separately saved October 22 guidance; confirm the location's path when unknown rather than assuming all other states allow direct submission. This offer-submission guidance does not change touring/access rules.\n\nBuyer offer guidance is `opendoor.com/buy` or `opendoor.com/homes`: find the home\nand follow its listing instructions where direct submission is available. Keep\nthe location eligibility limits above. `opendoor.com/makeoffer`\nis for agents.\n\nUse the applicable standing line only when it reflects advice actually given:\n\n> Let the buyer know they need to work with a licensed agent to place an offer\n> on the property in Georgia.\n\n> Explained to the buyer to go to opendoor.com/buy, find the home, and submit\n> an offer from the listing.\n\nDo not add either as a completed action when the XA only escalated the question.",
       "wording": [
         "Let the buyer know they need to work with a licensed agent to place an offer on the property in Georgia.",
         "Explained to the buyer to go to opendoor.com/buy, find the home, and submit an offer from the listing."
       ],
-      "section_sha256": "9fe0778f1f8b04ca2de077f53a7614ab663971ab32ad6ac9da7a4acf5f1f1e05"
+      "section_sha256": "c2125eac2765d47e699b5fe13c0dd27128e0733c34bef5260d6feae84d95a3a2"
     },
     {
       "id": "81e1085f7e82bd35",
       "title": "Placing an offer — agent (agent making an offer, makeoffer)",
       "section": "PART 6 — Standing answers",
       "aliases": [],
-      "context": "December 10, 2026: licensed agents may also use `makeoffer.opendoor.com` as a\nshorter offer-submission link; `opendoor.com/make-offer` remains supported.\nThis adds an option, not a new required path. Preserve the active-offer email\nexception below. The announcement does not independently verify the shorter\nlink for offer-status or listing-agent-contact lookup.\nRecord only the website/advice actually given. Do not rewrite a prior call or\nadd research to ordinary note drafting.\n\nDirect an agent to `opendoor.com/makeoffer` to enter the property address and\nfollow the prompts to submit an offer. Exception confirmed October 30, 2026:\nwhen the home has an active offer, instruct the agent to email\n`homes@opendoor.com`. Do not offer email as a blanket alternative for every\nsubmission. The same active-offer exception applies to backup offers.\n\n> Explained how to place an offer and pointed the agent to opendoor.com/makeoffer.\n\n**Offer-status guidance for an Opendoor-listed property:** when the XA says\nthey explained how the agent can check offer status, include\n`opendoor.com/makeoffer` in Solution Offered, even on the already-written path.\nThis expands the stated guidance with its required website; it does not mean\nthe XA checked the status or submitted an offer. Use:\n\n> Explained how to check the offer status at opendoor.com/makeoffer.\n\nDo not apply the seller-side status-check template or add assessment/Final\nOffer timing to this resale call. Do not add this action if it was not stated.\n\nAgents can also find the listing agent's contact details at\n`opendoor.com/makeoffer` (Sam, November 2, 2026). When the XA says they gave\nthis guidance, preserve it alongside any stated offer-submission or status\nguidance, with the website listed only once. Do not claim the XA checked the\nstatus, submitted an offer, or contacted the listing agent unless stated.\n\nWhen the active-offer exception was actually explained, use instead:\n\n> Let the agent know the home has an active offer and advised them to email\n> homes@opendoor.com to submit their offer.\n\nFor a traditional-listing buyer, record the email or licensed-agent direction\nactually given; do not invent advice or an escalation.\n\nBackup offers start at `opendoor.com/makeoffer`; when the home has an active\noffer, instruct the agent to email `homes@opendoor.com`. Backup offers are not\nbinding. This does not authorize a viewing of an under-contract home.\n\nIf they also asked for something else, keep this sentence and add the other\ntemplate's standing line. Do not drop either one.",
+      "context": "December 10, 2026: licensed agents may also use `makeoffer.opendoor.com` as a\nshorter offer-submission link; `opendoor.com/make-offer` remains supported.\nThe announcement does not independently verify the shorter\nlink for offer-status or listing-agent-contact lookup.\nRecord only the website/advice actually given. Do not rewrite a prior call or\nadd research to ordinary note drafting.\n\nDirect an agent to `opendoor.com/makeoffer` to enter the property address and\nfollow the prompts to submit an offer. Backup offers go directly through\n`makeoffer.opendoor.com` or `opendoor.com/makeoffer`, not email, even when\nanother offer is active (Sam, December 17, 2026).\n\n> Explained how to place an offer and pointed the agent to opendoor.com/makeoffer.\n\n**Offer-status guidance for an Opendoor-listed property:** when the XA says\nthey explained how the agent can check offer status, include\n`opendoor.com/makeoffer` in Solution Offered, even on the already-written path.\nThis expands the stated guidance with its required website; it does not mean\nthe XA checked the status or submitted an offer. Use:\n\n> Explained how to check the offer status at opendoor.com/makeoffer.\n\nDo not apply the seller-side status-check template or add assessment/Final\nOffer timing to this resale call. Do not add this action if it was not stated.\n\nAgents can also find the listing agent's contact details at\n`opendoor.com/makeoffer` (Sam, November 2, 2026). When the XA says they gave\nthis guidance, preserve it alongside any stated offer-submission or status\nguidance, with the website listed only once. Do not claim the XA checked the\nstatus, submitted an offer, or contacted the listing agent unless stated.\n\nWhen backup-offer guidance was actually given, use the site provided, for example:\n\n> Explained how to submit a backup offer through makeoffer.opendoor.com.\n\nFor a buyer, record only the actual advice given. Do not infer an email\nsubmission route, agent involvement or an escalation from the listing type.\n\nBackup offers are not binding and do not authorize a new viewing of an\nunder-contract home.\n\nIf they also asked for something else, keep this sentence and add the other\ntemplate's standing line. Do not drop either one.",
       "wording": [
         "Explained how to place an offer and pointed the agent to opendoor.com/makeoffer.",
         "Explained how to check the offer status at opendoor.com/makeoffer.",
-        "Let the agent know the home has an active offer and advised them to email homes@opendoor.com to submit their offer."
+        "Explained how to submit a backup offer through makeoffer.opendoor.com."
       ],
-      "section_sha256": "b67d3e0511a79f579a0335f01ac0f70268870bac56f3b06775d5b6381b2f8bfe"
+      "section_sha256": "40237d0d6a3b075a26528d6120b63eec621a69b4d3abb0ea15ed2b908573915f"
     },
     {
       "id": "292ddc9f37e76227",
@@ -245,11 +245,11 @@
       "title": "In-home walkthrough reschedule (iwt)",
       "section": "PART 9 — Templates",
       "aliases": [],
-      "context": "Use \"Seller called to...\" only if the shorthand says so, \"Outbound call to the\nseller...\" only if it says they called out. Neither stated, keep it neutral.\n\n```\nProperty Address: N/A\n\nReason for Call: The in-home walkthrough needed to be rescheduled.\n\nCustomer Concerns: Seller needed a new time for the walkthrough.\n\nSolution Offered: Rescheduled the in-home walkthrough appointment with Showami and let the seller know the Final Offer follows within 3 to 5 business days once the assessment is complete.\n\nFollow Up Link: N/A\n```",
+      "context": "Use \"Seller called to...\" only if the shorthand says so, \"Outbound call to the\nseller...\" only if it says they called out. Neither stated, keep it neutral.\n\n```\nProperty Address: N/A\n\nReason for Call: The in-home walkthrough needed to be rescheduled.\n\nCustomer Concerns: Seller needed a new time for the walkthrough.\n\nSolution Offered: Rescheduled the in-home walkthrough appointment with Showami and let the seller know the offer follows within 3 to 5 business days once the assessment is complete.\n\nFollow Up Link: N/A\n```",
       "wording": [
-        "Rescheduled the in-home walkthrough appointment with Showami and let the seller know the Final Offer follows within 3 to 5 business days once the assessment is complete."
+        "Rescheduled the in-home walkthrough appointment with Showami and let the seller know the offer follows within 3 to 5 business days once the assessment is complete."
       ],
-      "section_sha256": "39011667216016b1ad2deeaffa85147025de35ac4a3cc509d91f1d26606d2c7d"
+      "section_sha256": "08a5a53935fd95bda2b7b48824f863608269d7d59f6f7133c144d2d5a35787b4"
     },
     {
       "id": "4cb9c10a34016b3c",
@@ -267,55 +267,55 @@
       "title": "Withdrawn offer refresh (withdrawn, refresh)",
       "section": "PART 9 — Templates",
       "aliases": [],
-      "context": "Use this when the XA said they refreshed a **withdrawn** offer. Do not use it\nfor expired. The assessment-again sentence is required even if they only said\nthey refreshed it / \"did so.\"\n\n```\nProperty Address: N/A\n\nReason for Call: Seller called about a withdrawn offer.\n\nCustomer Concerns: Had withdrawn from their offer a while back.\n\nSolution Offered: I refreshed the withdrawn offer. Let them know the assessment has to be completed again since this was a withdrawn offer that was refreshed.\n\nFollow Up Link: N/A\n```\n\nIf they also stated the Final Offer timeline, add: \"Let them know we should have a Final Offer in 3-5 business days.\"",
+      "context": "Use this when the XA said they refreshed a **withdrawn** offer. Do not use it\nfor expired. The assessment-again sentence is required even if they only said\nthey refreshed it / \"did so.\"\n\n```\nProperty Address: N/A\n\nReason for Call: Seller called about a withdrawn offer.\n\nCustomer Concerns: Had withdrawn from their offer a while back.\n\nSolution Offered: I refreshed the withdrawn offer. Let them know the assessment has to be completed again since this was a withdrawn offer that was refreshed.\n\nFollow Up Link: N/A\n```\n\nIf they also stated the offer timeline, add: \"Let them know we should have an offer in 3-5 business days.\"",
       "wording": [
         "I refreshed the withdrawn offer. Let them know the assessment has to be completed again since this was a withdrawn offer that was refreshed."
       ],
-      "section_sha256": "bd7ed1e1a829e09a8abe2fa48ee17f2787645b899bb03855854405a96888b668"
+      "section_sha256": "2502947181af8941d0a32b5de32ab7ba7e31cf01c21315e8e2db3d6477637fa7"
     },
     {
       "id": "0871ec30a9ae91b1",
       "title": "Confirming an offer was refreshed (refresh, confirm refreshed)",
       "section": "PART 9 — Templates",
       "aliases": [],
-      "context": "The refresh already happened. The XA confirmed it. Always include the Final\nOffer clock from the refresh date. Do not wait for them to restate the\ntimeline. Write \"the offer\" unless they named expired or withdrawn.\n\n```\nProperty Address: N/A\n\nReason for Call: Agent called to confirm the offer was refreshed.\n\nCustomer Concerns: Agent wanted confirmation that the offer had been refreshed.\n\nSolution Offered: Let the agent know the offer was refreshed. Let them know we should have a Final Offer in 3-5 business days from the day the offer was refreshed.\n\nFollow Up Link: N/A\n```\n\nSwap in seller if the caller was the seller.",
+      "context": "The refresh already happened. The XA confirmed it. Always include the Final\nOffer clock from the refresh date. Do not wait for them to restate the\ntimeline. Write \"the offer\" unless they named expired or withdrawn.\n\n```\nProperty Address: N/A\n\nReason for Call: Agent called to confirm the offer was refreshed.\n\nCustomer Concerns: Agent wanted confirmation that the offer had been refreshed.\n\nSolution Offered: Let the agent know the offer was refreshed. Let them know we should have an offer in 3-5 business days from the day the offer was refreshed.\n\nFollow Up Link: N/A\n```\n\nSwap in seller if the caller was the seller.",
       "wording": [
-        "Let the agent know the offer was refreshed. Let them know we should have a Final Offer in 3-5 business days from the day the offer was refreshed."
+        "Let the agent know the offer was refreshed. Let them know we should have an offer in 3-5 business days from the day the offer was refreshed."
       ],
-      "section_sha256": "3799138da527d4d344f1e20eb1ee0f06dde80eae9f8de2b17270945ee9764e51"
+      "section_sha256": "fc9d0ea10df915360e55f63ef7381ff98270aba6767a2084e9ecad534c7bb0fe"
     },
     {
-      "id": "99354705f3fe05f5",
-      "title": "Assessment complete, Final Offer pending (fo)",
+      "id": "e9a283a60f8c97d2",
+      "title": "Assessment complete, offer pending (fo)",
       "section": "PART 9 — Templates",
       "aliases": [],
-      "context": "```\nProperty Address: N/A\n\nReason for Call: Seller called to check on their Final Offer after completing the assessment.\n\nCustomer Concerns: Seller wanted to know when the Final Offer would arrive.\n\nSolution Offered: Let the seller know the Final Offer arrives within 3 to 5 business days from the date the assessment was completed, and that we are reviewing the results.\n\nFollow Up Link: N/A\n```",
+      "context": "```\nProperty Address: N/A\n\nReason for Call: Seller called to check on their offer after completing the assessment.\n\nCustomer Concerns: Seller wanted to know when the offer would arrive.\n\nSolution Offered: Let the seller know the offer arrives within 3 to 5 business days from the date the assessment was completed, and that we are reviewing the results.\n\nFollow Up Link: N/A\n```",
       "wording": [
-        "Let the seller know the Final Offer arrives within 3 to 5 business days from the date the assessment was completed, and that we are reviewing the results."
+        "Let the seller know the offer arrives within 3 to 5 business days from the date the assessment was completed, and that we are reviewing the results."
       ],
-      "section_sha256": "bf77666c1a2c8c73f199e604285709f0771b0a6bef8d7f66fd8bdea344b3b657"
+      "section_sha256": "610638d5a203dd2c75bf078e8c75e7685e62a4483b2e3036f9f521abc2e47fdd"
     },
     {
       "id": "fdaec9d6d1d1eddc",
       "title": "Assessment next steps — seller",
       "section": "PART 9 — Templates",
       "aliases": [],
-      "context": "```\nProperty Address: N/A\n\nReason for Call: Seller called for next steps to complete the assessment.\n\nCustomer Concerns: Seller was unsure how to move forward with the assessment.\n\nSolution Offered: Went over the next steps with the seller, either downloading the Opendoor Key app to complete the assessment virtually or scheduling an in-home walkthrough. Let them know the Final Offer follows within 3 to 5 business days once the assessment is complete.\n\nFollow Up Link: N/A\n```",
+      "context": "```\nProperty Address: N/A\n\nReason for Call: Seller called for next steps to complete the assessment.\n\nCustomer Concerns: Seller was unsure how to move forward with the assessment.\n\nSolution Offered: Went over the next steps with the seller, either downloading the Opendoor Key app to complete the assessment virtually or scheduling an in-home walkthrough. Let them know the offer follows within 3 to 5 business days once the assessment is complete.\n\nFollow Up Link: N/A\n```",
       "wording": [
-        "Went over the next steps with the seller, either downloading the Opendoor Key app to complete the assessment virtually or scheduling an in-home walkthrough. Let them know the Final Offer follows within 3 to 5 business days once the assessment is complete."
+        "Went over the next steps with the seller, either downloading the Opendoor Key app to complete the assessment virtually or scheduling an in-home walkthrough. Let them know the offer follows within 3 to 5 business days once the assessment is complete."
       ],
-      "section_sha256": "07a9882e60227232f957b95071f2df21e5b777de2fad8a1148bf8d52b4951e12"
+      "section_sha256": "3f457986a6d8a5af34375c752465da663c747bfe0df1ef04c0932207344860c5"
     },
     {
       "id": "bb77c4dbe1ab419a",
       "title": "Assessment next steps — agent",
       "section": "PART 9 — Templates",
       "aliases": [],
-      "context": "```\nProperty Address: N/A\n\nReason for Call: Agent called for next steps to complete the assessment.\n\nCustomer Concerns: Agent was unsure how to move forward with the assessment.\n\nSolution Offered: Let the agent know the assessment is completed by downloading the Opendoor Key app. The Final Offer follows within 3 to 5 business days once the assessment is complete.\n\nFollow Up Link: N/A\n```",
+      "context": "```\nProperty Address: N/A\n\nReason for Call: Agent called for next steps to complete the assessment.\n\nCustomer Concerns: Agent was unsure how to move forward with the assessment.\n\nSolution Offered: Let the agent know the assessment is completed by downloading the Opendoor Key app. The offer follows within 3 to 5 business days once the assessment is complete.\n\nFollow Up Link: N/A\n```",
       "wording": [
-        "Let the agent know the assessment is completed by downloading the Opendoor Key app. The Final Offer follows within 3 to 5 business days once the assessment is complete."
+        "Let the agent know the assessment is completed by downloading the Opendoor Key app. The offer follows within 3 to 5 business days once the assessment is complete."
       ],
-      "section_sha256": "9aabf75450125f660a0ed809c16baf902404f1f7e8fce060565e3ab045d955a0"
+      "section_sha256": "5b8ec1ce08d08422b32a81b1c929203353e4f070ee43b5aabe3d7f8ac01542a9"
     },
     {
       "id": "9a921843e6dbde67",
@@ -345,22 +345,22 @@
       "title": "Agent added to the account, then assessment next steps",
       "section": "PART 9 — Templates",
       "aliases": [],
-      "context": "The two-thread call **when the assessment is still ahead.** Both halves appear,\nand because an agent was added, the Key app is the only option mentioned. Do\nnot use this template if they said the assessment is already complete.\n\n```\nProperty Address: N/A\n\nReason for Call: Agent called to be added to the property.\n\nCustomer Concerns: Agent needed to be added to the account and wanted to know the next steps to complete the assessment.\n\nSolution Offered: Added the agent to the account after they confirmed a listing agreement is in place and will be sent over by email. Let them know the assessment is completed by downloading the Opendoor Key app, and that the Final Offer follows within 3 to 5 business days once the assessment is complete.\n\nFollow Up Link: N/A\n```",
+      "context": "The two-thread call **when the assessment is still ahead.** Both halves appear,\nand because an agent was added, the Key app is the only option mentioned. Do\nnot use this template if they said the assessment is already complete.\n\n```\nProperty Address: N/A\n\nReason for Call: Agent called to be added to the property.\n\nCustomer Concerns: Agent needed to be added to the account and wanted to know the next steps to complete the assessment.\n\nSolution Offered: Added the agent to the account after they confirmed a listing agreement is in place and will be sent over by email. Let them know the assessment is completed by downloading the Opendoor Key app, and that the offer follows within 3 to 5 business days once the assessment is complete.\n\nFollow Up Link: N/A\n```",
       "wording": [
-        "Added the agent to the account after they confirmed a listing agreement is in place and will be sent over by email. Let them know the assessment is completed by downloading the Opendoor Key app, and that the Final Offer follows within 3 to 5 business days once the assessment is complete."
+        "Added the agent to the account after they confirmed a listing agreement is in place and will be sent over by email. Let them know the assessment is completed by downloading the Opendoor Key app, and that the offer follows within 3 to 5 business days once the assessment is complete."
       ],
-      "section_sha256": "b3a63a68d80b00dcb05a3fe9ec7904107b69225b83760c84ea06bce5f4169f7e"
+      "section_sha256": "6bb3a03d0ced6954687f14290a08a7c1dbab86f261608c560cf65d2b852890be"
     },
     {
       "id": "e87d08ca32d693b4",
       "title": "Agent added, assessment already complete",
       "section": "PART 9 — Templates",
       "aliases": [],
-      "context": "Use this when they added the agent (listing agreement in) **and** the assessment\nis already done. Do not include Key app or walkthrough next steps. Swap in\n\"Agent sent in the listing agreement\" when they did not say the agent called.\n\n```\nProperty Address: N/A\n\nReason for Call: Agent sent in the listing agreement to be added to the property.\n\nCustomer Concerns: Agent needed to be added to the account.\n\nSolution Offered: Received the listing agreement from the agent and added them to the property. Let them know the Final Offer arrives within 3 to 5 business days from the date the assessment was completed.\n\nFollow Up Link: N/A\n```",
+      "context": "Use this when they added the agent (listing agreement in) **and** the assessment\nis already done. Do not include Key app or walkthrough next steps. Swap in\n\"Agent sent in the listing agreement\" when they did not say the agent called.\n\n```\nProperty Address: N/A\n\nReason for Call: Agent sent in the listing agreement to be added to the property.\n\nCustomer Concerns: Agent needed to be added to the account.\n\nSolution Offered: Received the listing agreement from the agent and added them to the property. Let them know the offer arrives within 3 to 5 business days from the date the assessment was completed.\n\nFollow Up Link: N/A\n```",
       "wording": [
-        "Received the listing agreement from the agent and added them to the property. Let them know the Final Offer arrives within 3 to 5 business days from the date the assessment was completed."
+        "Received the listing agreement from the agent and added them to the property. Let them know the offer arrives within 3 to 5 business days from the date the assessment was completed."
       ],
-      "section_sha256": "b39890b8b9fcfdc3c9775c370658fac8a13beccb6f7fd104d2ca85e8bb7a1421"
+      "section_sha256": "a2c4b49c98568a0d40cd4c6514956121369fefa31d9c31460de0a30036bb4556"
     },
     {
       "id": "4a710b33455e7962",
@@ -439,11 +439,11 @@
       "title": "Placing an offer — buyer (place an offer)",
       "section": "PART 9 — Templates",
       "aliases": [],
-      "context": "```\nProperty Address: N/A\n\nReason for Call: Buyer called to ask how to place an offer.\n\nCustomer Concerns: Buyer wanted to know how to place an offer on the property.\n\nSolution Offered: Explained to the buyer to go to opendoor.com/buy, find the home, and submit an offer from the listing.\n\nFollow Up Link: N/A\n```\n\nThis example is for direct buyer submission. For a special traditional listing\ninstructing email to homes@opendoor.com or contact with a licensed agent, or a\nseparately saved location restriction, use the applicable Part 6 guidance instead.\nDo not invent advice the XA did not give.",
+      "context": "```\nProperty Address: N/A\n\nReason for Call: Buyer called to ask how to place an offer.\n\nCustomer Concerns: Buyer wanted to know how to place an offer on the property.\n\nSolution Offered: Explained to the buyer to go to opendoor.com/buy, find the home, and submit an offer from the listing.\n\nFollow Up Link: N/A\n```\n\nThis example is for direct buyer submission. For a verified location restriction,\nuse the applicable Part 6 guidance. Do not assume the buyer has an agent.\nDo not invent advice the XA did not give.",
       "wording": [
         "Explained to the buyer to go to opendoor.com/buy, find the home, and submit an offer from the listing."
       ],
-      "section_sha256": "dfa1a9bf5ca2c960bfed24aa9ffd89f2562fc51fd20a34387c562b18509cabef"
+      "section_sha256": "cc17e8ee1cee786cc04971efa28671cf43824a5756ab7de4b1723bececbcddf8"
     },
     {
       "id": "fc14acb7fdf5853b",
@@ -470,15 +470,15 @@
       "section_sha256": "e6dd944f452c16500bbb64f537824cc6bf5d093243c068bed4ae4122a7a5ce1e"
     },
     {
-      "id": "af0f80bf93e7b3a0",
-      "title": "Final Offer question, no advisor assigned (fo)",
+      "id": "9058cd757d5112ca",
+      "title": "Offer question, no advisor assigned (fo)",
       "section": "PART 9 — Templates",
       "aliases": [],
-      "context": "Only when the XA said no advisor is assigned. There is no default advisor, so\nnever name a person here.\n\n```\nProperty Address: N/A\n\nReason for Call: Seller called with questions about their Final Offer.\n\nCustomer Concerns: Seller wanted to discuss the offer amount directly with an advisor.\n\nSolution Offered: Escalated to the Home Sale Advisor channel; no home sale advisor currently assigned to this property.\n\nFollow Up Link: N/A\n```",
+      "context": "Only when the XA said no advisor is assigned. There is no default advisor, so\nnever name a person here.\n\n```\nProperty Address: N/A\n\nReason for Call: Seller called with questions about their offer.\n\nCustomer Concerns: Seller wanted to discuss the offer amount directly with an advisor.\n\nSolution Offered: Escalated to the Home Sale Advisor channel; no home sale advisor currently assigned to this property.\n\nFollow Up Link: N/A\n```",
       "wording": [
         "Escalated to the Home Sale Advisor channel; no home sale advisor currently assigned to this property."
       ],
-      "section_sha256": "518e9865ce96e0a2d9d8af5334b1105e89522bacd39681e5849c746cf61aa0d9"
+      "section_sha256": "04804fbcb66d455205ded3dde1911c5713d51d8f502aed337fe722f0ba613abe"
     },
     {
       "id": "e4cde8259f902f2e",
@@ -514,12 +514,12 @@
       "title": "Close of escrow window (coe)",
       "section": "PART 9 — Templates",
       "aliases": [],
-      "context": "The standard window remains 21 to 60 days for a non-homebuilder seller;\nLennar/homebuilder partners retain the separate 21 to 120 day baseline in Part 6.\nUse the actual current offer's options and Part 6's December 6 evidence hold,\nnot the November cohort split or the newly reported fee window as a universal\ncurrent rule. Do not default an unrelated call to January-only wording.\n\nChoose only the example that matches what the XA actually told the caller.\nUse the holiday example only when the XA stated the affected offer's January\nearliest closing and discussed the holiday timing. Never add January or a\nholiday explanation to an unrelated call, infer an offer cohort, or promise\nthat the standard minimum is currently available. Preserve explicitly stated\ncompleted-call wording; ordinary Notes does not add research or a new lookup.\n\n### Standard window example\n\n```\nProperty Address: N/A\n\nReason for Call: Seller called with questions about their close of escrow date.\n\nCustomer Concerns: Seller wanted to know how far out they could set the closing.\n\nSolution Offered: Explained the standard close of escrow window is 21 to 60 days. Let the seller know the home needs to be vacant by close of escrow.\n\nFollow Up Link: N/A\n```\n\n### Holiday/year-end example - only when stated\n\n```\nProperty Address: N/A\n\nReason for Call: Seller called with questions about closing during the holiday period.\n\nCustomer Concerns: Seller wanted to understand why January was the earliest available closing for their affected offer.\n\nSolution Offered: Explained the standard close of escrow window is 21 to 60 days and the holiday restriction making January 2027 the earliest available closing for their affected offer. Let the seller know the home needs to be vacant by close of escrow.\n\nFollow Up Link: N/A\n```",
+      "context": "The standard window remains 21 to 60 days for a non-homebuilder seller;\nLennar/homebuilder partners retain the separate 21 to 120 day baseline in Part 6.\nUse the actual current offer's options and Part 6's December 5 reset,\nnot the November cohort split or the case-specific fee window as a universal\ncurrent rule. Do not default an unrelated call to January-only wording.\n\nChoose only the example that matches what the XA actually told the caller.\nUse the holiday example only when the XA stated the affected offer's January\nearliest closing and discussed the holiday timing. Never add January or a\nholiday explanation to an unrelated call, infer an offer cohort, or promise\nthat the standard minimum is currently available. Preserve explicitly stated\ncompleted-call wording; ordinary Notes does not add research or a new lookup.\n\n### Standard window example\n\n```\nProperty Address: N/A\n\nReason for Call: Seller called with questions about their close of escrow date.\n\nCustomer Concerns: Seller wanted to know how far out they could set the closing.\n\nSolution Offered: Explained the standard close of escrow window is 21 to 60 days. Let the seller know the home needs to be vacant by close of escrow.\n\nFollow Up Link: N/A\n```\n\n### Holiday/year-end example - only when stated\n\n```\nProperty Address: N/A\n\nReason for Call: Seller called with questions about closing during the holiday period.\n\nCustomer Concerns: Seller wanted to understand why January was the earliest available closing for their affected offer.\n\nSolution Offered: Explained the standard close of escrow window is 21 to 60 days and the holiday restriction making January 2027 the earliest available closing for their affected offer. Let the seller know the home needs to be vacant by close of escrow.\n\nFollow Up Link: N/A\n```",
       "wording": [
         "Explained the standard close of escrow window is 21 to 60 days. Let the seller know the home needs to be vacant by close of escrow.",
         "Explained the standard close of escrow window is 21 to 60 days and the holiday restriction making January 2027 the earliest available closing for their affected offer. Let the seller know the home needs to be vacant by close of escrow."
       ],
-      "section_sha256": "aede8b6e1a5ff3b9374a10a6a471a7f06b154281e7f67129ef4861c14c689ea7"
+      "section_sha256": "e44eb7bd6beeb02ae9d46d79700a1b5ff199e3df111aa6768aea3288f8359aa8"
     },
     {
       "id": "78bfe75db7199956",
@@ -531,11 +531,11 @@
         "check with renters on time",
         "schedule once they know"
       ],
-      "context": "Seller wanted to schedule (usually the assessment) but could not pick a time on\nthe call. They will check with renters or someone else, then call back. Nothing\nwas scheduled, so do not write that it was, and do not add next-steps options or\nthe Final Offer timeline.\n\n```\nProperty Address: N/A\n\nReason for Call: Seller called to schedule the assessment.\n\nCustomer Concerns: Seller needed to check with the renters on the best time before scheduling.\n\nSolution Offered: Seller will call us back once they find out the best time from the renters.\n\nFollow Up Link: N/A\n```\n\nAdjust who they are checking with if it was not renters. Keep Solution Offered\nto the callback. This is the seller calling us back, not an XA callback.\n\nIf this arrives with no caller after a prior note, do not start a new \"Seller\ncalled to schedule\" note. Keep the prior Reason for Call, add the blocker in\nCustomer Concerns, and add the callback in Solution Offered.",
+      "context": "Seller wanted to schedule (usually the assessment) but could not pick a time on\nthe call. They will check with renters or someone else, then call back. Nothing\nwas scheduled, so do not write that it was, and do not add next-steps options or\nthe offer timeline.\n\n```\nProperty Address: N/A\n\nReason for Call: Seller called to schedule the assessment.\n\nCustomer Concerns: Seller needed to check with the renters on the best time before scheduling.\n\nSolution Offered: Seller will call us back once they find out the best time from the renters.\n\nFollow Up Link: N/A\n```\n\nAdjust who they are checking with if it was not renters. Keep Solution Offered\nto the callback. This is the seller calling us back, not an XA callback.\n\nIf this arrives with no caller after a prior note, do not start a new \"Seller\ncalled to schedule\" note. Keep the prior Reason for Call, add the blocker in\nCustomer Concerns, and add the callback in Solution Offered.",
       "wording": [
         "Seller will call us back once they find out the best time from the renters."
       ],
-      "section_sha256": "fe2c942a604967e3c14deeb5f45a82fb1065ac4b68b87d9891b6144134f7cf20"
+      "section_sha256": "3d6dae5b7556c8d46c558927e076ccd39c70ffcc1ec6962089bc26b780eab17d"
     },
     {
       "id": "abb5f0362652f47f",
@@ -586,11 +586,11 @@
       "title": "Access — traditional listing (licensed agent)",
       "section": "PART 9 — Templates",
       "aliases": [],
-      "context": "Use this only when the XA said traditional listing, or silent `list_properties`\nshows Opendoor does not own the home. Never on an Opendoor inventory listing.\n\n```\nProperty Address: N/A\n\nReason for Call: Buyer called for access to view the property.\n\nCustomer Concerns: Buyer wanted to get into the property to view it.\n\nSolution Offered: Let the caller know this is a traditional listing and that they need to schedule with a licensed agent.\n\nFollow Up Link: N/A\n```",
+      "context": "Use this only when the XA said traditional listing, or silent `property_address_lookup`\nshows Opendoor does not own the home. Never on an Opendoor inventory listing.\n\n```\nProperty Address: N/A\n\nReason for Call: Buyer called for access to view the property.\n\nCustomer Concerns: Buyer wanted to get into the property to view it.\n\nSolution Offered: Let the caller know this is a traditional listing and that they need to schedule with a licensed agent.\n\nFollow Up Link: N/A\n```",
       "wording": [
         "Let the caller know this is a traditional listing and that they need to schedule with a licensed agent."
       ],
-      "section_sha256": "751cdd4ac21b8bedffa4d5ec488004a5230acd838e8d9c515d1ffc4619570efa"
+      "section_sha256": "94afad47b631fe28fd2127d975ceb1d4b1877fa2d51bc8b649b0c4d1f3a59ac9"
     },
     {
       "id": "73355fceb534ed0a",
@@ -630,11 +630,11 @@
       "title": "Rental scam (rental scam, rsv)",
       "section": "PART 9 — Templates",
       "aliases": [],
-      "context": "```\nProperty Address: N/A\n\nReason for Call: Caller called to report a rental scam involving one of our properties.\n\nCustomer Concerns: Caller had been in contact with someone advertising the home for rent on Facebook and was worried about the money they had already sent.\n\nSolution Offered: Transferred the caller to Maddie to file the report and advised them to give Maddie the contact details of the fraudulent actor along with any information he presented.\n\nFollow Up Link: N/A\n```",
+      "context": "Use only when the XA states this referral was given. A bare scam report does\nnot prove a referral, transfer or filing; keep unstated actions unconfirmed.\nFor bare shorthand without an action, use `Solution Offered: No action stated.`\nDo not research the caller or add a referral solely to complete the note.\n\n```\nProperty Address: N/A\n\nReason for Call: Caller called to report a rental scam involving one of our properties.\n\nCustomer Concerns: Caller had been in contact with someone advertising the home for rent on Facebook and was worried about the money they had already sent.\n\nSolution Offered: Provided 1-888-352-7075 and advised the caller to ask Maddy to file a rental scam report and provide the fraudulent actor's contact details and information.\n\nFollow Up Link: N/A\n```",
       "wording": [
-        "Transferred the caller to Maddie to file the report and advised them to give Maddie the contact details of the fraudulent actor along with any information he presented."
+        "Provided 1-888-352-7075 and advised the caller to ask Maddy to file a rental scam report and provide the fraudulent actor's contact details and information."
       ],
-      "section_sha256": "546893f96c13c7a3c5b08c1b49f07f57179baf55904dbe0c12d92b5b65936d45"
+      "section_sha256": "7f78d91aa4a795bbd525838900bc21cf8af9099c36cbb88f7177d8a93b394667"
     },
     {
       "id": "834dccc52e136c6e",

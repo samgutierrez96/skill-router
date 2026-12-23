@@ -48,6 +48,9 @@ def ticket_draft_recovery(query, *, _wrapped=False):
             return correction[1] if isinstance(json.loads(correction[2]), str) else None
         except (ValueError, TypeError, RecursionError):
             return None
+    # The inline "Revise reply & internal note" control adds this fixed
+    # footer after the quoted JSON. Never strip arbitrary trailing requests.
+    query = query.removesuffix('\nDo not save or change instructions. This recovery updates drafts only.')
     match = re.fullmatch(
         r'Revise the customer reply and internal note for ticket #(\d{5,15}) '
         r'using my saved corrections and the existing draft\. '
@@ -416,6 +419,16 @@ def is_workflow_format_correction(query):
         text))
 
 
+# An instruction to phrase an offer is draft content. Match through the
+# offered verb only, so a separate instruction to act still vetoes drafting.
+_DRAFT_OFFER = re.compile(
+    r"(?:^|[.!?;,\n]\s*|\b(?:please|instead|and|can you|could you|would you)\s+)"
+    r"(?:(?:just|don't|do not|never|no need to)\s+)?ask\s+"
+    r"(?:(?:them|her|him|the (?:customer|seller|buyer|agent))\s+)?"
+    r"(?:if|whether)\s+(?:they|she|he)(?:\s+wants?|(?:'d|d|\s+would)\s+like)"
+    r"(?:\s+(?:us|me))?\s+to\s+(?:schedule|send)\b")
+
+
 def is_automatic_draft_correction(query):
     """Recognize a completed operator correction, not its reusable meaning.
 
@@ -439,13 +452,17 @@ def is_automatic_draft_correction(query):
         return False
     if is_tool_process_question(query) or is_ticket_completeness_check(query, allow_explanation_only=True):
         return False
-    # Questions and requests to display/check an output are not draft edits.
+    # A pasted question can precede a separate instruction to replace it.
+    offer = _DRAFT_OFFER.search(text)
     if (re.match(r"(?:why|what|where|how|should|is|are|did|does|do i|can (?:i|we))\b", text)
+            and not (offer and '?' in text[:offer.start() + 1])
             and not is_draft_fact_correction(query) and not is_declared_draft_change(query)):
         return False
     # is_ticket_draft_edit also rejects positive execution/record-write commands.
     if not is_ticket_draft_edit(query, allow_source_save=True):
         return False
+    if offer:
+        return True
     return bool(is_declared_draft_change(query) or is_workflow_format_correction(query) or is_draft_fact_correction(query) or is_draft_revision(text) or re.search(
         r"(?:^|[.!?;\n]\s*|\b(?:please|can you|could you|would you)\s+)"
         r"(?:include|add|remove|omit|replace|don't forget|do not forget|"
@@ -589,6 +606,10 @@ def is_ticket_draft_edit(query, *, allow_source_save=False):
     separator = r"(?:\s*,\s*(?:(?:and|or|nor)\s+)?|\s+(?:and|or|nor)\s+)"
     action_text = draft_action_text(re.sub(r"\b(?:do not|don't|never)\s+" + verb
                          + r"(?:" + separator + verb + r")*", '', intent))
+    reported = re.search(r'\b(?:seller|buyer|customer|agent|caller)\s+(?:called|says|said|asked|wants)\b', intent)
+    offers = 0
+    if not reported:
+        action_text, offers = _DRAFT_OFFER.subn(' proposed wording ', action_text)
     actions = r"\b(?:send|post|submit|merge|close|schedule|unlock|publish" + ('' if allow_source_save else '|save|svae|remember') + r")\b"
     if re.search(actions, action_text):
         return False
@@ -597,6 +618,24 @@ def is_ticket_draft_edit(query, *, allow_source_save=False):
         return False
     if (not allow_source_save and is_source_correction(text)) or is_status_check(text):
         return False
+    if offers:
+        return True
+    # Negative wording feedback is still a revision of the selected copy.
+    # It does not itself request a reusable rule or authorize contact.
+    if not reported and re.search(
+            r"(?:^|[.!?;,\n]\s*|\bplease\s+)(?:don't|do not|never)\s+"
+            r"(?:let\s+(?:them|her|him|the (?:customer|agent|caller|buyer|seller))\s+know|"
+            r"(?:tell|inform)\s+(?:them|her|him|the (?:customer|agent|caller|buyer|seller)))\b", intent):
+        return True
+    # Point-of-view feedback can follow a pasted fragment without punctuation.
+    # It revises this draft, not reusable guidance or a customer's record.
+    if not reported and re.search(
+            r"(?:\bno need (?:for|to (?:write|speak|refer to us) in)|"
+            r"(?:^|[.!?;,\n]\s*|\b(?:please|can you|could you|would you)\s+)"
+            r"(?:use|switch to|write in|speak in|avoid|don't use|do not use))\s+"
+            r"(?:the\s+)?(?:first|1st|second|2nd|third|3rd)[ -]person\b"
+            r"(?=\s*(?:$|[.!?,;\n]|please\b|instead\b|(?:wording|voice|perspective)\b))", intent):
+        return True
     natural_edit = re.search(
         r"(?:^|[.!?;\n]\s*)(?:(?:no need(?:\s+to)?|you (?:don't|do not|didn't|did not) (?:have|need) to)\s+"
         r"(?:say|ask|include|mention|write)\b|"
@@ -763,6 +802,7 @@ def recover_format_error(query, response, metadata=None):
     """
     metadata = metadata or {}
     if (response.get('status') != 'contract_error' or not response.get('result', '').strip()
+            or response.get('reply_check') or response.get('draft_edit')
             or response.get('recovery_action') == 'source_save'
             or is_source_correction(query)
             or response.get('needs_input') or metadata.get('correction_requested')

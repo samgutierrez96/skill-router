@@ -48,7 +48,7 @@ const server = createServer(async (req, res) => {
       ? {tickets:chats, ticket_chat:chats.find(chat => chat.ticket_id === payload.ticket_id)}
       : path === '/api/chat-history' ? {runs:[], preferences:{}, ticket_history:chats}
       : path === '/api/notes-chat' ? {notes_chat:{id:'fixture', ready:true}}
-      : {zendesk_project_native:false}; // Reading a draft must not need an updated model runtime.
+      : {zendesk_project_native:false,zendesk_browser_trial_v1:true}; // Reading a draft must not need an updated model runtime.
     res.setHeader('Content-Type', 'application/json');
     res.end(JSON.stringify({status:'finished', ...data}));
     return;
@@ -122,6 +122,8 @@ try {
   await page.evaluate(() => openTicket('5123457'));
   assert.ok((await page.locator('#output').textContent()).includes('Fresh internal note for latest activity.'), 'Reopening must restore the latest generated pair, not the old draft');
   failCheck = true;
+  assert.equal(await page.locator('#ticket-browser').inputValue(),'agent360');
+  await page.locator('#ticket-browser').selectOption('gumloop');
   await page.getByRole('button', {name:'Check for new replies', exact:true}).click();
   await page.waitForFunction(() => document.querySelector('#output').textContent.includes('Synthetic ticket lookup failed.'));
   assert.ok((await page.locator('#output').textContent()).includes('Fresh internal note for latest activity.'), 'A failed check must not hide the latest saved draft');
@@ -131,12 +133,17 @@ try {
   assert.match(checks[1].payload.query, /^Check for new replies/, 'The actual reply-check control retains its distinct intent');
   assert.equal(checks[1].payload.correction_example, undefined, 'A read-only reply check must not submit edited draft evidence');
   assert.equal(checks[1].payload.ticket_correction, undefined);
+  assert.equal(checks[1].payload.browser_trial,'gumloop');
+  assert.equal(checks[1].payload.ticket_id,'5123457');
+  assert.equal(checks[1].payload.zendesk_review_id,'a'.repeat(32));
+  assert.equal(await page.locator('#ticket-browser').inputValue(),'agent360');
   failCheck = 'disconnect';
   await page.getByRole('button', {name:'Check for new replies', exact:true}).click();
   await page.waitForFunction(() => document.querySelector('#output').textContent.includes('Reply check could not finish'));
   assert.ok((await page.locator('#output').textContent()).includes('Fresh internal note for latest activity.'), 'A disconnected check must preserve the latest saved draft too');
   await page.waitForFunction(() => !document.querySelector('#ticket-check').disabled);
   assert.equal(requests.slice(checksBefore).filter(request => request.path === '/api/run').length, 3);
+  assert.equal(requests.filter(request => request.path === '/api/run').at(-1).payload.browser_trial,undefined);
   failCheck = true;
   await page.evaluate(() => {
     const query = 'Revise the customer reply with the missing details.';

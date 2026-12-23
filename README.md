@@ -1,3 +1,661 @@
+# Saved OpsHub note actions, December 22, 2026
+
+In a selected Call Notes, Escalations, Zendesk, Merge or Verification chat
+with a verified CONTACT receipt, use `Delete the posted OpsHub note` or
+`Edit the posted OpsHub note: replace "Monday" with "Tuesday"`. Add
+`#<note ID>` immediately after "note" to distinguish multiple posted notes.
+This exact wording shortcut is for text changes, not record or link changes.
+The shared skills own scope and permissions; this path never enters a draft,
+Slack, booking, account or browser workflow. The existing new-note and
+natural-language Call Notes correction paths remain separate.
+
+Review the full preview and confirm that specific action within ten minutes
+or cancel. A generic reply does not approve it. A changed note, incomplete
+deletion coverage, stale conversation or missing permission stops the action.
+A completed write needs a matching readback. The saved receipt remains
+historical after deletion. No automated retry. This shortcut uses the existing
+full-access direct tool setting only and never changes it. Test with
+`python3 scripts/safe_checks.py unittest test_saved_note_actions` and the
+isolated `scripts/test_notes_post_continuity.mjs` fixture. Activation requires
+an approved idle restart and page refresh.
+
+# Official customer-note receipts, December 22, 2026
+
+The receipt reader also recognizes confirmed `create-customer-note` results
+from the official generated mutation. A preview, missing ID, conflicting
+target, failure or non-production result cannot confirm a saved note.
+Synthetic tests compare this result with the direct append path and keep
+the actual tool name in the trace. Reads and submissions use the official connection only.
+An approved idle restart is required to load the reader.
+
+# Confirmed Call Notes during instruction updates, December 22, 2026
+
+An independent instruction change during a normal Call Notes post belongs in
+collapsed audit details, not the attention queue. Both completion and saved
+history require the exact note body, target and single posting receipt, a
+finished call, and matching registered sources, canonical copies and inventory
+hashes. A requested correction, observed model edit, missing evidence or
+unresolved blocker stays visible. Reopening history does not rewrite the
+original warning, check a live record or repeat the post.
+
+Covered by the isolated source catalog and post/source display tests. Activate
+with an approved idle service restart and a page refresh.
+
+# Pre-submit account merge blockers, December 18, 2026
+
+Saved calls that report an Admin merge field check stopped before submission
+show the account merge blocker separately from the pending note. This display
+does not create a receipt, change the stored answer or resume the call. The
+registered account-merge package owns field readiness and warning review.
+See the synthetic pending-outcome and multi-workflow history tests.
+
+# Pre-draft call blockers, December 18, 2026
+
+When a profile decision or a pending note stops a call before its first
+draft, the automatic note check returns a read-only no-op. Keep the original
+blocker and attention state visible. No missing-correction warning is needed
+for a draft that does not yet exist. Receipt-only checks, uncertain outcomes
+and corrections keep their existing safeguards. See the isolated Python and
+browser note-status tests. The server change loads on an approved restart.
+
+# Keep selected draft corrections visible, December 18, 2026
+
+Short reports that a recipient got a message, link or code revise the
+selected ticket draft only. They do not teach a reusable instruction. For
+other freeform revisions, a fresh thread read no longer drops the link to
+the reviewed customer message when every read matches that ticket, author,
+message ID, timestamp and text without later or ambiguous activity. A merged
+history excerpt cannot override a failed match. The sidebar checks the latest
+draft pair instead of treating an older match as ready.
+
+No automatic retry, external action or history rewrite. Load the backend
+change with an approved idle restart and refresh the page for the sidebar.
+Isolated coverage: ticket chat tests, correction pipeline, source save
+outcomes, reply priority and live-message auto-draft fixtures.
+
+# Official OpsHub connector routing, December 22, 2026
+
+Use only opendoor-opshub for OpsHub. The shared opshub-context skill owns
+operation selection; Router waits for its official catalog, not an alternate
+server. Native drafts retain their existing no-read paths. The Zendesk
+connection, Admin merges, Alfred verification, external scheduling, Agent 360
+and the limited Gumloop pilot stay separate.
+
+Direct reads run in isolated ephemeral read-only scopes, with no model turn.
+Older reader operation labels and stored receipts are compatibility data, not
+external tool names. Never use a second provider on refusal, incomplete
+evidence or an uncertain outcome. Report role-restricted work orders as a gap.
+For explicitly requested new CONTACT notes use flip_note_add, bound to the
+verified caller, final body and an opaque request-specific idempotency key.
+No second confirmation. A draft is not permission. Check Slack delivery before
+using its final link. Retain caller and duplicate checks and durable receipts.
+Generated edits and contact changes still require approval after preview.
+No automatic replay or alternate write on denial or an uncertain result.
+Load backend changes only at an approved idle restart.
+
+# Matched SMS context for Zendesk drafts, December 18, 2026
+
+An ordinary native reply check can use the reply pane's independently verified
+OpsHub read if available at submission. This includes inbox drafts for which the
+pane has already loaded. Drafting never waits for the pane or triggers a preview
+read. Without that evidence the Zendesk project's fast index owns the narrower
+thread-first check, resolution decision and record requirements.
+
+Both reads must be current within 30 seconds. Match the ticket, requester,
+contacts and one unique copy of the inbound text within a minute. Supply only
+that message and later verified texts as untrusted evidence. A fresh SMS exchange
+prevents reuse of a Zendesk-only draft, and an SMS-assisted result cannot be
+reused on the Zendesk fingerprint alone. No SMS body cache on disk, no new
+actions or status changes. Restart the service when idle to load this transport.
+
+# Ticket dates and assignment in the sidebar, December 18, 2026
+
+Ticket cards show the local date and time used for history, including the
+year for earlier years. An open ticket assigned elsewhere stays in dated
+history even if the customer replies. When it returns to you, it rejoins
+the usual waiting queue. Pins and independent workflow questions still
+take priority. No draft, assignment, reply or completion state changes.
+
+The sidebar keeps the last observed solve time across a handoff. For older
+handoffs, the status response can supply the review time of the latest
+confirmed solve from the local submission journal as an approximation.
+Without either, use saved activity. This is display only, with no additional
+Zendesk requests. Refresh the page for the sidebar change. The journal
+fallback requires a service restart when idle.
+
+# Escalation autocomplete and spelling, December 18, 2026
+
+In a new request, type `escalate to` and the first letter of a name, or type
+`escalate to #` to browse directory and joined channels, including Slack
+Connect. Type `escalate to showami` or `escalate to #showami` to match the
+word anywhere in a channel name. Hyphens and underscores can be omitted:
+`#extshowami` matches `#ext-showami-opendoor-support`. Use `#` to search
+only channels or `@` to search only people. The ticket Escalate dialog's custom destination uses
+the same picker without needing the command. Click or press Tab to insert,
+use arrows and Enter to choose, Escape to dismiss, or Cmd/Ctrl+Z to undo.
+Plain Enter with no highlighted option keeps its normal Run behavior.
+The picker loads the verified local Escalations directory as you type the
+command or open the ticket dialog. Names filter immediately from the first
+letter, including as you add a surname. Slack expands the list from two
+letters onward. A first lookup outside the directory can still take time.
+Entries show role or title and, when available, alias. Only the name is inserted.
+Clicking a person and typing the same name give the escalation workflow
+identical text. Add `in #` after the name to specify a channel too.
+The workflow verifies recipients and formats actual Slack mentions separately.
+Selection changes the draft only. Existing verification and action checks
+still apply. Common spelling suggestions in the call composer are optional
+local edits; browser spelling remains available for other words.
+
+After a safe service restart and page refresh, the same-origin local page
+uses the existing Slack connection under Router's direct-tool permission
+checks. Only a name or channel fragment goes to search. A dedicated
+ephemeral scope can read user search, joined channel names and public
+channel search, never message history or writes. No model turn, roster file
+or per-customer search thread. Page memory holds the local directory and up
+to 80 recent employee matches for five minutes, joined channels and up to
+200 public matches for two minutes, and selection ranking until reload.
+Local results appear before Slack responds. Additional public matches are
+deduplicated without moving a highlighted choice. Slack reads are bounded
+and superseded queued fragments are skipped. Type more letters to
+narrow broad searches. If unavailable, enter a destination manually.
+
+Isolated checks: `python3 scripts/safe_checks.py unittest test_employee_directory test_slack_mentions test_source_catalog.SourceSaveTests.test_destination_picker_reads_only_reconciled_registered_channel_directory`
+and, with Playwright on NODE_PATH, `node scripts/test_typing_assist.mjs` and
+`node scripts/test_escalation_destination.mjs`.
+
+# Earlier Zendesk replies and current drafts, December 17, 2026
+
+When the current Zendesk conversation shows a solved or closed ticket and
+a public response from the operator or assigned agent after the latest
+customer message, Router shows the standard Ticket complete view, collapses
+previous drafts and offers Next open ticket. The response can differ from
+the saved wording. This does not mark that draft sent or verify delivery.
+
+An earlier reply alone cannot settle an unanswered follow-up. The reply
+history notice remains available for that case. Uncertain submissions and
+pending merge work stay separate. No send or status change is triggered.
+Covered by the isolated ticket reply read-back and receipt isolation tests.
+The interface change loads on a safe page refresh.
+
+# Consecutive ticket draft corrections, December 17, 2026
+
+Short additions to the selected reply use the existing draft-first and
+future-use review path. Once a session exists, a generic conversation label
+does not detach a complete, changed draft pair from its verified selection.
+Ordinary questions, actions, incomplete answers and unbound results do not
+qualify. For saved revisions, Router verifies each consecutive request,
+previous draft version and local receipt back to the reviewed message before
+displaying the latest pair. This read-only check neither runs a correction
+again nor claims a reusable save. A new customer reply still hides the old pair.
+
+Covered by the ticket chat and isolated correction pipeline tests, including
+reopening after consecutive corrections. Requires an approved idle restart.
+
+# Corrections after a ticket escalation, December 17, 2026
+
+The automatic Zendesk reply after an escalation remains editable against the
+original incoming message. Negative wording feedback such as “don't tell them”
+uses draft-only editing. Even when a phrasing is not recognized up front,
+a validated replacement pair can retain its selected message after checking
+the ticket, draft version, requester and incoming ID. It cannot claim fresh
+evidence or a source save. A new message still hides earlier drafts.
+
+For older missing links, the read-only check follows consecutive draft-only
+receipts through the escalation handoff to the reviewed incoming message.
+It does not rewrite history, retry an escalation or post a note. Covered by
+the isolated escalation, ticket chat and browser correction pipeline tests.
+The backend change requires an approved idle restart.
+
+# Corrections to a pasted draft excerpt, December 17, 2026
+
+When an operator copies a passage from a selected reply or internal note and
+corrects it on a new line, Router checks the selected draft version and treats
+the matching excerpt as evidence. Action verbs in that passage no longer block
+the draft-first review. The original request is retained. Separate commands,
+no-save wording and source-only requests retain their own checks.
+
+For an earlier missing message link, the read-only projection can follow
+consecutive local field edits back to the original reviewed draft. Each step
+requires its own matching edit record, previous version and receipt. It never
+rewrites history or verifies a source save, and a new customer message still
+hides the old draft. Covered by the isolated ticket chat and correction pipeline
+tests. Requires an approved idle restart.
+
+# Draft corrections that offer a next step, December 17, 2026
+
+Feedback such as “ask if they'd like us to schedule a visit” revises the
+selected reply and internal note for the same incoming message. The offered
+action is wording, not permission to perform it. Separate action commands
+still prevent automatic correction. The draft appears before the usual
+future-use review, and stays available if that save is blocked. A genuinely
+new customer message still needs its own draft. Covered by the workflow
+feedback and isolated correction pipeline tests. Loads on the next approved
+service restart.
+
+# Message-bound wording revisions, December 17, 2026
+
+Point-of-view feedback such as “use first person” revises the selected ticket
+draft. A changed ticket draft or version blocks stale edits. A previously
+unlinked revision can display against its original reviewed message when the
+adjacent draft, request, local save receipt and requester evidence agree.
+This does not rewrite history, refresh evidence, retry a source save or send
+anything. A newer customer message still hides the older pair. Covered by
+the ticket chat, workflow feedback and isolated live-message tests. The change
+loads on the next approved service restart.
+
+# Manual Slack draft instructions, December 17, 2026
+
+“Send the draft manually, then reply **Post it**” is an instruction, not a
+profile question. New and legacy displays accept “reply” and “reply with”.
+For a previously saved v1 decision, the history response can restore the
+linked channel and Post it control without changing the stored conversation.
+The service checks the original request, workflow, draft and standalone
+instruction again on explicit Post it. It uses the delivery check and
+missing-note-only path, not another Slack send. Separate questions, changed
+receipts and uncertain writes stay blocked. Covered by the isolated action
+handoff and history refresh tests. Requires an approved idle service restart
+and page refresh.
+
+# Reply drafts on tickets assigned elsewhere, December 17, 2026
+
+This supersedes the November 17 ownership restriction on draft generation.
+Verified active tickets can generate a local reply and internal note even when
+another agent owns them. The ownership badge stays accurate. The inbox, live
+message checks, manual entry and revisions still require the original ticket
+and applicable identity, status, freshness and duplicate checks. Draft access
+does not authorize posting, filing, sending, reassignment or status changes.
+
+After a verified merge to another agent's active ticket, customer copy is for
+reference. The private note remains the only submission path for that handoff,
+with the existing owner, requester and approval checks. The solved-ticket
+exception remains note-only. Saved drafts and historical outcomes are not replayed.
+
+# Automatic ticket drafts with payment references, December 17, 2026
+
+A labeled business reference such as a payment or invoice number no longer
+invalidates an otherwise complete internal note. The current ticket number,
+explicit ticket numbers and ambiguous bare numbers prefixed with # still fail
+validation. A valid no-reply recommendation opens on the internal note.
+
+For a previously rejected initial auto-draft, the ticket and sidebar can
+display the original pair without a retry when it passes current validation.
+The original request, exact text, requester, and incoming message must match.
+Only the display and draft binding are recovered. No history rewrite, fresh
+evidence, send, post or closure is implied. Later edits take precedence.
+Genuine failures keep the original response collapsed with one retry option.
+Covered by the automatic message, Zendesk contract and ticket isolation tests.
+
+# Post after filing a corrected ticket, December 17, 2026
+
+An explicitly approved, one-case note-only handoff may also have a private
+reviewed draft under the ignored runtime directory. Only the original
+request version, form, session, survivor and confirmed primary contacts can
+select that draft. Until posting, display the saved Slack form fields and
+their copy controls, not a note preview or follow-up links. **Post it** sends only the
+reviewed version identifier and case binding. The service revalidates the
+submitted Slack threads, operator, CONTACT identity and duplicate window,
+then journals one note attempt before writing. A confirmed result shows the
+saved OpsHub note and its follow-up links. The account hold is not
+cleared or recorded as successful cleanup. There is no client-provided
+customer, note text, override flag or automatic retry. A missing note ID is
+an unconfirmed outcome, not permission to try again. Private reviewed drafts
+are not application sources and must never be published.
+
+The saved ticket preview shows **Post it** above the copyable fields. File
+the form manually in Slack first. Opening the preview does nothing externally.
+Merge progress stays in the sidebar. **Expand fields** stays with the form.
+
+One click starts a read-only check of the reviewed version, exact submitted
+thread in the selected channel, caller, contact resolution and duplicate
+notes. A login hold still requires fresh evidence from both original records.
+An unsuccessful match keeps the fields and shows the blocker. A successful
+check on an explicit post authorizes only the missing OpsHub note for that same case. It cannot
+refile, send Slack, merge accounts or change contacts. An uncertain write
+requires reconciliation, not another post. Tests: `test_posting_choices`,
+`test_slack_read_formats` and `scripts/test_posting_choices.mjs`.
+
+When the read-only check stops a post, the saved preview shows **OpsHub note
+not posted**, the reason and the time of the check. After a confirmed
+check-only stop, **Check and post note** verifies the same thread, reviewed
+fields, original caller and current records, then posts the missing note in
+the same click if all gates pass. Older **Check again** requests remain
+read-only. Neither opening history nor activating the service posts anything.
+
+For a bound surviving caller, a complete first page ordered by creation time
+can establish that even the newest note predates the original call. A larger
+lifetime count alone is not a gap in that call's coverage. Recent notes,
+ambiguous targets or incomplete pages still require the owning workflow's
+duplicate check. This is not evidence of cleanup, deleted-note recovery or
+permission to retry an uncertain write. Activate with an approved idle
+restart and operator refresh.
+
+# Partial account progress and separate login review, December 16, 2026
+
+The saved ticket panel and sidebar distinguish verified merge pairs from
+unfinished contact work. A reported login warning restricts retry; it never
+proves a merge. A count requires matched archived tool observations from the
+same caller, reviewed request and execution session. The display recovers
+that count without changing saved conversations or persisting tool payloads.
+
+When the last profile has a login conflict, **Review remaining profile**
+requests a read-only check under the registered account owner, including the
+sole-phone exception. Preview remains available separately. Neither action
+authorizes disabling the other login, altering contacts, or repeating prior
+merges. Generic continuation and posting stay blocked. If the association
+was corrected separately, a review can prepare the saved ticket after fresh,
+complete snapshots of both original records corroborate the resolution and
+the destination's fields pass validation. Filing and note posting remain
+separate. Missing, contradictory or stale evidence stays unresolved.
+
+Isolated coverage: `test_merge_progress`, `test_posting_choices` and
+`scripts/test_posting_choices.mjs`. Activation requires an approved idle
+restart and a page refresh.
+
+# Recover a blocked merge and ticket, December 16, 2026
+
+If a reviewed ticket is still on hold, the saved escalation can offer
+**Investigate merge only**, **Preview ticket fields**, **Keep on hold** and
+**Resume merge and prepare fields**. Investigation is read-only. Preview
+shows the saved destination's copy boxes and the guarded **Post it** action
+described above. Preview itself never posts. Only
+explicit continuation requests the remaining account work. Keep on hold
+starts nothing. The original ticket destination, purpose and selections stay
+bound to that conversation. Genuine unresolved identity questions still take
+priority. Reopening a conversation never resumes account work.
+
+For interrupted Notes calls the service can match a navigation observation
+to the exact retained session, caller, request, turn and recorded tool sequence.
+Only a navigation state, section and target are passed to the owner. A click
+to open a navigation menu is not a merge submit or completion receipt. This
+observation does not exclude other attempts or authorize replay. Unmatched
+evidence stays unknown; current account checks and the owner's no-replay
+rules still apply. Tests: `test_merge_navigation_evidence`, `test_posting_choices`
+and `scripts/test_posting_choices.mjs`. Activation requires an approved idle
+restart and an operator-controlled page refresh.
+
+# Finish a stopped merge and change ticket destination, December 16, 2026
+
+For a stopped call transferred to Escalations with unresolved account work,
+**Merge and prepare ticket** opens a review. Choose a verified form and enter
+the request. Opening or canceling the review starts nothing. **Merge and
+prepare fields** asks the account owner to reconcile any interrupted operation,
+finish only the remaining authorized merge and cleanup, then prepare fields
+in this same conversation. It does not submit the form or post a note.
+
+The original caller choices, session, request version, destination and current
+registered sources are checked before dispatch. A form is not a merge receipt.
+If the merge cannot be verified, keep the actual blocker and do not repeat an
+uncertain submission. Incomplete CONTACT history is a separate posting hold,
+not a reason to keep sending generic Continue requests. Check again is read-only.
+
+Use the channel link to file the form in Slack, then **Post it** in Router.
+An earlier ticket in another channel cannot settle the new destination. The
+registered escalation source supplies form names, channel IDs and copy labels.
+The account and escalation skills own verification, form intake and posting.
+Synthetic coverage: `test_posting_choices.py` and `test_posting_choices.mjs`.
+Use an approved idle restart and a page refresh to activate.
+
+# Check a blocked workflow ticket, December 16, 2026
+
+When a filed workflow ticket has a blocked OpsHub note or a pending question,
+**Check again** asks for a read-only review of the existing submission, caller
+records, merge status and note history. It does not approve cleanup, refile
+the ticket or post a note. Leave the answer field clear to run a check.
+An explicit list of remaining actions keeps its own choices. The separate
+decision to resume a stopped merge using previous selections and finish the
+note requires an explicit answer. A check alone cannot supply that answer.
+
+The button requires the updated local service and page. It binds the selected
+escalation, original conversation and saved request version. A stale or duplicate
+check cannot start another turn. Coverage: `scripts/test_posting_choices.mjs`
+and `python3 scripts/safe_checks.py unittest test_posting_choices`.
+
+# Change a stopped note or merge, December 16, 2026
+
+After Stop settles, edit the correction field. **Resume** continues the
+original workflow with the correction after checking existing actions.
+**Draft escalation instead** carries the same caller, property details,
+answers and receipts into Escalations for review. Include the destination
+and the new request, for example, "Escalate to Pricing. The home was
+remodeled and the seller wants another assessment." A clear switch in the
+main composer uses the same draft path. Neither switch resumes a merge
+or authorizes a post or Slack send. Stop does not undo completed actions.
+
+The service verifies the original request, version and execution identity
+under the history lock before transferring it. The draft opens in the
+same conversation with a separate Escalations session. A stale or rejected
+submission cannot become the next reply target. Older failed switches can
+offer their correction for review only when the exact saved session and
+caller match the preceding stopped note. Opening history runs no workflow.
+Activation requires an approved idle restart and page refresh.
+
+Isolated checks: `python3 scripts/safe_checks.py unittest test_workflow_resume`
+and `node scripts/test_workflow_resume.mjs` with cached Playwright.
+
+# Post it after a connector setup failure, December 16, 2026
+
+If you sent a Slack draft and Router stopped before trying the OpsHub note,
+open that same escalation and choose **Check and post missing note**. Do not
+resend Slack. For saved connector failures this action requires a recorded
+no-write outcome and the preceding draft's exact ID and posting version.
+It requests a fresh check of the sent message and existing CONTACT notes.
+Opening history starts nothing. Unknown or attempted writes still require
+read-only verification.
+
+The direct shortcut now waits for Slack and OpsHub startup using status
+reads only. A positively pending catalog or a connected catalog missing a
+required tool can use the normal checked workflow once within the original
+Post it request. This does not retry tool calls. Stop, access denials,
+ambiguous responses and possible writes cannot trigger that fallback.
+This supersedes the narrower December 9 shortcut recovery rules below.
+
+Refresh the idle page for saved-case recovery. The startup change needs an
+authorized service restart. Synthetic coverage: `test_app_server`,
+`test_escalation_completion`, `test_escalation_unattempted_history.mjs`
+and `test_escalation_post_recovery.mjs`.
+
+# Caller lookup and profile review, December 16, 2026
+
+Caller lookup is separate from OpsHub contact cleanup and account merge.
+A combined name/email lookup no longer becomes a primary-email choice.
+For an older name-or-link follow-up, use **Recheck caller phone** or
+**Enter OpsHub customer link**. Opening text entry expands and focuses the
+answer without submitting it. An exact note read-back can retire a stale
+lookup prompt, not an independent cleanup or ownership question.
+
+Cleanup groups a single linked profile's contact values on one card.
+Comparisons keep distinct records, roles, links and explicit blank fields
+separate from one another and from the answer options. The original request
+and receipts remain authoritative. The Notes, OpsHub context and merge
+owners supply the lookup, continuation and comparison instructions.
+
+Isolated checks: `scripts/test_composer_choices.mjs`,
+`scripts/test_profile_context_ui.mjs`, and
+`python3 scripts/safe_checks.py unittest test_note_status test_profile_evidence`.
+Refresh the page when safe for display updates. The stale-prompt read-back
+change requires an authorized service restart. Neither operation replays a post.
+
+# Reviewing corrections for future drafts, December 16, 2026
+
+Correct a selected draft in chat or finish a direct edit. A clear correction
+already requests review. "Save where this needs to be saved" is optional.
+Say "this ticket only" for a one-time change. Case facts stay on the ticket;
+verified existing guidance gets a coverage receipt instead of a duplicate.
+Wording and retrieval changes go to their workflow owner. A new operational
+rule also requires shared knowledge and a review of dependent workflows.
+
+The company review now labels source owners and lists the exact workflow IDs
+required by validation, separately from shared knowledge sources. One incomplete
+review can request missing review details once, keeping the proposed edits,
+evidence and current draft fixed. This retry cannot repeat research, send a
+reply or apply an unreviewed change. Unresolved conflicts, missing required
+evidence and inconsistent edits remain blocked. Expand the correction receipt
+for the reason. Only a verified save or verified existing coverage confirms
+future guidance. A redraft on its own does not.
+
+Covered by isolated tests in `scripts/test_source_catalog.py`. The service
+loads this change on restart. Existing blocked saves are not replayed.
+
+# Automatic property status on selected tickets, December 16, 2026
+
+On open, focus and the existing visible-ticket timer, the banner now checks
+the selected saved Zendesk draft's property even if both links already exist.
+Only a ticket, context version and draft binding cross the request boundary.
+The server extracts the property from the saved appendix, not customer text.
+Checks share pending work and reuse successful observations for two minutes
+and failures for 30 seconds. No background inbox scan, browser activation,
+model turn, draft replacement, send, post or saved history edit is involved.
+
+The read-only OpsHub adapter follows the current property and qualified flip
+queries, with an exact address and ranked-flip path for older catalogs.
+Acquisition follows the same latest-offer and underwriting fields as OpsHub's
+useAcqOffer and AcqHeader. The lead can return `latestOffer.id` or the older
+`latestOfferId`. Conflicting IDs stop the check. The detail must still match
+the ID, qualified lead and property and be marked latest, even for expired
+transactions. Resale uses its own listing and closing evidence.
+The vocabulary belongs to the shared opshub-context package. An unconfirmed
+participant stays visibly separate from property status. A failed refresh
+shows its blocker without changing the last successful check time.
+
+Activation requires an idle service restart and page reload. Tests:
+`python3 scripts/safe_checks.py unittest test_ticket_stage` and
+`node scripts/test_ticket_stage_ui.mjs` with bundled Playwright.
+
+# Scoped transaction status, December 16, 2026
+
+The registered Zendesk and shared OpsHub owners distinguish transaction-header
+stage from individual offer history. The Zendesk owner selects the current
+process side first and supplies that transaction's verified link when available.
+Resale uses its own status and link, not a previous Acquisition or seller
+final-offer interpretation. Router preserves required record fields in the
+bundled handoff. On Acquisition only, the banner keeps limited sources such as
+`(requester-matched offer only)` as evidence with their original check time,
+not as a verified transaction badge. It never infers another status from
+the address, link or free text, or changes a draft. Live checks are separate
+from this saved fallback as described above.
+
+Use the isolated record-context and preview fixtures, Zendesk contract checks
+and the owning package's offline stage checks. New requests load revised
+sources; refresh the frontend when idle. The bundled handoff wording loads
+on the next service start. No live restart or saved conversation replay.
+
+# New customer drafts and earlier SMS receipts, December 16, 2026
+
+When an eligible Zendesk customer follow-up arrives, the existing automatic
+queue drafts once for that incoming message. The current draft now leads the
+ticket summary even when Zendesk recorded an earlier public reply but its SMS
+handoff is still unconfirmed. The summary keeps a short warning, with the full
+receipt under **History**. **Verify earlier SMS** checks the original
+attempt before another submission. A new customer message is not proof of
+delivery. It never retries a send or changes the ticket status.
+
+Only a newer bound incoming message ID separates the draft from the earlier
+receipt. Similar wording, edits, OpsHub-only activity and unbound previews do
+not establish a new message. Same-message and uncertain outcomes retain their
+verification controls. Covered by the isolated automatic message draft and
+reply receipt isolation tests. Refresh when unsent work is safe to load this
+client-only change.
+
+# Receipt-bound review state, December 16, 2026
+
+Use the shared profile review form whenever an account merge or OpsHub
+contact cleanup needs clarification, regardless of record or answer count.
+One identified customer gets one profile card, not a comparison against a
+fabricated second account. Keep phone counts, secondary-number warnings,
+the pending outcome and any supplied thread link visible. An offered email
+is not a confirmed primary. If no reliable profile is identified, retain
+the form, original facts and reply controls without guessing an identity.
+This display rule does not change merge, cleanup, posting or sending authority.
+
+The draft overview names the destination using the receipt and the registered
+escalation directory. Thread replies link to the parent from the saved draft
+operation. Older cards can use a single explicit draft-thread link matching
+the same Slack workspace and channel. A parent link is never a delivery
+receipt. Unnamed destinations retain the channel ID and link when available.
+No live Slack lookup or history rewrite is needed. Restart the local service
+when idle and authorized, then refresh to load the directory and receipt updates.
+
+New Slack draft handoffs save one versioned next step with the originating
+request, workflow, channel, draft and pending input. The same decision controls
+the compact overview and the server-side Post it guard after reopening.
+Manual send, delivery verification and other required input remain separate.
+Neither a draft nor a search hit establishes delivery. Opening the view is
+read-only. Unsupported questions keep their answer controls. Free-text-only
+native replies still require conservative classification when received;
+legacy responses without a saved decision retain their compatibility path.
+
+Profile cards can use a scoped display snapshot from the current request's
+OpsHub reads. The snapshot is limited to records associated with the public
+comparison and never generates choices, selects a caller or authorizes a post.
+The original answer list remains authoritative. Matching presentation hints
+may supply labels and remove repeated context. Without usable structured
+evidence the existing display path remains available. No extra lookups or
+saved history migrations. Restart the service when authorized and idle to
+activate receipt_bound_review_state version 1.
+
+# Manual Slack send verification, December 16, 2026
+
+After sending a saved draft in Slack, **Post it** verifies delivery and
+continues only the missing CONTACT note. If the earlier search ran before
+the message was sent, the same button remains available for a link-only
+request. It does not answer identity questions or retry uncertain writes.
+
+A new explicit link check on the supported direct connector uses the
+retained draft channel, case address and original request time for a fresh
+read-only lookup. This lookup has no Slack-send or OpsHub-write capability.
+Only matching caller/property candidate links are passed as unverified leads
+to the owning workflow, never as delivery receipts. Verification and duplicate
+checks still apply. Reopening or refreshing the view does nothing. A service
+restart is required for the new lookup capability.
+
+# Profile comparisons, December 16, 2026
+
+The comparison grid has no fixed profile-count cutoff. It shows all records
+in a complete, unambiguous comparison, including records with no selectable
+email. The original question defines the answers independently. Only unique
+contact matches connect cards with choices. Large comparisons keep one scroll
+and provide a local Jump to choices link that does not answer or resume work.
+Invalid, incomplete or conflicting evidence retains its original text.
+
+# Try Again for blocked escalations, December 15, 2026
+
+After resolving a blocker, including signing back into OpsHub, use **Try Again**
+on the latest saved escalation. It uses the same version-checked continuation
+as **Continue unfinished work**. It checks existing actions first and keeps
+the original caller and action limits. Opening a chat or reconnecting never
+starts work. A new failure needs a new click.
+
+An expired OpsHub session can use this path only as a standalone blocker,
+without a pending question, draft handoff, recorded delivery or unresolved
+posting attempt. Older services must be restarted when idle before using
+this new retry. Covered by the pending escalation resume and auth reply tests.
+
+# Manual Slack sends and Post it, December 15, 2026
+
+After sending an existing Slack draft, use **Post it** or type `post it`
+in the same escalation. Router recognizes “Send manually, then click Post it”
+even when an earlier attempt saved that instruction as a question. This
+checks the existing Slack message and continues the missing OpsHub note
+without resending Slack. Reopening the escalation does not retry the post.
+Real questions still require answers. Covered by both action handoff suites.
+
+# Post note only, December 15, 2026
+
+On a pending call escalation with an open text question, enter any details
+and choose **Post note only** to document a prior request or instructions
+without sending Slack. **Continue escalation** still submits a normal answer.
+Declining escalation alone does not authorize posting. A saved decline that
+reports neither action was taken offers the note action instead of resuming Slack.
+
+This is a version-bound handoff to an independent XA Notes session in the same
+conversation, distinct from the already-sent **Post it** workflow. It retains
+the original caller, case and unresolved questions. It does not answer identity
+questions, infer delivery from a search link, or reuse the active Notes caller.
+Opening history never posts. The server claims a single transfer, rejects stale
+escalation submissions and requires a matching receipt for posting success.
+Focused fixtures: scripts/test_escalation_to_note.py and
+scripts/test_escalation_reply_entry.mjs.
+
 # Workflow model selection, December 14, 2026
 
 Skill Router selects GPT-6.3 Astra for native workflows, including Notes,
@@ -318,9 +976,8 @@ Phone-only caller records and parenthetical source names remain distinct.
 Profile-ownership questions can scope a complete unique group without a stock
 heading or an email choice per record. A later primary-email subset does not
 hide other candidates or the phone-only caller. Email-only questions retain
-exact candidate coverage. The display limit is now independently bounded at
-50 records, not inherited from the six-option answer limit; over-limit groups
-remain unprojected rather than partially rendered. Unsafe, missing, duplicate
+exact coverage of the offered answers. The December 16 change above supersedes
+the original 50-record limit. Unsafe, missing, duplicate
 or ambiguous references do not become complete comparisons. Actual outcome
 sentences with customer links stay outside the comparison. Unsupported layouts
 format both raw and Markdown customer links safely, retaining frozen originals.
@@ -1673,11 +2330,15 @@ the scheduled 7 p.m. America/New_York sync; existing historical outputs are not
 rewritten or resumed. Current shared instructions refresh on the next separately
 authorized continuation, preserving original target and completed receipts.
 
-# Compact ticket outcomes — December 7, 2026
+# Compact ticket outcomes, updated December 16, 2026
 
-Finished Zendesk drafts now show one current-outcome banner. Merge receipts,
-local-save history and exact request timing are retained under **History &
-timing**, collapsed by default. A saved draft is not a delivery receipt: an
+Routine Zendesk outcomes and processing time appear to the right of the
+Customer reply and Internal note tabs, wrapping when space is tight. A first
+draft uses the request timer. Revisions use their matching draft duration,
+including **Time unavailable** when no measurement was saved. Hover over the
+short status to see the full outcome. **History** appears only for additional
+information such as merge receipts. Errors and verification warnings keep
+their separate notice. A saved draft is not a delivery receipt: an
 unconfirmed earlier submission remains the visible blocker, independently of
 current ticket status or a local-save failure. The existing guarded **Verify
 submission outcome** action remains the only verification control when it can
@@ -1693,8 +2354,8 @@ Draft text, open editors and unsent composer input are unchanged. Notes and
 Escalations retain their existing presentation. The Opendoor brand guidance
 keeps the compact surface consistent with the existing light/dark themes.
 
-The new synthetic `scripts/test_ticket_status_summary.mjs` checks the combined
-notice, independent blockers, collapsed history/timing, original action, keyboard
+The synthetic `scripts/test_ticket_status_summary.mjs` checks the combined
+notice, independent blockers, inline timing, optional history, original action, keyboard
 accessibility, both themes, responsive sizes and ticket/workflow isolation with
 zero API calls. Updated real-page fixtures cover saved outcomes, exact timings,
 navigation, resolved-but-unconfirmed status and immutable drafts. Submission,
@@ -2167,6 +2828,15 @@ files stayed unchanged. No working page was refreshed, customer/ticket lookup
 or conversation edit performed, or request/merge/reopening/send/post replayed.
 The updated backend is active; the UI loads on Sam's next safe refresh. GitHub
 publication remains pending under the repository-specific authorization above.
+
+## Listed approval questions (December 18, 2026)
+
+In Notes, retained tasks and Escalations, a standalone question like
+“Apply this contact cleanup?” followed by a valid answer list uses the shared
+reply buttons, even when the opening verb is unfamiliar. The saved response
+keeps the approval details visible and shows the choices once. Opening the
+conversation does not select an answer. This does not add a posting shortcut
+or infer consent. Covered by both posting-choice test suites below.
 
 # Posting-choice continuation — local, December 4, 2026
 
@@ -3980,6 +4650,22 @@ suppress it. The indexed-file publication guard passes; newly edited untracked
 fixtures were separately checked as synthetic. Tests use configured local sources
 and bundled browser dependencies, not live customer records.
 
+# Zendesk corrections during local instruction updates (December 16, 2026)
+
+For a bound correction or its draft-only recovery, finish ticket access and
+form reads before selecting the isolated draft session. A newly reconciled
+revision can be selected before submission; discard stale form evidence and
+keep the final revision guard. Never retry a submitted turn or resume an
+action session. Changed ticket versions invalidate the original correction.
+
+Matching active and canonical OpsHub lookup Markdown can serve these draft
+reads while distribution hashes catch up. This is not save evidence. After
+the draft checkpoint, allow up to 16 seconds of cancellable waits for Zendesk
+inventory updates before strict source review. Do not repair hashes or replay
+planning/writes. Preserve the draft and the separate blocker if verification
+still fails. History refresh follows linked direct-save receipts only on an
+idle, unchanged view of the same draft; unsaved work takes priority.
+
 # Draft edits survive stale source-save bookkeeping — November 23, 2026
 
 The selected Zendesk draft's draft-first correction check now distinguishes
@@ -4029,6 +4715,16 @@ ticket default and is explicit in the submitted request; choosing a destination
 alone does not turn a draft into a send. Unavailable directory verification
 exposes no stale channel list. The owning workflow still verifies every route,
 intake type and action gate; Router does not maintain a second routing table.
+
+As of December 17, the picker also includes channel bullets from the verified
+Slack workflow-ticket section. This does not grant form access or change the
+channel mappings used for receipts. After a matching ticket escalation accepts
+a draft or send request, a new custom `#channel` appears under **Saved in this
+browser** across tickets and reloads. Only the normalized channel name is
+stored locally. Names, free text, canceled entries and rejected requests are
+not saved. Directory entries take precedence over personal shortcuts. Neither
+list is shown if directory verification fails. Restart the local service and
+refresh the page when idle to load both changes.
 
 The Escalations runtime and local maintainer now distinguish closed-sale document,
 paperwork/photo and basic-information retrieval from active acquisition closing
@@ -14933,3 +15629,23 @@ collapsed **Instruction changes reconciled separately** audit details. No custom
 action was replayed, message sent, note reposted, conversation rewritten or chat
 marked handled for activation. Browser work stopped after that visible result.
 GitHub publication remains pending the scheduled sync.
+
+## Editing a call note during profile review (December 18, 2026)
+
+While a Call notes account decision is open, use the main composer to revise
+the note, for example “I also explained how to submit the form.” The isolated
+draft worker revises only the note. The pending question and its choices stay
+with the same caller. “Note updated locally” is not a merge, posting receipt,
+or future-use guidance save. An unchanged, invalid or retargeted revision
+keeps the old draft visible. Answering the retained question carries the
+draft to the original workflow under its existing permissions and safeguards.
+
+Older status-only corrections can display the previous question when the
+same session and caller have a matching, still-pending selection. This is a
+read-only history projection. No history rewrite, lookup or replay is needed
+to reconstruct the choices.
+
+Check with `python3 scripts/safe_checks.py unittest test_notes_corrections`
+and `node scripts/test_pending_note.mjs` with Playwright on NODE_PATH. The
+latter starts a guarded temporary Router and a fresh headless browser. Its
+draft, continuation and receipt responses are synthetic.

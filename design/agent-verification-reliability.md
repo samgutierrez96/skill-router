@@ -12,6 +12,20 @@ owns UI probes, identity/status interpretation and control helpers. The shared
 browser-navigation package still owns transport selection and safety rules.
 There is no Router business-rule overlay or new browser endpoint.
 
+## Already verified after a duplicate merge (December 15, 2026)
+
+The task adapter supplies the checkpoint owner only the original session's
+ordered inputs and matching request evidence. A retained reply uses its task
+route and never picks up the warm Notes composer's new-caller context. A
+duplicate lookup can preserve candidate IDs and opaque contact bindings, not
+an approval or completion. The owner checks the independent identity and email
+answers and observes the existing registered Admin runner's pair-bound result.
+The first matching fully verified survivor read ends verification immediately,
+without another lookup or final probe. Only this outcome renders “Fixed · Already verified
+after merge”. It is not a merge, Alfred closure, IDV or note receipt. Pending
+work stays visible. Original history and manual display dispositions do not
+create checkpoints. Covered by the isolated checkpoint and verification UI tests.
+
 ## Completion independent of wrap-up
 
 The generic bridge loads only an explicitly registered checkpoint module from a
@@ -20,7 +34,7 @@ possibly stale file/bytecode. The owner observes native runtime MCP events, not
 assistant prose, command output or caller messages. It accepts exact trusted
 read-only probe code only from completed browser-mcp script calls.
 
-The OpsHub list_customers result must resolve one exact input account. Initial
+For an actual Alfred review, the OpsHub list_customers result must resolve one exact input account. Initial
 customer identity, the bound Alfred case, actual Case Closed readback and final
 same-account OpsHub statuses establish completion. Case binding requires the
 actual customer link or exact email plus license. Missing/ambiguous fields fail

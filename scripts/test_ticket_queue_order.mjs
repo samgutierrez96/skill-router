@@ -60,4 +60,55 @@ assert.equal(History.activityTime(legacyRows.find(row=>row.ticketId===older.tick
 const before=JSON.stringify({older,newer,draft,statuses});
 assert.deepEqual(ids(rows([draft],statuses,[newer,older])),['5123457','5123456'],'Input order cannot determine queue order');
 assert.equal(JSON.stringify({older,newer,draft,statuses}),before,'Ordering never modifies source records');
+
+// A post-solve handoff should not compete with the current inbox, even when
+// a customer replies. The original time survives refreshes and a tab reload.
+const saved = new Map();
+const storage = {getItem:key=>saved.get(key),setItem:(key,value)=>saved.set(key,value)};
+const iso = ms=>new Date(ms).toISOString();
+const solvedAt=at+180000, reassignedAt=at+86400000;
+let state={status:'solved',label:'Solved',updated_at:iso(solvedAt)};
+const makeTracker=()=>History.createStatusTracker({storage,now:()=>reassignedAt+100000,changed:()=>{},
+  request:async()=>({status:'finished',tickets:[{ticket_id:older.ticket_id,available:true,...state}]})});
+let tracker=makeTracker();
+const refresh=()=>tracker.refresh([older.ticket_id],true);
+const activity={[older.ticket_id]:{...reply,incoming_at:iso(reassignedAt+30000)}};
+const call={id:'later',route:'xa-notes',state:'finished',createdAt:solvedAt+5000,updatedAt:solvedAt+5000};
+const timeline=()=>rows([call],{...statuses,...tracker.snapshot()},[older,newer],activity);
+await refresh();
+assert.equal(History.activityTime(rows([],tracker.snapshot()).find(r=>r.ticketId===older.ticket_id)),solvedAt);
+state={status:'open',label:'Open',ownership:'elsewhere',updated_at:iso(reassignedAt)};
+await refresh();
+const checkHandoff=()=>{
+  const list=timeline(), row=list.at(-1);
+  assert.deepEqual(list.map(r=>r.key),['ticket:5123457','notes:later','ticket:5123456']);
+  assert.equal(History.activityTime(row),solvedAt);
+  assert.equal(History.group(row,reassignedAt),'Yesterday');
+  assert.equal(History.needsResponse(row),false);
+  assert.equal(History.ticketResolved(row),false);
+  assert.equal(History.waitRank(row),0);
+  assert.equal(History.waitingOnPerson({...row,childQuestion:true}),true,'Independent workflow questions still need attention');
+};
+checkHandoff();
+tracker=makeTracker();
+checkHandoff();
+await refresh();
+checkHandoff();
+state={...state,available:false};
+await refresh();
+checkHandoff();
+const handoff=state;
+state={status:'solved',label:'Solved',updated_at:iso(reassignedAt+40000)};
+await refresh();
+assert.equal(History.activityTime(timeline().at(-1)),solvedAt,'A later solve by another agent does not move our history');
+state={...handoff,available:true,ownership:'yours'};
+await refresh();
+assert.equal(timeline()[0].ticketId,older.ticket_id,'Reassignment restores the unanswered reply to the top queue');
+assert.equal(History.needsResponse(timeline()[0]),true);
+assert.equal(History.activityTime(timeline()[0]),reassignedAt+30000);
+saved.clear();
+tracker=makeTracker();
+state={...state,ownership:'elsewhere',prior_solve_at:iso(solvedAt)};
+await refresh();
+checkHandoff();
 console.log('PASS: verified waiting queue oldest-first, solves dated at their solve time, stable local drafts, stale hints and legacy records.');

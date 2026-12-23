@@ -44,7 +44,7 @@ const context = vm.createContext({
   requestAnimationFrame() {return 0;},
   form: { addEventListener: (_, handler) => { submitRequest = handler; } },
   input: { value: 'Ticket #5124277', focus() {} },
-  submittedRequest: {}, submittedText: {}, workState: {}, workStage: {}, workDetail: {}, workTime: {},
+  submittedRequest: {}, submittedText: {}, workState: element(), workStage: {}, workDetail: {}, workTime: {},
   runDetails: {}, runBreakdown: {}, runActivity: {replaceChildren() {}, append() {}},
   escalationMode: {value:'send_and_post'}, workflowMode:{value:'auto'}, routeStatus:{},
   workflowPanel:element(), workflowPanelBody:element(), updateWorkflowScrollHint() {}, workflowHeading:element(), workflowMessage:element(),
@@ -212,7 +212,7 @@ context.input.value = 'Escalation with existing saved draft';
 const existingDraft = submitRequest(event);
 finish('Left in drafts', {route:'xa-quick-slack',workflow_id:'manual-send-flow',workflow:{stage:'integration_blocked',draft_id:'existing-draft',post_completion_version:'synthetic-version-manual',message:'Left the Slack message in drafts.'}});
 await existingDraft;
-assert.equal(context.workflowHeading.textContent, 'Left in Slack drafts');
+assert.equal(context.workflowHeading.textContent, 'Slack draft saved · Destination unavailable');
 assert.equal(context.workflowButtons.children.length, 1);
 assert.equal(context.workflowButtons.children[0].textContent, 'Post it');
 const manualPost = context.workflowButtons.children[0].click();

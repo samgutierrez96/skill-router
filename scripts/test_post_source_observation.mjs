@@ -22,6 +22,17 @@ const data={route:'xa-quick-slack',status:'finished',workflow_id:'synthetic-post
 const now=Date.now();
 const run={id:'synthetic-post',route:data.route,workflowId:data.workflow_id,state:'finished',
   query:'Post OpsHub note',createdAt:now,updatedAt:now,seenAt:now,data};
+const call={id:'synthetic-call-post',route:'xa-notes',state:'finished',notesChatId:'synthetic-session',
+  notesCallId:'synthetic-call',query:'Seller called about next steps. Post it.',createdAt:now-1,updatedAt:now-1,seenAt:now,
+  data:{route:'xa-notes',status:'finished',post_status:'posted',post_link:customer,post_receipt:receipt,
+    task_post_requested:true,note_receipts:[receipt],result:'```\n'+body+'\n```\nPosted to OpsHub.',
+    notes_chat:{id:'synthetic-session',call_id:'synthetic-call',attention:false},instruction_refresh_pending:true,
+    source_observation:data.source_observation}};
+const callRow=History.build([call])[0];
+assert.equal(History.needsAttention(callRow),false);
+assert.equal(History.canCheckNoteStatus(call),false);
+assert.equal(History.needsAttention(History.build([{...call,data:{...call.data,
+  source_observation:null,correction_save:warning}}])[0]),true,'Unresolved saves retain attention');
 const frozen=JSON.stringify(run), calls=[], errors=[];
 const row=History.build([run])[0];
 assert.equal(row.status,'Slack sent · Note posted');
@@ -35,7 +46,7 @@ const server=createServer(async(req,res)=>{
   if(path.startsWith('/api/')){
     let raw='';for await(const chunk of req)raw+=chunk;
     calls.push({path,payload:raw?JSON.parse(raw):{}});
-    const payload=path==='/api/chat-history'?{runs:[run],preferences:{},ticket_history:[]}
+    const payload=path==='/api/chat-history'?{runs:[run,call],preferences:{},ticket_history:[]}
       :path==='/api/notes-chat'?{notes_chat:{id:'synthetic-ready',ready:true}}
       :{automatic_note_status:true,zendesk_project_native:true,tickets:[]};
     res.setHeader('Content-Type','application/json');res.end(JSON.stringify({status:'finished',...payload}));return;
@@ -83,10 +94,21 @@ try{
       await page.locator('#history-filters').selectOption('all');
       assert.equal(await page.locator('#query').inputValue(),'Unsent synthetic wording');
     }
+    await page.evaluate(()=>showRequest('synthetic-call-post'));
+    const noteRow=page.locator('.conversation-row[data-conversation-key="notes:synthetic-call"]');
+    assert.match(await noteRow.innerText(),/Note posted/);
+    assert.doesNotMatch(await noteRow.innerText(),/Needs attention|Correction save blocked/);
+    assert.equal(await page.locator('#note-correction-status').isVisible(),false);
+    assert.equal(await page.locator('#correction-receipt summary').textContent(),'Instruction changes reconciled separately');
+    assert.equal(await page.locator('#correction-receipt details').getAttribute('open'),null);
+    assert.equal(await page.locator('.copy-card pre').first().textContent(),body);
+    await page.locator('#history-filters').selectOption('attention');
+    assert.equal(await noteRow.count(),0);
+    await page.locator('#history-filters').selectOption('all');
   }
   assert.equal(calls.some(({path})=>['/api/run','/api/note-status','/api/escalation-workflows','/api/apply-correction'].includes(path)),false);
   assert.equal(calls.some(({path,payload})=>path==='/api/chat-history'&&payload.action==='update_display'),false);
   assert.equal(JSON.stringify(run),frozen,'No rewritten history, completion repair or source-save claim');
   assert.deepEqual(errors,[]);
-  console.log('PASS: edited manual Slack delivery plus Post it renders confirmed actions, separate reconciled source audit, preserved unsent text, no writes or rechecks.');
+  console.log('PASS: Call Notes and Escalations render confirmed posts, separate reconciled source audit, preserved unsent text, no writes or rechecks.');
 }finally{await browser?.close();server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}

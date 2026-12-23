@@ -16,6 +16,19 @@ class ZendeskContractTests(unittest.TestCase):
             with self.subTest(tail=tail):
                 self.assertTrue(server.output_contract_ok("zendesk", self.valid + tail))
 
+    def test_distinguish_labeled_references_from_ticket_numbers(self):
+        for reference in ('agent payment #765432', 'Invoice # 7654321', 'MLS #7654321'):
+            with self.subTest(reference=reference):
+                pair = self.valid.replace('Customer requested assistance.', reference)
+                self.assertTrue(server.output_contract_ok('zendesk', pair))
+                self.assertFalse(server._zendesk_draft_issue(pair, '5123456'))
+        for reference in ('#7654321', 'ticket ID: 7654321', 'Ticket #5123456',
+                          'Payment #5123456', 'Payment #765432, see #5123456',
+                          'Invoice #765432, ticket number 5123456'):
+            with self.subTest(reference=reference):
+                pair = self.valid.replace('Customer requested assistance.', reference)
+                self.assertIn('ticket number', server._zendesk_draft_issue(pair, '5123456'))
+
     def test_text_box_labels_normalize_without_changing_draft_contents(self):
         appendix = '\n\nAppendix: preserve this separate report.\n```text\nReport contents.\n```'
         for reply_label, note_label in (('text', 'text'), ('text', ''), ('', 'text'), ('text \t', 'text')):
@@ -135,6 +148,8 @@ class ZendeskContractTests(unittest.TestCase):
         self.assertIn(owned[str(rules)]['text'], prompt,
                       'Actual handoff receives the verified output namespace/Accepted owner')
         self.assertIn('Current stage: Sent · Estimated', prompt)
+        self.assertIn('Current stage: Accepted', prompt)
+        self.assertNotIn('Include an operator appendix only when', prompt)
         self.assertIn('Contact role: ...', prompt,
                       'The actual workflow must emit the role field, not only the renderer accept it')
         self.assertIn('Stage tag scope: flip', prompt)
@@ -142,7 +157,8 @@ class ZendeskContractTests(unittest.TestCase):
         # context; this check cannot dispatch a model or edit saved conversations.
         before = server.workflow_source_revision('zendesk')
         original = Path.read_text
-        for changed in (source, rules):
+        for changed in (source, rules, source.parent / 'recipes/current-stage.md',
+                        source.parent / 'recipes/offer-status.md'):
             def revised(path, *args, **kwargs):
                 text = original(path, *args, **kwargs)
                 return text + '\nSynthetic header-owner revision.\n' if path == changed else text

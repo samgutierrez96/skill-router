@@ -45,6 +45,16 @@ const blocked={id:'guidance',route:'zendesk',ticketId:number,state:'finished',up
   data:{status:'finished',correction_save:{status:'blocked',message:'Synthetic owner verification needed.'}}};
 const withSource=History.build([blocked,run],[],{},[chat],{})[0];
 assert.match(History.attentionReason(withSource),/guidance save is still unresolved/);
+const preflight={...run,state:'finished',data:{...blocked.data,status:'needs_input',
+  needs_input:true,needs_clean_session:true,source_save_draft:true,turn_submitted:false}};
+const stopped={...failure,status:'needs_input',reply_check:true,incoming_id:10};
+const recovered={...chat,turns:[initial,stopped,{...saved,incoming_id:10}]};
+assert.equal(History.ticketDraftSupersedes(recovered,preflight),true);
+assert.match(History.attentionReason(History.build([preflight],[],{},[recovered],{})[0]),/guidance save is still unresolved/);
+assert.equal(History.ticketDraftSupersedes({...recovered,turns:[initial,stopped,{...saved,incoming_id:11}]},preflight),false);
+for(const concern of [{turn_submitted:true},{post_status:'unconfirmed'},{recovery_required:true}]){
+  assert.equal(History.ticketDraftSupersedes(recovered,{...preflight,data:{...preflight.data,...concern}}),false);
+}
 const working=History.build([run,{id:'busy',ticketId:number,route:'zendesk',state:'running',updatedAt:1500}],[],{},[chat],{})[0];
 assert.equal(working.state,'running','A saved edit cannot hide another working request');
 console.log('PASS: saved reply/note/both/no-reply distinctions, persisted-order failure supersession, source/action/running guards and immutable history.');

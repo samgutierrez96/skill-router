@@ -31,6 +31,18 @@ test('model, version and instruction mismatches stop before paid agent submissio
     assert.deepEqual(calls,['get_agent']);
   }
 });
+test('an inbox flag cannot turn a manual-only deployment into a paid automatic worker',async()=>{
+  for (const rule of ['manual only','ROUTER_INBOX_READ_ONLY_V1 No automatic runs']) {
+    const config=deployment(),calls=[];
+    config.workerContract.automaticInboxDrafts=true;
+    config.promptSha256=createHash('sha256').update(rule).digest('hex');
+    const pilot=new RouterGumloopPilot({shared,deployment:config,sourceRevision:'v1',
+      call:async name=>{calls.push(name);return {agent:{...agent().agent,system_prompt:rule}};}});
+    await assert.rejects(()=>pilot.read(request()),/does not permit automatic/);
+    assert.deepEqual(calls,['get_agent']);
+  }
+});
+
 test('exact configured worker starts once, using the shared bounded job and reader',async()=>{
   const calls=[];const pilot=new RouterGumloopPilot({shared,deployment:deployment(),sourceRevision:'v1',call:async(name,args)=>{calls.push({name,args});return name==='get_agent'?agent():name==='start_agent'?{interaction_id:'fixture-session-42'}:completed();}});
   const result=await pilot.read(request());
@@ -61,14 +73,19 @@ test('real JSONL bridge handles injected app-server MCP responses with no model 
   const send=value=>child.stdin.write(JSON.stringify(value)+'\n');
   const reader=readline.createInterface({input:child.stdout});
   reader.on('line',line=>{const row=JSON.parse(line);if(row.type==='mcp'){
-    calls.push(row.tool);send({type:'mcp_result',id:row.id,result:row.tool==='get_agent'?agent():row.tool==='start_agent'?{interaction_id:'fixture-session-42'}:completed()});
+    calls.push(row.tool);
+    if(row.tool==='get_session'&&calls.length===3){
+      send({type:'mcp_result',id:row.id,failed:true,status_timeout:true});return;
+    }
+    send({type:'mcp_result',id:row.id,result:row.tool==='get_agent'?agent():row.tool==='start_agent'?{interaction_id:'fixture-session-42'}:completed()});
   }else{const waiting=pending.get(row.id);if(waiting){pending.delete(row.id);row.type==='error'?waiting.reject(Error(row.message)):waiting.resolve(row.result);}}});
   const command=(action,args)=>new Promise((resolve,reject)=>{const id=++sequence;pending.set(id,{resolve,reject});send({id,action,...args});});
   const timer=setTimeout(()=>child.kill(),5000);
   try{
     await command('configure',{modulePath:path.resolve(modulePath),deployment:deployment(),sourceRevision:'v1'});
     const prepared=await command('prepare',{input:request()});assert.equal(prepared.read_only,true);assert.equal(calls.length,0);
-    const result=await command('read',{input:request(),options:{timeoutMs:1000}});assert.equal(result.native_evidence.ready,true);
-    assert.deepEqual(calls,['get_agent','start_agent','get_session']);
+    const result=await command('read',{input:request(),options:{timeoutMs:3000}});assert.equal(result.native_evidence.ready,true);
+    assert.equal(result.status_retries,1);
+    assert.deepEqual(calls,['get_agent','start_agent','get_session','get_session']);
   }finally{clearTimeout(timer);reader.close();child.kill();}
 });

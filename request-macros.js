@@ -519,13 +519,22 @@
       :value+(value&&!/\n$/.test(value)?join:'')+starter;
     return {value:next,cursor:next.length,effect:shorthand?'replace':'add'};
   }
-  function create({input,panel,status,getContext,onEdit,onAvailabilityChange,onMacroUse,onMacroReject}) {
+  function create({input,panel,status,getContext,onEdit,onAvailabilityChange,onMacroUse,onMacroReject,assist,standalone=false}) {
     const doc=input.ownerDocument;
     const anchor=panel.closest('.macro-anchor');
+    const idPrefix=standalone?'destination-option-':'request-macro-';
     let items=[],active=-1,snapshot=null,owner=null,dismissed=null,undo=null,rejectedOwner=null;
     const rejected=new Set();
     const binding=c=>JSON.stringify(c);
+    let pending=null, directoryStatus='';
+    function showDirectoryStatus(message) {
+      if(message || status.textContent===directoryStatus)status.textContent=message;
+      directoryStatus=message;
+    }
     function close() {
+      if(pending){clearTimeout(pending.timer);pending.controller.abort();pending=null;}
+      if(items[0]?.kind==='employee'||items[0]?.kind==='channel')panel.replaceChildren();
+      showDirectoryStatus('');
       if(!panel.hidden)panel.hidden=true;
       items=[];active=-1;snapshot=null;owner=null;
       input.setAttribute('aria-expanded','false');input.removeAttribute('aria-activedescendant');
@@ -550,16 +559,28 @@
     }
     function paint() {
       panel.replaceChildren();
+      const kind=items[0]?.kind, editing=['employee','spelling','channel'].includes(kind);
+      panel.dataset.kind=kind||'';
+      const category=editing && items.some(item=>item.kind!==kind)?'People and Slack channels':
+        {employee:'Opendoor employees',spelling:'Spelling',channel:'Slack channels'}[kind]||'Call macros';
+      panel.setAttribute('aria-label',category);
       const similar=items.some(item=>item.matchType==='similar');
       panel.dataset.similar=String(similar);
-      const heading=doc.createElement('p');heading.className='macro-heading';heading.textContent=similar
+      const heading=doc.createElement('p');heading.className='macro-heading';heading.textContent=editing
+        ?category+' · Tab to insert · Esc to dismiss':similar
         ?items.every(m=>m.kind==='template')?'Complete call template · Tab to insert · Nothing runs · Shift+Esc hides this type'
         :(items.every(m=>m.kind==='reason')?'Similar call type':'Suggested call wording')+' · Tab inserts wording; extra facts are kept · Shift+Esc hides this type'
         :'Suggested wording · Tab to insert · Esc to dismiss';panel.append(heading);
-      const list=doc.createElement('div');list.id='request-macro-list';list.setAttribute('role','listbox');list.setAttribute('aria-label','Call macros');list.setAttribute('aria-orientation','vertical');
+      const list=doc.createElement('div');list.id=idPrefix+'list';list.setAttribute('role','listbox');list.setAttribute('aria-label',category);list.setAttribute('aria-orientation','vertical');
       items.forEach((m,i)=>{
-        const button=doc.createElement('button');button.type='button';button.id='request-macro-'+m.id;button.setAttribute('role','option');button.setAttribute('aria-selected',String(i===active));button.tabIndex=-1;
+        const button=doc.createElement('button');button.type='button';button.id=idPrefix+m.id;button.setAttribute('role','option');button.setAttribute('aria-selected',String(i===active));button.tabIndex=-1;
         const label=doc.createElement('span');label.textContent=m.label;
+        button.addEventListener('pointerdown',e=>e.preventDefault());
+        button.addEventListener('click',()=>{if(items[i]===m)accept(i);});list.append(button);
+        if(editing){
+          const detail=doc.createElement('small');detail.textContent=m.detail;
+          button.append(label,detail);return;
+        }
         const wording=doc.createElement('span');wording.className='macro-wording';
         // Show the actual insertion, with the current clause's words highlighted.
         // Text nodes only: dictated text is never interpreted as HTML.
@@ -577,8 +598,6 @@
           ?field+' · approved by you · '+editLabel:m.matchType==='similar'
           ?field+' · reviewed pattern · '+editLabel:m.stage
           ?'Status · '+m.stage+' · /'+m.id:field+' · /'+m.id;button.append(label,wording,shortcut);
-        button.addEventListener('pointerdown',e=>e.preventDefault());
-        button.addEventListener('click',()=>accept(i));list.append(button);
       });
       panel.append(list);panel.hidden=false;input.setAttribute('aria-expanded','true');
       if(similar) {
@@ -589,13 +608,79 @@
         dismiss.addEventListener('click',rejectSimilar);
         panel.append(dismiss);
       }
-      if(active>=0)input.setAttribute('aria-activedescendant','request-macro-'+items[active].id);
+      if(active>=0)input.setAttribute('aria-activedescendant',idPrefix+items[active].id);
       else input.removeAttribute('aria-activedescendant');
+    }
+    function findDestination(target) {
+      const channel=target.channel!==undefined;
+      const label=channel?'Slack channels':'Opendoor employees';
+      const job={controller:new AbortController()};
+      pending=job;
+      const current=()=>pending===job && owner===binding(getContext()) && allowed(getContext())
+        && doc.activeElement===input && input.value===snapshot.value
+        && input.selectionStart===snapshot.start && input.selectionEnd===snapshot.end;
+      const hint=()=>items.length+(items.length===1?' match':' matches')+' · ↑↓ to choose · Tab to insert · Esc to dismiss';
+      function preview(results){
+        if(!current()||!results.length)return;
+        if(active>=0){
+          // Keep keyboard selection stable as additional channels arrive.
+          const ids=new Set(items.map(item=>item.id));
+          const extra=results.filter(item=>item.kind==='channel'&&!ids.has(item.id));
+          if(!extra.length)return;
+          items.push(...extra);
+        }else items=results;
+        const scroll=panel.querySelector('[role=listbox]')?.scrollTop||0;
+        paint();panel.querySelector('[role=listbox]').scrollTop=scroll;
+        showDirectoryStatus(hint());
+      }
+      const warming=assist.warmPeople();
+      preview(assist.localOptions(target));
+      if(!channel && target.name.length===1){
+        const finish=()=>{
+          if(!current())return;
+          if(warming)preview(assist.localOptions(target));
+          if(!items.length)showDirectoryStatus('Type another letter to search Slack.');
+          pending=null;
+        };
+        if(warming)warming.then(finish);else finish();
+        return;
+      }
+      warming?.then(()=>preview(assist.localOptions(target)));
+      job.timer=setTimeout(async()=>{
+        if(!current()){if(pending===job)close();return;}
+        if(!items.length)showDirectoryStatus('Searching '+label+'…');
+        try {
+          const results=await assist.search(target,job.controller.signal,preview);
+          if(warming)await warming;
+          if(!current())return;
+          const seen=new Set(results.map(m=>m.id));
+          preview([...results,...assist.localOptions(target).filter(m=>!seen.has(m.id))]);
+          if(!items.length)showDirectoryStatus(channel?'No matching channels. Check the channel name.':'No employee match. Try more of the name or check the spelling.');
+        }catch{
+          if(current())showDirectoryStatus(items.length?'Showing local matches. Slack search unavailable.':
+            (channel?'Channel':'Employee')+' search unavailable. You can still type the full name.');
+        }finally{
+          if(pending===job){if(!current())close();else pending=null;}
+        }
+      },channel?230:items.length?180:75);
     }
     function refresh() {
       const c=getContext();
       if(!syncAvailability()||input.selectionStart!==input.selectionEnd||input.selectionStart!==input.value.length){close();return;}
       if(dismissed===binding(c)+'\n'+input.value){close();return;}
+      close();
+      if(assist){
+        if(!standalone && /\bescalat(?:e|ed|ing)?[ \t]*(?:to[ \t]*)?$/i.test(input.value))assist.warmPeople();
+        const target=assist.target(input.value,standalone);
+        const correction=!target && !standalone && !c.ticket && assist.correction(input.value);
+        if(target || correction){
+          snapshot={value:input.value,start:input.selectionStart,end:input.selectionEnd};owner=binding(c);
+          if(target)findDestination(target);
+          else {items=[correction];paint();}
+          return;
+        }
+      }
+      if(c.ticket||standalone)return;
       if(rejectedOwner!==binding(c)){rejected.clear();rejectedOwner=binding(c);}
       const slash=/(?:^|\s)\/[a-z0-9-]*$/i.test(input.value);
       items=matches(input.value,c).filter(item=>slash||!rejected.has(item.id)).slice(0,slash?5:3);
@@ -607,6 +692,17 @@
       if(!m||!snapshot||!allowed(c)||owner!==binding(c)||snapshot.value!==input.value||snapshot.start!==input.selectionStart||snapshot.end!==input.selectionEnd
           ||m.origin==='approved-learning'&&!approvedMacros.some(current=>current.id===m.id&&current.learningVersion===m.learningVersion&&current.starter===m.starter)){close();return;}
       const prior={...snapshot,owner};
+      if(['employee','spelling','channel'].includes(m.kind)){
+        if(m.kind!=='spelling')assist.picked(m.id);
+        const value=input.value.slice(0,m.start)+m.replacement+input.value.slice(m.end);
+        const cursor=prior.start+m.replacement.length-(m.end-m.start);
+        close();input.value=value;input.focus({preventScroll:true});input.setSelectionRange(cursor,cursor);
+        undo={...prior,inserted:value};onEdit(m);
+        if(m.kind==='employee')dismissed=binding(c)+'\n'+value;
+        status.textContent=({employee:'Name inserted. Nothing sent.',channel:'Channel inserted. Nothing sent.',
+          spelling:'Spelling corrected.'}[m.kind])+' Ctrl/⌘+Z to undo.';
+        return;
+      }
       const next=insert(input.value,snapshot.start,snapshot.end,m,c.route);
       close();input.value=next.value;input.focus({preventScroll:true});input.setSelectionRange(next.cursor,next.cursor);
       undo={...prior,inserted:next.value};onEdit();status.textContent=m.kind==='template'
@@ -618,7 +714,7 @@
         :'Reason inserted. Keep typing what you did, or choose a solution macro. Nothing has run. Ctrl/⌘+Z to undo.';
       if(m.origin==='approved-learning')onMacroUse?.(m);
     }
-    input.setAttribute('role','combobox');input.setAttribute('aria-autocomplete','list');input.setAttribute('aria-controls','request-macro-list');input.setAttribute('aria-expanded','false');
+    input.setAttribute('role','combobox');input.setAttribute('aria-autocomplete','list');input.setAttribute('aria-controls',idPrefix+'list');input.setAttribute('aria-expanded','false');
     input.addEventListener('input',event=>{undo=null;dismissed=null;status.textContent='';if(!event.isComposing)refresh();else close();});
     input.addEventListener('focus',refresh);
     input.addEventListener('click',refresh);
@@ -628,7 +724,13 @@
       if((event.ctrlKey||event.metaKey)&&!event.shiftKey&&event.key.toLowerCase()==='z'&&undo&&undo.inserted===input.value){
         event.preventDefault();event.stopImmediatePropagation();
         if(undo.owner!==binding(getContext())){undo=null;close();status.textContent='The original macro draft is no longer active. Your text is unchanged.';return;}
-        input.value=undo.value;input.setSelectionRange(undo.start,undo.end);undo=null;close();onEdit();status.textContent='Macro insertion undone.';return;
+        input.value=undo.value;input.setSelectionRange(undo.start,undo.end);undo=null;close();onEdit();status.textContent=standalone?'Selection undone.':'Macro insertion undone.';return;
+      }
+      if(pending && panel.hidden && event.key==='Tab'&&!event.shiftKey){
+        event.preventDefault();event.stopImmediatePropagation();return;
+      }
+      if(panel.hidden && (pending||directoryStatus) && event.key==='Escape'){
+        event.preventDefault();event.stopImmediatePropagation();dismissed=binding(getContext())+'\n'+input.value;close();return;
       }
       if(panel.hidden)return;
       if(!allowed(getContext())||owner!==binding(getContext())){close();if(['Enter','Tab'].includes(event.key)){event.preventDefault();event.stopImmediatePropagation();}return;}
@@ -654,7 +756,7 @@
     },true);
     doc.addEventListener('pointerdown',event=>{if(!panel.contains(event.target)&&event.target!==input)close();});
     input.addEventListener('blur',close);
-    const observer=new MutationObserver(()=>{if(!syncAvailability()||(!panel.hidden&&owner!==binding(getContext())))close();});
+    const observer=new MutationObserver(()=>{if(!syncAvailability()||(snapshot&&(owner!==binding(getContext())||input.value!==snapshot.value)))close();});
     observer.observe(doc.querySelector('main')||doc.body,{subtree:true,childList:true,attributes:true,attributeFilter:['hidden','disabled']});
     syncAvailability();
     return {close,refresh,destroy(){observer.disconnect();close();}};

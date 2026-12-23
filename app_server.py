@@ -11,9 +11,11 @@ import os
 from pathlib import Path
 import queue
 import subprocess
+import sys
 import threading
 import time
 import native_connection
+from opshub_evidence import HOSTED as HOSTED_OPSHUB
 import zendesk_operator
 
 
@@ -29,10 +31,15 @@ class ActiveWriterError(RpcError):
     pass
 
 
+class DirectToolsNotReady(RpcError):
+    """Tool discovery stopped before any direct call, not an access denial."""
+
+
 PERMISSIONS_PATH = Path(os.environ.get('SKILL_ROUTER_STATE_DIR', Path(__file__).parent / '.runtime')) / 'permissions.json'
 CHECKPOINT_WRAP_UP_SECONDS = 8
 MCP_READY_TIMEOUT_SECONDS = 20
 MCP_READY_POLL_SECONDS = .1
+HOSTED_NOTE_TOOLS = frozenset({'opshub_execute_action', 'flip_note_add'})
 BROWSER_IDLE_RECONNECT_SECONDS = 15 * 60
 
 
@@ -129,8 +136,17 @@ def zendesk_read_tool_context(status):
 
 
 class AppServer:
-    def __init__(self, binary, workspace, *, isolated_mcp_endpoints=None):
+    def __init__(self, binary, workspace, *, isolated_mcp_endpoints=None, gumloop_ticket=None, inbox_worker=None):
         endpoints = dict(isolated_mcp_endpoints or {})
+        if gumloop_ticket is not None and (endpoints or not isinstance(gumloop_ticket, str)
+                or not gumloop_ticket.isascii() or not gumloop_ticket.isdigit()
+                or not 5 <= len(gumloop_ticket) <= 15 or gumloop_ticket.startswith('0')):
+            raise ValueError('Invalid Zendesk trial binding.')
+        self.gumloop_ticket = gumloop_ticket
+        if inbox_worker is not None and (not gumloop_ticket or not isinstance(inbox_worker, str)
+                or len(inbox_worker) != 64 or set(inbox_worker) - set('0123456789abcdef')):
+            raise ValueError('Invalid automatic browser deployment.')
+        self.inbox_worker = inbox_worker
         if endpoints and endpoints != {'gumloop':'https://mcp.gumloop.com/gumloop/mcp'}:
             raise ValueError('Unsupported isolated pilot MCP endpoint')
         self._isolated_mcp_endpoints = endpoints
@@ -266,7 +282,7 @@ class AppServer:
             return thread_id
 
     @contextmanager
-    def direct_tools(self, thread_id, allowed, cancel_event=None, tool_timeouts=None):
+    def direct_tools(self, thread_id, allowed, cancel_event=None, tool_timeouts=None, *, wait_for_startup=False):
         """Use the installed v2 MCP RPC, never start a model turn or bypass review.
 
         Only an explicit full-access operator setting supports direct mutation.
@@ -300,14 +316,24 @@ class AppServer:
                 raise RpcError('Retained thread requires approval-aware execution')
             live_schemas = {}
             for server in sorted({server for server, tool in allowed}):
-                status = self.call('mcpServerStatus/list', {'threadId':thread_id,
-                    'serverName':server, 'detail':'toolsAndAuthOnly', 'limit':10})
-                rows = [row for row in status.get('data', []) if row.get('name') == server
-                        and row.get('runtimeStatus') == 'connected']
-                if len(rows) != 1 or any(tool not in rows[0].get('tools', {})
-                        for name, tool in allowed if name == server):
+                if wait_for_startup:
+                    readiness, tools = self._mcp_readiness(thread_id, server,
+                        timeout=MCP_READY_TIMEOUT_SECONDS, cancel_event=cancel_event, direct=True)
+                    if readiness == 'startup_timeout':
+                        raise DirectToolsNotReady('Connector startup is still pending')
+                    if readiness != 'ready':
+                        raise RpcError('Direct connector readiness check failed')
+                else:
+                    status = self.call('mcpServerStatus/list', {'threadId':thread_id,
+                        'serverName':server, 'detail':'toolsAndAuthOnly', 'limit':10})
+                    rows = [row for row in status.get('data', []) if row.get('name') == server
+                            and row.get('runtimeStatus') == 'connected']
+                    tools = rows[0].get('tools', {}) if len(rows) == 1 else {}
+                if any(tool not in tools for name, tool in allowed if name == server):
+                    if wait_for_startup:
+                        raise DirectToolsNotReady('Required tool not listed for direct use')
                     raise RpcError('Required direct connector tool is unavailable')
-                live_schemas.update({(server, tool):rows[0]['tools'][tool]
+                live_schemas.update({(server, tool):tools[tool]
                     for name, tool in allowed if name == server})
 
             def invoke(server, tool, arguments):
@@ -331,13 +357,29 @@ class AppServer:
             return True
         self.close()
         self._events = queue.Queue()
-        command = [self.binary, "app-server", "--stdio"]
+        command = [self.binary, "app-server", "--stdio", "-c", "mcp_servers.opshub.enabled=false"]
         for name, url in self._isolated_mcp_endpoints.items():
             # Explicit pilot instance only. Never edit shared client settings,
             # production routing, permissions or an operational worker.
             command += ['-c', f'mcp_servers.{name}.url={json.dumps(url)}']
+        launcher = Path(self.workspace) / 'skills/zendesk-record-retrieval/scripts/browser_handoff.py'
+        if self.gumloop_ticket is not None:
+            if not launcher.is_file():
+                raise TransportError('The Zendesk trial launcher is missing. No draft was started.')
+            binding = hashlib.sha256(self.gumloop_ticket.encode()).hexdigest()
+            args = (['--inbox-binding', binding, self.inbox_worker] if self.inbox_worker
+                    else ['--router-binding', binding])
+            command += ['-c', 'mcp_servers.browser-mcp.enabled=false',
+                        '-c', 'mcp_servers.zendesk_gumloop.enabled=true',
+                        '-c', 'mcp_servers.zendesk_gumloop.command='+json.dumps(sys.executable),
+                        '-c', 'mcp_servers.zendesk_gumloop.args='+json.dumps(
+                            ['-B', str(launcher), *args])]
+        elif self._isolated_mcp_endpoints or launcher.is_file():
+            # The project-facing bridge may have launched this transport.
+            # Do not recursively advertise that bridge back to itself.
+            command += ['-c', 'mcp_servers.zendesk_gumloop.enabled=false']
         command += zendesk_operator.worker_overrides()
-        if native_connection.agent360_configured():
+        if self.gumloop_ticket is not None or native_connection.agent360_configured():
             # Router's configured MCP transport is independent of the desktop
             # native channel. Do not expose an unusable competing surface to
             # either fresh or resumed workers. These process-only overrides do
@@ -401,30 +443,55 @@ class AppServer:
         Retry only metadata reads while startup is pending, never a model turn.
         Keep diagnostics to fixed codes, without connector errors/credentials.
         """
+        state, tools = self._mcp_readiness(thread_id, server_name, timeout=timeout, cancel_event=cancel_event)
+        # Check the selected connector's own catalog, not a same-named tool
+        # on another server. No side effects, login probes or permission claims.
+        if state == 'ready' and server_name == HOSTED_OPSHUB:
+            if not HOSTED_NOTE_TOOLS.issubset(tools):
+                return 'missing_note_tools'
+        return state
+
+    def _mcp_readiness(self, thread_id, server_name, *, timeout, cancel_event, direct=False):
+        """Return the same live catalog that passed readiness. Never retry a tool call."""
         deadline = time.monotonic() + max(0, timeout)
+        waiting_for_catalog = False
         while True:
             if cancel_event and cancel_event.is_set():
-                return 'cancelled'
+                return 'cancelled', None
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                return 'startup_timeout'
+                if direct and not waiting_for_catalog:
+                    return 'readiness_unavailable', None
+                return 'startup_timeout', None
             try:
                 status = self.call('mcpServerStatus/list', {'threadId':thread_id,
                     'serverName':server_name, 'detail':'toolsAndAuthOnly', 'limit':10},
                     timeout=min(2, remaining), attend_requests=True)
             except TimeoutError:
+                waiting_for_catalog = False
                 continue
             except (RpcError, TransportError):
-                return 'readiness_unavailable'
-            rows = status.get('data', []) if isinstance(status, dict) else []
-            for row in rows if isinstance(rows, list) else []:
-                if not isinstance(row, dict) or row.get('name') != server_name:
-                    continue
+                return 'readiness_unavailable', None
+            rows = status.get('data') if isinstance(status, dict) else None
+            if not isinstance(rows, list):
+                if direct:
+                    return 'readiness_unavailable', None
+                rows = []
+            matches = [row for row in rows if isinstance(row, dict) and row.get('name') == server_name]
+            if direct and rows and len(matches) != 1:
+                return 'readiness_unavailable', None
+            for row in matches:
                 state = row.get('runtimeStatus')
+                if server_name == HOSTED_OPSHUB and state == 'authenticationRequired':
+                    return 'authentication_required', None
                 if state == 'connected' and isinstance(row.get('tools'), dict) and row['tools']:
-                    return 'ready'
+                    return 'ready', row['tools']
                 if state in {'failed', 'disconnected', 'disabled', 'error'}:
-                    return 'connection_failed'
+                    return 'connection_failed', None
+                if direct and (state not in {'starting', 'connected'}
+                               or state == 'connected' and not isinstance(row.get('tools'), dict)):
+                    return 'readiness_unavailable', None
+            waiting_for_catalog = bool(matches)
             delay = min(MCP_READY_POLL_SECONDS, max(0, deadline - time.monotonic()))
             if cancel_event:
                 cancel_event.wait(delay)
@@ -589,7 +656,9 @@ class AppServer:
                             'turn_submitted':False, 'recovery_required':False,
                             'thread_id':thread_id, 'stdout':'\n'.join(lines),
                             'runtime_details':meta, 'runtime_timing':timing}
-                if ready_mcp == 'opshub':
+                if ready_mcp == HOSTED_OPSHUB:
+                    label = 'official OpsHub (opendoor-opshub)'
+                    meta['opshub_server'] = ready_mcp
                     ready_started = milliseconds()
                     emit({'type':'runtime.connector_wait'})
                     readiness = self.wait_for_mcp(thread_id, ready_mcp,
@@ -600,9 +669,11 @@ class AppServer:
                     meta['connector_readiness'] = readiness
                     if readiness != 'ready':
                         message = {
-                            'startup_timeout':'OpsHub tools did not become available before the connection check timed out.',
-                            'connection_failed':'The OpsHub connection failed or is disabled in this Router session.',
-                            'readiness_unavailable':'Router could not verify the OpsHub connection in this session.',
+                            'authentication_required':f'Sign in to {label} before continuing.',
+                            'missing_note_tools':'Official OpsHub is missing the caller lookup or direct note tool.',
+                            'startup_timeout':f'{label} did not become ready before the connection check timed out.',
+                            'connection_failed':f'The {label} connection failed or is disabled in this Router session.',
+                            'readiness_unavailable':f'Router could not verify the {label} connection in this session.',
                             'cancelled':'Stopped while waiting for the OpsHub connection.',
                         }[readiness]
                         # No turn/start, tool call, worker restart, or automatic
@@ -772,7 +843,13 @@ TICKET_PARALLELISM = 3
 
 
 @contextmanager
-def client_lease(binary, workspace, scope=None, cancel_event=None, on_wait=None):
+def client_lease(binary, workspace, scope=None, cancel_event=None, on_wait=None, *, gumloop_ticket=None, inbox_worker=None):
+    if inbox_worker is not None and not gumloop_ticket:
+        raise ValueError('Missing automatic browser target.')
+    if gumloop_ticket is not None:
+        if scope != f'zendesk:{gumloop_ticket}:reply-check':
+            raise ValueError('Browser selection and ticket scope differ.')
+        scope += ':gumloop' if inbox_worker is None else ':inbox:' + inbox_worker
     if scope is None:
         yield get_client(binary, workspace)
         return
@@ -793,10 +870,17 @@ def client_lease(binary, workspace, scope=None, cancel_event=None, on_wait=None)
                 if idle:
                     old_key, entry = min(idle, key=lambda pair: pair[1]['used'])
                     entry['client'].release_threads()
+                    if (getattr(entry['client'], 'gumloop_ticket', None) != gumloop_ticket
+                            or getattr(entry['client'], 'inbox_worker', None) != inbox_worker):
+                        # Overrides belong to the process. Never lease them to another
+                        # ticket or to ordinary work, even when the pool is full.
+                        entry['client'].close()
+                        entry['client'] = AppServer(*project, gumloop_ticket=gumloop_ticket, inbox_worker=inbox_worker)
                     del _ticket_clients[old_key]
                     _ticket_clients[key] = entry
                 elif len(candidates) < TICKET_PARALLELISM:
-                    entry = {'client':AppServer(*project), 'busy':False, 'used':time.monotonic()}
+                    client = AppServer(*project, gumloop_ticket=gumloop_ticket, inbox_worker=inbox_worker) if gumloop_ticket else AppServer(*project)
+                    entry = {'client':client, 'busy':False, 'used':time.monotonic()}
                     _ticket_clients[key] = entry
             if entry is None:
                 if not reported and on_wait:

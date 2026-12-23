@@ -100,31 +100,29 @@ class ConfirmationTests(unittest.TestCase):
                     client.call(name, arguments)
             start.assert_not_called()
 
-    def test_transport_selects_configured_opshub_not_zendesk(self):
-        with tempfile.TemporaryDirectory() as directory:
-            config = Path(directory)/'mcp.json'
-            config.write_text(json.dumps({'mcpServers':{'opshub':{'command':sys.executable,
-                'args':['-u', str(Path(__file__).with_name('fake_review_connector.py'))]}}}))
-            client = note_confirmation.NoteReadClient(config, timeout=2)
-            self.addCleanup(client.close)
-            arguments = {'operation_name':'SearchAcqNotes',
-                         'variables':{'contextType':'CONTACT','contextIdentifiers':['synthetic-customer']}}
-            first = client.call('call_operation', arguments)
-            second = client.call('call_operation', arguments)
-            self.assertEqual(first['process'], second['process'])
-            self.assertEqual(first['tool'], 'call_operation')
-
-    def test_cold_connection_has_separate_budget_but_note_read_stays_short(self):
+    def test_hosted_reuses_ephemeral_read_scope_never_a_turn_or_local_connector(self):
         client = note_confirmation.NoteReadClient(timeout=5)
-        measured = []
-        def rpc(method, params):
-            measured.append((method,client.timeout))
-            return {}
-        with patch.object(note_confirmation.ReadClient,'_rpc',side_effect=rpc):
-            client._rpc('initialize',{})
-            client._rpc('tools/call',{})
-        self.assertEqual(measured,[('initialize',25),('tools/call',5)])
-        self.assertEqual(client.timeout,5)
+        self.addCleanup(client.close)
+        arguments = {'operation_name':'SearchAcqNotes',
+                     'variables':{'contextType':'CONTACT','contextIdentifiers':['synthetic-customer']}}
+        with patch('hosted_opshub.shutil.which',return_value='fake'), patch('hosted_opshub.app_server.AppServer') as server_type:
+            runtime = server_type.return_value
+            runtime._mcp_readiness.return_value = ('ready',{'opshub_execute_action':{}})
+            result = {'environment':'production','tool':'opshub_execute_action','data':{'notes':{}}}
+            block = {'content':[{'type':'text','text':json.dumps(result)}]}
+            runtime.call.side_effect = [{'thread':{'id':'isolated'}},block,block]
+            for _ in range(2):
+                self.assertEqual(client.call('call_operation',arguments), result['data'])
+            start, first, second = runtime.call.call_args_list
+            self.assertEqual(start.args[0],'thread/start')
+            self.assertTrue(start.args[1]['ephemeral'])
+            self.assertEqual(start.args[1]['sandbox'],'read-only')
+            self.assertEqual(runtime._mcp_readiness.call_args.kwargs['timeout'],25)
+            for read in (first,second):
+                self.assertEqual(read.args,('mcpServer/tool/call',dict(threadId='isolated',
+                    server='opendoor-opshub',tool='opshub_execute_action',
+                    arguments={'id':'search-acq-notes','variables':arguments['variables']})))
+                self.assertEqual(read.kwargs['timeout'],5)
 
 
 class NotesIntegrationTests(unittest.TestCase):

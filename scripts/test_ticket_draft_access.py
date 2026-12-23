@@ -18,8 +18,8 @@ class DraftAccessTests(unittest.TestCase):
             {'user':{'id':42, 'role':'agent', 'active':True}}]
         return api
 
-    def test_owned_and_unassigned_allow_all_active_categories_with_exact_reads(self):
-        for owner in (42, None):
+    def test_verified_assignment_allows_all_active_categories_with_exact_reads(self):
+        for owner in (42, None, 43):
             for state in ('new', 'open', 'pending', 'hold'):
                 with self.subTest(owner=owner, state=state):
                     api = self.api(owner, state)
@@ -30,13 +30,24 @@ class DraftAccessTests(unittest.TestCase):
                     self.assertEqual(api._request.call_count, 1 if owner is None else 2)
                     self.assertTrue(all(call.args[0] == 'GET' for call in api._request.call_args_list))
 
-    def test_elsewhere_blocks_without_reading_names_comments_or_models(self):
+    def test_elsewhere_allows_copy_but_not_operational_work(self):
         api = self.api(43)
         access = draft_access('5123456', api_factory=lambda:api)
         self.assertEqual(access['ownership'], 'elsewhere')
-        self.assertFalse(access['draft_allowed'])
-        self.assertIn('Assigned elsewhere', access['draft_blocker'])
+        self.assertTrue(access['draft_allowed'])
+        self.assertNotIn('draft_blocker', access)
+        for kind in ('incident_report','opshub_note'):
+            self.assertFalse(server.ticket_actions.review_allowed({'kind':kind}, {**access, 'status':'open'}))
         self.assertEqual(api._request.call_count, 2)
+
+    def test_solved_note_requires_same_requester_owner_and_status(self):
+        for state,owner,requester,allowed in [('solved',42,9,True),('closed',42,9,False),
+                ('open',42,9,False),('solved',43,9,False),('solved',42,8,False)]:
+            api=self.api(owner,state)
+            api._request.side_effect=[{'user':{'id':42,'role':'agent','active':True}}]
+            ticket={'id':5123456,'status':state,'assignee_id':owner,'requester_id':requester}
+            self.assertEqual(draft_access('5123456',ticket=ticket,api_factory=lambda:api,
+                solved_note_requester=9)['draft_allowed'],allowed)
 
     def test_missing_mismatched_terminal_and_unverified_fail_closed(self):
         values = [
@@ -65,7 +76,7 @@ class DraftServerGuardTests(unittest.TestCase):
     def setUp(self):
         isolate_app_state(self)
 
-    def test_fresh_assignment_blocks_typed_reply_and_revision_without_changing_saved_work(self):
+    def test_explicit_denial_still_blocks_typed_reply_and_revision_without_changing_saved_work(self):
         number = '5123456'
         old = server._ticket_chats.open(number)
         snapshot = {'ticket_id':number, 'checked_at':1, 'ownership':'yours', 'draft_allowed':True}

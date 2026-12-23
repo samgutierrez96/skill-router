@@ -90,6 +90,7 @@ const server=createServer(async(req,res)=>{
     if(path==='/api/note-status'){
       held.push(()=>{
         const base={status:'finished',read_only:true,request_id:payload.request_id,expected_updated_at:payload.expected_updated_at};
+        if(outcome==='not_prepared'){res.end(JSON.stringify({...base,state:outcome,message:'No complete note to compare.'}));return;}
         if(outcome==='unavailable'){res.end(JSON.stringify({...base,state:'unavailable',message:'OpsHub connection unavailable. Nothing was posted or retried.'}));return;}
         if(outcome==='unconfirmed'){res.end(JSON.stringify({...base,state:'unconfirmed',message:'No exact note found. Posting remains unconfirmed; nothing was retried.'}));return;}
         const run=runs.find(row=>row.id===payload.request_id),saved=run.data.response_kind==='local_completion'
@@ -120,6 +121,11 @@ try{
   const checkCount=()=>calls.filter(row=>row.path==='/api/note-status').length;
   const reset=async(mode='confirmed')=>{
     runs=initial();outcome=mode;held=[];preferences={};
+    if(mode==='not_prepared'){
+      runs[0].data.result='Which email should we keep?';
+      Object.assign(runs[1].data,{status:'partial',needs_input:false,input_question:'',
+        result:'Admin could not read agent details. The merge was not submitted, and the note remains pending.'});
+    }
     await page.goto(`http://127.0.0.1:${server.address().port}/`);
     await page.waitForFunction(()=>requestRuns().has('lookup')&&requestRuns.noteStatusAvailable!==undefined);
   };
@@ -197,6 +203,10 @@ try{
     assert.equal(await page.locator('#note-status-panel button').count(),0);
     assert.match(await page.locator('#note-status-message').textContent(),mode==='foreign'?/different or changed/:/unconfirmed|unavailable/);
   }
+  await reset('not_prepared');await open();await release();
+  assert.equal(await page.locator('#note-status-panel').isVisible(),false);
+  assert.match(await page.locator('#output').innerText(),/merge was not submitted/);
+  assert.match(await own.textContent(),/Needs attention/);
   await reset('unavailable');await open();
   await page.evaluate(()=>restoreHistory());await release();
   assert.match(await page.locator('#note-status-message').textContent(),/unavailable/,

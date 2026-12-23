@@ -16,12 +16,12 @@ const server = createServer(async (req,res) => {
     res.setHeader('Content-Type','application/json');
     if(path==='/api/run') {
       calls.push(payload);
-      complete = () => res.end(JSON.stringify({status:'cancelled',route:'xa-notes',
+      complete = result => res.end(JSON.stringify(result || {status:'cancelled',route:'xa-notes',
         notes_chat:call,result:'Stopped. Existing actions are not undone.',history_updated_at:Date.now()}));
       return;
     }
     res.end(JSON.stringify({status:'finished',...(path==='/api/chat-history'?{runs:savedRuns,preferences:{},ticket_history:[]}
-      :path==='/api/notes-chat'?{notes_chat:call}:{tickets:[],bound_workflow_resume:true})}));return;
+      :path==='/api/notes-chat'?{notes_chat:call}:{tickets:[],bound_workflow_resume:true,stopped_escalation_draft:true})}));return;
   }
   const file=path==='/'?'index.html':path.slice(1);
   if(!files.has(file)){res.writeHead(404);res.end();return;}
@@ -84,6 +84,78 @@ try {
     assert.equal(await page.locator('#query').inputValue(),'');
     complete();await page.waitForFunction(()=>!runInFlight);
   }
+  const correction='Also update the note. The home was remodeled. Escalaate to Pricing for another assessment.';
+  const redirect=page.locator('#resume-escalation'), edit=page.locator('#resume-correction');
+  for(const route of ['xa-notes','xa-admin-account-merge']) {
+    const row=rowFor(route), before=calls.length;
+    await open(row);
+    assert.equal(await redirect.isDisabled(),true);
+    await page.locator('#query').fill('Unrelated unsent draft');
+    await edit.fill('Do not escalate. Correct the spelling.');
+    assert.equal(await page.locator('#resume-request').isVisible(),true);
+    await edit.fill(correction);
+    assert.equal(await page.locator('#resume-request').isVisible(),false);
+    assert.equal(calls.length,before);
+    const button=await redirect.elementHandle();
+    await redirect.click();
+    await page.waitForFunction(()=>runInFlight);
+    await button.evaluate(el=>el.click());
+    assert.equal(calls.length,before+1);
+    const payload=calls.at(-1);
+    assert.equal(payload.resume_target,'escalation_draft');
+    assert.equal(payload.workflow_route,route);
+    assert.equal(payload.resume_correction,correction);
+    assert.deepEqual(payload.chat_binding,{request_id:row.id,original_workflow_id:
+      route==='xa-notes'?'notes:synthetic-call':'workflow:original-task'});
+    assert.deepEqual(payload.workflow_resume,{request_id:row.id,updated_at:20});
+    for(const key of ['workflow_id','workflow_action','task_workflow_id','notes_chat_context','escalation_mode','new_chat'])
+      assert.equal(payload[key],undefined,key);
+    complete({status:'finished',route:'xa-quick-slack',workflow_id:'draft-flow',workflow:{stage:'prepared'},
+      result:'Synthetic draft',history_updated_at:Date.now()});
+    await page.waitForFunction(()=>!runInFlight);
+    assert.equal(await page.locator('#query').inputValue(),'Unrelated unsent draft');
+    assert.equal(await page.evaluate(()=>workflowMode.value),'xa-quick-slack');
+    assert.equal(await page.evaluate(()=>HistoryView.originalWorkflowId([...requestRuns().values()].find(isCurrentRun))),
+      payload.chat_binding.original_workflow_id);
+  }
+  await open(rowFor('xa-admin-account-merge'));
+  await page.locator('#query').fill(correction);
+  await page.locator('#submit').click();
+  await page.waitForFunction(()=>runInFlight);
+  assert.equal(calls.at(-1).resume_target,'escalation_draft');
+  complete({status:'error',response_kind:'resume_rejected',request_started:false,turn_submitted:false,
+    message:'The saved request changed.'});
+  await page.waitForFunction(()=>!runInFlight);
+  assert.equal(await page.evaluate(()=>[...requestRuns().values()].find(isCurrentRun)?.id),'original-xa-admin-account-merge');
+  assert.equal(await page.locator('#query').inputValue(),correction);
+  assert.equal(await page.locator('#resume-request').isVisible(),true);
+  await open(rowFor('xa-notes'));
+  await page.evaluate(()=>{requestRuns.stoppedEscalationAvailable=false;});
+  await edit.fill('Pricing: request a new assessment.');
+  const prior=calls.length;
+  await page.locator('#query').fill('proceed');
+  await page.locator('#submit').click();
+  assert.equal(calls.length,prior,'Proceed cannot bypass a pending edit');
+  assert.match(await page.locator('#status').textContent(),/pending change/);
+  await redirect.click();
+  assert.equal(calls.length,prior);
+  assert.match(await page.locator('#status').textContent(),/updated local service/);
+  assert.equal(await edit.inputValue(),'Pricing: request a new assessment.');
+  const legacy={...rowFor('xa-quick-slack'),state:'error',origin_workflow_id:'notes:synthetic-call',
+    data:{route:'xa-quick-slack',status:'error',message:'Synthetic failed handoff'},
+    stoppedEscalationDetails:correction};
+  await open(legacy);
+  assert.equal(await edit.inputValue(),correction);
+  assert.equal(await redirect.isVisible(),true);
+  assert.equal(await page.locator('#resume-request').isVisible(),false);
+  assert.equal(await page.locator('#retry-request').isVisible(),false);
+  assert.equal(calls.length,prior,'Opening a failed old handoff only offers review');
+  await edit.fill('Pricing: recheck the remodeled home.');
+  await redirect.click();
+  await page.waitForFunction(()=>runInFlight);
+  assert.equal(calls.at(-1).resume_correction,'Pricing: recheck the remodeled home.');
+  assert.equal(calls.at(-1).chat_binding.request_id,legacy.id);
+  complete();await page.waitForFunction(()=>!runInFlight);
   const original=rowFor('xa-notes');
   await open(original);
   const stale=await page.getByRole('button',{name:'Resume',exact:true}).elementHandle();
@@ -103,5 +175,5 @@ try {
   assert.equal(calls.length,count,'An old running server cannot accidentally interpret Resume as a new action');
   assert.match(await page.locator('#status').textContent(),/updated local service/);
   assert.deepEqual(errors,[]);
-  console.log('PASS: Resume and optional corrections retain Notes/Merge/Verification/Escalations; same conversation during work; natural accidental-stop replies, immediate stop versions, duplicate/stale/completion/maintenance/service guards; no live actions.');
+  console.log('PASS: Resume across retained workflows, draft-only stopped Notes/Merge transfers, rejected and legacy switch recovery, stale/duplicate/service guards and draft preservation; no live actions.');
 } finally {complete?.();await browser.close();server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}

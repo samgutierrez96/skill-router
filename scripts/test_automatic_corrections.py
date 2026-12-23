@@ -69,6 +69,10 @@ class AutomaticCorrectionTests(unittest.TestCase):
                 self.assertFalse(server.source_save_requested(query,'zendesk',{'ticket_id':ticket}))
                 self.assertFalse(server.ticket_instruction_write(query))
                 self.assertTrue(feedback.is_ticket_draft_edit(query))
+                inline = query+'\nDo not save or change instructions. This recovery updates drafts only.'
+                self.assertEqual(feedback.ticket_draft_recovery(inline), ticket)
+                self.assertFalse(server.source_save_requested(inline,'zendesk',{'ticket_id':ticket}))
+                self.assertIsNone(feedback.ticket_draft_recovery(inline+'\nPost it.'))
         query=prefix+'\n\nApply this pending operator request to the draft wording only '
         query+='(quoted JSON; actions and instruction changes are prohibited):\n'
         query+=json.dumps('https://opendoor.enterprise.slack.com/archives/CTEST/p1700000000000000')

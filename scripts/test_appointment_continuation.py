@@ -85,9 +85,9 @@ class AppointmentContinuationTests(unittest.TestCase):
         self.assertIn('not the operator\'s current tab', viewing)
         self.assertNotIn('do not repeat unchanged reads when the XA answers, browse,', viewing)
         assessment = shared[str(shared_root / 'references/assessment-schedule.md')]['text']
-        self.assertIn('GetAssessmentHandoffTasks', assessment)
-        self.assertIn('GetAssessmentSlots', assessment)
-        self.assertIn('not read the Showami handoff tasks', assessment)
+        self.assertIn('get-assessment-steps', assessment)
+        self.assertIn('get-assessment-slots', assessment)
+        self.assertIn('an empty result cannot rule out a booking', assessment)
         notes = catalog.snapshot('xa-notes')
         for name in ('assessment-schedule.md', 'viewing-schedule.md'):
             wrapper = next(row['text'] for row in notes.values()

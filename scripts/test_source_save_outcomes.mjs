@@ -153,9 +153,12 @@ try{
     const revised={...prior,incoming_id:null,conversation_snapshot:JSON.parse(JSON.stringify(snapshot))};
     const chat={turns:[prior,revised]};
     const recovered=savedTicketDraftIncomingId(chat);
+    revised.message_link_unverified=true;
+    const refused=savedTicketDraftIncomingId(chat);
+    delete revised.message_link_unverified;
     revised.conversation_snapshot.messages[0].body='A different message.';
-    return [recovered,savedTicketDraftIncomingId(chat),savedTicketDraftIncomingId(null)];
-  }),[123,null,null],'Legacy incoming bindings require exact matching message evidence');
+    return [recovered,refused,savedTicketDraftIncomingId(chat),savedTicketDraftIncomingId(null)];
+  }),[123,null,null,null],'Legacy matching cannot override a failed thread check');
   assert.deepEqual(errors,[]);
   console.log('PASS: receipt-backed save outcomes override unsupported native prose; originals collapse; saved history is read-only; corrected drafts and genuine draft failures remain distinct.');
 }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}

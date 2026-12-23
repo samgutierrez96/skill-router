@@ -19,6 +19,47 @@ class WorkflowFeedbackTests(unittest.TestCase):
     def setUp(self):
         isolate_app_state(self)
 
+    def test_offered_actions_in_reply_wording_are_not_instructions_to_act(self):
+        for query in (
+            'Can you confirm availability?\n\nNo need to ask that. Ask them if they want us to schedule this.',
+            'What time works for you?\n\nAsk if they would like us to schedule a visit instead.',
+            "Don't ask them whether they want us to send another copy.",
+            "Don't ask for another time, just ask if they'd like us to schedule it.",
+            'Please ask the customer whether they would like us to send a copy.',
+            'Ask her if she wants to schedule a visit.',
+            'Ask them if they want us to schedule this instead.',
+        ):
+            with self.subTest(query=query):
+                self.assertTrue(feedback.is_ticket_draft_edit(query))
+                self.assertTrue(feedback.is_automatic_draft_correction(query))
+        offer = 'Ask them if they want us to schedule it.'
+        for query in (
+            'Schedule it.', 'No need to ask. Schedule it now.',
+            'Ask them if they are free and schedule the visit.',
+            'Schedule it. ' + offer, offer + ' Then schedule it.',
+            offer + ' Send the reply.', offer + ' Post the note.',
+            offer + ' Update the record in OpsHub.',
+            'Customer said ask them if they want us to schedule it.',
+            '“' + offer + '”', '> ' + offer, 'Check for new replies. ' + offer,
+        ):
+            with self.subTest(query=query):
+                self.assertFalse(feedback.is_ticket_draft_edit(query, allow_source_save=True))
+                self.assertFalse(feedback.is_automatic_draft_correction(query))
+        self.assertTrue(feedback.is_ticket_draft_edit(offer + ' Do not save.'))
+        self.assertFalse(feedback.is_automatic_draft_correction(offer + ' Do not save.'))
+        self.assertFalse(feedback.is_automatic_draft_correction('Why did you ask them if they want us to schedule it?'))
+
+    def test_point_of_view_is_a_local_edit_not_a_source_save_or_action(self):
+        for query in ('We are the team no need for the 3rd person', 'Please use first person.',
+                      'Switch to first-person wording.', 'No need to refer to us in the third person.'):
+            self.assertTrue(feedback.is_ticket_draft_edit(query),query)
+            self.assertFalse(feedback.is_automatic_draft_correction(query),query)
+        for query in ('Customer said no need for third person.', '“Use first person.”',
+                      'Why did you use third person?', 'No need for a third person to attend.',
+                      'Use first person. Post it.', 'Use first person and send it.',
+                      'Check for new replies. Use first person.'):
+            self.assertFalse(feedback.is_ticket_draft_edit(query),query)
+
     def test_post_typo_keeps_operational_followup_out_of_source_saves(self):
         for query in (
             "you dont have to mention their name in that thread, just pst the note with that number..",

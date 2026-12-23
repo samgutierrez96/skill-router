@@ -27,10 +27,17 @@ context.workflowMode.value='zendesk';
 assert.equal(vm.runInContext('ticketPayload("Draft a reply saying I filed the incident report").ticket_id',context),'5123456');
 // Execute the page's actual route expression: explicit post shorthand no longer
 // outranks its retained ticket context.
-const expression=html.match(/const route = retryPayload\?\.workflow_route \|\| ([^\n]+);/)[1];
-Object.assign(context,{retryPayload:null,escalationFollowup:false,switchingNotes:false,workflowId:null,
+const routeLine=html.split('\n').find(line=>line.includes('const route = ') && line.includes('retryPayload?.workflow_route'));
+assert.ok(routeLine,'Locate the actual submission route including switch and retry precedence');
+const expression=routeLine.split('const route = ')[1].trim().replace(/;$/, '');
+Object.assign(context,{stoppedSwitch:false,retryPayload:null,escalationFollowup:false,switchingNotes:false,workflowId:null,
   notesFollowup:false,explicitRoute:'xa-notes',ticketContext:{ticket_id:'5123456'}});
 assert.equal(vm.runInContext(expression,context),'zendesk');
+context.stoppedSwitch=true;
+assert.equal(vm.runInContext(expression,context),'xa-quick-slack');
+context.stoppedSwitch=false;
+context.retryPayload={workflow_route:'xa-notes'};
+assert.equal(vm.runInContext(expression,context),'xa-notes');
 assert.match(html,/ticket_action_context_version:ticketChatFor/);
 assert.match(html,/ticket_incident_actions_v1 === true/);
 console.log('PASS: incident filing and already-filed note posts retain the ticket; drafts, negation, escalation handoffs and Notes remain separate.');

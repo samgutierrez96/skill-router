@@ -60,6 +60,17 @@ try {
   await page.goto(`http://127.0.0.1:${server.address().port}/`);
   const row = page.locator('.conversation-row').filter({hasText:'Ticket #5123456'});
   await row.getByText('Open · Yours',{exact:true}).waitFor();
+  const expectedStamp = await page.evaluate(ms=>{
+    const day = new Date(ms);
+    return day.toLocaleDateString([], {month:'short',day:'numeric'}) + ' · '
+      + day.toLocaleTimeString([], {hour:'numeric',minute:'2-digit'});
+  },run.createdAt);
+  assert.equal(await row.locator('.conversation-time').textContent(),expectedStamp);
+  const widths = await row.locator('.conversation-heading').evaluate(el=>
+    [el,el.querySelector('.workflow-tag'),el.querySelector('.workflow-tag span:last-child'),el.querySelector('.conversation-time')]
+      .map(node=>[node.scrollWidth,node.clientWidth,node.getBoundingClientRect().width]));
+  assert(widths.every(([scroll,width])=>scroll<=width+1),
+    'The date, time and ticket label fit together: '+JSON.stringify(widths));
   assert.doesNotMatch(await row.textContent(),/Draft ready/);
   const focus = () => page.evaluate(() => window.dispatchEvent(new Event('focus')));
   holdStatuses=true;label='Solved';
@@ -169,6 +180,10 @@ try {
   assert.deepEqual(await sidebarOrder(),['ticket:5123457','ticket:5123456'],'Verified older waiting work leads the newer solved work log');
   assert.equal(await page.locator('#request-list .history-group').first().textContent(),'Waiting on you');
   assert.equal(await page.locator('#request-list .history-group').last().textContent(),'Today');
+  ownership='elsewhere';label='Open';await focus();await row.getByText('Open · Assigned elsewhere',{exact:true}).waitFor();
+  assert.deepEqual(await page.locator('#request-list .history-group').allTextContents(),['Waiting on you','Today']);
+  assert.equal(await row.locator('.conversation-time').textContent(),expectedStamp);
+  ownership='yours';
   label='Open';await focus();await row.getByText('Open · Yours',{exact:true}).waitFor();
   assert.deepEqual(await sidebarOrder(),['ticket:5123457','ticket:5123456'],'A reopened ticket rejoins behind the older wait');
   assert.equal(await page.locator('#request-list .history-group').count(),1,'All verified open tickets share the waiting queue');

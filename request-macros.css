@@ -5,6 +5,7 @@
    and its negative margin cancels the grid gap without reserving blank space. */
 .macro-anchor[data-enabled="true"] { display:block; height:0; margin-top:-6px; overflow:hidden; opacity:0; transition:height 180ms cubic-bezier(.2,.7,.2,1),margin-top 180ms cubic-bezier(.2,.7,.2,1),opacity 120ms ease; }
 .macro-anchor[data-enabled="true"]:has(#request-macros:not([hidden])) { height:calc(var(--macro-list-height) + 28px); margin-top:0; opacity:1; }
+.macro-anchor[data-enabled="true"]:has(#request-macros:is([data-kind="employee"],[data-kind="channel"]):not([hidden])) { transition:none; }
 .macro-anchor[data-enabled="true"]:has(#request-macros[hidden]):has(#request-macro-status:not(:empty)),
 .macro-anchor[data-enabled="true"]:has(#request-macros[hidden]):has(#call-wording-hint:not([hidden])) { height:24px; margin-top:0; opacity:1; }
 /* Dragging remains direct; reduced-motion users never get layout animation. */

@@ -105,7 +105,7 @@ try{
   assert.equal(await page.locator('[data-next-open]').isVisible(),false);
   assert.deepEqual(await page.evaluate(()=>instance.draftDeliveryState().confirmed),[],
     'The blocker never marks the current reply sent');
-  assert.match(await page.locator('[data-ticket-reply-unsent]').innerText(),/customer reply not verified/);
+  assert.match(await page.locator('[data-ticket-reply-unsent]').innerText(),/Current draft not verified/);
   assert.equal(await page.locator('.copy-card pre').first().isVisible(),true,'The unsent reply stays visible and copyable');
   assert.equal(count('submit'),3);
   // A confirmed status-only solve cannot borrow an earlier inbound's reply.
@@ -116,7 +116,7 @@ try{
   await open();
   await page.locator('[data-ticket-reply-unsent]').waitFor();
   assert.equal(await page.locator('[data-ticket-completion]').count(),0,'A status-only solve with the current reply unsent shows the blocker, not completion');
-  assert.match(await page.locator('[data-ticket-reply-unsent]').innerText(),/customer reply not verified/);
+  assert.match(await page.locator('[data-ticket-reply-unsent]').innerText(),/Current draft not verified/);
   assert.deepEqual(await page.evaluate(()=>instance.draftDeliveryState().confirmed),[],
     'A status-only solve cannot borrow the earlier incoming message’s reply receipt');
   assert.equal(count('submit'),3,'Status-only recovery never sends the missing reply');

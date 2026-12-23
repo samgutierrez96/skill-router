@@ -50,6 +50,34 @@ class PendingResumeTests(unittest.TestCase):
         self.assertIn('Operator correction before continuing:\n' + query, prepared['query'])
         self.assertNotIn('escalation_mode', prepared)
 
+    def test_expired_session_retry_is_bound_and_does_not_override_other_guards(self):
+        auth = 'opshub_auth_expired'
+        data = {**self.row['data'], 'status':'partial', 'blockers':[auth],
+                'result':'OpsHub authentication expired. Please reconnect the OpsHub connector.',
+                'workflow':{'stage':'blocked','blocker_code':auth}}
+        self.row['data'] = data
+        prepared = workflow_resume.prepare(self.history, self.payload)
+        self.assertEqual(prepared['workflow_id'], 'retained-flow')
+        self.assertEqual(prepared['workflow_action'], 'reply')
+        self.assertIn('read-only checks', prepared['query'])
+        self.assertNotIn('escalation_mode', prepared)
+        for extra in ({'blockers':[auth,'approval_rejected']}, {'blockers':['slack_channel_restricted']},
+                      {'result':'Send manually, then click Post it.'}, {'result':'Which caller?'},
+                      {'recovery_required':True}, {'unverified_action_report':'Reported existing note'},
+                      {'continuation_blocked':'unconfirmed_note_attempt'}, {'source_refresh_required':True},
+                      {'post_recovery_required':True}, {'note_receipts':[{'note_id':'existing'}]},
+                      *({'workflow':{**data['workflow'],key:value}} for key,value in (
+                          ('question','Which caller?'), ('stage','complete'), ('stage','uncertain'),
+                          ('unverified_notes',[{'note_id':'unknown'}]), ('slack_url','https://example.invalid/sent'),
+                          ('draft_id','existing'), ('workflow_ticket',True), ('posted_note',{'note_id':'existing'})))):
+            self.row['data'] = {**data, **extra}
+            with self.subTest(extra=extra), self.assertRaises(ValueError):
+                workflow_resume.prepare(self.history, self.payload)
+        self.row['data'] = data
+        self.history.start('continued',prepared['query'],prepared)
+        with self.assertRaisesRegex(ValueError,'newer or running'):
+            workflow_resume.prepare(self.history,self.payload)
+
     def test_question_source_receipt_completion_and_other_workflow_guards(self):
         original = copy.deepcopy(self.row)
         for change in (

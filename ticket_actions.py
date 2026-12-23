@@ -90,6 +90,9 @@ def review_allowed(action, review):
     the original caller, current contacts, permission and duplicate outcome
     before creating anything; the separate requester-change guard still applies.
     """
+    # Another agent's active ticket permits local copy, not operational work.
+    if review.get('ownership') == 'elsewhere':
+        return False
     if review.get('draft_allowed') is True:
         return True
     return (action.get('kind') == 'opshub_note'

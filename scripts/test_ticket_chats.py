@@ -567,6 +567,47 @@ class TicketChatTests(unittest.TestCase):
         version = self.chats.open('5123456')['context_version']
         with self.assertRaises(ValueError): self.chats.clean_session('5123456', version, True)
 
+    def test_browser_trial_manual_only_and_bound_evidence(self):
+        number = '5123456'
+        query = reply_check_query(number)
+        payload = dict(ticket_id=number, workflow_route='zendesk', request_id='synthetic',
+                       zendesk_review_id='fixture', query=query, browser_trial='gumloop')
+        self.assertTrue(server.gumloop_check(payload))
+        self.assertFalse(server.gumloop_check({'query':'Gumloop trial'}))
+        for change in [dict(query='Send it'), dict(ticket_id='5123457'), dict(automatic_incoming_id=1),
+                       dict(workflow_route='xa-notes'), dict(browser_trial='other'),dict(zendesk_review_id=None),
+                       dict(ticket_correction=True),dict(workflow_id='other')]:
+            with self.assertRaises(ValueError):
+                server.gumloop_check({**payload,**change})
+        message = dict(id=10,author_id=9,body='Synthetic question',truncated=False)
+        packet = dict(ticket_id=number,requester_id=9,incoming_id=10,latest_customer_message=message,
+                      draft_allowed=True,read_only=True,comments=[message],omitted_comments=0,
+                      evidence_fingerprint='a'*64,draft_reuse_eligible=True,checked_at=time.time())
+        def draft(prompt,*args,**kw):
+            return dict(status='finished',result='```\nReply\n```\n\n```\nNote\n```',
+                        thread_id='trial' if kw.get('gumloop_ticket') else 'ordinary',turn_submitted=True)
+        with patch.object(server, '_ticket_chats', self.chats), \
+             patch.object(server.zendesk_review.snapshots,'get',return_value=packet), \
+             patch.object(server,'run_project',side_effect=draft) as native:
+            trial = server.execute_ticket_chat(query,number,'trial',review_id='fixture',gumloop=True)
+            self.assertTrue(trial['reply_check_draft'])
+            first = native.call_args
+            self.assertEqual(first.kwargs['gumloop_ticket'], number)
+            self.assertIn('Operator browser selection: Gumloop trial',first.args[0])
+            server.execute_ticket_chat(query,number,'trial',review_id='fixture',gumloop=True)
+            self.assertEqual(native.call_count,1)
+            server.execute_ticket_chat(query,number,'ordinary',review_id='fixture')
+            second = native.call_args
+            self.assertEqual(native.call_count,2)
+            self.assertIsNone(second.kwargs['resume_thread'])
+            self.assertNotIn('gumloop_ticket',second.kwargs)
+            self.assertNotIn('Operator browser selection:',second.args[0])
+            for key in ('reasoning_effort','project_native','timeout','ready_mcp','runtime_scope'):
+                self.assertEqual(first.kwargs[key],second.kwargs[key])
+            for request in (first,second):
+                self.assertIn('"server_read_receipt"',request.args[0])
+                self.assertIn('Synthetic question',request.args[0])
+
     def test_reply_checks_use_separate_current_sessions_and_preserve_stale_draft(self):
         self.submit()
         original = dict(self.chats.items['5123456'])
@@ -628,6 +669,305 @@ class TicketChatTests(unittest.TestCase):
         self.assertFalse(result['reply_check_draft'])
         self.assertIn('both the customer reply and internal note', result['message'])
         self.assertFalse(self.chats.items['5123456']['turns'][-1]['reply_check_draft'])
+
+    def reviewed_pair(self):
+        number = '5123456'
+        review = {'ticket_id':number, 'requester_id':42, 'incoming_id':70,
+                  'latest_customer_message':{'id':70,'author_id':42,'body':'Synthetic question.'},
+                  'checked_at':time.time(), 'status':'open', 'draft_allowed':True}
+        return self.chats.execute(number, reply_check_query(number), lambda *_:{
+            'status':'finished','reply_check_draft':True,'ticket_review':review,
+            'result':'```\nThe team will help.\n```\n\n```\nOriginal note.\n```'},
+            request_id='reviewed', reply_check=True, metadata={'review_incoming_id':70})['ticket_chat']
+
+    def test_legacy_correction_after_escalation_follows_verified_draft_chain(self):
+        chat = self.reviewed_pair()
+        pair = chat['turns'][-1]['text'].replace('The team will help.', 'The team is reviewing this.')
+        self.chats.execute('5123456',server.workflow_switch.TICKET_FOLLOWUP_QUERY,lambda *_:{
+            'status':'finished','result':pair,'draft_edit_draft':True,'turn_submitted':True},
+            request_id='handoff',draft_edit=True,metadata={'related_context_sha256':'a'*64})
+        revised = pair.replace('The team is reviewing this.', 'Contact our team at support@example.invalid.')
+        self.chats.execute('5123456','dont let them know the routing details. provide the support email',
+            lambda *_:{'status':'finished','result':revised,'turn_submitted':True},
+            request_id='correction',metadata={'related_context_sha256':'b'*64})
+        before = self.path.read_bytes()
+        item = self.chats.items['5123456']
+        self.assertIsNone(item['turns'][-1]['incoming_id'])
+        self.assertEqual(self.chats.open('5123456')['draft_incoming_id'],70)
+        self.assertEqual(self.chats.history()[0]['turns'][-1]['incoming_id'],70)
+        self.assertEqual(self.chats.list()[0]['draft_incoming_id'],70)
+        self.assertEqual(before,self.path.read_bytes())
+        handoff = item['turns'][3]
+        for target,key,value in (
+                (handoff,'incoming_id',71), (handoff,'draft_edit_draft',False),
+                (handoff['draft_update'],'base_request_id','unrelated'),
+                (item['requests']['handoff']['response'],'result','Different result'),
+                (item['requests']['handoff']['metadata'],'related_context_sha256',None),
+                (item['ticket_review'],'incoming_id',71),
+                (item['turns'][1],'incoming_id',72), (item['turns'][-1],'ticket_action',{'state':'pending'})):
+            with self.subTest(key=key), patch.dict(target,{key:value}):
+                self.assertIsNone(self.chats.open('5123456')['draft_incoming_id'])
+
+    def test_bound_pair_keeps_its_message_even_without_a_recognized_edit_phrase(self):
+        chat = self.reviewed_pair()
+        query = 'A warmer opening would be better.'
+        self.assertFalse(server.workflow_feedback.is_ticket_draft_edit(query))
+        pair = chat['turns'][-1]['text'].replace('The team','Thanks for asking! Our team')
+        with patch.object(server,'_ticket_chats',self.chats), patch.object(server,'run_project',
+                return_value={'status':'finished','result':pair,'turn_submitted':True}) as model:
+            revised = server.execute_ticket_chat(query,'5123456','freeform',exact_binding=chat['draft_binding'])
+            self.assertEqual(revised['ticket_chat']['draft_incoming_id'],70)
+            stored = TicketChats(self.path).open('5123456')['turns'][-1]
+            self.assertEqual(stored['incoming_id'],70)
+            self.assertIsNone(stored['draft_evidence'])
+            self.assertEqual(stored['draft_update']['base_request_id'],'reviewed')
+            with self.assertRaisesRegex(ValueError,'draft changed'):
+                server.execute_ticket_chat(query,'5123456','stale',exact_binding=chat['draft_binding'])
+            self.assertEqual(model.call_count,1)
+
+    def test_repeated_freeform_pairs_stay_bound_after_session_starts(self):
+        chat = self.reviewed_pair()
+        original = chat['turns'][-1]['text']
+        previous = 'reviewed'
+        with patch.object(server,'_ticket_chats',self.chats), patch.object(server,'run_project') as model:
+            for index, query in enumerate(('A warmer opening would be better.',
+                    'The other option is the help desk.', 'A shorter last line would be nice.')):
+                pair = original.replace('help.', f'help {index}.')
+                model.return_value = {'status':'finished','result':pair,'turn_submitted':True,
+                                      'thread_id':'retained'}
+                result = server.execute_ticket_chat(query,'5123456',f'edit-{index}',
+                    exact_binding=chat['draft_binding'])
+                chat = result['ticket_chat']
+                self.assertEqual(chat['draft_incoming_id'],70)
+                self.assertEqual(chat['turns'][-1]['text'],pair)
+                self.assertEqual(result['draft_update']['base_request_id'],previous)
+                self.assertIsNone(chat['turns'][-1]['draft_evidence'])
+                self.assertNotIn('response_kind',result)
+                previous = f'edit-{index}'
+            self.assertEqual(model.call_count,3)
+        self.assertEqual(TicketChats(self.path).open('5123456')['draft_incoming_id'],70)
+
+    def test_selected_receipt_updates_are_draft_only(self):
+        draft = self.reviewed_pair()['turns'][-1]
+        classify = server.ticket_chats.selected_draft_feedback
+        for fact in ('they just said they received the link', 'She confirmed she got the email.',
+                     'The buyer already got the entry code', 'They said they got it'):
+            with self.subTest(fact=fact):
+                revision = classify(fact,draft)
+                self.assertTrue(revision and server.workflow_feedback.is_ticket_draft_edit(revision))
+                self.assertFalse(server.source_save_requested(revision,'zendesk',{'ticket_id':'5123456'}))
+                self.assertIsNone(classify(fact,None))
+                self.assertIsNone(classify(fact,{**draft,'incoming_id':None}))
+                for suffix in ('?', ' Send it.', ' Post it.', ' Check for new replies.',
+                               ' Save this rule.', ' Ticket #5123457', ' Do not edit the draft.'):
+                    self.assertIsNone(classify(fact + suffix,draft))
+
+    def test_bound_freeform_revision_with_reread_requires_same_reviewed_message(self):
+        chat = self.reviewed_pair()
+        review = self.chats.items['5123456']['ticket_review']
+        review['latest_customer_message']['created_at'] = '2026-11-01T11:00:00Z'
+        row = {'source':'zendesk','id':'70','actor':'Author 42','direction':'unknown',
+               'url':'https://opendoor.zendesk.com/agent/tickets/5123456',
+               'body':'Synthetic question.','at':'2026-11-01T11:00:00+00:00'}
+        read = {'ticket_id':'5123456','messages':[row]}
+        revised = chat['turns'][-1]['text'].replace('Original note.', 'Updated synthetic note.')
+        result = self.chats.execute('5123456','The situation has been resolved.',
+            lambda *_:{'status':'finished','turn_submitted':True,'result':revised,
+                       'response_kind':'conversation','conversation_evidence':[read]},
+            request_id='revision',metadata={'selected_draft_binding':chat['draft_binding']})
+        self.assertNotIn('response_kind',result)
+        self.assertEqual(result['draft_update']['fields'],['internal-note'])
+        stored = TicketChats(self.path).open('5123456')['turns'][-1]
+        self.assertEqual(stored['incoming_id'],70)
+        self.assertIsNone(stored['draft_evidence'])
+        self.assertEqual(stored['text'],revised)
+        newer = {**row,'id':'71','at':'2026-11-01T11:01:00Z'}
+        for rows in ([], [newer], [row,newer], [row,row], [row,{**row,'id':'71'}],
+                     [{**row,'actor':'Author 43'}], [{**row,'body':'Other question.'}],
+                     [{**row,'truncated':True}], [{**row,'at':''}], [{**row,'direction':'internal'}],
+                     [{**row,'url':row['url']+'1'}]):
+            with self.subTest(rows=rows):
+                self.assertFalse(server.ticket_chats._same_reviewed_thread(review,[read,{**read,'messages':rows}]))
+        self.assertFalse(server.ticket_chats._same_reviewed_thread(review,[{**read,'ticket_id':'5123457'}]))
+        # The merged transcript still contains the exact old message. A
+        # second read with a newer message must not inherit that old link.
+        second = self.chats.execute('5123456','A more concise version would help.',
+            lambda *_:{'status':'finished','turn_submitted':True,'result':revised.replace('Updated','Short'),
+                       'response_kind':'conversation','conversation_evidence':[{**read,'messages':[newer]}]},
+            request_id='another',metadata={'selected_draft_binding':result['ticket_chat']['draft_binding']})
+        self.assertIsNone(second['ticket_chat']['draft_incoming_id'])
+        self.assertTrue(second['ticket_chat']['turns'][-1]['message_link_unverified'])
+        self.assertIsNone(TicketChats(self.path).open('5123456')['draft_incoming_id'])
+
+    def test_additions_only_use_a_selected_draft_and_do_not_absorb_actions(self):
+        draft = self.reviewed_pair()['turns'][-1]
+        classify = server.ticket_chats.selected_draft_feedback
+        for query in ('we would  need the preferred contact method',
+                      'or they can get the details from their representative'):
+            self.assertIsNone(classify(query,None))
+            self.assertIsNone(classify(query,{**draft,'incoming_id':None}))
+            self.assertTrue(server.workflow_feedback.is_automatic_draft_correction(classify(query,draft)))
+            local = classify(query + '. Do not save.',draft)
+            self.assertTrue(server.workflow_feedback.is_ticket_draft_edit(local))
+            self.assertFalse(server.workflow_feedback.is_automatic_draft_correction(local))
+            for suffix in ('?', '. Send it now.', '. Post it.', '. Check for new replies.',
+                           '. Update the record in OpsHub.', '. Do not edit the draft.'):
+                self.assertIsNone(classify(query + suffix,draft),query + suffix)
+        for query in ('We need to schedule a visit.', 'Customer said or they can contact us.',
+                      'We need to post it.', '“Or they can ask their representative.”'):
+            self.assertIsNone(classify(query,draft),query)
+
+    def test_old_conversation_pairs_require_an_unbroken_selected_version_chain(self):
+        chat = self.reviewed_pair()
+        for index in range(3):
+            pair = chat['turns'][-1]['text'].replace('help', 'also help')
+            with patch.object(server.ticket_chats,'_selected_message',return_value=70 if not index else None), \
+                    patch.object(server.ticket_chats,'_revision_incoming_id',return_value=None):
+                chat = self.chats.execute('5123456','Another option is the help desk.',
+                    lambda *_:{'status':'finished','result':pair,'turn_submitted':True,
+                               'response_kind':'conversation' if index else None},
+                    request_id=f'legacy-{index}',metadata={'selected_draft_binding':chat['draft_binding']})['ticket_chat']
+        restored = TicketChats(self.path)
+        item = restored.items['5123456']
+        before = self.path.read_bytes()
+        self.assertIsNone(item['turns'][-1]['incoming_id'])
+        self.assertEqual(restored.open('5123456')['draft_incoming_id'],70)
+        self.assertEqual(restored.list()[0]['draft_incoming_id'],70)
+        linked = restored.history()[0]['turns'][-1]
+        self.assertEqual(linked['incoming_id'],70)
+        self.assertEqual(linked['text'],pair)
+        self.assertIsNone(linked['draft_evidence'])
+        self.assertEqual(before,self.path.read_bytes())
+        middle = item['requests']['legacy-1']
+        for target, key, wrong in (
+                (middle['metadata']['selected_draft_binding'],'draft_version','stale'),
+                (middle['metadata']['selected_draft_binding'],'ticket_id','5123457'),
+                (middle['metadata'],'selected_draft_binding',None),
+                (middle['response'],'response_kind','review'),
+                (middle['response'],'post_receipt',{'id':'test'}),
+                (middle['response'],'needs_input',True),
+                (item['turns'][3]['draft_update'],'base_request_id','other'),
+                (item['turns'][5],'incoming_id',71),
+                (item['ticket_review']['latest_customer_message'],'author_id',99),
+                (item['ticket_review'],'incoming_id',71)):
+            with self.subTest(key=key), patch.dict(target,{key:wrong}):
+                self.assertIsNone(restored.open('5123456')['draft_incoming_id'])
+
+    def test_freeform_pair_never_assumes_a_new_message_or_action_is_an_edit(self):
+        chat = self.reviewed_pair()
+        item = self.chats.items['5123456']
+        prior = chat['turns'][-1]
+        result = {'status':'finished','turn_submitted':True,'result':prior['text'].replace('team','group')}
+        query = 'A warmer opening would be better.'
+        for target,changes in ((item['ticket_review'],{'incoming_id':71}),
+                               (item['ticket_review']['latest_customer_message'],{'author_id':99}),
+                               (result,{'response_kind':'conversation'}),(result,{'turn_submitted':False}),
+                               (result,{'post_receipt':{'id':'synthetic'}}),(result,{'needs_input':True})):
+            with self.subTest(changes=changes), patch.dict(target,changes):
+                self.assertIsNone(server.ticket_chats._selected_message(item,prior,query,result))
+        for action in ('Send it.', 'Check for new replies.', 'Post it.', 'Use the latest message.'):
+            self.assertIsNone(server.ticket_chats._selected_message(item,prior,action,result))
+        for change in ({'needs_input':True},{'note_receipts':[{'id':'test'}]},
+                       {'result':'An explanation only.'},{'response_kind':'review'},
+                       {'result':result['result']+'\n```\nExtra box.\n```'}):
+            self.assertIsNone(server.ticket_chats._selected_message(item,prior,query,
+                {**result,'response_kind':'conversation',**change},binding=chat['draft_binding']))
+
+    def test_perspective_feedback_revises_the_bound_message_only(self):
+        chat = self.reviewed_pair()
+        query = 'the team will help\n\nwe are the team no need for the 3rd person'
+        answer = '```\nWe will help.\n```\n\n```\nUpdated note.\n```'
+        with patch.object(server, '_ticket_chats', self.chats), \
+             patch.object(server, 'run_project', return_value={'status':'finished','result':answer}) as native:
+            self.assertFalse(server.source_save_requested(query,'zendesk',{'ticket_id':'5123456'}))
+            result = server.execute_ticket_chat(query, '5123456', 'revision', exact_binding=chat['draft_binding'])
+            self.assertTrue(result['draft_edit_draft'])
+            self.assertEqual(native.call_args.kwargs['runtime_scope'],'zendesk:5123456:draft-edit')
+            self.assertEqual(result['ticket_chat']['draft_incoming_id'],70)
+            self.assertEqual(result['ticket_chat']['turns'][-1]['text'],answer)
+            self.assertEqual(result['draft_update']['base_request_id'],'reviewed')
+            with self.assertRaisesRegex(ValueError, 'draft changed'):
+                server.execute_ticket_chat(query, '5123456', 'stale', exact_binding=chat['draft_binding'])
+            self.assertEqual(native.call_count,1)
+
+    def test_paste_requires_an_exact_selected_passage_and_an_independent_correction(self):
+        base = {'text':'```\nYou can submit your request by email.\n```\n\n```\nOriginal note.\n```'}
+        copied = 'You can submit your request by email.'
+        query = copied + '\n\nno... requests go through the website now.'
+        feedback = server.ticket_chats.pasted_draft_feedback
+        revision = feedback(query,base)
+        self.assertTrue(server.workflow_feedback.is_automatic_draft_correction(revision))
+        self.assertIn('> ' + copied, revision)
+        self.assertIn('no... requests go through the website now.', revision)
+        self.assertIsNone(feedback(query.replace('by email','by mail'),base))
+        for suffix in ('No.', 'No... send the reply.', 'Actually, post it.',
+                       'No... check for new replies.', 'Actually, update the record in OpsHub.',
+                       'No... should we do this?', 'No... the customer said this was different.'):
+            self.assertIsNone(feedback(copied + '\n\n' + suffix,base),suffix)
+        local = feedback(query + ' Do not save.',base)
+        self.assertTrue(server.workflow_feedback.is_ticket_draft_edit(local))
+        self.assertFalse(server.workflow_feedback.is_automatic_draft_correction(local))
+
+    def test_pasted_revision_recovers_only_the_original_verified_message(self):
+        chat = self.reviewed_pair()
+        query = 'The team will help.\n\nno... support handles this directly now.'
+        result = self.chats.execute('5123456',query,lambda *_:{
+            'status':'finished','result':chat['turns'][-1]['text'].replace('The team','Support'),
+            'correction_save':{'status':'blocked'},'turn_submitted':True},request_id='revision')
+        self.assertEqual(result['ticket_chat']['draft_incoming_id'],70)
+        self.assertIsNone(self.chats.items['5123456']['turns'][-1]['incoming_id'])
+        self.assertEqual(result['ticket_chat']['turns'][-1]['correction_save']['status'],'blocked')
+        with patch.dict(self.chats.items['5123456']['ticket_review'],{'incoming_id':71}):
+            self.assertIsNone(self.chats.open('5123456')['draft_incoming_id'])
+        # Simulate a still-running old service saving both local fields.
+        with patch.object(server.ticket_chats,'_revision_incoming_id',return_value=None):
+            first = self.chats.save_draft('5123456',result['ticket_chat']['draft_binding'],
+                'customer-reply','Please use the website.','local-one')
+            self.chats.save_draft('5123456',first['draft_binding'],'internal-note','Website directions.','local-two')
+        restored = TicketChats(self.path)
+        self.assertEqual(restored.open('5123456')['draft_incoming_id'],70)
+        self.assertEqual(restored.history()[0]['turns'][-1]['incoming_id'],70)
+        record = restored.items['5123456']
+        for target, key, wrong in (
+                (record['draft_edits']['local-one']['payload']['binding'],'draft_version','stale'),
+                (record['ticket_review'],'incoming_id',71),
+                (record['turns'][-1],'ticket_action',{'state':'pending'}),
+                (record['draft_edits']['local-two']['response'],'draft_saved',False)):
+            with self.subTest(key=key), patch.dict(target,{key:wrong}):
+                self.assertIsNone(restored.open('5123456')['draft_incoming_id'])
+
+    def test_legacy_revision_relinks_only_to_verified_parent_without_rewriting_history(self):
+        chat = self.reviewed_pair()
+        query = 'We are the team, no need for third person.'
+        result = self.chats.execute('5123456',query,lambda *_:{
+            'status':'finished','result':chat['turns'][-1]['text'].replace('The team','We'),
+            'correction_save':{'status':'blocked'},'turn_submitted':True},request_id='revision')
+        item = self.chats.items['5123456']
+        turn = item['turns'][-1]
+        self.assertIsNone(turn['incoming_id'])
+        before = self.path.read_bytes()
+        self.assertEqual(result['ticket_chat']['draft_incoming_id'],70)
+        self.assertEqual(self.chats.list()[0]['draft_incoming_id'],70)
+        saved = self.chats.history()[0]['turns'][-1]
+        self.assertEqual(saved['incoming_id'],70)
+        self.assertEqual(saved['correction_save'],{'status':'blocked'})
+        self.assertIsNone(saved['draft_evidence'])
+        self.assertEqual(self.path.read_bytes(),before)
+        self.assertIsNone(turn['incoming_id'])
+        for target, field, wrong in (
+                (turn['draft_update'],'base_request_id','different'),
+                (turn['draft_update'],'draft_version','different'),
+                (turn['draft_update'],'ticket_id','5123457'),
+                (item['ticket_review'],'incoming_id',71),
+                (item['ticket_review']['latest_customer_message'],'author_id',99),
+                (item['requests']['revision']['response'],'result','Unrelated response.'),
+                (item['requests']['revision'],'query','Check for new replies.'),
+                (turn,'ticket_action',{'state':'pending'})):
+            with self.subTest(field=field), patch.dict(target,{field:wrong}):
+                self.assertIsNone(self.chats.open('5123456')['draft_incoming_id'])
+        next_edit = self.chats.save_draft('5123456',result['ticket_chat']['draft_binding'],
+            'internal-note','Another note.','next')
+        self.assertEqual(next_edit['turns'][-1]['incoming_id'],70)
 
     def test_draft_edit_keeps_operator_context_across_revisions_and_restart(self):
         self.submit(text='Ticket #5123456. I already verified the requester information.')

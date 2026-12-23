@@ -9,9 +9,11 @@ import time
 import threading
 import app_server
 import note_receipts
+import opshub_evidence
 import hqi_receipts
 import incident_receipts
 import escalation_receipts
+import profile_evidence
 import conversation_snapshot
 import corrections
 import tool_receipts
@@ -115,6 +117,7 @@ def parse_events(stdout):
     messages, calls, errors, blockers = [], [], [], []
     source_edit_paths = set()
     observed_tools = tool_receipts.Collector()
+    candidates = profile_evidence.Candidates()
     receipts = {}
     report_receipts = {}
     note_updates = []
@@ -153,6 +156,9 @@ def parse_events(stdout):
                 if item.get("phase") != "commentary":
                     messages.append(item.get("text", ""))
             elif item.get("type") == "mcp_tool_call":
+                original_call = item
+                item = opshub_evidence.for_readers(original_call)
+                candidates.observe(item)
                 evidence = escalation_receipts.from_item(item)
                 if evidence.get("posted_note"):
                     escalation_evidence["posted_notes"].append(evidence["posted_note"])
@@ -165,6 +171,13 @@ def parse_events(stdout):
                     escalation_evidence.setdefault('sent_slack_urls', []).extend(evidence['sent_slack_urls'])
                 if evidence.get('slack_message_keys'):
                     escalation_evidence.setdefault('slack_message_keys', []).extend(evidence['slack_message_keys'])
+                    # Only a validated thread read binds its parent. A channel
+                    # listing or a reply in the thread cannot verify a filing.
+                    if item.get('tool') in {'slack_read_thread', 'slack.slack_read_thread'}:
+                        args = item['arguments']
+                        parent = args['channel_id'] + '/p' + args['message_ts'].replace('.', '')
+                        if parent in evidence['slack_message_keys']:
+                            escalation_evidence.setdefault('slack_thread_parents', []).append(parent)
                 if evidence.get('case_links'):
                     escalation_evidence.setdefault('case_links', []).extend(evidence['case_links'])
                 if evidence.get('customer_profiles'):
@@ -188,12 +201,13 @@ def parse_events(stdout):
                     note_updates.append(update)
                 # Propagate fixed failure codes even when the model's final
                 # response mistakenly asks for another yes. Never expose payloads.
+                item = original_call
                 tool_result = json.dumps(item.get("result", {}))
                 if "mcp_externally_shared_channel_restricted" in tool_result:
                     blockers.append("slack_channel_restricted")
                 if "This action was rejected due to unacceptable risk." in tool_result:
                     blockers.append("approval_rejected")
-                if item.get('server') == 'opshub' and re.search(
+                if item.get('server') in ('opshub', opshub_evidence.HOSTED) and re.search(
                         r'Auth redirect \(302\)|_rbac_oauth2.{0,80}(?:expired|invalid)', tool_result, re.I):
                     blockers.append('opshub_auth_expired')
                 calls.append({"server": item.get("server"), "tool": item.get("tool"),
@@ -203,6 +217,7 @@ def parse_events(stdout):
                 # tool output, which can contain credentials or customer data.
                 calls.append({"command": item.get("command", ""), "exit_code": item.get("exit_code")})
     return {"result": messages[-1] if messages else "", "trace": calls,
+            "profile_records": candidates.project(messages[-1]) if messages else None,
             "usage": usage, "thread_id": thread_id, "errors": errors, "finished": finished, "blockers": list(dict.fromkeys(blockers)), "note_receipts": list(receipts.values()), "escalation_evidence": escalation_evidence,
             "note_updates":note_updates, "note_bodies":note_bodies,
             "hqi_receipts":[row for row in report_receipts.values() if row.get('operation') == 'StartTriageProcess'],
@@ -336,6 +351,8 @@ def activity_label(event):
                 args = json.loads(args)
             except ValueError:
                 args = {}
+        if item.get("server") == opshub_evidence.HOSTED and tool == "flip_note_add":
+            return "Posting the OpsHub note"
         if tool.endswith("call_operation") and isinstance(args, dict) and args.get("operation_name") == "CreateCustomerNote":
             return "Posting the OpsHub note"
         return "Running a workflow tool"
@@ -380,7 +397,7 @@ def stream_process(args, prompt, timeout, on_event):
             timer.cancel()
 
 
-def run_project(query, workspace, source, *, post=False, timeout=240, on_progress=None, preload_source=False,
+def run_project(query, workspace, source, *, gumloop_ticket=None, inbox_worker=None, post=False, timeout=240, on_progress=None, preload_source=False,
                 retain_session=False, resume_thread=None, adapter_context="", cancel_event=None, shared_sources=(), entry_source=None, runtime_scope=None, ready_mcp=None, project_native=False, attach_source=False, native_refresh_sources=(), native_shared_sources=(), native_shared_sources_on_demand=False, before_native_submit=None, checkpoint_observer=None, reasoning_effort=None):
     if reasoning_effort is not None and reasoning_effort not in {'low', 'medium', 'high'}:
         raise ValueError('Unsupported explicit workflow reasoning effort')
@@ -430,6 +447,9 @@ def run_project(query, workspace, source, *, post=False, timeout=240, on_progres
     # A long-lived project runtime is the production path. The exec adapter is
     # available only as an explicitly selected diagnostic mode, never a retry.
     transport = os.environ.get("SKILL_ROUTER_CODEX_TRANSPORT", "app-server")
+    if gumloop_ticket is not None and (not project_native or transport != 'app-server'
+            or runtime_scope != f'zendesk:{gumloop_ticket}:reply-check' or ready_mcp != 'zendesk'):
+        raise ValueError('Gumloop requires the selected native Zendesk reply check.')
     if before_native_submit is not None and (not callable(before_native_submit)
             or not project_native or transport != 'app-server'):
         raise ValueError('A native pre-submission evidence check requires the project app-server.')
@@ -486,6 +506,8 @@ def run_project(query, workspace, source, *, post=False, timeout=240, on_progres
             on_progress(initial)
         pool_started = time.perf_counter()
         with app_server.client_lease(binary, workspace, runtime_scope, cancel_event,
+                **({'gumloop_ticket':gumloop_ticket} if gumloop_ticket is not None else {}),
+                **({'inbox_worker':inbox_worker} if inbox_worker is not None else {}),
                 on_wait=lambda: report_event({'type':'runtime.queued'})) as client:
             pool_wait_ms = round((time.perf_counter() - pool_started) * 1000)
             if client is None:
@@ -538,6 +560,7 @@ def run_project(query, workspace, source, *, post=False, timeout=240, on_progres
                 _shared_versions[session_id] = shared_revision
                 if len(_shared_versions) > 2048: del _shared_versions[next(iter(_shared_versions))]
         common = {"runtime": "codex", "execution_mode": "codex-app-server", "activity": activity,
+                  **({'_profile_records':parsed['profile_records']} if parsed.get('profile_records') else {}),
                   "input_prompt_chars": outcome.get('submitted_prompt_chars', len(prompt)),
                   "thread_id": session_id, "runtime_details": outcome.get("runtime_details", {}),
                   "recovery_required": outcome.get("recovery_required", False), "runtime_timing": outcome.get("runtime_timing", {}), "turn_submitted": outcome.get("turn_submitted", True),
@@ -629,6 +652,7 @@ def run_project(query, workspace, source, *, post=False, timeout=240, on_progres
     if completed.returncode or parsed["errors"] or not parsed["result"] or not parsed["finished"]:
         return {"status": "error", "message": parsed["errors"][-1] if parsed["errors"] else "Codex did not return a completed response. No fallback model was used.", "runtime": "codex", "activity": activity, "thread_id": parsed["thread_id"] or resume_thread, "blockers": parsed["blockers"], "tool_receipts":parsed["tool_receipts"], "hqi_receipts":parsed['hqi_receipts'], "incident_receipts":parsed['incident_receipts'], "note_receipts":parsed['note_receipts']}
     return {"status": "finished", "result": parsed["result"], "usage": parsed["usage"],
+            **({'_profile_records':parsed['profile_records']} if parsed.get('profile_records') else {}),
             "runtime": "codex", "execution_mode": "codex-project", "trace": parsed["trace"], "blockers": parsed["blockers"],
             "thread_id": parsed["thread_id"] or resume_thread, "activity": activity, "escalation_evidence": parsed["escalation_evidence"], "note_receipts": parsed["note_receipts"], "note_updates":parsed['note_updates'], "source_edit_paths":parsed['source_edit_paths'],
             "conversation_evidence":parsed["conversation_evidence"], "tool_receipts":parsed["tool_receipts"], "hqi_receipts":parsed['hqi_receipts'], "incident_receipts":parsed['incident_receipts'], "note_bodies":parsed['note_bodies'], "durationMs": round((time.perf_counter() - started) * 1000)}

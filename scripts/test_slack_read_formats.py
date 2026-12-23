@@ -56,6 +56,11 @@ def parsed(*items):
 
 
 class SlackReadFormatTests(unittest.TestCase):
+    def test_filing_evidence_only_identifies_validated_parent(self):
+        for factory in (structured, detailed):
+            self.assertEqual(parsed(factory())['escalation_evidence']['slack_thread_parents'],[KEYS[0]])
+            self.assertNotIn('slack_thread_parents',parsed({**factory(),'status':'failed'})['escalation_evidence'])
+
     def test_structured_and_channel_prefixed_detailed_reads_capture_exact_reply(self):
         for factory in (structured, detailed):
             for transport in ('both', 'json-text', 'null-structuredContent', 'structuredContent'):

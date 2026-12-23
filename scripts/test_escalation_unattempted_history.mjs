@@ -11,11 +11,33 @@ const frozen=JSON.stringify(row);
 assert.equal(History.unattemptedEscalationPost(row,[row]),true);
 const snapshot=structuredClone(row);snapshot.data.post_completion_failure.phase='saved_note_check';
 assert.equal(History.unattemptedEscalationPost(snapshot,[snapshot]),true);
+const access=structuredClone(row);
+access.data.execution_mode='direct-post-completion';
+access.data.post_completion_failure.phase='connector_access';
+access.data.result+='\n\nBlocked: Connector access could not be established. The saved note could not be completed directly. No note was posted. Use Verify current state to resolve the missing or changed evidence.';
+const draft={...structuredClone(row),id:'draft',createdAt:1,data:{workflow_id:workflow,
+  workflow:{stage:'drafted',draft_id:'synthetic-draft',post_completion_version:'synthetic-version'}}};
+assert.equal(History.unattemptedEscalationPost(access,[access,draft]),true);
+assert.doesNotMatch(History.pendingOutcome(access.data).detail,/Use Verify current state/);
+assert.match(History.pendingOutcome(access.data).detail,/Connector access.*No note was posted/);
+for (const edit of [
+  (a,d)=>d.data.workflow.draft_id='other',
+  (a,d)=>d.data.workflow.post_completion_version='older',
+  (a,d)=>d.data.post_receipt={note_id:'prior'},
+  a=>a.data.post_completion_failure.write_attempted=true,
+  a=>delete a.data.execution_mode,
+  a=>a.data.continuation_blocked='unconfirmed_note_attempt',
+  a=>a.data.blockers=['opshub_auth_expired'],
+  a=>a.data.workflow.question='Which caller?',
+]) {
+  const a=structuredClone(access),d=structuredClone(draft);edit(a,d);
+  assert.equal(History.unattemptedEscalationPost(a,[d,a]),false);
+}
 for(const [label,edit] of [
   ['prose only',r=>{delete r.data.post_completion_failure;r.data.result+='\nNo note was posted.';}],
   ['unknown write',r=>delete r.data.post_completion_failure.write_attempted],
   ['write attempted',r=>r.data.post_completion_failure.write_attempted=true],
-  ['connector access',r=>r.data.post_completion_failure.phase='connector_access'],
+  ['connector access without bound draft',r=>r.data.post_completion_failure.phase='connector_access'],
   ['write phase',r=>r.data.post_completion_failure.phase='note_submission'],
   ['unknown phase',r=>r.data.post_completion_failure.phase='unknown'],
   ['cancelled',r=>r.data.status='cancelled'],

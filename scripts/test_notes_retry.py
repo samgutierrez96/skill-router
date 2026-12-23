@@ -105,7 +105,7 @@ class NotesRetryTests(unittest.TestCase):
             self.assertEqual(run.call_count, 1)
             self.assertEqual(run.call_args.args[0], self.query)
             self.assertIsNone(run.call_args.kwargs['resume_thread'])
-            self.assertEqual(run.call_args.kwargs['ready_mcp'], 'opshub', 'Original posting intent is retained')
+            self.assertEqual(run.call_args.kwargs['ready_mcp'], 'opendoor-opshub', 'Original posting intent is retained')
             self.assertNotEqual(result['notes_chat']['id'], 'active-a')
             self.assertNotEqual(result['notes_chat']['call_id'], 'call-a')
             self.assertEqual(chat.state, before)

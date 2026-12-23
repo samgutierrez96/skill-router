@@ -45,6 +45,22 @@ class HistoryRefreshTests(unittest.TestCase):
             self.assertEqual(self.request({'action':'mark_read', 'request_id':'synthetic'}), {'status':'finished'})
         self.assertIsNotNone(self.history.items['synthetic']['seenAt'])
 
+    def test_manual_post_card_is_projected_only_for_its_bound_draft(self):
+        from test_action_handoffs import PUBLIC, REPLY, DRAFT
+        for key in ('original','other'):
+            self.history.start(key,'Synthetic escalation',{'workflow_route':'xa-quick-slack'})
+            self.history.finish(key,{'route':'xa-quick-slack','workflow_id':key,'status':'finished',
+                'result':PUBLIC,'needs_input':True,'input_question':REPLY,
+                'workflow':{**DRAFT,'stage':'needs_input','question':REPLY,'draft_handoff':{
+                    **DRAFT,'action':'input_required','version':1,'channel':'#synthetic',
+                    'workflow_id':'original','request_id':'original','question':REPLY}}})
+        before = self.history.path.read_bytes()
+        rows = {row['id']:row['data'] for row in self.request({})['runs']}
+        self.assertEqual(rows['original']['workflow']['draft_handoff']['action'],'manual_send')
+        self.assertFalse(rows['original']['needs_input'])
+        self.assertEqual(rows['other']['workflow']['draft_handoff']['action'],'input_required')
+        self.assertEqual(self.history.path.read_bytes(),before)
+
     def test_revision_changes_for_draft_and_display_state_not_just_run_results(self):
         revision = server.history_snapshot_revision()
         server._ticket_chats.open('5123456')

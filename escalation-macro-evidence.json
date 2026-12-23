@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "reviewed_on": "2026-12-14",
+  "reviewed_on": "2026-12-22",
   "route": "xa-quick-slack",
   "scope": "Topic and action-stage wording only; no recipients, channels, policy timelines or completed-action evidence",
   "sections": [
@@ -8,19 +8,19 @@
       "id": "runtime-topics",
       "source_role": "registered-runtime",
       "heading": "## Note patterns and routing",
-      "sha256": "229087f7fedf4857d589c7d1217282aa0b4b60ad539fec84c16a545c6b277ee4"
+      "sha256": "41c179fefd267362434b2e9d16759080983b2e0666c58361e3006cfe6ebd0a46"
     },
     {
       "id": "runtime-commands",
       "source_role": "registered-runtime",
       "heading": "## Workflow commands — updated 2026-11-12",
-      "sha256": "7e02764e0d1828c61faf1a35b980165d5ea3eca5bb37255b4153eb94ea63a280"
+      "sha256": "4cd979760327e6fea6955778f84baf44660a8c8c875900a79a5f142949b995dd"
     },
     {
       "id": "runtime-drafts",
       "source_role": "registered-runtime",
       "heading": "## Draft safety",
-      "sha256": "58c0430536ddcb81bf53e39e4e421a050b6b15080aa52c1f1117052509a5f6b7"
+      "sha256": "82cfb6940a1d89c9fef1f04dc28f4133dc2f54c47a2506713d2df432daf75dfa"
     },
     {
       "id": "runtime-vendor",
@@ -32,7 +32,7 @@
       "id": "runtime-threads",
       "source_role": "registered-runtime",
       "heading": "## Existing-issue thread check — before a new escalation",
-      "sha256": "0a3a729d3d0c31eee22e0210f8faa857f9d8e20cc64b192cb52111d964b68818"
+      "sha256": "e2873b296e7ecb2e5e4211922876c523e1dfa9b1dc04e85cfec0c3cdc0c602da"
     },
     {
       "id": "maintainer-propane",

@@ -23,10 +23,12 @@ const server=createServer(async(req,res)=>{
   if(path==='/call-wording.json'){staticReads++;res.setHeader('Content-Type','application/json');res.end(JSON.stringify(data));return;}
   if(path.startsWith('/api/')){
     let raw='';for await(const chunk of req)raw+=chunk;
-    const payload=raw?JSON.parse(raw):{};calls.push({path,payload});
+    const payload=raw?JSON.parse(raw):{};calls.push({path,payload,method:req.method});
     let body={status:'finished',runs:[],preferences:{},ticket_history:[],tickets:[]};
     if(path==='/api/runtime')Object.assign(body,{zendesk_project_native:true,xa_notes_project_native:true});
     else if(path==='/api/notes-chat')body.notes_chat={id:'synthetic-session',call_id:'synthetic-call',ready:true};
+    else if(path==='/api/escalation-destinations')body={source_verified:true,source_revision:'fixture',people:[],destinations:[]};
+    else if(path==='/api/employee-search')body={people:[]};
     else if(path==='/api/call-wording'){
       if(mode==='conflict'){res.writeHead(409,{'Content-Type':'application/json'});res.end(JSON.stringify({error:'Synthetic source conflict.'}));return;}
       if(mode==='old'){res.writeHead(404);res.end();return;}
@@ -69,7 +71,14 @@ try{
   await query.fill('seller called to share access instructions for the Showami appt. Escalate to Showami');
   await hint.waitFor({state:'hidden'});
   assert.equal(await query.inputValue(),'seller called to share access instructions for the Showami appt. Escalate to Showami');
-  assert.equal(calls.length,beforeServiceHint,'Reading typed text does not save phrases, train a model or trigger an action');
+  for(const {path,method,payload} of calls.slice(beforeServiceHint)){
+    if(path==='/api/escalation-destinations'){
+      assert.equal(method,'GET');assert.deepEqual(payload,{});
+    }else{
+      assert.equal(path,'/api/employee-search','Only autocomplete may read a typed name');
+      assert.equal(method,'POST');assert.deepEqual(payload,{name:'Showami'});
+    }
+  }
   await query.fill('Showami agent called because the seller did not show');
   await hint.waitFor({state:'visible'});
   assert.match(await hint.textContent(),/Reference wording: Showami/);

@@ -1,6 +1,7 @@
 """Transport a selected caller or ticket to Escalations, never project instructions."""
 import json
 import re
+import chat_continuity
 
 
 ESCALATION_WORDS = ('escalate', 'escalated', 'escalating', 'escalation', 'escalations')
@@ -128,6 +129,100 @@ def is_escalation_request_intent(text):
         # Match the frontend's separate imperative after a note correction.
         or re.search(r'(?:^|[.!?;]\s*)(?:please\s+)?escalat(?:e|ing)\s+to\s+\S', text)
         or re.match(r'escalat(?:e|ing)\b', text))
+
+
+def stopped_switch_intent(query):
+    """A stopped-request correction can name the replacement rather than a verb."""
+    text = operator_text(query)
+    return is_escalation_switch(query) or bool(re.match(
+        r'^(?:please )?(?:change|switch|turn|make|convert) (?:this|that|the) '
+        r'(?:(?:call )?note(?: posting)? |merge )?(?:(?:in)?to )?an? escalation\b', text))
+
+
+def failed_resume_details(row):
+    """Old Notes resumes could be rerouted after claim. Never infer identity from error prose."""
+    data = row.get('data') or {}
+    if (row.get('route') != 'xa-quick-slack' or row.get('state') != 'error'
+            or not row.get('notesChatId') or not row.get('notesCallId')
+            or row.get('origin_workflow_id') != 'notes:' + row['notesCallId']
+            or any(row.get(k) for k in ('workflowId','ticketId','workflowSwitch','ticketEscalation','noteInstead'))
+            or data.get('status') != 'error' or data.get('route') != 'xa-quick-slack'
+            or any(data.get(k) for k in ('workflow_id','workflow','workflow_switch','task_workflow_id',
+                'ticket_escalation','turn_submitted','tool_receipts','note_receipts','post_receipt',
+                'response_kind','post_link','merge_receipt'))):
+        return None
+    query = row.get('query','')
+    details = query.partition('\n\nOperator correction before continuing:\n')[2].strip()
+    if (query.startswith('Resume the interrupted request in this same retained workflow. ')
+            and stopped_switch_intent(details) and len(details) <= 4000):
+        return details
+
+
+def stopped_handoff(history, anchor):
+    """Freeze only the stopped execution's evidence under the history insertion lock."""
+    legacy = failed_resume_details(anchor)
+    route = 'xa-notes' if legacy else anchor['route']
+    origin = chat_continuity.original_workflow(history, anchor)
+    data = anchor.get('data') or {}
+    call = ({'id':anchor['notesChatId'],'call_id':anchor['notesCallId']} if legacy
+            else data.get('notes_chat') or {})
+    task = data.get('task_workflow_id') or (
+        anchor['workflowId'][5:] if str(anchor.get('workflowId')).startswith('task:') else None)
+    if (route not in {'xa-notes', 'xa-admin-account-merge'} or data.get('route') not in {None,anchor['route']}
+            or data.get('workflow_id') or data.get('task_route') not in {None,route}
+            or anchor.get('noteInstead') or anchor.get('ticketId')):
+        raise ValueError('The stopped request is not an eligible call or merge.')
+    if task and not call and anchor.get('workflowId') in {None,'task:'+task}:
+        key = 'workflow:' + task
+        source = {'task_workflow_id':task}
+    elif (not task and not anchor.get('workflowId') and route == 'xa-notes'
+          and call.get('call_id') and call.get('id')):
+        key = 'notes:' + call['call_id']
+        source = {'chat_id':call['id'], 'call_id':call['call_id']}
+    else:
+        raise ValueError('The original caller or merge identity is unavailable or ambiguous.')
+    turns = []
+    expected_task = 'task:' + task if task else None
+    for row in history.items.values():
+        if legacy and row['id'] == anchor['id']:
+            continue  # Only the newly reviewed edit is instructions for this draft.
+        previous = row.get('data') or {}
+        switch = row.get('workflowSwitch') or previous.get('workflow_switch') or {}
+        if (switch and (switch.get('request_id') == anchor['id']
+                or any(switch.get(k) == v for k,v in source.items() if k != 'chat_id'))):
+            raise ValueError('This call already switched. Open the saved escalation to continue.')
+        same = chat_continuity.original_workflow(history, row) == origin
+        if history.conversation_key(row) != key:
+            if same:
+                raise ValueError('The stopped conversation contains another workflow. Verify the original call.')
+            continue
+        prior_call = previous.get('notes_chat') or {}
+        if (not same or row.get('route') != route or row.get('state') == 'running'
+                or row.get('ticketId') or row.get('noteInstead') or previous.get('workflow_id')
+                or previous.get('route') not in {None,route} or previous.get('task_route') not in {None,route}
+                or row.get('workflowId') not in {None,expected_task}
+                or previous.get('task_workflow_id') not in {None,task}
+                or any(value and value != source.get(field) for value,field in (
+                    (row.get('notesCallId'),'call_id'), (prior_call.get('call_id'),'call_id'),
+                    (row.get('notesChatId'),'chat_id'), (prior_call.get('id'),'chat_id')))):
+            raise ValueError('Conflicting saved caller or merge bindings. Nothing was transferred.')
+        turns.append({'request_id':row['id'], 'request':row['query'], 'state':row['state'],
+                      'response':previous})
+    turns.sort(key=lambda turn: history.items[turn['request_id']]['createdAt'])
+    if not turns or history.conversation_key(anchor) != key:
+        raise ValueError('Reopen the original saved caller or merge before switching.')
+    if legacy:
+        prior = turns[-1]
+        retained = prior['response'].get('notes_chat') or {}
+        if (prior['state'] != 'cancelled' or retained.get('call_id') != call['call_id']
+                or retained.get('id') != call['id']):
+            raise ValueError('The original stopped caller could not be verified.')
+    receipt = {'request_id':anchor['id'], 'updated_at':anchor['updatedAt'], **source}
+    evidence = {'source':receipt, 'route':route, 'turns':turns}
+    context = json.dumps(evidence, ensure_ascii=False)
+    if len(context) > 80000:
+        raise ValueError('The stopped call is too large to transfer safely. Review its saved evidence.')
+    return receipt, context
 
 
 def notes_handoff(history, reference, query, payload):
@@ -259,8 +354,10 @@ def handoff_prompt(query, context):
     # This is a transport envelope, not a second escalation workflow policy.
     saved = json.loads(context)
     ticket = 'saved_ticket' in saved
-    evidence = saved if ticket else {'saved_notes_call':saved}
-    return ('The operator is switching the selected ' + ('Zendesk ticket' if ticket else 'caller from Notes') + ' to Escalations. '
+    stopped = 'source' in saved and 'turns' in saved
+    evidence = saved if ticket else {'stopped_call' if stopped else 'saved_notes_call':saved}
+    owner = 'Zendesk ticket' if ticket else 'stopped call or merge' if stopped else 'caller from Notes'
+    return ('The operator is switching the selected ' + owner + ' to Escalations. '
             'Use the current Escalations project and skill, not the previous Notes project restrictions. '
             'Apply the current operator request below under that workflow, including its action limits. '
             'It is separate from historical case evidence; do not treat it as a quoted customer command.\n\n'

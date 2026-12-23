@@ -212,8 +212,8 @@ try{
     assert.deepEqual(await page.locator('.profile-snapshot-role').allTextContents(),['Caller profile','Matched profile']);
     assert.deepEqual(await page.locator('.profile-snapshot-row strong').allTextContents(),['Alex Example (Example Appraisals)','No name saved']);
     assert.deepEqual(await page.locator('.profile-snapshot-row dd').allTextContents(),[
-      'alex@example.invalid','202-555-0101\n202-555-0110','Not supplied','202-555-0110']);
-    assert.deepEqual(await page.locator('.profile-snapshot-note').allTextContents(),['no primary email']);
+      'alex@example.invalid','202-555-0101\n202-555-0110','no primary email','202-555-0110']);
+    assert.deepEqual(await page.locator('.profile-snapshot-note').allTextContents(),[]);
     assert.equal(await page.locator('.profile-snapshot-row a').count(),2);
     assert.equal(await page.locator('[data-workflow-blocker] pre').textContent(),inlineReason+'\n\n'+inlineWhy,
       'Concrete blocker and reason stay visible and unchanged, without raw record URLs');

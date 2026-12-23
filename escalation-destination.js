@@ -2,6 +2,22 @@
    intake and authorization; opening this dialog never starts that workflow. */
 (function(root) {
   'use strict';
+  const storageKey='skill-router-escalation-channels-v1';
+  const isChannel=value=>typeof value==='string' && /^#[a-z0-9][a-z0-9_-]{0,79}$/.test(value);
+  // Personal shortcuts only. Never retain people, ticket numbers, or free text.
+  const isShortcut=value=>isChannel(value) && /[a-z]/.test(value);
+  function shortcuts() {
+    try {
+      const values=JSON.parse(root.localStorage.getItem(storageKey));
+      return Array.isArray(values)?[...new Set(values.filter(isShortcut))]:[];
+    } catch { return []; }
+  }
+  function remember(value) {
+    const values=shortcuts();
+    if(!isShortcut(value) || values.includes(value))return;
+    try { root.localStorage.setItem(storageKey,JSON.stringify([value,...values])); }
+    catch { /* Storage restrictions must never interrupt an escalation. */ }
+  }
   function query({lead, destination = '', details = '', mode = 'draft'}) {
     destination = String(destination).trim();
     if (destination.length > 120 || /[\r\n<>]/.test(destination)) throw Error('Enter one channel, team or person.');
@@ -30,6 +46,9 @@
       <div data-destination-custom hidden>
         <label for="escalation-destination-custom">Channel, team or person</label>
         <input id="escalation-destination-custom" type="text" maxlength="120" placeholder="#channel or full name" autocomplete="off">
+        <section data-directory-options hidden></section>
+        <div data-directory-status role="status"></div>
+        <p class="destination-help">New #channels are saved in this browser when you prepare or send an escalation.</p>
       </div>
       <p class="destination-help" data-destination-help>Uses this ticket’s saved conversation. The escalation workflow verifies the route before acting.</p>
       <label for="escalation-destination-action">Action</label>
@@ -47,6 +66,12 @@
       custom=find('#escalation-destination-custom'), mode=find('#escalation-destination-action'),
       status=find('[data-destination-status]'), button=find('[data-destination-continue]');
     let retained=null, generation=0;
+    const picker=root.TypingAssist && root.RequestMacros?.create({
+      input:custom,panel:find('[data-directory-options]'),status:find('[data-directory-status]'),
+      standalone:true,assist:root.TypingAssist,
+      getContext:()=>({generation,enabled:dialog.open&&choice.value==='custom'&&same(retained,current())}),
+      onEdit:()=>{}
+    });
     function sync() {
       find('[data-destination-custom]').hidden=choice.value!=='custom';
       custom.required=choice.value==='custom';
@@ -60,7 +85,7 @@
     choice.addEventListener('change',()=>{sync();if(choice.value==='custom')custom.focus();});
     mode.addEventListener('change',sync);
     find('[data-destination-cancel]').addEventListener('click',()=>dialog.close());
-    dialog.addEventListener('close',()=>{retained=null;generation++;});
+    dialog.addEventListener('close',()=>{retained=null;generation++;picker?.close();});
     find('form').addEventListener('submit',event=>{
       event.preventDefault();
       if(!retained || !same(retained,current())) {
@@ -72,7 +97,11 @@
         const snapshot=retained, selectedMode=mode.value;
         const text=query({lead,destination,mode:selectedMode,details:snapshot.composer});
         button.disabled=true; dialog.close();
-        start({query:text,mode:selectedMode,binding:snapshot});
+        const channel=destination.toLowerCase();
+        const saveChannel=choice.value==='custom' && isShortcut(channel)
+          && !Array.from(choice.options).some(option=>option.value===channel);
+        start({query:text,mode:selectedMode,binding:snapshot,
+          onEscalationAccepted:saveChannel?()=>remember(channel):null});
       } catch(error) {status.textContent=error.message;button.disabled=false;}
     });
     async function open(initialMode='draft') {
@@ -89,10 +118,20 @@
         const data=await load();
         if(version!==generation || !dialog.open)return;
         if(data.source_verified!==true || !Array.isArray(data.destinations)
-            || !data.destinations.every(value=>/^#[a-z0-9][a-z0-9_-]{0,79}$/.test(value)))throw Error('Unverified directory');
-        for(const value of data.destinations) {
-          const option=document.createElement('option');option.value=value;option.textContent=value;choice.insertBefore(option,choice.lastElementChild);
+            || !data.destinations.every(isChannel))throw Error('Unverified directory');
+        root.TypingAssist?.setDirectory(data);
+        const directory=new Set(data.destinations);
+        const personal=shortcuts().filter(value=>!directory.has(value));
+        function addGroup(label,values) {
+          if(!values.length)return;
+          const group=document.createElement('optgroup');group.label=label;
+          for(const value of values) {
+            const option=document.createElement('option');option.value=value;option.textContent=value;group.append(option);
+          }
+          choice.insertBefore(group,choice.lastElementChild);
         }
+        addGroup('Saved in this browser',personal);
+        addGroup('Escalation directory',[...directory]);
         status.textContent='Saved channels are choices, not case-specific recommendations. The workflow checks current routing and intake.';
       } catch {
         if(version===generation && dialog.open)status.textContent='Saved channel choices are unavailable. Use KB-guided routing or enter the destination; the workflow still verifies it.';

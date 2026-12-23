@@ -195,15 +195,25 @@
   }
   function ticketDraftSupersedes(chat, run = {}) {
     const outcome = ticketDraftOutcome(chat);
-    if (!outcome || !ticketDraftFailure(run,chat)) return false;
+    if (!outcome) return false;
     const data = run.data || run, id = run.id || data.request_id;
+    // Only the draft portion of an unsubmitted correction can be superseded.
+    // Its separate source receipt stays pending until verified independently.
+    const preflight = id && data.status === 'needs_input' && data.needs_clean_session
+      && data.source_save_draft && data.turn_submitted === false && !data.workflow
+      && !data.recovery_required && !data.action_outcome && !data.external_action_unconfirmed
+      && !data.post_status && !data.post_receipt && !data.submit_receipt;
+    if (!preflight && !ticketDraftFailure(run,chat)) return false;
     // Require persisted same-ticket chronology, not timestamps or missing
     // receipts. Result matching is a compatibility path for old response views.
     if (String(run.ticketId || data.ticket_id || chat.ticket_id) !== String(chat.ticket_id)) return false;
     const matches = chat.turns.map((turn,index)=>({turn,index})).filter(({turn})=>turn.role === 'assistant'
       && (id ? turn.request_id === id : data.result && turn.text === data.result));
-    return matches.length === 1 && matches[0].index < outcome.index
-      && ['error','timeout','contract_error','cancelled'].includes(matches[0].turn.status);
+    if (matches.length !== 1 || matches[0].index >= outcome.index) return false;
+    const failed = matches[0].turn;
+    return preflight ? failed.status === 'needs_input' && failed.reply_check === true
+      && failed.incoming_id === outcome.draft.incoming_id && outcome.fields.length > 0
+      : ['error','timeout','contract_error','cancelled'].includes(failed.status);
   }
   function matches(value, query) {
     if (!text(query)) return true; // Workflow counts need no full-text normalization.
@@ -241,9 +251,9 @@
       message:'Ticket prepared, not submitted. After filing it in Slack, click Post it to post the OpsHub note with its verified link.'}};
   }
   function withoutActionHandoffReminders(value) {
-    // A concrete channel/adjective is part of the send-existing-draft handoff,
-    // not a request for a free-text answer. Keep this grammar in backend parity.
-    const handoff = /(?<![\w])(?:please[ \t]+)?send[ \t]+(?:(?:the|this|that|your)[ \t]+)?(?:(?:existing|saved|pending)[ \t]+)?(?:Slack[ \t]+)?(?:draft|message|escalation|it)\b(?:[ \t]+manually)?(?:[ \t]+(?:in|to)[ \t]+(?:Slack|[`"“]?#[A-Za-z0-9_-]+[`"”]?))?[ \t]*,?[ \t]+(?:then|and(?:[ \t]+then)?)[ \t]+(?:click|press|say|type)[ \t]+(?:the[ \t]+)?[`"“*_]*Post[ \t]+(?:it|(?:the[ \t]+)?(?:Ops[ \t]*Hub[ \t]+)?note)(?=[ \t`"”*_.,!?;:]|$)[`"”*_]*(?:[ \t]+button)?[.!]?/gi;
+    // "Send manually" can omit the object, but still requires a Post it
+    // instruction. Keep this grammar in sync with the execution guard.
+    const handoff = /(?<![\w])(?:please[ \t]+)?send[ \t]+(?:manually|(?:(?:the|this|that|your)[ \t]+)?(?:(?:existing|saved|pending)[ \t]+)?(?:Slack[ \t]+)?(?:draft|message|escalation|it)\b(?:[ \t]+manually)?)(?:[ \t]+(?:in|to)[ \t]+(?:Slack|[`"“]?#[A-Za-z0-9_-]+[`"”]?))?[ \t]*,?[ \t]+(?:then|and(?:[ \t]+then)?)[ \t]+(?:click|press|say|type|reply(?:[ \t]+with)?)[ \t]+(?:the[ \t]+)?[`"“*_]*Post[ \t]+(?:it|(?:the[ \t]+)?(?:Ops[ \t]*Hub[ \t]+)?note)(?=[ \t`"”*_.,!?;:]|$)[`"”*_]*(?:[ \t]+button)?[.!]?/gi;
     return String(value || '').split('\n').map((line, index, lines) => {
       const following = lines.slice(index + 1).find(row => row.trim())?.trim() || '';
       return line.includes('?') || !/^(?:[-*•]|\d+[.)])[ \t]+/.test(following) ? line.replace(handoff,
@@ -264,6 +274,218 @@
     const answerable = withoutActionHandoffReminders(cleaned);
     return answerable !== cleaned ? inputQuestion(answerable) : cleaned;
   }
+  // Legacy copy-only replies have no draft receipt. Recognize a single
+  // explicitly linked reply, never a link found inside the copy or note.
+  function preparedThreadReply(data = {}) {
+    const state = data.workflow || {};
+    if (data.route !== 'xa-quick-slack' || !data.workflow_id || state.stage !== 'prepared'
+        || !['partial','finished'].includes(data.status) || state.workflow_ticket || state.ticket_preview
+        || state.ticket_fields_ready !== undefined || state.question || state.blocker_code
+        || state.draft_id || state.draft_handoff || state.note_id || state.posted_note || state.posted_notes?.length
+        || state.slack_send_confirmed || state.slack_url || state.unverified_notes?.length
+        || data.needs_input || data.input_question || data.display_reply_choices || data.blockers?.length
+        || data.recovery_required || data.source_refresh_required || data.post_recovery_required
+        || data.continuation_blocked || data.post_receipt || data.post_status || data.note_receipts?.length
+        || data.note_status?.state === 'confirmed' || data.post_completion_failure
+        || ['maintenance','review'].includes(data.response_kind)) return null;
+    const source = String(data.result || '').trim();
+    // A previous inventory-only hold is not an uncertain draft attempt.
+    // Only recognize the explicit no-call handoff with read-only receipts.
+    const reads = data.tool_receipts;
+    const held = data.draft_revision && reads?.truncated === false && reads.calls?.length
+      && reads.calls.every(call=>call.outcome==='completed' && /(?:^|\.)slack_read_thread$/.test(call.tool))
+      && /^\[Existing [\w#-]+ thread\]\([^)]+\) verified\.[^\n]*\n+\x60{3}/i.test(source)
+      && /\n```\s+I couldn['’]t independently check existing unsent drafts, so I held off on creating one to avoid duplication\. Nothing was sent or posted\.$/i.test(source);
+    if (data.draft_revision && !held) return null;
+    const match = held
+      ? /^\[Existing [\w#-]+ thread\]\((https:\/\/[a-z0-9.-]+\.slack\.com\/archives\/([CG][A-Z0-9]+)\/p\d{16})\) verified\.[^\n]*\n+```(?:text|plaintext)?\r?\n([\s\S]+?)\r?\n```\s+I couldn/i.exec(source)
+      : /^\[(?:\*\*)?Open (?:the )?(?:existing |original )?(?:[\w#-]+ )?thread(?: here)?(?:\*\*)?\]\((https:\/\/[a-z0-9.-]+\.slack\.com\/archives\/([CG][A-Z0-9]+)\/p\d{16})\)\s+Reply with:\s*```(?:text|plaintext)?[ \t]*\r?\n([\s\S]+?)\r?\n```$/i.exec(source);
+    if (!match || !match[3].trim() || match[3].includes('```') || !/^[CG][A-Z0-9]+$/.test(match[2])) return null;
+    return {thread:match[1],channelId:match[2],held:Boolean(held)};
+  }
+  function currentThreadReply(run, runs, preferences = {}) {
+    if (!run?.id || run.state !== 'finished' || run.route !== 'xa-quick-slack'
+        || !Number.isFinite(run.updatedAt) || !Number.isFinite(run.createdAt)
+        || !preparedThreadReply(run.data) || preferences[originalWorkflowId(run)]?.closed) return false;
+    const id = run.data.workflow_id;
+    if (run.workflowId && run.workflowId !== id) return false;
+    return !runs.some(other => {
+      if ((other.data?.workflow_id || other.workflowId) !== id) return false;
+      const data = other.data || {}, state = data.workflow || {};
+      return other.state === 'running' || other.id !== run.id && other.createdAt >= run.createdAt
+        || state.draft_id || state.slack_url || state.slack_send_confirmed || state.workflow_ticket
+        || state.posted_note || state.posted_notes?.length || state.note_id || state.unverified_notes?.length
+        || data.post_receipt || data.note_receipts?.length || data.note_status?.state === 'confirmed'
+        || ['posted','already_posted'].includes(data.post_status) || data.post_completion_failure?.write_attempted
+        || data.recovery_required || data.post_recovery_required || data.tool_receipts?.truncated
+        || data.tool_receipts?.calls?.some(call => /slack_send_message|create_customer_note|flip_note_add/i.test(call.tool));
+    });
+  }
+  // The operator may have sent a prepared reply manually. A stopped Post it
+  // followed by read-only checks can offer note-only verification again.
+  // Never turn the original thread link into a sent or posted receipt.
+  function threadPostRecovery(run, runs, preferences = {}) {
+    const id = run?.data?.workflow_id, origin = run && originalWorkflowId(run);
+    if (!id || run.route !== 'xa-quick-slack' || run.state !== 'finished' || !Number.isFinite(run.updatedAt)
+        || !['uncertain','blocked'].includes(run.data.workflow?.stage) || preferences[origin]?.closed) return null;
+    const rows = runs.filter(row => (row.data?.workflow_id || row.workflowId) === id)
+      .sort((a,b)=>a.createdAt-b.createdAt);
+    if (rows.at(-1)?.id !== run.id || rows.some((row,i)=>row.route !== run.route
+        || originalWorkflowId(row)!==origin || row.workflowId && row.workflowId!==id
+        || !Number.isFinite(row.createdAt) || i && row.createdAt<=rows[i-1].createdAt
+        || row.state==='running' || row.updatedAt>run.updatedAt)) return null;
+    const index = rows.findLastIndex(row=>preparedThreadReply(row.data));
+    if (index<0 || index>=rows.length-1 || !currentThreadReply(rows[index],rows.slice(0,index+1),preferences)) return null;
+    let requested = false;
+    for (const row of rows.slice(index+1)) {
+      const data=row.data||{}, state=data.workflow||{}, trace=data.tool_receipts;
+      if (data.workflow_id!==id || data.recovery_required || data.post_recovery_required || data.source_refresh_required
+          || data.continuation_blocked || data.unverified_action_report || data.post_completion_failure
+          || data.post_receipt || data.note_receipts?.length || data.post_status || data.note_status?.state==='confirmed'
+          || data.needs_input || data.input_question || data.display_reply_choices || state.question || inputQuestion(data.result)
+          || data.blockers?.length || ['maintenance','review'].includes(data.response_kind) || data.correction_save
+          || state.note_id || state.posted_note || state.posted_notes?.length || state.unverified_notes?.length
+          || state.draft_id || state.workflow_ticket || state.note_revision_pending || state.post_completion_version
+          || state.blocker_code && state.blocker_code!=='reported_blocker'
+          || trace?.truncated!==false || !Array.isArray(trace.calls)) return null;
+      const post = /^post (?:it|opshub note)[.!\s]*$/i.test(row.query||'');
+      if (post && row.state==='cancelled' && data.status==='cancelled' && data.request_started===false
+          && data.turn_submitted===false && !trace.calls.length) { requested=true; continue; }
+      if ((!post && !(requested && /^verify current escalation[.!\s]*$/i.test(row.query||'')))
+          || row.state!=='finished' || data.status!=='partial' || data.turn_submitted!==true
+          || !trace.calls.every(call=>call.server==='opendoor-opshub'
+            ? ['opshub_describe_action','opshub_search_actions','opshub_execute_action','opshub_whoami','flip_note_search'].includes(call.tool)
+            : ['slack','codex_apps'].includes(call.server) && /^(?:slack\.)?slack_(read_thread|search_public_and_private)$/.test(call.tool))
+          || !trace.calls.some(call=>call.tool==='flip_note_search' && call.outcome==='failed')) return null;
+      requested=true;
+    }
+    return {...preparedThreadReply(rows[index].data),postOnly:true,source:rows[index].id};
+  }
+  function draftAction(data, requestId = data.request_id) {
+    const state = data.workflow || {}, handoff = state.draft_handoff;
+    if (handoff === undefined) return null; // Legacy response.
+    if (handoff?.version !== 1 || !handoff.request_id || requestId && handoff.request_id !== requestId
+        || !data.workflow_id || handoff.workflow_id !== data.workflow_id || !state.draft_id || handoff.draft_id !== state.draft_id
+        || (handoff.draft_url || '') !== (state.draft_url || '')
+        || handoff.question !== (state.question || '') || data.input_question && data.input_question !== handoff.question
+        || state.workflow_ticket || state.posted_note || state.note_id || state.posted_notes?.length
+        || state.slack_send_confirmed || state.slack_url || data.note_receipts?.length || data.post_receipt
+        || data.note_status?.state === 'confirmed' || data.recovery_required || data.post_recovery_required
+        || data.continuation_blocked || data.post_completion_failure || data.source_refresh_required
+        || state.note_revision_pending || data.post_status
+        || data.draft_revision && !(handoff.action === 'manual_send' && state.stage === 'drafted'
+          && state.draft_url && /^\d{10}\.\d{6}$/.test(state.draft_thread_ts || ''))
+        || !['partial','finished','needs_input'].includes(data.status)
+        || ['maintenance','review'].includes(data.response_kind)
+        || state.blocker_code && !['mcp_externally_shared_channel_restricted','approval_rejected'].includes(state.blocker_code)
+        || data.blockers?.some(code=>!['slack_channel_restricted','approval_rejected'].includes(code))) return 'blocked';
+    if (handoff.action === 'manual_send' && !state.question && !data.needs_input
+        && ['drafted','integration_blocked','approval_blocked'].includes(state.stage)) return 'manual_send';
+    if (handoff.action === 'verify_delivery' && state.stage === 'needs_input' && state.question && !state.post_completion_version) return 'verify_delivery';
+    return 'blocked';
+  }
+  // A retained draft plus a request for its sent link is not a delivery
+  // receipt. Keep this narrowly paired with escalations.draft_permalink_retry.
+  function draftLinkPending(data = {}) {
+    const state = data.workflow || {};
+    if (state.draft_handoff !== undefined) return data.route === 'xa-quick-slack'
+      && draftAction(data) === 'verify_delivery';
+    if (data.route !== 'xa-quick-slack' || !data.workflow_id || !state.draft_id
+        || state.stage !== 'needs_input' || !['partial','finished','needs_input'].includes(data.status)
+        || state.workflow_ticket || state.note_revision_pending || state.post_completion_version
+        || state.posted_note || state.posted_notes?.length || state.note_id || state.slack_url || state.slack_send_confirmed
+        || data.note_receipts?.length || data.post_receipt || data.note_status?.state === 'confirmed'
+        || data.post_status || data.source_refresh_required || data.post_recovery_required || data.recovery_required
+        || data.continuation_blocked || data.post_completion_failure || data.draft_revision
+        || ['maintenance','review'].includes(data.response_kind) || reportedBlocker(data)
+        || state.blocker_code && !['mcp_externally_shared_channel_restricted','approval_rejected'].includes(state.blocker_code)
+        || data.blockers?.some(code=>!['slack_channel_restricted','approval_rejected'].includes(code))
+        || /\b(?:posting|note|submission)\b[^.!?\n]{0,75}\b(?:uncertain|unconfirmed|timed out)\b/i.test(data.result || '')) return false;
+    const onlyLink = /^(?:(?:I|we) (?:couldn['’]t|could not|can['’]t|cannot) (?:verify|find|locate|confirm) (?:the |your )?(?:submitted |sent |posted )?Slack (?:message|post)\.\s*)?(?:please )?(?:paste|provide|share|send) (?:its (?:Slack )?permalink|(?:the |your )?(?:sent |posted )?Slack (?:message |post )?(?:link|permalink))(?: for (\d[\p{L}\d .,'’#-]{1,160}?))?(?: so I can (?:post|complete) the (?:missing |OpsHub )?note)?[.!]?(?:\s+(?:Nothing was sent or posted|No note was posted|The OpsHub note remains unposted|No duplicate note or Slack message was created)\.)?$/iu;
+    const matches = value => {
+      const input = String(value || '').replace(/\*\*/g,'').replace(/\s+/g,' ').trim();
+      if (/^(?:(?:could|can|would) you )?(?:please )?(?:share|paste|provide|send) (?:the |your )?(?:Slack (?:message )?(?:permalink|link)|(?:link|permalink) to (?:the |your )?(?:sent |posted )?Slack (?:message|post))[?.!]?$/i.test(input)) return true;
+      const match = input.match(onlyLink);
+      return Boolean(match && (!match[1] || !/\b(?:please|provide|confirm|select|choose|and|send|post|verify|before|unless|if|until)\b/i.test(match[1])));
+    };
+    return matches(state.question) && (!data.input_question || matches(data.input_question))
+      && (!data.result || matches(inputQuestion(data.result)));
+  }
+  // Display only. A link check often retains the draft receipt but not its
+  // channel name. Recover it from that exact draft, never a routing default,
+  // the other channels mentioned in the case, or a different revision.
+  function slackDraftDestination(data, current, runs = []) {
+    const draft = data.workflow || {}, id = data.workflow_id;
+    if (data.route !== 'xa-quick-slack' || !id || !draft.draft_id) return {channel:''};
+    const channelBase = value => String(value || '').match(/^(https:\/\/[a-z0-9.-]+\.slack\.com\/archives\/([A-Z0-9]+))\/?(?:\?[^\s]*)?$/);
+    const [,base,channelId] = channelBase(draft.draft_url) || [];
+    const frozenName = base && ['manual_send','verify_delivery'].includes(draftAction(data,current?.id || data.request_id))
+        && /^#[a-z][a-z0-9_-]{0,79}$/.test(draft.draft_handoff.channel || '') ? draft.draft_handoff.channel : '';
+    const sources = [data];
+    if (current?.data?.workflow_id === id && current.data.workflow?.draft_id === draft.draft_id) {
+      for (const run of runs) {
+        const saved = run.data?.workflow;
+        if (run.id === current.id || run.route !== data.route || run.data?.workflow_id !== id
+            || originalWorkflowId(run) !== originalWorkflowId(current) || run.createdAt > current.createdAt
+            || saved?.draft_id !== draft.draft_id || !['drafted','integration_blocked','approval_blocked'].includes(saved.stage)
+            || run.state !== 'finished' || !base || channelBase(saved.draft_url)?.[1] !== base) continue;
+        sources.push(run.data);
+      }
+    }
+    const names = new Set(), threads = new Set();
+    for (const source of sources) {
+      const text = [source.result,source.workflow?.message].filter(Boolean).join('\n')
+        .replace(/```[\s\S]*?(?:```|$)/g,'\n').replace(/^[ \t]*>[^\n]*/gm,'').replace(/\*\*|`/g,'');
+      // Legacy display only. A Follow Up Link, search hit or quoted message
+      // is not the destination. Require a draft-specific link in this channel.
+      if (base && draft.draft_thread_ts === undefined) {
+        for (const match of text.matchAll(/(?:^|[.!]\s+)\s*(?:slack )?draft(?: (?:is )?(?:ready|saved|created))? (?:in|for|to) (?:the )?\[(?:existing |original |slack )?thread\]\((https:\/\/[^\s)]+)\)/gim)) {
+          const target = match[1].split('?')[0];
+          if (target.startsWith(base + '/') && /^\/p\d{16}$/.test(target.slice(base.length))) threads.add(target);
+        }
+      }
+      for (const match of text.matchAll(/\[([^\]\n]+)\]\((https:\/\/[^\s)]+)\)/g)) {
+        if (!base || channelBase(match[2])?.[1] !== base) continue;
+        const label = match[1].match(/^(?:(?:slack )?draft(?: (?:is )?(?:ready|saved|created))? (?:in|for|to) )?(#[a-z][a-z0-9_-]{0,79})$/i);
+        if (label) names.add(label[1]);
+      }
+      const plain = text.replace(/\[[^\]\n]+\]\([^\n)]*\)/g,'');
+      for (const match of plain.matchAll(/(?:^|\n|[.!]\s+)\s*(?:slack )?draft(?: (?:is )?(?:ready|saved|created))? (?:in|for|to) (#[a-z][a-z0-9_-]{0,79})\b/gi))
+        names.add(match[1]);
+    }
+    const thread = base && /^\d{10}\.\d{6}$/.test(draft.draft_thread_ts || '')
+      ? base + '/p' + draft.draft_thread_ts.replace('.','') : threads.size === 1 ? [...threads][0] : '';
+    return {channel:frozenName || (names.size === 1 ? [...names][0] : ''), channelId, thread};
+  }
+  function slackDraftChannel(data, current, runs = []) {
+    return slackDraftDestination(data,current,runs).channel;
+  }
+  function canRetryDraftLink(run, runs) {
+    const data = run?.data || {}, id = data.workflow_id;
+    if (!draftLinkPending(data) || run.route !== data.route || run.state === 'running'
+        || run.workflowId && run.workflowId !== id || !Number.isFinite(run.updatedAt)) return false;
+    const members = runs.filter(other => other.route === run.route
+      && (other.data?.workflow_id || other.workflowId) === id);
+    const street = data.workflow.question.replace(/\*\*/g,'').match(/\bpermalink for (\d[^?\n]*?)(?= so I can |[.!]?$)/i)?.[1];
+    if (data.workflow.draft_handoff && draftAction(data,run.id)!=='verify_delivery') return false;
+    if (street && !data.workflow.draft_handoff) {
+      const prior = members.filter(other => other.createdAt < run.createdAt && other.state === 'finished'
+        && other.data?.workflow?.draft_id === data.workflow.draft_id
+        && other.data.workflow.draft_url === data.workflow.draft_url
+        && ['drafted','integration_blocked','approval_blocked'].includes(other.data.workflow.stage))
+        .sort((a,b)=>b.createdAt-a.createdAt)[0];
+      const address = prior?.data.result?.match(/^Property Address:[ \t]*([^\n]+)/m)?.[1].trim().toLowerCase();
+      if (!address || ![address,address.split(',')[0]].includes(street.trim().toLowerCase())) return false;
+    }
+    return members.some(other => other.id === run.id) && !members.some(other => {
+      const previous = other.data || {}, state = previous.workflow || {};
+      return originalWorkflowId(other) !== originalWorkflowId(run) || other.state === 'running'
+        || other.id !== run.id && other.createdAt >= run.createdAt
+        || state.posted_note || state.note_id || state.posted_notes?.length || previous.note_receipts?.length
+        || state.slack_send_confirmed || previous.post_completion_failure?.write_attempted
+        || previous.note_status?.state === 'confirmed' || previous.post_receipt;
+    });
+  }
   function unattemptedEscalationPost(run, runs = []) {
     // An explicit checked continuation, never a direct retry or a receipt.
     // Prose saying "not posted" is insufficient: require positive no-write
@@ -274,9 +496,9 @@
         || run.workflowId && run.workflowId !== workflow || run.state === 'running'
         || !['finished','partial'].includes(data.status) || state.stage !== 'blocked'
         || !failure || failure.write_attempted !== false
-        || !['saved_note_check','slack_verification'].includes(failure.phase)
+        || !['connector_access','saved_note_check','slack_verification'].includes(failure.phase)
         || !data.post_recovery_required || !state.post_completion_version || !state.draft_id
-        || data.source_refresh_required || data.recovery_required || data.blockers?.length
+        || data.source_refresh_required || data.recovery_required || data.continuation_blocked || data.blockers?.length
         || data.needs_input || data.input_question || state.question || inputQuestion(data.result || '')
         || state.blocker_code && state.blocker_code !== 'reported_blocker'
         || ['maintenance','review'].includes(data.response_kind)) return false;
@@ -288,10 +510,20 @@
       && (item.data?.workflow_id || item.workflowId) === workflow
       && originalWorkflowId(item) === originalWorkflowId(run))
       .sort((a,b) => Number(a.createdAt || 0)-Number(b.createdAt || 0));
+    // Older access failures pooled several setup errors. Offer a new checked
+    // request only for the exact draft/version preceding this failed shortcut.
+    if (failure.phase === 'connector_access') {
+      const prior = members.at(-2)?.data;
+      if (data.execution_mode !== 'direct-post-completion'
+          || !['drafted','integration_blocked','approval_blocked'].includes(prior?.workflow?.stage)
+          || prior.workflow.draft_id !== state.draft_id
+          || prior.workflow.post_completion_version !== state.post_completion_version) return false;
+    }
     return members.at(-1)?.id === run.id && !members.some(item => {
       const value = item.data || {}, saved = value.workflow || {};
       return item.state === 'running' || value.post_completion_failure?.write_attempted === true
         || saved.posted_note || saved.posted_notes?.length || saved.note_id || value.note_receipts?.length
+        || value.post_receipt || ['posted','already_posted'].includes(value.post_status)
         || value.note_status?.state === 'confirmed';
     });
   }
@@ -325,6 +557,7 @@
       && /```[^\n]*\nProperty Address:[\s\S]*\nReason for Call:[\s\S]*\nCustomer Concerns:[\s\S]*\nSolution Offered:[\s\S]*\nFollow Up Link:[\s\S]*?```/.test(item.data.result || ''));
   }
   function actionHandoff(data = {}) {
+    if (data.workflow?.draft_handoff) return data;
     // Repair presentation only. An obsolete handoff is not an identity answer,
     // a send/post receipt or permission to continue while opening saved work.
     const state = data.workflow || {}, source = String(data.result || '');
@@ -385,29 +618,46 @@
     return groups;
   }
   function explicitChoiceHeading(value) {
-    return /^(?:(?:remaining|available|your|next)\s+)?(?:choices|options):$/i.test(
+    return /^(?:(?:(?:remaining|available|your|next)\s+)?(?:choices|options):|(?:#{1,6}\s+)?remaining (?:decisions?|choices|options):?)$/i.test(
       String(value || '').replace(/\*\*|`/g, '').trim());
   }
-  function explicitChoiceMenu(value) {
+  function explicitChoiceMenu(value, allowQuestion = false) {
     const lines = value.trim().split('\n').map(line => line.trim()).filter(Boolean);
-    if (!explicitChoiceHeading(lines[0])) return false;
+    // A standalone question with its own list needs no opening-verb match.
+    // Mirror native_question. Don't turn quoted speech or links into prompts.
+    const heading = (lines[0] || '').replace(/\*\*|`/g, '').trim();
+    if (!explicitChoiceHeading(heading) && !(allowQuestion && /^[^?\n]+\?$/.test(heading)
+        && !/^[“"'‘>]|:\/\/|\b(?:said|asked|told|wrote|says|asks)\b/i.test(heading))) return false;
     const options = lines.slice(1).map(line => line.match(/^(?:[-*•]|\d+[.)])\s+([^?\r\n]{1,120})$/)?.[1]?.trim());
     return options.length >= 1 && options.length <= 6 && options.every(Boolean)
       && new Set(options.map(option => option.toLowerCase())).size === options.length;
   }
   function inputQuestion(value) {
-    const outside = withoutActionHandoffReminders(withoutManualFormReminders(value)
+    // Parse a copy: saved responses can have CRLF or multiple blank lines
+    // between the approval prompt and its answers. Mirror native_question.
+    const outside = withoutActionHandoffReminders(withoutManualFormReminders(String(value || '').replace(/\r\n/g, '\n'))
       .replace(/```[\s\S]*?(?:```|$)/g, '').replace(/^[ \t]*>[^\n]*/gm, ''));
-    const paragraphs = outside.trim().split(/\n[ \t]*\n/);
+    const paragraphs = outside.trim().split(/\n(?:[ \t]*\n)+/);
     const direct = /(?:^|[.!?,:][ \t]+|\n)[ \t]*(?:(?:[-*•]|\d+[.)])[ \t]+)?(?:which|what|who|where|when|how|should|would|could|can|may|will|do|does|did|is|are|was|were|have|has|had)\b[^\n?]*\?/i;
     const request = /(?:^|[.!?:][ \t]+|\n)[ \t]*(?:please[ \t]+)?(?:provide|enter|select|choose|confirm|clarify|specify|send|share|paste|tell me|let me know)\b[^\n]+/i;
     const groups = requestedFields(outside);
     const questions = groups.map(group => group.source);
     for (let index = 0; index < paragraphs.length; index++) {
       if (groups.some(group => group.source.includes(paragraphs[index].trim()))) continue;
-      const menu = explicitChoiceMenu(paragraphs[index])
-        || explicitChoiceMenu(paragraphs[index] + '\n' + (paragraphs[index + 1] || ''));
-      if (!menu && !direct.test(paragraphs[index]) && !request.test(paragraphs[index])) continue;
+      // A factual aside may separate an explicit decision heading and its
+      // menu. Leave the aside visible, never treat it as an answer.
+      if (explicitChoiceHeading(paragraphs[index]) && /^(?:No additional [^?!:\n]{1,100} (?:are|is) needed|Your (?:previous |prior )?[^?!:\n]{1,100} selections are retained)\.$/i.test(paragraphs[index+1] || '')
+          && explicitChoiceMenu(paragraphs[index] + '\n' + (paragraphs[index+2] || ''))) {
+        questions.push(paragraphs[index].trim() + '\n' + paragraphs[index+2].trim());
+        index += 2;
+        continue;
+      }
+      const menu = explicitChoiceMenu(paragraphs[index], true)
+        || explicitChoiceMenu(paragraphs[index] + '\n' + (paragraphs[index + 1] || ''), true);
+      // Match bold prompts too, but retain the original paragraph for binding
+      // explicit choices and saved replies. Keep parity with native_question.
+      const prompt = paragraphs[index].replace(/\*\*/g, '');
+      if (!menu && !direct.test(prompt) && !request.test(prompt)) continue;
       const choices = paragraphs[index + 1]?.match(/^(?:[ \t]*(?:[-*•]|\d+[.)])[ \t]+[^?\r\n]+(?:\r?\n|$))+/)?.[0];
       questions.push(paragraphs[index].trim() + (choices ? '\n' + choices.trim() : ''));
     }
@@ -426,13 +676,21 @@
     }
     return '';
   }
+  function ticketNoteHistoryGap(data = {}) {
+    const state = data.workflow || {};
+    if (!state.workflow_ticket || !['blocked','uncertain','needs_input','prepared'].includes(state.stage)
+        || state.posted_note || state.posted_notes?.length || state.note_id || data.post_receipt
+        || data.note_status?.state === 'confirmed' || ['posted','already_posted'].includes(data.post_status)) return false;
+    const text = String(data.result || '').replace(/```[\s\S]*?(?:```|$)/g,'').replace(/^[ \t]*>[^\n]*/gm,'').replace(/\*\*/g,'');
+    return /\b(?:duplicate uncertainty remains|duplicate (?:note )?check (?:is |remains )?incomplete|(?:a )?duplicate (?:cannot|can['’]t|could not) be ruled out|\d+ of \d+ [^.!?\n]{0,60}notes? (?:remain|are|were) (?:unverified|inaccessible)|(?:incomplete|partial) (?:OpsHub )?note history)\b/i.test(text);
+  }
   function reportedBlocker(data = {}) {
     if (data.note_status?.version === 1 && data.note_status.state === 'confirmed'
         && data.note_status.pending_reason) {
       return data.note_status.pending_reason === 'workflow_blocker' ? {message:data.message || data.workflow?.message || '',auth:false} : null;
     }
     const outside = String(data.result || '').replace(/```[\s\S]*?(?:```|$)/g, '').replace(/^[ \t]*>[^\n]*/gm, '').trim();
-    if (!/^[ \t]*(?:\*\*)?Blocked\s*:/im.test(outside)
+    if (!ticketNoteHistoryGap(data) && !/^[ \t]*(?:\*\*)?Blocked\s*:/im.test(outside)
         && !/\b(?:merge|navigation) helper\b[^\n.!?]{0,160}\b(?:could not|failed to|needs? repair|requires? repair)\b/i.test(outside)) return null;
     return {message:outside, auth:/\bOpsHub\b[^.!?\n]{0,100}\b(?:expired|invalid)\b/i.test(outside)};
   }
@@ -543,6 +801,8 @@
     });
     if (!source) return null;
     const after = members.slice(members.indexOf(source)+1);
+    if (after.some(item => item.data?.note_deletion?.note_id === source.data.post_receipt.note_id
+      && item.data.note_deletion.customer_url === source.data.post_receipt.customer_url)) return null;
     const earlier = after.some(item => item.data?.note_correction && item.data.note_correction.state !== 'posted'
       || item.data?.draft_edit_draft || /Property Address:/.test(item.data?.result || '')
         && item.data.result !== source.data.result);
@@ -574,6 +834,13 @@
   function noteWorkflowChecks(row) {
     if (!['notes','escalations','verifications','merges'].includes(row.category)) return [];
     const data = row.run?.data || {};
+    if (data.response_kind === 'note_action') {
+      if (data.note_action === 'deleted' && data.note_deletion?.note_id)
+        return [{action:'note-deleted', label:'OpsHub note deleted'}];
+      if (data.note_action === 'updated' && data.note_receipts?.length === 1)
+        return [{action:'note', label:'OpsHub note updated'}];
+      return [];
+    }
     const observation = noteObservation(row.run);
     if (observation?.state === 'confirmed') {
       const source = [...(row.runs || [])].filter(run => run.id !== row.run.id && run.data?.response_kind !== 'local_completion')
@@ -636,12 +903,16 @@
         : 'The earlier note’s posting receipt does not confirm this edit. ')
         + 'The text below is a corrected draft only. No automatic retry will run.')};
   }
+  const mergeAgentField = /\bAdmin\b[^.!?\n]{0,35}\b(?:could not|couldn['’]t|cannot|can['’]t|failed to) (?:load|read|verify) (?:the )?agent (?:verification (?:details|status|field) for (?:the |this )?merge|status on the (?:selected|keeping) profile)\b/i;
   function mentionedWorkflows(value) {
     // Legacy history has no sub-workflow ledger. Index explicit references as
     // mentions ONLY; prose (including copyable notes) is never action evidence.
     const content = String(value || '').replace(/https?:\/\/\S+/g, '');
     const found = new Set();
-    for (const sentence of content.split(/[.!?\n]+/)) {
+    // Only recategorize a field check in an explicit merge context.
+    const indexed = /\b(?:merge|merged|merging)\b/i.test(content) ? content.replace(mergeAgentField,'account merge')
+      .replace(/\bagent verification status\b/gi,'agent status') : content;
+    for (const sentence of indexed.split(/[.!?\n]+/)) {
       if (/\b(?:do not|don't|never|did not|didn't|no need to)\s+(?:\w+\s+){0,2}(?:merge|escalate|verify)\b|\bno (?:account )?merge\b/i.test(sentence)) continue;
       if (/\b(?:accounts?|profiles?|customers?)\s+merg(?:e|es|ed|ing)\b|\bmerg(?:e|es|ed|ing)\b[^;\n]{0,65}\b(?:accounts?|profiles?|duplicates?)\b|\bduplicate (?:accounts?|profiles?)\b/i.test(sentence)) found.add('merges');
       if (/\bagent[ -]verification\b|\bverify (?:this |the |an? )?agent\b|\bagent(?: status)?\s*[:—-]?\s+(?:was |is |has been )?verified\b(?!\s+(?:info(?:rmation)?|details|identity|caller)\b)|\bAlfred (?:case|verification|review)\b/i.test(sentence)) found.add('verifications');
@@ -655,6 +926,20 @@
       if (/\bOpsHub (?:post.call )?note\b/i.test(sentence)) found.add('notes');
     }
     return [...found];
+  }
+  function accountProgress(run) {
+    const data=run?.data||{}, state=data.workflow||{}, proof=data.merge_progress;
+    if (run?.route!=='xa-quick-slack' || !data.workflow_id || !state.workflow_ticket
+        || state.ticket_fields_ready!==false || state.posted_note || data.post_receipt) return null;
+    const valid=proof?.version===1 && proof.request_id===run.id && proof.updated_at===run.updatedAt
+      && proof.workflow_id===data.workflow_id && proof.login_warning===true
+      && Number.isSafeInteger(proof.verified) && Number.isSafeInteger(proof.submitted)
+      && proof.verified>=0 && proof.verified<=proof.submitted;
+    const text=String(data.result||'').replace(/```[\s\S]*?(?:```|$)/g,'').replace(/^[ \t]*>[^\n]*/gm,'');
+    if (!valid && !state.login_review && !/\b(?:independent|separate|own) (?:account )?login\b|\b(?:disable|deactivate|block|prevent|lose|losing)\w*\b[^.!?\n]{0,65}\blogins?\b/i.test(text)) return null;
+    const verified=valid ? proof.verified : 0;
+    const prefix=verified ? verified+' '+(verified===1?'merge':'merges')+' verified · ' : '';
+    return {heading:prefix+'Login review needed',solePhone:valid && proof.sole_phone_match===true};
   }
   function workflowActivities(row) {
     const entries = new Map();
@@ -688,8 +973,11 @@
         if (receipts.posted || data.post_receipt || ['posted','already_posted'].includes(data.post_status) || taskNotePost(data)) add('notes', 'Posted', run.id, true);
         else if (kind === 'escalations' && !maintenance) add('notes', pending ? 'Pending · Review blocker' : 'Pending · Not posted', run.id);
         if (data.merge_receipt?.status === 'completed') add('merges', 'Completed (recorded receipt)', run.id, true);
+        else if (accountProgress(run)) add('merges', accountProgress(run).heading, run.id);
+        else if (pending && run.state === 'finished' && pending.mergeStopped) add('merges', 'Blocked before submission (reported)', run.id);
         if (kind === 'verifications' && data.workflow_checkpoint?.version === 1 && data.workflow_checkpoint.state === 'complete') {
-          add('verifications', 'Verified outcome', run.id, true);
+          add('verifications', data.workflow_checkpoint.outcome === 'already_verified_after_merge'
+            ? 'Fixed · Already verified after merge' : 'Verified outcome', run.id, true);
         }
       }
     }
@@ -744,7 +1032,9 @@
     }
     if (!entries.has(row.category) && workflowNames[row.category]) add(row.category,
       row.category === 'zendesk' ? 'See ticket status' : 'Outcome not confirmed', row.run?.id);
-    if (row.category === 'notes' && category(row.run?.route) === 'escalations'
+    if (row.category === 'notes' && (category(row.run?.route) === 'escalations'
+        || ordered.some(run => (run.noteInstead || run.payload?.note_instead)
+          && originalWorkflowId(run) === originalWorkflowId(row.run)))
         && !entries.get('escalations')?.confirmed) entries.delete('escalations');
     return [...entries.values()];
   }
@@ -819,6 +1109,7 @@
   }
   function canCheckNoteStatus(run, runs = [], preferences = {}) {
     const data = run?.data || {};
+    if (data.response_kind === 'note_action') return false;
     if (settledEscalationSourceSave({route:run?.route,...data})) return false;
     if (data.request_started === false && data.recovery_action === 'new_call') return false;
     const handledTarget = handledNoteTarget(run, runs, preferences);
@@ -848,22 +1139,60 @@
       && !data.source_refresh_required && (!data.note_correction || correctedRepost)
       && data.recovery_action !== 'source_save' && (!['maintenance','review'].includes(data.response_kind) || correctedRepost));
   }
+  function declinesEscalation(query) {
+    return /^(?:(?:actually|please)[,.\s]+)*(?:no need to escalate|no need for (?:an? )?escalation|(?:do not|don['’]?t) escalate|(?:skip|cancel) (?:the |this )?escalation)(?=$|[.,!;\s])/i.test(String(query || '').trim());
+  }
+  function canSwitchToNote(run, runs, preferences) {
+    const data = run?.data || {}, state = data.workflow || {}, origin = run && originalWorkflowId(run);
+    const declined = declinesEscalation(run?.query) && ['uncertain','blocked','prepared'].includes(state.stage)
+      && /\bno (?:slack )?escalation or (?:opshub )?note (?:was |were )?posted\b/i.test(data.result || '');
+    return Boolean(run?.route === 'xa-quick-slack' && run.state === 'finished' && !run.ticketId
+      && Number.isFinite(run.updatedAt) && data.workflow_id && (!run.workflowId || run.workflowId === data.workflow_id)
+      && ['finished','partial','needs_input'].includes(data.status)
+      && (declined || state.stage === 'needs_input' && (state.question || data.input_question))
+      && !state.blocker_code && !state.workflow_ticket && !preferences[origin]?.closed
+      && !contactWorkflowLabel(data) && !run.replyChoiceDisplay && data.request_started !== false
+      && !data.blockers?.length && !data.source_refresh_required && !data.recovery_required
+      && !data.post_recovery_required && !data.continuation_blocked
+      && !['blocked','unverified','pending','cancelled'].includes(data.correction_save?.status)
+      && !['review','maintenance','local_completion'].includes(data.response_kind)
+      && !runs.some(other => {
+        if (originalWorkflowId(other) !== origin) return false;
+        const previous = other.data || {}, prior = previous.workflow || {};
+        return other.state === 'running' || other.createdAt > run.createdAt || other.updatedAt > run.updatedAt
+          || other.workflowSwitch || previous.workflow_switch || other.noteInstead || other.payload?.note_instead
+          || previous.post_receipt || previous.note_receipts?.length || previous.note_status?.state === 'confirmed'
+          || ['posted','already_posted'].includes(previous.post_status) || prior.posted_note || prior.posted_notes?.length
+          || prior.unverified_notes?.length || prior.note_id || prior.slack_url || prior.slack_send_confirmed
+          || prior.draft_id || prior.post_completion_version;
+      }));
+  }
   function pendingEscalationResume(run, runs = [], preferences = {}) {
     const data = run?.data || {}, state = data.workflow || {};
     const origin = run && originalWorkflowId(run);
-    return Boolean(run?.route === 'xa-quick-slack' && [undefined,null,'xa-quick-slack'].includes(data.route)
+    // Keep in sync with workflow_resume.pending_escalation. Only a standalone
+    // expired session can use Resume; it is not proof of restored access.
+    const authRetry = state.stage === 'blocked' && state.blocker_code === 'opshub_auth_expired'
+      && (data.blockers == null || Array.isArray(data.blockers) && data.blockers.every(code => code === state.blocker_code))
+      && !data.recovery_required && !data.unverified_action_report && !state.unverified_notes?.length
+      && !state.post_completion_version && !state.workflow_ticket
+      && !/^---[ \t]+WORKFLOW TICKET[ \t]+---[ \t]*$/m.test(data.result || '')
+      && withoutActionHandoffReminders(data.result) === (data.result || '');
+    return Boolean(run?.route === 'xa-quick-slack' && !declinesEscalation(run.query)
+      && [undefined,null,'xa-quick-slack'].includes(data.route)
       && run.state === 'finished' && !run.ticketId
       && Number.isFinite(run.updatedAt) && data.workflow_id
       && (!run.workflowId || run.workflowId === data.workflow_id)
       && ['finished','partial','needs_input'].includes(data.status)
       && ['uncertain','blocked'].includes(state.stage)
       && !state.posted_note && !state.posted_notes?.length && !state.note_id
+      && !ticketNoteHistoryGap(data) && !accountProgress(run)
       && !state.slack_url && !state.slack_send_confirmed && !state.draft_id
       && !data.post_receipt && !data.note_receipts?.length
       && !['posted','already_posted'].includes(data.post_status) && data.note_status?.state !== 'confirmed'
       && !data.needs_input && !data.input_question && !state.question && !inputQuestion(data.result)
-      && !data.source_refresh_required && !data.post_recovery_required && !data.blockers?.length
-      && [undefined,null,'','reported_blocker'].includes(state.blocker_code)
+      && !data.source_refresh_required && !data.post_recovery_required
+      && (authRetry || !data.blockers?.length && [undefined,null,'','reported_blocker'].includes(state.blocker_code))
       && data.request_started !== false && data.recovery_action !== 'source_save'
       && !['maintenance','review','local_completion'].includes(data.response_kind)
       && data.workflow_checkpoint?.state !== 'complete' && !data.continuation_blocked
@@ -888,6 +1217,19 @@
       && !after.workflow.question && !after.workflow.blocker_code && !after.needs_input
       && !after.recovery_required && !after.source_refresh_required);
   }
+  // A missing lookup identifier isn't a decision about a saved contact.
+  // Keep explicit choices, real conflicts and independent questions intact.
+  function callerLookupKind(question, response = '') {
+    const prompt = String(question || '').replace(/\*\*|`/g,'').trim();
+    const outside = String(response || '').replace(/```[\s\S]*?(?:```|$)/g,'').replace(/^[ \t]*>[^\n]*/gm,'');
+    if ((prompt.match(/\?/g)||[]).length !== 1
+        || /\b(?:primary|secondary|merge|cleanup|duplicates?|profiles|accounts|ownership|same person)\b|\/customers\//i.test(outside+'\n'+prompt)) return '';
+    if (/\bHow should I find this caller\?/i.test(prompt)) return 'lookup';
+    if (/\b(?:name\s+(?:or|and)\s+e-?mail(?: address)?|e-?mail(?: address)?\s+(?:or|and)\s+name)\s*\?/i.test(prompt)
+        && /\b(?:no match(?:ing)?|not found|could(?:n[’']t| not) find|lookup|caller[’']s|agent[’']s)\b/i.test(prompt+'\n'+outside)) return 'details';
+    if (/\bname or (?:the |an? )?OpsHub customer[ -]page link\?\s*No email is required\.?$/i.test(prompt)) return 'link';
+    return '';
+  }
   function contactWorkflowLabel(data = {}) {
     // Presentation only: a primary-email question does not prove two accounts.
     // Labels never authorize actions or establish completion receipts.
@@ -900,8 +1242,45 @@
     const actualMerge = /\b(?:(?:admin(?:[’']s)?|account) merge|merged profiles?|merge (?:the |these )?(?:accounts|profiles|duplicates)|(?:two|separate|distinct|different) (?:customer )?(?:accounts|profiles))\b/i.test(positive);
     if(actualMerge&&!explicitNoMerge)return 'Account merge';
     if(explicitNoMerge||/\b(?:contact|profile|phone) cleanup\b|\b(?:same|repeated|duplicate) (?:phone )?number\b/i.test(value))return 'OpsHub contact cleanup';
+    if(!data.profile_review && callerLookupKind(question,outside))return 'Caller lookup';
     if(/\b(?:profiles?|primary|contacts?|consolidat\w*|merge|email)\b/i.test(question))return 'Customer profile review';
     return null;
+  }
+  // Review layout follows the pending decision, not a minimum record count.
+  // A missing record can still have a guarded form, never a guessed identity.
+  function contactReviewKind(data, question) {
+    if (!question || data.workflow?.workflow_ticket || data.source_refresh_required || data.recovery_required
+        || data.post_recovery_required || data.workflow?.blocker_code === 'opshub_auth_expired'
+        || ['manual_send','verify_delivery'].includes(data.workflow?.draft_handoff?.action)) return '';
+    const label = contactWorkflowLabel({...data,input_question:question});
+    const outside = String(data.result || '').replace(/```[\s\S]*?(?:```|$)/g,'')
+      .replace(/^[ \t]*>[^\n]*/gm,'').replace(/\*\*|`/g,'');
+    if (label === 'OpsHub contact cleanup'
+        || /\b(?:OpsHub|account|email|contact|profile|phone) clean[ -]?up\b|\b(?:multiple|two|three|\d+) saved (?:phones?|phone numbers?|emails?)\b|\b(?:number|phone|email) is (?:primary|secondary)\b/i.test(outside)) return 'cleanup';
+    if (label === 'Account merge' || (data.task_route || data.route) === 'xa-admin-account-merge'
+        || /\b(?:merged (?:name|profile|account)|merge (?:these|the|both) (?:profiles|accounts))\b/i.test(question)) return 'merge';
+    if (label === 'Caller lookup') return 'lookup';
+    if (data.profile_review || /\b(?:e-?mail|phone|number|name|contact|profile|account)\b/i.test(question)
+        && /\b(?:keep|retain|remove|merge|primary|secondary|replace|consolidate|update)\b/i.test(question)) return 'review';
+    return '';
+  }
+  // Only display evidence attached by the server to this request/question.
+  // No record here is a choice, an identity decision, or a posting target.
+  function profileRecords(data) {
+    const ref = data.profile_review;
+    if (ref === undefined) return undefined;
+    const target = data.workflow_id || data.task_workflow_id || data.notes_chat?.call_id;
+    if (!target || ref?.version !== 1 || !ref.request_id || data.request_id && data.request_id !== ref.request_id
+        || ref.route !== data.route || ref.workflow_id !== target
+        || ['manual_send','verify_delivery'].includes(data.workflow?.draft_handoff?.action)
+        || !ref.question || ref.question !== (data.input_question || data.workflow?.question)
+        || data.workflow?.question && ref.question !== data.workflow.question
+        || !Array.isArray(ref.records) || !ref.records.length
+        || !ref.records.every(record=>record && typeof record.name === 'string' && typeof record.email === 'string'
+          && Array.isArray(record.phones) && record.phones.every(value=>typeof value==='string')
+          && /^https:\/\/opshub\.apps\.opendoor\.com\/customers\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(record.link))
+        || new Set(ref.records.map(record=>record.link.toLowerCase())).size !== ref.records.length) return null;
+    return ref.records;
   }
   function pendingOutcome(data = {}) {
     if (settledEscalationSourceSave(data)) return null;
@@ -914,8 +1293,13 @@
     const authExpired = state.blocker_code === 'opshub_auth_expired'
       || data.blockers?.includes('opshub_auth_expired');
     const checked = data.note_status?.version === 1 && data.note_status.state === 'confirmed' && data.note_status.pending_reason;
-    const outside = checked ? data.message || state.message || ''
+    let outside = checked ? data.message || state.message || ''
       : String(data.result || '').replace(/```[\s\S]*?(?:```|$)/g, '').replace(/^[ \t]*>[^\n]*/gm, '').trim();
+    if (!checked && data.execution_mode === 'direct-post-completion' && data.post_completion_failure?.write_attempted === false
+        && data.post_completion_failure.phase === 'connector_access' && state.stage === 'blocked') {
+      // Retain the original in history, not its obsolete button instructions.
+      outside = outside.replace(/ Use Verify current state to resolve the missing or changed evidence\.$/, '');
+    }
     const posted = Boolean(data.post_receipt || ['posted','already_posted'].includes(data.post_status)
       || state.posted_note || taskNotePost(data));
     const unverifiedCompletion = state.stage === 'complete' && !posted;
@@ -927,7 +1311,7 @@
     // A sentence about the note itself is excluded; note state has its own
     // labels below. This is presentation only and never grants an action.
     const upstream = /(?:^|\n|[.!]\s+)([A-Z][^.!?\n]{2,60}?)\s+(?:is|are|remains|stays)\s+blocked\b/.exec(outside);
-    const upstreamBlocked = upstream && !/\bnote\b/i.test(upstream[1]) ? upstream[1].trim() : '';
+    let upstreamBlocked = upstream && !/\bnote\b/i.test(upstream[1]) ? upstream[1].trim() : '';
     const reported = reportedBlocker(data);
     const documentationPending = (data.task_route || data.route) === 'agent-verification'
       && /\bIDV note\s*:[^\n.]{0,180}\b(?:pending|unconfirmed|not (?:posted|confirmed|verified))\b/i.test(outside);
@@ -935,35 +1319,64 @@
       || ['needs_input','blocked','uncertain','integration_blocked','approval_blocked'].includes(state.stage)
       || (state.stage === 'slack_sent' && !posted);
     const reportedPending = /\b(?:posting|(?:OpsHub|IDV|XA) note)\b[^.!?\n]{0,45}\b(?:pending|blocked|unconfirmed|not confirmed)\b/i.test(outside);
-    const pendingPost = !posted && (unverifiedCompletion || data.task_post_requested || reportedNotPosted || reportedPending || state.stage === 'slack_sent');
+    const historyGap = ticketNoteHistoryGap(data);
+    const pendingPost = !posted && (historyGap || unverifiedCompletion || data.task_post_requested || reportedNotPosted || reportedPending || state.stage === 'slack_sent');
     const retainedQuestion = data.input_question || state.question || '';
     // Older output-contract fallbacks copied a whole failure into the question
     // slot. Recover actual questions only; a connection failure is not a choice.
-    const question = (retainedQuestion.trim() === String(data.result || '').trim()
+    const question = state.draft_handoff ? retainedQuestion : (retainedQuestion.trim() === String(data.result || '').trim()
       ? inputQuestion(retainedQuestion) : retainedQuestion) || (!posted && (!state.blocker_code || authExpired)
       && !['integration_blocked','approval_blocked','drafted'].includes(state.stage) ? inputQuestion(outside) : '');
     // Pending prerequisite/input is not evidence of an attempted, uncertain
     // post. This changes labels only; it does not settle any action or receipt.
     const postUncertain = /\b(?:posting|(?:OpsHub|IDV|XA) note)\b[^.!?\n]{0,60}\b(?:unconfirmed|uncertain|unavailable|unknown|not (?:confirmed|verified)|timed? out)\b/i.test(outside);
+    // Saved retries can report a failed Admin prerequisite without using
+    // "is blocked". This is a display hint, not a receipt or retry authority.
+    const mergeStopped = !posted && !authExpired && !reported?.auth && !historyGap && !unverifiedCompletion
+      && !data.merge_receipt && !data.recovery_required && !data.external_action_unconfirmed
+      && !postUncertain && !['uncertain','unknown','unconfirmed','unverified'].includes(data.post_status)
+      && !['uncertain','slack_sent','integration_blocked','approval_blocked'].includes(state.stage)
+      && !/\b(?:merge (?:was )?submitted|submitted (?:the )?merge|unconfirmed|uncertain|result unverified|already merged)\b/i.test(outside)
+      && (/\baccount merge (?:is )?blocked before submission\b/i.test(outside)
+        || mergeAgentField.test(outside) && /\b(?:merge|merged|merging)\b/i.test(outside)
+          && /\bno (?:accounts|profiles) (?:were |have been )?(?:changed|merged)\b/i.test(outside));
+    if (mergeStopped) upstreamBlocked = 'Account merge';
     const contactLabel = question && contactWorkflowLabel({...data,input_question:question});
     const waitingOn = pendingPost && !reportedNotPosted && reportedPending && !postUncertain && contactLabel
       && !authExpired && !reported?.auth && !upstreamBlocked && !unverifiedCompletion
       && !['uncertain','integration_blocked','approval_blocked','slack_sent'].includes(state.stage)
       ? contactLabel === 'Customer profile review' ? 'Profile review' : contactLabel : '';
-    if (!blocked && !question && !pendingPost) return null;
+    if (!blocked && !question && !pendingPost && !mergeStopped) return null;
     const slackCheck = posted && !question && !reported && !authExpired
       && ['integration_blocked','approval_blocked','uncertain'].includes(state.stage)
       && [undefined, '', 'mcp_externally_shared_channel_restricted', 'approval_rejected'].includes(state.blocker_code);
-    const headline = slackCheck ? 'OpsHub note posted · Slack verification pending'
+    const checkDraft = draftLinkPending(data);
+    const noteEdit = data.route === 'xa-notes' && question && !posted && data.pending_note_edit;
+    const headline = data.revised_pending_draft && question && !posted ? 'Revised draft · Reply needed'
+      : noteEdit ? (noteEdit.changed ? 'Note updated locally' : 'Note unchanged') +
+        (pendingPost ? ' · Posting pending' : ' · Reply needed')
+      : checkDraft ? 'Slack message not verified · OpsHub note pending'
+      : slackCheck ? 'OpsHub note posted · Slack verification pending'
       : authExpired ? 'Blocked — OpsHub connection expired'
       : reported?.auth ? 'Blocked — OpsHub connection expired (reported)'
+      : historyGap ? 'OpsHub note pending · Duplicate check incomplete'
+      : mergeStopped ? 'Account merge blocked before submission' + (pendingPost ? ' · OpsHub note pending' : '')
       : upstreamBlocked && !posted ? 'Action required · ' + upstreamBlocked + ' blocked'
       : waitingOn ? 'OpsHub note pending · ' + waitingOn
       : pendingPost
       ? reportedNotPosted ? 'OpsHub note not posted (reported)' : 'OpsHub note posting not confirmed'
       : posted ? 'Action required · Earlier note posted' : 'Action required';
     return {headline, question, pendingPost, reportedNotPosted, waitingOn, blockedOn:upstreamBlocked,
-      detail:slackCheck ? 'The OpsHub note is posted. Verify saved Slack receipts to reconcile delivery; do not send or post again.'
+      ...(mergeStopped ? {mergeStopped:true} : {}),
+      ...(noteEdit ? {editApplied:noteEdit.changed, editNotice:noteEdit.changed
+        ? 'The note was revised without answering the question below.' : data.message} : {}),
+      contactReview:contactReviewKind(data,question),
+      ...(data.profile_review !== undefined ? {profileRecords:profileRecords(data)} : {}),
+      detail:checkDraft ? outside.replace(state.question || inputQuestion(outside), data.draft_lookup === 'unavailable'
+        ? 'The channel lookup was unavailable. Slack delivery is not verified.'
+        : data.draft_lookup === 'searched' ? 'The last check searched Slack but did not verify a matching message.'
+        : 'The last check did not verify the sent Slack message.')
+        : slackCheck ? 'The OpsHub note is posted. Verify saved Slack receipts to reconcile delivery; do not send or post again.'
         : outside || data.message || state.message || 'Review the outcome before continuing. Do not repeat completed actions.'};
   }
   function foldTicketWorkflows(rows) {
@@ -1010,13 +1423,17 @@
       const base = ticket?.label && owner ? `${ticket.label} · ${{yours:'Yours',elsewhere:'Assigned elsewhere',unassigned:'Unassigned',unknown:'Ownership unknown'}[owner]}` : ticket?.label;
       const label = base ? ticket.stale ? `${base} · Last checked` : base
         : ticket?.unavailable ? 'Status unavailable' : 'Checking status…';
-      return row.state === 'running' ? `${label} · Working` : row.mergePending ? `${label} · Reply pending` : label;
+      if(row.mergePending?.needs_draft_pair)return `${label} · Draft update pending`;
+      return row.state === 'running' ? `${label} · Working` : row.mergePending
+        ? `${label} · ${row.mergePending.follow_up?.private_only||row.mergePending.follow_up?.kind==='internal_note'?'Note':'Reply'} pending` : label;
     }
     if (row.state === 'running') return 'Working';
     if (row.state === 'cancelled') return 'Stopped';
     const correction = noteCorrectionPresentation(data);
     if (correction && !correction.confirmed) return correction.headline;
     const pending = pendingOutcome({route:row.run?.route || (row.category === 'notes' ? 'xa-notes' : row.category === 'escalations' ? 'xa-quick-slack' : ''), ...data});
+    if (draftLinkPending(data)) return 'Check Slack · Note pending';
+    if (pending?.mergeStopped && pending.pendingPost && !pending.question) return 'Account merge blocked · Note pending';
     if (pending?.blockedOn) return pending.blockedOn + ' blocked'
       + (pending.question ? ' · Reply needed' : ' · Review blocker');
     if (pending?.waitingOn) return pending.waitingOn + ' · Reply needed';
@@ -1191,11 +1608,18 @@
     return row.pinned ? 'Pinned' : waitingOnPerson(row) ? 'Waiting on you'
       : dateGroup(activityTime(row), now);
   }
+  function handedOff(row) {
+    // Display only. A retained handoff can keep a row out of our queue during
+    // a failed refresh, but never establishes live ownership or completion.
+    const ticket = row.ticketStatus;
+    return Boolean(row.ticketId && ticket?.ownership !== 'yours'
+      && (ticket?.ownership === 'elsewhere' || ticket?.handedOff));
+  }
   function needsResponse(row) {
     const reply = row.replyActivity;
     return Boolean(row.ticketId && reply?.available === true && reply.reply_received === true
       && Number.isSafeInteger(reply.incoming_id) && reply.incoming_id > 0
-      && row.handledReplyId !== reply.incoming_id && !ticketResolved(row));
+      && row.handledReplyId !== reply.incoming_id && !ticketResolved(row) && !handedOff(row));
   }
   function routeFor(row) {
     return row.run?.route || (row.category === 'notes' ? 'xa-notes'
@@ -1206,7 +1630,7 @@
     // customer, however old it is. Only a live read counts: the saved inbox
     // summary goes stale, and stale 'open' summaries are what used to hold
     // completed work down below them.
-    return ticketOpen(row);
+    return ticketOpen(row) && !handedOff(row);
   }
   function awaitingAnswer(row) {
     if (row.childQuestion) return true;
@@ -1238,8 +1662,9 @@
   }
   function replyDraftReady(row) {
     const id = row.replyActivity?.incoming_id;
-    // Only a draft bound to this exact message earns the ready label.
-    return Boolean(id && row.ticketTurns?.some(turn=>turn.incoming_id === id && ticketDraftBoxes(turn)));
+    // The editor opens the latest pair. An older match cannot make a
+    // superseding, unlinked revision ready for this message.
+    return Boolean(id && row.ticketTurns?.findLast(turn=>ticketDraftBoxes(turn))?.incoming_id === id);
   }
   function timestamp(value) {
     const stamp = typeof value === 'string' && /(?:Z|[+-]\d{2}:\d{2})$/.test(value) ? Date.parse(value) : NaN;
@@ -1247,6 +1672,13 @@
   }
   function activityTime(row) {
     if (!row.ticketId) return Number(row.updated) || 0;
+    if (handedOff(row)) {
+      // Later replies and assignment changes belong to the other agent.
+      // Older records may have only the saved conversation or inbox time.
+      return row.ticketStatus.lastSolvedAt || Number(row.ticketOpenedAt)
+        || timestamp(row.inboxSummary?.updated_at) || Number(row.updated)
+        || timestamp(row.ticketStatus.updatedAt) || 0;
+    }
     // This list is the advocate's own work log: the ticket's own Zendesk
     // activity — a message that just came in, the advocate's reply or the solve
     // itself — is the newest thing to work, however old the customer's message
@@ -1279,7 +1711,7 @@
   // Explicit pins lead, then the queue of everything waiting on a person:
   // verified unanswered customer messages first (longest wait first, so a
   // customer who has been waiting longest leads without a fresh reply being
-  // buried), then verified tickets Zendesk still assigns to an agent and
+  // buried), then active tickets not handed off to another agent and
   // questions this app asked, also longest wait first. Everything else follows
   // by its own activity time, including solved tickets, which sort at their
   // solve time instead of being pushed below active work. A resolved pill still
@@ -1310,6 +1742,7 @@
       || 'Ticket status in Zendesk. Ready and Needs attention describe your work in this app.';
   }
   function attentionReason(row) {
+    if (row.mergePending?.needs_draft_pair) return 'Merge verified. Drafts will refresh on the continuing ticket when selected.';
     if (row.mergePending) return row.mergePending.follow_up?.message || 'Merge verified. The reply or internal note is still pending.';
     if (row.childAttention) return 'Related workflow: ' + row.childAttention;
     const data = row.run?.data || {};
@@ -1504,6 +1937,11 @@
     const items = new Map();
     const checking = new Set();
     const storageKey = 'skill-router-ticket-status-display-v1';
+    function solveTime(item) {
+      const saved = item?.lastSolvedAt;
+      if (Number.isFinite(saved) && saved > 0 && saved <= now()) return saved;
+      return item?.status === 'solved' && !item.handedOff ? timestamp(item.updatedAt) : 0;
+    }
     // Tab-scoped display hints only. Restored values are always stale and must
     // never establish completion, ownership or authorization until reread.
     try {
@@ -1514,6 +1952,7 @@
             && Number.isFinite(item.checkedAt) && item.checkedAt <= now() && now() - item.checkedAt < 86400000) {
           items.set(id, {label:item.label, status:item.status, ownership:['yours','elsewhere','unassigned'].includes(item.ownership) ? item.ownership : 'unknown',
             updatedAt:timestamp(item.updatedAt) ? item.updatedAt : null,
+            lastSolvedAt:solveTime(item), handedOff:item.handedOff === true || item.ownership === 'elsewhere',
             checkedAt:item.checkedAt, stale:true, restored:true});
         }
       }
@@ -1522,7 +1961,8 @@
       try {
         const saved = [...items].filter(([,item]) => item.label)
           .sort((a,b) => b[1].checkedAt - a[1].checkedAt).slice(0,1000)
-          .map(([id,item]) => [id,{label:item.label,status:item.status,ownership:item.ownership,updatedAt:item.updatedAt,checkedAt:item.checkedAt}]);
+          .map(([id,item]) => [id,{label:item.label,status:item.status,ownership:item.ownership,updatedAt:item.updatedAt,
+            lastSolvedAt:item.lastSolvedAt,handedOff:item.handedOff,checkedAt:item.checkedAt}]);
         storage?.setItem(storageKey,JSON.stringify({version:1,items:saved}));
       } catch {}
     }
@@ -1559,10 +1999,17 @@
             for (const id of batch) {
               const item = received.get(id);
               const available = item?.available === true && typeof item.label === 'string' && item.label.trim();
+              const previous = items.get(id);
+              const updated = available && timestamp(item.updated_at) ? item.updated_at : null;
+              // A later solve by the other agent is not a return to our inbox.
+              const handedOff = available && ['yours','elsewhere'].includes(item.ownership)
+                ? item.ownership === 'elsewhere' : previous?.handedOff === true;
+              const lastSolvedAt = !handedOff && available && item.status === 'solved' && updated
+                ? timestamp(updated) : Math.max(solveTime(previous), timestamp(item?.prior_solve_at));
               items.set(id, {label:available ? item.label : null, status:available ? item.status : null,
                 ownership:available ? item.ownership : null,
                 assigneeName:available && typeof item.assignee_name === 'string' ? item.assignee_name : null,
-                updatedAt:available && timestamp(item.updated_at) ? item.updated_at : items.get(id)?.updatedAt,
+                updatedAt:updated || previous?.updatedAt, lastSolvedAt, handedOff,
                 unavailable:!available, stale:false, checkedAt:now()});
             }
           } catch (_) {
@@ -1585,13 +2032,20 @@
   Object.assign(api, {handledNoteTarget, noteObservation, noteObservationRefresh});
   api.canCheckNoteStatus = canCheckNoteStatus;
   api.pendingEscalationResume = pendingEscalationResume;
+  api.ticketNoteHistoryGap = ticketNoteHistoryGap;
+  api.accountProgress = accountProgress;
+  Object.assign(api, {declinesEscalation,canSwitchToNote});
   api.priorNotePost = priorNotePost;
   api.requestedFields = requestedFields;
   api.hqiReports = hqiReports;
   api.noteCorrectionPresentation = noteCorrectionPresentation;
   api.contactWorkflowLabel = contactWorkflowLabel;
+  api.callerLookupKind = callerLookupKind;
+  api.profileRecords = profileRecords;
   api.interruptedEscalationPost = interruptedEscalationPost;
   api.unattemptedEscalationPost = unattemptedEscalationPost;
+  Object.assign(api, {draftAction, draftLinkPending, canRetryDraftLink, slackDraftChannel, slackDraftDestination,
+    preparedThreadReply, currentThreadReply, threadPostRecovery});
   api.settledEscalationSourceSave = settledEscalationSourceSave;
   Object.assign(api, {withoutManualFormReminders, workflowTicketHandoff, unresolvedRequirement, explicitChoiceHeading});
   Object.assign(api, {workflowNames, mentionedWorkflows, workflowActivities});

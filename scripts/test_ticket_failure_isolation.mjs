@@ -13,6 +13,22 @@ const chats=ids.map(ticket_id=>({ticket_id,running:false,turns:[],instruction_mo
 const ticket=ticket_id=>({ticket_id,status:'open',ownership:'yours',draft_allowed:true,
   requester_id:42,incoming_id:101,checked_at:Date.now()/1000,
   latest_customer_message:{id:101,author_id:42,body:'Synthetic customer question.'},comments:[]});
+const rejected='```\n[No reply recommended. Close ticket.]\n```\n\n```\nSynthetic payment #765432.\n```';
+Object.assign(runs[0].data,{status:'contract_error',reply_check:true,reply_check_draft:false,result:rejected,
+  message:'The response did not match the required two-box draft format. Synthetic legacy warning.'});
+chats[0].turns.push({role:'assistant',request_id:runs[0].id,status:'contract_error',reply_check:true,
+  reply_check_draft:false,text:rejected,incoming_id:101});
+// The server revalidated a complete draft against its original inbound message.
+const restoredId='5123458',restoredText=rejected+'\n\nSynthetic appendix.';
+chats.push({ticket_id:restoredId,running:false,instruction_mode:'project-native-v1',draft_incoming_id:101,
+  automatic_draft_incoming_ids:[101],ticket_review:ticket(restoredId),
+  draft_binding:{ticket_id:restoredId,request_id:'restored',draft_version:'b'.repeat(64)},
+  turns:[{role:'user',request_id:'restored',text:'Original draft request.'},
+    {role:'assistant',request_id:'restored',status:'finished',reply_check:true,
+      reply_check_draft:true,revalidated_draft:true,text:restoredText,incoming_id:101}]});
+runs.push({id:'restored',ticketId:restoredId,route:'zendesk',state:'finished',createdAt:1001,updatedAt:2001,
+  query:'Original draft request.',data:{route:'zendesk',ticket_id:restoredId,reply_check:true,status:'finished',
+    reply_check_draft:true,revalidated_draft:true,result:restoredText,ticket_review:ticket(restoredId)}});
 let rateLimited=false;
 const server=createServer(async(req,res)=>{
   const path=new URL(req.url,'http://localhost').pathname;
@@ -49,6 +65,29 @@ try{
   const page=await context.newPage();page.on('pageerror',error=>errors.push(error.message));
   await page.addInitScript(()=>{const clock=Date.now;window.fixtureClock=0;Date.now=()=>clock()+window.fixtureClock;});
   await page.goto(origin);await page.waitForFunction(()=>requestRuns().has('saved-1')&&TicketReview.instance);
+  for(const open of [()=>showRequest('restored'),()=>openTicket('5123458')]){
+    await page.evaluate(open);
+    await page.waitForFunction(()=>!ticketsLoading && document.querySelector('#ticket-incoming').dataset.ticketId==='5123458');
+    assert.equal(await page.locator('#draft-tab-internal-note').getAttribute('aria-selected'),'true');
+    assert.equal(await page.locator('#draft-panel-internal-note > pre').innerText(),'Synthetic payment #765432.');
+    assert.equal(await page.locator('.draft-no-reply-notice').isVisible(),true);
+    assert.equal(await page.getByRole('button',{name:/Retry draft|Create draft|^Draft reply$/}).count(),0);
+    assert.doesNotMatch(await page.locator('body').innerText(),/did not finish|incomplete|Recovered the saved answer|```/i);
+    assert.equal(calls.filter(call=>call.path==='/api/run').length,0);
+  }
+  for(const open of [()=>showRequest('saved-0'),()=>openTicket('5123456')]){
+    await page.evaluate(open);
+    await page.waitForFunction(()=>!ticketsLoading && document.querySelector('#ticket-incoming').dataset.ticketId==='5123456');
+    assert.equal(await page.locator('#clean-session-notice, #request-recovery, #ticket-draft-status, #output .history-notice, #output .copy-card').filter({visible:true}).count(),0);
+    assert.equal(await page.getByRole('button',{name:'Retry draft',exact:true}).count(),1);
+    assert.match(await page.locator('[data-incoming-help]').innerText(),/Draft not saved.*no customer reply/);
+    assert.doesNotMatch(await page.locator('body').innerText(),/Synthetic legacy warning|two-box|```/);
+    const details=page.locator('#output details[data-incomplete-answer]');
+    assert.equal(await details.locator('pre').isVisible(),false);
+    await details.locator('summary').click({timeout:3000});
+    assert.equal(await details.locator('pre').innerText(),rejected);
+    assert.equal(calls.filter(call=>call.path==='/api/run').length,0,'Viewing a failure never retries it');
+  }
   await page.evaluate(()=>showRequest('saved-1'));await page.waitForFunction(()=>!ticketsLoading);
   await page.locator('#query').fill('Unsent operator wording.');
   const before=await page.locator('#ticket-history-label').textContent();

@@ -162,7 +162,7 @@ class NotesStartupRecoveryTests(unittest.TestCase):
             self.assertEqual(status,200,repaired)
             self.assertEqual(model.call_count,1)
             self.assertEqual(model.call_args.args[0],self.query)
-            self.assertEqual(model.call_args.kwargs['ready_mcp'],'opshub')
+            self.assertEqual(model.call_args.kwargs['ready_mcp'],'opendoor-opshub')
             status,rejected=post({**next_payload,'request_id':'duplicate'})
             self.assertEqual(status,400,rejected)
             self.assertEqual(model.call_count,1)

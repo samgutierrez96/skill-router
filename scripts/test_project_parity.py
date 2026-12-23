@@ -71,7 +71,7 @@ class ProjectParityTests(unittest.TestCase):
             with self.subTest(query=query), patch.object(server,'run_owned_project',
                     return_value={'status':'finished','result':'Synthetic draft'}) as native:
                 server.execute_with_codex(query,'xa-notes',query=query)
-                self.assertEqual(native.call_args.kwargs.get('ready_mcp'), 'opshub' if required else None)
+                self.assertEqual(native.call_args.kwargs.get('ready_mcp'), 'opendoor-opshub' if required else None)
                 self.assertEqual(native.call_args.kwargs.get('reasoning_effort'), 'low')
 
     def test_unrecognized_dictation_defaults_to_xa_note(self):
@@ -96,6 +96,12 @@ class ProjectParityTests(unittest.TestCase):
         channel = re.search(r'^- `#ext-showami-opendoor-support`([^\n]*)', runtime, re.M)
         self.assertIsNotNone(channel)
         self.assertIn(channel_id, channel[1])
+        directory = server.owning_source_catalog().escalation_destinations()
+        choices = directory['destinations']
+        self.assertEqual(choices.count('#ext-showami-opendoor-support'), 1)
+        self.assertEqual(directory['channel_labels'][channel_id], '#ext-showami-opendoor-support')
+        self.assertEqual(directory['ticket_forms']['#ext-showami-opendoor-support']['fields'],
+                         ['Property Address', 'Request Details'])
         skill = server.read_skill(next(row for row in server.load_registry() if row['id'] == 'xa-quick-slack'))
         self.assertEqual(skill['hash'], server.hashlib.sha256(runtime.encode()).hexdigest()[:12])
 

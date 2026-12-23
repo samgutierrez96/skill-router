@@ -50,8 +50,8 @@ try{
       assert.equal(await page.locator('.profile-snapshot-row').count(),count,'Every supplied record is retained, independently of answer count');
       assert.deepEqual(await page.locator('.profile-snapshot-row strong').allTextContents(),people.slice(0,count).map(p=>p.name));
       assert.deepEqual(await page.locator('.profile-snapshot-row a').evaluateAll(nodes=>nodes.map(n=>n.href)),people.slice(0,count).map(p=>p.url));
-      assert.deepEqual(await page.locator('.profile-snapshot-row [data-contact="email"] dd').allTextContents(),people.slice(0,count).map(p=>p.email||'Not supplied'));
-      assert.deepEqual(await page.locator('.profile-snapshot-row [data-contact="phone"] dd').allTextContents(),people.slice(0,count).map(p=>p.phone||'Not supplied'));
+      assert.deepEqual(await page.locator('.profile-snapshot-row [data-contact="email"] dd').allTextContents(),people.slice(0,count).map(p=>p.email||'no email saved'));
+      assert.deepEqual(await page.locator('.profile-snapshot-row [data-contact="phone"] dd').allTextContents(),people.slice(0,count).map(p=>p.phone||'no phone returned'));
       assert.equal(await page.locator('.profile-snapshot-role').first().textContent(),'Caller');
       assert.match(await page.locator('.profile-snapshot-row').nth(0).innerText(),/no email saved/);
       assert.match(await page.locator('.profile-snapshot-row').nth(3).innerText(),/no phone returned/);
@@ -80,6 +80,50 @@ try{
     const stale=await page.getByRole('button',{name:'None belong to the caller',exact:true}).elementHandle();
     await page.evaluate(()=>chooseWorkspace('auto'));await stale.evaluate(node=>node.click());
     assert.equal(calls.some(call=>call.path==='/api/run'),false,'Detached or incomplete answers never execute an action');
+  }
+  // The number of results and the number of offered contacts are independent.
+  // Exercise sizes far past the old limits, with and without record links.
+  for (const [count,offers,linked] of [[51,2,true],[137,11,false],[101,101,true],[1001,2,true]]) {
+    const emails=Array.from({length:count},(_,i)=>'agent'+i+'@example.invalid');
+    const records=emails.map((email,i)=>{
+      const name=linked?'[Alex Example](https://opshub.example.invalid/customers/large-'+i+')':'Alex Example';
+      return '- '+name+': '+(i>=count-offers?email:'Unconfirmed placeholder email.');
+    });
+    const choices=emails.slice(-offers).reverse();
+    const ask='Which primary email should I keep?\n- '+choices.join('\n- ');
+    const status='The escalation and note are pending.';
+    const result=['**Profile comparison**',count.toLocaleString('en-US')+' profiles share 202-555-0101:',records.join('\n'),ask,status].join('\n\n');
+    const data={route:'xa-quick-slack',status:'partial',workflow_id:'synthetic-large',workflow:{stage:'needs_input',question:ask},result};
+    runs=[{id:'large',route:data.route,state:'finished',createdAt:10,updatedAt:20,query:'Synthetic comparison',data}];
+    await page.setViewportSize({width:count===137?390:1440,height:900});
+    await page.goto(origin);
+    await page.waitForFunction(()=>requestRuns().has('large'));
+    await page.evaluate(()=>{document.documentElement.dataset.theme='dark';showRequest('large')});
+    const cards=page.locator('.profile-snapshot-row'),buttons=page.locator('#workflow-buttons > button');
+    assert.equal(await cards.count(),count,'Complete list at '+count);
+    assert.equal(await page.locator('.profile-snapshot-count').innerText(),count+' profiles');
+    assert.deepEqual(await buttons.allTextContents(),choices);
+    assert.deepEqual((await cards.locator('[data-contact=email] dd').allTextContents()).slice(0,offers),choices);
+    assert.equal(await cards.last().locator('.profile-snapshot-badge').textContent(),String(count));
+    assert.equal(await cards.last().locator('[data-contact=phone] dd').textContent(),'202-555-0101');
+    assert.equal(await page.locator('[data-workflow-blocker] pre').innerText(),status);
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+    if(count===51){
+      const path=await artifactPath('long-comparison.png');
+      await page.locator('.profile-snapshot').evaluate(node=>node.scrollIntoView({block:'start'}));
+      await page.screenshot({path});console.log('Preview: '+path);
+    }
+    await page.locator('.profile-jump').click();
+    await page.waitForFunction(()=>document.activeElement.id==='workflow-question');
+    assert.ok(await page.locator('#workflow-question').evaluate(n=>n.getBoundingClientRect().bottom<=innerHeight));
+    await cards.last().scrollIntoViewIfNeeded();
+    assert.ok(await cards.last().isVisible());
+    assert.equal(await page.locator('#workflow-buttons [aria-pressed=true]').count(),0);
+    assert.equal(await page.locator('.plain-response-text').textContent(),result);
+    await page.evaluate(data=>displayRunResult(data,1),data);
+    assert.equal(await cards.count(),count);
+    assert.deepEqual(await buttons.allTextContents(),choices);
+    assert.equal(calls.some(c=>c.path==='/api/run'),false);
   }
   // A rejected partial record group still exposes readable safe links, never
   // a gigantic raw URL. Unsafe/suffixed references must not be partially linked.

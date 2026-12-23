@@ -616,6 +616,35 @@ try {
     complete();
     await page.waitForFunction(() => !runInFlight);
   }
+  // Caller lookup is not a primary-email decision. An old combined question
+  // must not silently submit just the email half of the operator's answer.
+  for (const [question,labels,answer] of [
+    ['Not posted. No matching customer found by phone. What’s the agent’s name or email?',
+      ['No name or email available','Enter caller details'],'No name or email is available for this caller.'],
+    ['What’s the caller’s name or OpsHub customer page link? No email is required.',
+      ['Recheck caller phone','Enter OpsHub customer link'],'Recheck caller phone'],
+  ]) {
+    const before=calls.length;
+    await page.evaluate(question=>{
+      chooseWorkspace('xa-notes');
+      notesChat={id:'synthetic-notes',call_id:'lookup-call',ready:true,needs_input:true};
+      displayRunResult({route:'xa-notes',status:'finished',notes_chat:notesChat,needs_input:true,
+        input_question:question,task_post_requested:true,result:question},1);
+    },question);
+    assert.deepEqual(await page.locator('#workflow-buttons button').allTextContents(),labels);
+    assert.equal(await page.locator('#workflow-panel').getAttribute('data-contact-review'),'lookup');
+    assert.doesNotMatch(await page.locator('#workflow-panel').innerText(),/primary email|agent’s name|profile review/i);
+    assert.equal(await page.locator('#workflow-reply').isVisible(),false);
+    await page.getByRole('button',{name:labels[1],exact:true}).click();
+    assert.equal(await page.locator('#workflow-reply').evaluate(el=>el===document.activeElement),true);
+    assert.equal(calls.length,before);
+    await page.getByRole('button',{name:labels[0],exact:true}).click();
+    await page.waitForFunction(()=>runInFlight);
+    assert.equal(calls.length,before+1);
+    assert.equal(calls.at(-1).query,answer);
+    assert.deepEqual(calls.at(-1).notes_chat_context,{id:'synthetic-notes',call_id:'lookup-call',action:'follow_up'});
+    complete();await page.waitForFunction(()=>!runInFlight);
+  }
   // All three continuation types have a button even for an unknown phrasing.
   for (const mode of ['notes','task','escalation']) {
     const before = calls.length;
@@ -635,7 +664,12 @@ try {
     assert.deepEqual(await page.locator('#workflow-buttons button').allTextContents(),['Answer question']);
     assert.equal(await page.locator('#workflow-reply').isVisible(),true,'Pending questions always allow a typed answer');
     const entryHandle = await page.getByRole('button',{name:'Answer question',exact:true}).elementHandle();
+    await page.locator('#workflow-reply').fill('Keep this draft');
+    const priorHeight = (await page.locator('#workflow-reply').boundingBox()).height;
     await page.getByRole('button',{name:'Answer question',exact:true}).click();
+    assert.equal(await entryHandle.isVisible(),false);
+    assert.ok((await page.locator('#workflow-reply').boundingBox()).height>priorHeight);
+    assert.equal(await page.locator('#workflow-reply').inputValue(),'Keep this draft');
     assert.equal(await page.locator('#workflow-reply').isVisible(),true);
     assert.equal(await page.locator('#workflow-reply').evaluate(el => el === document.activeElement),true);
     assert.equal(calls.length,before,'Opening answer entry never submits');
