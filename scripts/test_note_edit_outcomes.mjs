@@ -98,11 +98,28 @@ try{
   const slots='Which displayed appointment belongs to this call?\n- December 9 at 10:30 AM MST\n- December 10 at 2 PM MST';
   await page.evaluate(value=>displayRunResult(value),{...pending,result:slots,input_question:slots});
   assert.deepEqual(await page.locator('#workflow-buttons button').allTextContents(),['December 9 at 10:30 AM MST','December 10 at 2 PM MST']);
+  const review={...data,preflight_error:'update_preview',needs_input:true,
+    edit_review:{current:original.data.result.slice(4,-4),note_id:receipt.note_id,customer_url:receipt.customer_url},
+    input_question:'Apply this edit to the original note within 10 minutes?\n- Confirm this edit\n- Cancel this edit',
+    note_correction:{state:'not_submitted',posted:false,message:'Review the proposed change.'}};
+  await page.evaluate(value=>{requestRuns().get('edit').data=value;displayRunResult(value);},review);
+  assert.deepEqual(await page.locator('#workflow-buttons button').allTextContents(),['Confirm this edit','Cancel this edit']);
+  assert.match(await page.locator('#output .draft-update-status pre').innerText(),/Agent requested access/);
+  assert.match(await page.locator('#output .copy-card pre').innerText(),/Buyer requested access/);
+  assert.match(await page.locator('#note-correction-status').innerText(),/Review edit/);
   await page.evaluate(value=>{requestRuns().get('edit').data=value;renderNotesChat();renderRequestActivity();displayRunResult(value);},data);
   await page.setViewportSize({width:390,height:844});
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
   const screenshot=await artifactPath('note-edit-unconfirmed.png');await page.screenshot({path:screenshot});
   assert.equal(calls.some(call=>['/api/run','/api/notes-chat/prepare','/api/apply-correction'].includes(call.path)),false);
+  await page.evaluate(value=>{requestRuns().get('edit').data=value;showRequest('edit');},review);
+  const sent=page.waitForRequest(req=>new URL(req.url()).pathname==='/api/run',{timeout:4000});
+  await page.getByRole('button',{name:'Confirm this edit',exact:true}).click({timeout:4000});
+  const payload=(await sent).postDataJSON();
+  assert.equal(payload.query,'Confirm this edit');
+  assert.equal(payload.chat_binding.request_id,'edit');
+  assert.equal(payload.notes_chat_context.call_id,call.call_id);
+  assert.equal(payload.notes_chat_context.action,'follow_up');
   assert.deepEqual(errors,[]);
   console.log('PASS: edit draft/blocked/unconfirmed/unchanged/saved states, no historical green check, independent caller/unsent text, themes/narrow view and zero writes.');
   console.log('Synthetic preview: '+screenshot);

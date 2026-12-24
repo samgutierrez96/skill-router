@@ -44,6 +44,21 @@ try {
     await page.waitForFunction(id=>requestRuns().has(id)&&workflowResumeAvailable,row.id);
     await page.evaluate(id=>showRequest(id),row.id);
   };
+  {
+    const row={...rowFor('xa-notes'),state:'error',query:'Continue merge and note',
+      data:{route:'xa-notes',status:'error',notes_chat:call,
+        message:'The saved-call session owner could not be verified. No state was overwritten.'}};
+    await open(row);
+    assert.equal(calls.length,0);
+    assert.equal(await page.locator('#retry-request').isVisible(),false);
+    assert.match(await page.locator('#recovery-message').textContent(),/Resume checks the original call/);
+    assert.match(await page.locator('[data-workflow-blocker]').textContent(),/Saved call interrupted/);
+    await page.getByRole('button',{name:'Resume',exact:true}).click();
+    await page.waitForFunction(()=>runInFlight);
+    assert.equal(calls.length,1);
+    assert.deepEqual(calls[0].workflow_resume,{request_id:row.id,updated_at:row.updatedAt});
+    complete();await page.waitForFunction(()=>!runInFlight);
+  }
   for(const route of ['xa-notes','xa-admin-account-merge','agent-verification','xa-quick-slack']) {
     const row=rowFor(route),before=calls.length;
     await open(row);

@@ -582,9 +582,19 @@ def without_action_handoff_reminders(text):
     return '\n'.join(lines)
 
 
+def assignment_status(text):
+    """An outstanding correction is not a request for a phone number."""
+    return bool(re.fullmatch(
+        r'(?:only )?(?:the|a|an|your) (?:(?:incorrect|wrong|invalid|mistaken) )?'
+        r'(?:phone(?: number)?|contact|number) (?:mis)?assignment '
+        r'(?:remains|is still) unresolved[.!]?', text.replace('**', '').strip(), re.I))
+
+
 def retained_question(text, context=''):
     """Repair known non-answer handoffs without discarding structured choices."""
     cleaned = without_manual_form_reminders(text, context or text).strip()
+    if assignment_status(cleaned):
+        return ''
     answerable = without_action_handoff_reminders(cleaned)
     return native_question(answerable) if answerable != cleaned else cleaned
 
@@ -852,6 +862,8 @@ def unresolved_requirement(text):
                r'[^\n.!?]{2,160}?[ \t]+(?:remains?|is still|are still)[ \t]+unresolved[.!]?)')
     for match in re.finditer(pattern, outside, re.I):
         sentence = match[1].strip()
+        if assignment_status(sentence):
+            continue
         field = re.search(r'\b(?:inputs?|details?|facts?|reference|link|permalink|identifier|identity|'
                           r'name|email|address|phone|date|time|window|zone|thread|choice|selection|'
                           r'recipient|assignee|contact|caller)\b', sentence, re.I)
@@ -1580,7 +1592,7 @@ class Workflows:
                 blockers = result.get("blockers", [])
                 if "slack_channel_restricted" in blockers or state.get("blocker_code") == "mcp_externally_shared_channel_restricted":
                     state.update(stage="integration_blocked", blocker_code="mcp_externally_shared_channel_restricted",
-                        message="The Slack connector rejected this send as externally shared. This is a connector restriction, not a missing authorization or channel membership issue. Joining will not clear this error. Create an unsent draft, send it manually, then post the OpsHub note with the actual Slack URL.", question="")
+                        message="The Slack connector blocked this send because it treated the channel as externally shared. Send the draft manually in Slack, then click Post it to verify the message and post the OpsHub note.", question="")
                 elif "approval_rejected" in blockers or state.get("blocker_code") == "approval_rejected" or state.get("stage") == "approval_blocked":
                     state.update(stage="approval_blocked", blocker_code="approval_rejected",
                         message="Automatic approval review rejected the Slack send. It was not bypassed. Review the stated reason below; use the supported draft path while sending is blocked.", question="")

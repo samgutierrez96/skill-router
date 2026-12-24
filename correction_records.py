@@ -12,10 +12,16 @@ from zendesk_review import ReviewUnavailable, decode_result
 
 
 OPERATIONS = {
+    'ListFlipsForAddress': 'addressId',
+    'GetAssessmentSteps': 'flipToken',
     'GetAssessmentHandoffTasks': 'flipToken',
+    'SearchAcqTasks': 'offerId',
+    'GetTaskHandoffAndTiming': 'taskId',
     'GetAssessmentSlots': 'offerId',
     'GetAcqOfferByFlipToken': 'flipToken',
 }
+IDENTIFIER_FIELDS = {'addressId':'address_token', 'flipToken':'flip_token',
+                     'offerId':'offer_id', 'taskId':'task_id'}
 STRING = {'type': 'string'}
 
 
@@ -25,8 +31,8 @@ def schema(properties, required):
 
 CATALOG = {
     'opshub.get_property': schema({'address_token': STRING}, ['address_token']),
-    'opshub.get_customer_profile': schema(
-        {'address_token': STRING, 'customer_uuid': STRING}, []),
+    'opshub.get_customer_profile': {'anyOf': [schema({field:STRING}, [field])
+        for field in ('address_token','customer_uuid')]},
     'opshub.get_assessment_visits': schema(
         {'address_token': STRING, 'flip_token': STRING}, ['address_token', 'flip_token']),
     'opshub.call_operation': {'anyOf': [schema({
@@ -72,7 +78,7 @@ atexit.register(client.close)
 
 
 def bindings(scope, evidence):
-    values = {'address_token': set(), 'customer_uuid': set(), 'flip_token': set(), 'offer_id': set()}
+    values = {key:set() for key in ('address_token','customer_uuid','flip_token','offer_id','task_id')}
     # Instructions and search hits never establish the initial case binding.
     retained = {key: value for key, value in scope.items() if key in {
         'selected_draft', 'prior_operator_requests', 'retained_receipts'}}
@@ -84,7 +90,8 @@ def bindings(scope, evidence):
     aliases = {'addressToken': 'address_token', 'address_token': 'address_token',
         'customerUuid': 'customer_uuid', 'customer_uuid': 'customer_uuid',
         'flipToken': 'flip_token', 'flip_token': 'flip_token', 'leadToken': 'flip_token',
-        'lead_token': 'flip_token', 'offerId': 'offer_id', 'offer_id': 'offer_id'}
+        'lead_token': 'flip_token', 'offerId': 'offer_id', 'offer_id': 'offer_id',
+        'latestOfferId':'offer_id'}
 
     def visit(value, parent=''):
         if isinstance(value, dict):
@@ -104,7 +111,26 @@ def bindings(scope, evidence):
     for row in evidence:
         # Only a successfully scoped OpsHub read can extend record provenance.
         if row.get('tool') in CATALOG and row.get('read_only') is True:
-            visit(row.get('content'))
+            data = row.get('content')
+            if row.get('operation') == 'ListFlipsForAddress':
+                for flip in data['rows']:
+                    if (flip.get('hasQualifiedAcquisitionLead') is True
+                            and flip['property']['addressId'] in values['address_token']):
+                        values['flip_token'].add(flip['id'])
+                continue
+            if row.get('operation') == 'SearchAcqTasks':
+                for task in data['tasksV1']['search']['tasks']:
+                    if task.get('handoff') or task.get('assessmentHandoff'):
+                        values['task_id'].add(task['id'])
+                continue
+            if row.get('operation') in ('GetAssessmentSteps','GetAssessmentHandoffTasks',
+                                        'opshub.get_assessment_visits'):
+                steps = (data.get('odProtosAbraV0ServicesAssessment') or {}).get('assessmentSteps') or {}
+                for step in steps.get('steps') or []:
+                    if (step.get('handoffId') or step.get('showamiHandoff')) and step.get('taskId'):
+                        values['task_id'].add(step['taskId'])
+                continue
+            visit(data)
     return values
 
 
@@ -115,7 +141,7 @@ def read(name, arguments, *, scope, evidence, reader=None):
         raise ValueError('The original property is not verified. No record lookup was made.')
     if name == 'opshub.call_operation':
         field = OPERATIONS[arguments['operation_name']]
-        identifiers = {'flip_token' if field == 'flipToken' else 'offer_id': arguments['variables'][field]}
+        identifiers = {IDENTIFIER_FIELDS[field]: arguments['variables'][field]}
     else:
         identifiers = arguments
     if any(value not in known[key] for key, value in identifiers.items()):
@@ -127,4 +153,12 @@ def read(name, arguments, *, scope, evidence, reader=None):
     if (not isinstance(data, dict) or len(json.dumps(data)) > 60000
             or any(data.get(key) for key in ('errors', 'error', '_error', '_dry_run', 'dry_run', 'gate', 'isError'))):
         raise ValueError('OpsHub did not return usable correction evidence. No edit was submitted.')
-    return {'tool': name, 'read_only': True, 'content': data}
+    operation = arguments.get('operation_name',name)
+    if operation == 'GetTaskHandoffAndTiming':
+        try:
+            task = data['tasksV1']['getTask']['task']
+            if not isinstance(task,dict) or task.get('id', identifiers['task_id']) != identifiers['task_id']:
+                raise ValueError('The timing response does not match the requested task. No edit was submitted.')
+        except (TypeError,KeyError):
+            raise ValueError('The requested task timing could not be verified. No edit was submitted.') from None
+    return {'tool': name, 'operation':operation, 'read_only': True, 'content': data}

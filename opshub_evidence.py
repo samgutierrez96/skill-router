@@ -1,5 +1,6 @@
 """Adapt verified hosted MCP envelopes for existing evidence readers. No tool calls."""
 import json
+import note_receipts
 
 HOSTED = 'opendoor-opshub'
 MUTATIONS = {'create-customer-note': 'CreateCustomerNote',
@@ -38,6 +39,11 @@ def _payload(item):
     return None if _failed(data) else data
 
 
+def _matches_created_note(note, variables):
+    return (all(key not in note or note[key] == variables[key] for key in ('contextType', 'contextIdentifier'))
+            and ('body' not in note or note_receipts.matches_echo(variables['body'], note['body'])))
+
+
 def for_readers(item):
     """Project only exact known operations. Preserve real transport names in traces."""
     if item.get('server') != HOSTED:
@@ -51,7 +57,7 @@ def for_readers(item):
         # Keep the target even on failure so partial multi-contact posts stay pending.
         variables = {key: args.get(key) for key in ('contextType', 'contextIdentifier', 'body')}
         operation = 'CreateCustomerNote'
-        if data and not any(k in data and data[k] != v for k, v in variables.items()):
+        if data and _matches_created_note(data, variables):
             data = {'notes': {'createNote': {'note': {'id': data.get('id')}}}}
         else:
             data = None
@@ -80,7 +86,7 @@ def for_readers(item):
             notes = data.get('notes') if data else None
             create = notes.get('createNote') if not _failed(notes) else None
             note = create.get('note') if not _failed(create) else None
-            if _failed(note) or any(k in note and note[k] != v for k, v in variables.items()):
+            if _failed(note) or not _matches_created_note(note, variables):
                 data = None
     else:
         return item

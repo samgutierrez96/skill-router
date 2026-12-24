@@ -1,5 +1,6 @@
 // Synthetic retained-workflow UI checks; no live browser session or customer writes.
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import {createServer} from 'node:http';
 import {readFile} from 'node:fs/promises';
 import {createRequire} from 'node:module';
@@ -190,6 +191,53 @@ try {
   });
   assert.equal(status[0][0],'Outcome not confirmed');
   assert.deepEqual(status[1],['Fixed · Already verified after merge',false,[]]);
+  const syntheticNote = (note_id,body) => {
+    const note = {note_id,body,body_sha256:createHash('sha256').update(body).digest('hex'),
+      customer_url:'https://opshub.apps.opendoor.com/customers/synthetic-agent'};
+    return {note_receipts:[note],escalation_evidence:{posted_notes:[note],observed_notes:[note],note_targets:[note]}};
+  };
+  const caption = '**Case: Closed | Home access: Deny | Agent: Denied | Confidence: 48/100**';
+  const ask = 'What did you advise the agent during the call?';
+  const start = {...pending,task_workflow_id:'two-notes',input_question:ask,
+    ...syntheticNote('identity','Customer Type: Agent\nFinal HAS: Deny\nIDV Passed: N\nVerified via:\nRed Flags: Contact mismatch.\nNotes:'),
+    result:caption+'\n\nReason: Contact mismatch.\n\n- IDV note: Posted and verified.\n- XA note: Pending.\n\n'+ask};
+  const end = {...pending,task_workflow_id:'two-notes',needs_input:false,status:'finished',input_question:'',
+    ...syntheticNote('call',note.split('\n').slice(1,-1).join('\n')),
+    result:caption+'\n\n- IDV note: Posted and verified.\n- XA note: Posted and verified, including the access guidance.\n\nThe final browser checkpoint was unavailable. Both notes were independently confirmed in OpsHub.'};
+  const display = (data,id,at)=>page.evaluate(({data,id,at})=>{
+    requestRuns().set(id,{id,route:data.route,query:'Synthetic verification',state:'finished',
+      createdAt:at,updatedAt:at,workflowId:'task:'+data.task_workflow_id,data});
+    showRequest(id);
+  },{data,id,at});
+  const beforeNotes = calls.length;
+  for (const width of [390,1440]) {
+    await page.setViewportSize({width,height:900});
+    await display(start,'review-note',1000);
+    const panel = page.locator('#workflow-panel');
+    assert.equal(await panel.locator('[data-free-answer]').count(),0);
+    assert.equal(await panel.locator('#workflow-reply').isVisible(),true);
+    assert.match(await panel.locator('#workflow-reply').getAttribute('placeholder'),/Start typing the call details/);
+    assert.match(await panel.innerText(),/Post-call note pending/);
+    assert.doesNotMatch(await panel.innerText(),/posting not confirmed|Answer question|\*\*/);
+    assert.deepEqual(await panel.locator('.verification-receipt').allTextContents(),['✓ IDV note posted']);
+    await display(end,'call-note',2000);
+    const outcome=page.locator('[data-verification-summary]');
+    assert.deepEqual(await outcome.locator('.verification-receipt').allTextContents(),
+      ['✓ IDV note posted','✓ OpsHub post-call note posted']);
+    assert.match(await outcome.innerText(),/Home access: Deny · Agent: Denied/);
+    assert.match(await outcome.innerText(),/access guidance/);
+    assert.doesNotMatch(await page.locator('#output').innerText(),/\*\*|checkpoint|XA note:/);
+    assert.equal(await page.locator('#output .plain-response-text').textContent(),end.result);
+  }
+  assert.equal(calls.length,beforeNotes,'Opening a saved question or completion is read-only');
+  await display(start,'review-note',1000);
+  await page.locator('#workflow-reply').fill('Synthetic call details');
+  await page.locator('#workflow-continue').click();
+  await page.waitForFunction(()=>runInFlight);
+  assert.equal(calls.length,beforeNotes+1);
+  assert.equal(calls.at(-1).task_workflow_id,'two-notes');
+  assert.equal(calls.at(-1).query,'Synthetic call details');
+  finish();await page.waitForFunction(()=>!runInFlight);
   assert.deepEqual(errors,[]);
   console.log('PASS: Compact Allow/Deny/Leave unchanged choices retain workflow identity, reject duplicate/stale actions, and keep optional text collapsed. Blockers remain non-operational.');
 } finally {await browser.close();await new Promise(resolve => server.close(resolve));}

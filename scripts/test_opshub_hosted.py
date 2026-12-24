@@ -68,6 +68,24 @@ class HostedEvidenceTests(unittest.TestCase):
         self.assertFalse(value['note_receipts'])
         self.assertEqual(len(value['escalation_evidence']['note_targets']),1)
 
+    def test_only_an_exact_thread_query_echo_can_differ_from_the_request(self):
+        url = 'https://example.enterprise.slack.com/archives/CTEST/p1234567890123456?thread_ts=1234567800.000001&cid=CTEST'
+        body = 'R&D\nFollow Up Link: '+url+'\n\nhttps://example.invalid/?a=1&b=2'
+        args = {**self.args,'body':body}
+        encoded = body.replace('&cid=', '&amp;cid=')
+        baseline = parsed('flip_note_add',args,{'id':'one','body':body})
+        for text in (body,encoded):
+            result = parsed('flip_note_add',args,{'id':'one','body':text})
+            self.assertEqual(result['note_receipts'],baseline['note_receipts'])
+            self.assertEqual(result['note_bodies'][0]['body'],body)
+        for other in (encoded.replace('CTEST','COTHER'),encoded.replace('000001','000002'),
+                      encoded.replace('R&D','R&amp;D'), encoded.replace('&b=','&amp;b='),
+                      encoded.replace('&amp;', '&amp;amp;'), encoded.replace('&amp;', '&#38;'),
+                      encoded.split('&amp;')[0], encoded+' changed'):
+            self.assertFalse(parsed('flip_note_add',args,{'id':'one','body':other})['note_receipts'])
+        for changes in ({'contextIdentifier':'other'}, {'contextType':'WEB_FLIP'}, {'preview':True}):
+            self.assertFalse(parsed('flip_note_add',args,{'id':'one','body':encoded,**changes})['note_receipts'])
+
     def test_untrusted_or_mismatched_results(self):
         for kwargs in ({'server':'other'}, {'environment':'staging'}, {'preview':True},
                        {'errors':['denied']}, {'truncated':True}):

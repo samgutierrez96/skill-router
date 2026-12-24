@@ -6,6 +6,7 @@ from unittest.mock import Mock, patch
 
 import correction_evidence as evidence
 import correction_records as records
+import hosted_opshub
 import note_receipts
 import server
 import test_notes_corrections as fixtures
@@ -26,13 +27,78 @@ def operation(name, **variables):
 
 
 class RecordTests(unittest.TestCase):
+    def test_official_readiness_and_scoped_assessment_timing_without_a_model_or_customer(self):
+        client = records.RecordReadClient()
+        self.addCleanup(client.close)
+        calls = []
+        def rpc(method, params, **kwargs):
+            if method == 'thread/start':
+                self.assertTrue(params['ephemeral'])
+                self.assertEqual(params['sandbox'],'read-only')
+                return {'thread':{'id':'fixture'}}
+            if method == 'mcpServerStatus/list':
+                return {'data':[dict(name='opendoor-opshub',runtimeStatus='connected',
+                                     tools={'opshub_execute_action':{}})]}
+            self.assertEqual(method,'mcpServer/tool/call')
+            self.assertEqual(params['tool'],'opshub_execute_action')
+            action = params['arguments']['id']
+            calls.append(action)
+            if action == 'search-acq-tasks':
+                filters = params['arguments']['variables']['searchFilters']
+                self.assertEqual(filters,[{'sources':[{'type':'OFFER','id':'current-offer'}],
+                    'sorting':{'primarySortingRule':{'field':'RESOLUTION_SLA','direction':'ASCENDING'}}}])
+            data = {
+                'list-flips-for-address':{'property':{'id':'synthetic-property','flips':{
+                    'nodes':[dict(id='wrong',hasQualifiedAcquisitionLead=False),
+                             dict(id='correct',hasQualifiedAcquisitionLead=True)],
+                    'pageInfo':{'hasNextPage':False}}}},
+                'get-acq-offer-by-flip-token':{'sellDirect':{'getLead':{'lead':{
+                    'latestOffer':{'id':'current-offer'},'token':'[redacted]'}}}},
+                'search-acq-tasks':{'tasksV1':{'search':{'tasks':[
+                    {'id':'scheduled-task','handoff':{'id':'handoff'},
+                     'sources':[{'type':'OFFER','id':'current-offer'}]},
+                    {'id':'not-a-handoff','sources':[{'type':'OFFER','id':'current-offer'}]}],
+                    'paginationResponse':{'hasNextPage':False}}}},
+                'get-assessment-steps':{'odProtosAbraV0ServicesAssessment':{'assessmentSteps':{'steps':[
+                    {'taskId':'scheduled-task','handoffId':'handoff','showamiHandoff':{'status':'PENDING'}}]}}},
+                'get-task-handoff-and-timing':{'tasksV1':{'getTask':{'task':{'id':'scheduled-task',
+                    'status':'PENDING','taskTiming':{'scheduledStart':'2026-12-02T18:00:00Z'}}}}}
+            }[action]
+            value = dict(tool=params['tool'],environment='production',data=data)
+            return {'content':[{'type':'text','text':json.dumps(value)}]}
+        reads=[]
+        def get(name, **variables):
+            reads.append(records.read('opshub.call_operation',dict(operation_name=name,variables=variables),
+                                      scope=SCOPE,evidence=reads,reader=client.call))
+        # Leave the real readiness method in place, including its required keyword arguments.
+        with patch.object(hosted_opshub.shutil,'which',return_value='fixture'), \
+             patch.object(hosted_opshub.app_server.AppServer,'ensure_started',return_value=True), \
+             patch.object(hosted_opshub.app_server.AppServer,'call',side_effect=rpc):
+            get('ListFlipsForAddress',addressId='synthetic-property')
+            with self.assertRaises(ValueError):
+                get('GetAssessmentSteps',flipToken='wrong')
+            get('GetAcqOfferByFlipToken',flipToken='correct')
+            with self.assertRaises(ValueError):
+                get('SearchAcqTasks',offerId='other-offer')
+            get('SearchAcqTasks',offerId='current-offer')
+            for task in ('handoff','another-task','not-a-handoff'):
+                with self.assertRaises(ValueError):
+                    get('GetTaskHandoffAndTiming',taskId=task)
+            get('GetTaskHandoffAndTiming',taskId='scheduled-task')
+            get('GetAssessmentSteps',flipToken='correct')
+        self.assertEqual(calls,['list-flips-for-address','get-acq-offer-by-flip-token',
+            'search-acq-tasks','get-task-handoff-and-timing','get-assessment-steps'])
+        self.assertIn('scheduledStart',json.dumps(reads[-2]))
+        self.assertIn('showamiHandoff',json.dumps(reads[-1]))
+
     def test_closed_transport_rejects_mutations_and_extra_fields_before_connection(self):
         client = records.RecordReadClient()
         with patch.object(client, '_start') as start:
             for name, args in [('whoami', {}), ('call_operation', {'operation_name':'UpdateCustomerNote', 'variables':{}}),
                     ('call_operation', {'operation_name':'GetAssessmentSlots', 'variables':{'offerId':'offer','calendarType':'IPW'}}),
                     ('get_property', {'address_token':'property','full':True}),
-                    ('get_customer_profile', {}), ('get_property', {'address_token':None})]:
+                    ('get_customer_profile', {}), ('get_property', {'address_token':None}),
+                    ('get_customer_profile', {'address_token':'one','customer_uuid':'two'})]:
                 with self.subTest(name=name, args=args), self.assertRaises(ValueError):
                     client.call(name, args)
             start.assert_not_called()

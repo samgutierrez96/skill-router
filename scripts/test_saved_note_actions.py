@@ -63,10 +63,12 @@ class SavedNotes(unittest.TestCase):
     def call(self, server_name, tool, args):
         if server_name!='opendoor-opshub':
             raise AssertionError()
-        op = args['id']
+        op = args.get('id')
         name = 'DeleteCustomerNote' if op=='delete-customer-note' else 'UpdateCustomerNote'
         if tool=='opshub_execute_action' and op=='get-current-human':
-            data={'webHuman':{'getCurrentHuman':{'human':{'token':self.operator}}}}
+            data={'webHuman':{'getCurrentHuman':{'human':{'token':self.operator,'email':'fixture@opendoor.com'}}}}
+        elif tool=='opshub_whoami':
+            data={'authenticated':True,'email':'fixture@opendoor.com'}
         elif tool=='opshub_execute_action' and op=='search-acq-notes':
             rows=[self.row] if self.row else []
             missing = self.missing is True or self.missing == 'after' and bool(self.writes)
@@ -100,7 +102,7 @@ class SavedNotes(unittest.TestCase):
         h.finish(p['request_id'],result)
         return result
 
-    def test_http_bound_preview_only_and_no_fallthrough(self):
+    def http_fixture(self):
         from test_support import isolate_app_state
         isolate_app_state(self)
         self.enter(patch.object(server,'_chat_history',self.history))
@@ -109,8 +111,8 @@ class SavedNotes(unittest.TestCase):
         threading.Thread(target=httpd.serve_forever,daemon=True).start()
         self.addCleanup(httpd.server_close)
         self.addCleanup(httpd.shutdown)
-        def request(text):
-            previous=list(self.history.items.values())[-1]
+        def request(text, anchor=None):
+            previous=anchor or list(self.history.items.values())[-1]
             binding=dict(request_id=previous['id'],original_workflow_id='notes:call')
             data=dict(query=text,workflow_route='xa-notes',notes_chat_enabled=True,
                       request_id='op-'+str(len(self.history.items)),chat_binding=binding,
@@ -121,12 +123,53 @@ class SavedNotes(unittest.TestCase):
                 return json.loads(connection.getresponse().read().splitlines()[-1])['data']
             finally:
                 connection.close()
+        return request,dispatch
+
+    def test_http_bound_preview_only_and_no_fallthrough(self):
+        request,dispatch = self.http_fixture()
         self.assertTrue(request('Delete the posted OpsHub note')['needs_input'])
         self.assertEqual(request('Post it')['note_action'],'not_submitted')
         self.assertFalse(self.writes)
         self.assertTrue(request('Delete the posted OpsHub note')['needs_input'])
         self.assertEqual(request('Confirm note deletion')['note_action'],'deleted')
         self.assertEqual(len(self.writes),1)
+        dispatch.assert_not_called()
+
+    def test_correction_preview_cancel_then_confirm_after_switch_never_appends(self):
+        request,dispatch = self.http_fixture()
+        self.operator = '[redacted]'
+        current = BODY.replace('\n','\n\n')
+        self.row['body'] = current
+        receipt = dict(RECEIPT,body_sha256=note_receipts.body_hash(current))
+        self.history.items['origin']['data'].update(result='```\n'+current+'\n```',
+            post_receipt=receipt,note_receipts=[receipt])
+        revised = current.replace('Called Monday.', 'Scheduled a walkthrough for December 2, 2026, at noon CT.')
+        draft = self.enter(patch.object(server.correction_evidence,'complete',return_value={
+            'status':'finished','result':'```\n'+revised+'\n```',
+            'draft_evidence':{'kind':'record','status':'checked','read_only':True,'reads':3}}))
+        first = request('Edit the note, I scheduled an IWT.')
+        self.assertEqual(first.get('preflight_error'),'update_preview',first)
+        self.assertEqual(first['edit_review']['current'],current)
+        self.assertTrue(first['needs_input'])
+        self.assertFalse(self.writes)
+        self.assertIn('cancelled',request('Cancel this edit')['note_correction']['message'])
+        self.assertFalse(self.writes)
+        preview = request('post the note')
+        self.assertIn('Confirm this edit',preview['input_question'])
+        self.assertFalse(self.writes)
+        anchor=list(self.history.items.values())[-1]
+        self.history.start('different','Another call',self.payload)
+        self.history.finish('different',dict(route='xa-notes',status='finished',
+            notes_chat=dict(id='other-session',call_id='other-call'),result='Other call.'))
+        final = request('Confirm this edit',anchor)
+        self.assertEqual(final.get('note_action'),'updated',final)
+        self.assertEqual(final['post_receipt']['note_id'],RECEIPT['note_id'])
+        self.assertEqual(self.row['body'],revised)
+        self.assertEqual(len(self.writes),1)
+        self.assertEqual(self.writes[0][1]['id'],'update-customer-note')
+        self.assertTrue(self.writes[0][1]['confirmed'])
+        self.assertEqual(self.history.items['different']['data']['result'],'Other call.')
+        draft.assert_called_once()
         dispatch.assert_not_called()
 
     def test_registered_sources(self):

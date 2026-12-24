@@ -249,7 +249,14 @@ try{
   await page.setViewportSize({width:1440,height:950});
   const openEscalation=async(mode,verificationOnly=false)=>{
     runs=[escalationRun(),initial().at(-1)];held=[];outcome=mode;
-    if(verificationOnly){
+    if(verificationOnly==='sent'){
+      runs[0].data.workflow={stage:'slack_sent',slack_url:slackUrl,slack_send_confirmed:true};
+      runs[0].data.result='Already posted. No duplicate note created.';
+      runs[0].data.tool_receipts={calls:[]};
+      runs.push({...runs[0],id:'send-turn',createdAt:now-90000,updatedAt:now-85000,
+        data:{...runs[0].data,result:note,tool_receipts:{calls:[
+          {server:'opendoor-opshub',tool:'flip_note_add',outcome:'completed',result_check:'no-reported-error'}]}}});
+    } else if(verificationOnly){
       runs[0].data.result='Both still exist, confirmed through live read-only checks. No changes made.';
       runs[0].data.workflow={stage:'uncertain',message:'Original receipt is unavailable.'};
     }
@@ -282,6 +289,12 @@ try{
   }
   await openEscalation('confirmed');
   await release();
+  await openEscalation('confirmed','sent');
+  assert.equal(await page.locator('[data-workflow-action="post_note"]').count(),0,'Prior append waits for verification, not reposting');
+  await release();
+  assert.equal(await page.locator('#workflow-heading').innerText(),'Slack sent · OpsHub note posted');
+  assert.equal(await page.locator('[data-workflow-action="post_note"],[data-workflow-blocker]').count(),0);
+  assert.equal(await page.locator('.conversation-row[data-conversation-key="workflow:saved-escalation"] .workflow-confirmation').count(),2);
   await openEscalation('confirmed',true);
   const verificationCount=checkCount();
   assert.equal(await page.getByRole('button',{name:'Check note status',exact:true}).count(),0);

@@ -88,6 +88,16 @@ try{
     await page.goto(origin);await page.waitForFunction(id=>requestRuns().has(id)&&workflowResumeAvailable,id);
     await page.evaluate(id=>showRequest(id),id);
   }
+  const held=structuredClone(checked);
+  held.data.result='Verified the selected unrestricted profile and the existing discussion.\n\nThe conflicting agent credentials still prevent the merge.\n\nNo merge was submitted, and no escalation or OpsHub note for this call was found.';
+  runs[1]=held;
+  await open();
+  assert.equal(await page.locator('#workflow-heading').innerText(),'Escalation paused');
+  assert.equal(await page.locator('[data-workflow-action="resume"]').innerText(),'Continue escalation');
+  assert.deepEqual(await page.locator('.escalation-review-lines > span > :first-child').allTextContents(),['Confirmed','Blocker','Status']);
+  assert.equal(calls.length,0);
+  assert.equal(History.pendingOutcome({...held.data,external_action_unconfirmed:true}).credentialHold,undefined);
+  runs[1]=checked;
   await open();
   const button=page.getByRole('button',{name:'Continue unfinished work',exact:true});
   assert.equal(await button.isVisible(),true);

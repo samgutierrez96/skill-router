@@ -8,6 +8,8 @@ import corrections
 import note_receipts
 
 LOCK = threading.RLock()
+EDIT_ANSWER = re.compile(r'(confirm|cancel) this edit[.!]?', re.I)
+POST_SELECTED = re.compile(r'(?:please )?post the note(?: please)?[.!]?', re.I)
 PREFLIGHT_ERRORS = {'invalid_note_body','note_body_mismatch','connector_unavailable','missing_identifier',
                     'customer_unresolved','customer_mismatch','property_unresolved','operator_unavailable','update_preview',
                     'operation_review_required'}
@@ -104,16 +106,31 @@ class Gate:
             self._write(state)
             return dict(row)
 
-    def start_post(self, call_id, request_id, text, *, repost=False):
+    def dismiss_preview(self, call_id, expected):
+        with LOCK:
+            state = self._read()
+            if not expected.get('hosted_preview') or state.get(call_id) != expected:
+                raise ValueError('The preview changed. Nothing was submitted.')
+            row = state[call_id]
+            row.pop('hosted_preview')
+            row.pop('preflight_error', None)
+            row.update(state='ready')
+            self._write(state)
+            return dict(row)
+
+    def start_post(self, call_id, request_id, text, *, repost=False, expected=None):
         with LOCK:
             state = self._read()
             row = state.get(call_id, {})
+            if expected is not None and expected != row:
+                raise ValueError('The selected correction changed. Nothing was submitted.')
             value = body(text)
             if not repost and row.get('state') == 'posted' and value and row.get('body_sha256') == note_receipts.body_hash(value):
                 return dict(row)
             if (row.get('state') not in {'ready','not_submitted'} and not (repost and row.get('state') == 'posted' and row.get('receipt'))) or not value or row.get('body_sha256') != note_receipts.body_hash(value):
                 raise ValueError('The current correction is unresolved, superseded, or its post is unconfirmed. No note was posted.')
             row.pop('hosted_preview', None)
+            row.pop('preflight_error', None)
             row.update(state='submitting', post_request_id=request_id)
             self._write(state)  # Persist before a connector can mutate anything.
             return dict(row)

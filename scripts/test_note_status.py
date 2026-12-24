@@ -322,6 +322,18 @@ class RecoveryTests(ReadTests):
         self.assertEqual(result['expected_updated_at'],self.version)
         self.assertEqual(rows,before)
         self.assertTrue(self.chat.state['attention'])
+        with patch.dict(rows['original']['data'],status='partial',task_post_requested=True,
+                result='Account merge blocked before submission. The note remains pending.'), \
+             patch.dict(rows['lookup']['data'],status='error',result='',message=server.notes_chat.SAVED_OWNER_ERROR):
+            self.assertEqual(self.recover()['state'],'not_prepared')
+            with patch.dict(rows['lookup']['data'],turn_submitted=True), self.assertRaises(ValueError):
+                self.recover()
+        with patch.dict(rows['lookup'],query='try again'), patch.dict(rows['lookup']['data'],
+                result='The Admin window took focus again. I stopped before submitting any changes.\n\n'
+                       'The merge and note are still pending.'):
+            self.assertEqual(self.recover()['state'],'not_prepared')
+            with patch.dict(rows['original']['data'],post_status='unconfirmed'), self.assertRaises(ValueError):
+                self.recover()
         with patch.dict(rows['lookup']['data'], result='Posting attempted. No receipt returned.'), self.assertRaises(ValueError):
             self.recover()
         for evidence in ({'post_status':'unconfirmed'}, {'note_receipts':[{'note_id':'incomplete'}]},

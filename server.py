@@ -53,6 +53,7 @@ import workflow_feedback
 import workflow_switch
 import workflow_resume
 import merge_navigation_evidence
+import escalation_receipts
 import merge_progress
 import zendesk_review
 import opshub_messages
@@ -292,7 +293,11 @@ def workflow_source_revision(route):
     files.update(browser_runtime_sources())
     files.update(lookup_runtime_sources(include_references=True))
     if route == 'xa-quick-slack':
-        files.update(owning_source_catalog().completion_snapshot(route))
+        catalog = owning_source_catalog()
+        files.update(catalog.completion_snapshot(route))
+        # A saved escalation can be waiting on a decision owned by Account
+        # Merge. A changed decision source must invalidate stale guidance too.
+        files.update(catalog.snapshot('xa-admin-account-merge'))
     files[str(source)] = {'text':source.read_text(encoding='utf-8')}
     for path,item in sorted(files.items()):
         digest.update(path.encode()); digest.update(item['text'].encode())
@@ -2281,13 +2286,38 @@ def execute_corrected_notes_post(query, payload, gate_state):
             base['draft_evidence'] = current['data']['draft_evidence']
     def message(text):
         return text + correction_evidence.notice(base)
-    update_requested = same_call_note_update_requested(query, call_id)
+    gate = notes_corrections.Gate(STATE_ROOT / 'note-corrections.json')
+    answer = notes_corrections.EDIT_ANSWER.fullmatch(query.strip())
+    approval = None
+    if answer:
+        binding = payload.get('chat_binding') or {}
+        latest = records[-1] if records else {}
+        preview = latest.get('data') or {}
+        approval = gate_state.get('hosted_preview')
+        if (not approval or gate_state.get('state') != 'not_submitted'
+                or latest.get('id') != gate_state.get('post_request_id')
+                or latest.get('id') != binding.get('request_id')
+                or payload.get('review_context_id') not in (None, latest.get('id'))
+                or latest.get('id') == payload.get('request_id')
+                or not preview.get('edit_review') or preview.get('result') != text
+                or preview.get('preflight_error') != 'update_preview'
+                or preview.get('needs_input') is not True
+                or (preview.get('notes_chat') or {}).get('id') != payload.get('notes_chat_id')
+                or any(row.get('state') == 'running' for row in records)):
+            raise ValueError('Reopen the current edit preview for this caller. Nothing was submitted.')
+        if answer[1].lower() == 'cancel':
+            correction.update(gate.dismiss_preview(call_id,gate_state), message='Edit cancelled. The original note is unchanged.')
+            correction.pop('hosted_preview',None)
+            correction.pop('preflight_error',None)
+            return base
+    selected_post = (notes_corrections.POST_SELECTED.fullmatch(query.strip())
+                     and gate_state.get('state') in {'ready','not_submitted'})
+    update_requested = same_call_note_update_requested('Edit the note' if answer or selected_post else query, call_id)
     if not is_explicit_xa_post(query) and not update_requested:
         correction['message'] = message('Corrected draft ready — not posted. Use Post it to submit this exact draft.'
             if gate_state.get('state') == 'ready' else 'Correction/post verification is still required. No action was repeated.')
         return {**base, **({'status':'partial','message':correction['message']}
-            if gate_state.get('state') in {'unconfirmed','submitting','unresolved'} else {})}
-    gate = notes_corrections.Gate(STATE_ROOT / 'note-corrections.json')
+            if gate_state.get('state') in {'unconfirmed','submitting','unresolved','not_submitted'} else {})}
     repost = bool(workflow_feedback.is_note_repost_command(query) and (
         gate_state.get('state') in {'ready','not_submitted'} or
         (gate_state.get('state') == 'posted' and gate_state.get('receipt'))))
@@ -2337,6 +2367,9 @@ def execute_corrected_notes_post(query, payload, gate_state):
         if not notes_corrections.same_record(previous, text):
             correction['message'] = message('The correction changed the property or record link. Verify the selected caller/property before updating; nothing was changed.')
             return {**base,'status':'partial','message':correction['message']}
+        if answer and preview['edit_review'] != {'note_id':update_receipt['note_id'],
+                'customer_url':target, 'current':notes_corrections.body(previous)}:
+            raise ValueError('The selected note changed. Request a new preview.')
     if reconciling:
         # This read belongs to this explicit command, not opening history or an
         # automatic retry. The saved note ID/customer/body remain the only target.
@@ -2379,7 +2412,19 @@ def execute_corrected_notes_post(query, payload, gate_state):
     event = getattr(request_context,'cancel_event',None)
     if event and event.is_set():
         return {**base,'status':'cancelled','message':'Stopped before corrected-note posting. No action was started.'}
-    started = gate.start_post(call_id,request_id,text,repost=repost)
+    started = gate.start_post(call_id,request_id,text,repost=repost,expected=gate_state)
+    def still_selected():
+        with _chat_history.lock:
+            anchor = chat_continuity.selected(_chat_history,payload['chat_binding'])
+            origin = chat_continuity.original_workflow(_chat_history,anchor)
+            rows = [row for row in _chat_history.items.values()
+                    if chat_continuity.original_workflow(_chat_history,row) == origin]
+            return (gate.get(call_id) == started and not _chat_history.preferences.get(origin,{}).get('closed')
+                    and [row['id'] for row in rows[-2:]] == [latest['id'],request_id]
+                    and rows[-1]['state'] == 'running' and anchor.get('data') == preview
+                    and (not event or not event.is_set()))
+    correction.pop('hosted_preview',None)
+    correction.pop('preflight_error',None)
     correction.update(started,posted=False)
     if repost:
         correction['posted'] = False
@@ -2392,9 +2437,8 @@ def execute_corrected_notes_post(query, payload, gate_state):
             '', 'xa-notes-post', mode='opshub-post', query=original, note=notes_corrections.body(text),
             payload={'corrected_note':True,'customer_url':target,'body_sha256':gate_state['body_sha256'],
                      'binding':[call_id, gate_state.get('request_id')], 'post_request_id':request_id,
-                     'approval':gate_state.get('hosted_preview') if (
-                         gate_state.get('post_request_id') != request_id
-                         and re.fullmatch(r'update the note[.!]?', query.strip(), re.I)) else None,
+                     'approval':approval,
+                     **({'check_selection':still_selected} if approval else {}),
                      **({'update_receipt':update_receipt} if update_receipt else {}),
                      **({'explicit_repost':True} if repost else {})})
         receipt = note_receipts.matching(text,posted.get('note_receipts',[]))
@@ -2425,6 +2469,12 @@ def execute_corrected_notes_post(query, payload, gate_state):
                 **({'note_action':'updated'} if update_receipt else {})}
     if state['state'] == 'not_submitted':
         correction.update(state=state['state'],message=message(failure_detail or posted.get('message') or 'Stopped before submission. No note was posted.'))
+        if preflight == 'update_preview' and state.get('hosted_preview') and update_receipt:
+            previous = next(row['data']['result'] for row in records
+                            if (row.get('data') or {}).get('post_receipt') == update_receipt)
+            base.update(needs_input=True, input_question='Apply this edit to the original note within 10 minutes?\n- Confirm this edit\n- Cancel this edit',
+                        edit_review={'current':notes_corrections.body(previous),'note_id':update_receipt['note_id'],
+                                     'customer_url':target})
         return {**base,'status':'partial','post_status':'not_posted','post_attempted':False,
                 'preflight_error':preflight,'message':correction['message']}
     if update_receipt:
@@ -2636,7 +2686,12 @@ def execute_notes_chat(query, payload, on_progress=None, *, handoff=None, call_o
                 question = json.loads(match.group(1)).get('question', '')
                 if isinstance(question, str) and question.strip():
                     result['result'] = (result['result'][:match.start()] + result['result'][match.end():]).strip() or question
-                    result.update(needs_input=True, input_question=question)
+                    if escalations.assignment_status(question):
+                        if question not in result['result']:
+                            result['result'] += '\n\n' + question
+                        result.update(status='partial', needs_input=False, input_question='')
+                    else:
+                        result.update(needs_input=True, input_question=question)
             except (ValueError, AttributeError):
                 pass
         if verification_only and result.get('status') == 'finished' and result.get('result', '').strip():
@@ -3065,9 +3120,19 @@ def check_saved_escalation_note_status(request_id, expected_updated_at):
                 projected = formatter.posted_body(body, delivery, next(iter(properties)))
                 finalized_bodies[note_receipts.body_hash(projected)] = projected
     confirmed_body = []
-    checked = note_status.check('```\n'+body+'\n```', records[0]['query'], records[0]['createdAt']/1000,
-        customer_url=next(iter(targets or links), ''), receipt=receipt,
-        alternatives=list(finalized_bodies.values()), sink=confirmed_body)
+    started = time.perf_counter()
+    recorded = None
+    if not originals and targets and retained_callers == set(targets):
+        recorded = escalation_receipts.recorded_thread_append(
+            workflow_workspace('xa-quick-slack'), expected, records, source, body)
+    if recorded:
+        checked = {'state':'confirmed','read_only':True,'receipt':recorded,
+            'duration_ms':round((time.perf_counter()-started)*1000,1),
+            'message':'Original OpsHub posting receipt verified. Nothing was posted again.'}
+    else:
+        checked = note_status.check('```\n'+body+'\n```', records[0]['query'], records[0]['createdAt']/1000,
+            customer_url=next(iter(targets or links), ''), receipt=receipt,
+            alternatives=list(finalized_bodies.values()), sink=confirmed_body, strict_body=bool(targets))
     if checked['state'] != 'confirmed' and receipt:
         # The retained receipt already pins this post's exact record by note id
         # and body hash. The saved copy can drift from the live one (the owner's
@@ -3125,6 +3190,9 @@ def check_saved_escalation_note_status(request_id, expected_updated_at):
                 'expected_updated_at':expected_updated_at,'source_request_id':source['id'],
                 'original_result':data.get('result',''),'duration_ms':checked['duration_ms'],'checked_at':time.time(),
                 'pending_reason':'complete' if complete else 'operator_question' if question else 'workflow_blocker' if blocker else 'slack_delivery'})
+        if recorded and source['id'] != record['id'] and not note_status.saved_note(data.get('result')):
+            data['result'] = '```\n' + body + '\n```\n\n' + data.get('result','')
+            data['has_note'] = True
         if finalized_preview:
             data['note_status']['finalized_preview'] = True
             original_body = note_status.saved_note(source['data']['result'])
@@ -3287,8 +3355,19 @@ def check_saved_note_status(request_id, expected_updated_at):
         # A prerequisite can stop a call before its first draft. Keep that
         # blocker visible without suggesting a missing correction. Preserve
         # receipt-only recovery, correction history and uncertain outcomes.
-        prerequisite = pending_note.decision(data) or (data.get('status') == 'partial' and re.search(
-            r'\bnote (?:remains |is (?:still )?)?pending\b', pending_note.BOX.sub('', data.get('result') or ''), re.I))
+        # The saved-session collision predates model dispatch. A failed
+        # continuation does not create a draft or supersede a prior hold.
+        prior = records[-2].get('data') or {} if len(records) > 1 else {}
+        owner_stop = (data.get('status') == 'error' and data.get('message') == notes_chat.SAVED_OWNER_ERROR
+            and not record.get('executionCheckpoint') and not data.get('turn_submitted')
+            and not data.get('tool_receipts') and prior.get('status') == 'partial'
+            and prior.get('task_post_requested') is True and not prior.get('recovery_required')
+            and not prior.get('external_action_unconfirmed')
+            and re.search(r'\baccount merge (?:is )?blocked before submission\b',
+                          pending_note.BOX.sub('', prior.get('result') or ''),re.I))
+        prerequisite = owner_stop or pending_note.decision(data) or (data.get('status') == 'partial' and re.search(
+            r'\b(?:note (?:remains |is (?:still )?)?|(?:account )?merge and (?:the )?(?:OpsHub )?note (?:are (?:still )?|remain ))pending\b',
+            pending_note.BOX.sub('', data.get('result') or ''), re.I))
         if (not receipts and prerequisite
                 and not any((row.get('data') or {}).get(key) for row in records
                             for key in ('post_status','note_updates','note_bodies','note_correction','note_status'))
@@ -4568,6 +4647,14 @@ never invent tool results. Keep all approval and connector restrictions in force
             # Rechecks stay read-only; no refresh runs merely on opening history.
             refresh = bool(thread_id and workflow_id and (merge_source or resume_request or action_mode == 'recheck'
                 and _escalation_workflows.items.get(workflow_id, {}).get('source_revision') != revision))
+            refresh_sources = ()
+            if refresh:
+                # Refresh the same decision owner for ordinary pending work as
+                # for ticket preparation. Do not grant the ticket-only actions.
+                account_owner = merge_source or resolve_source(next(row['source'] for row in load_registry()
+                                                                    if row['id'] == 'xa-admin-account-merge'))
+                refresh_sources = (workflow_workspace(skill_id) / 'AGENTS.md', account_owner,
+                                   *lookup_runtime_sources(include_references=True))
             result = run_owned_project(request_text, workflow_workspace(skill_id), resolve_source(item["source"]), owner_route=skill_id,
                                  instruction_intent_query=instruction_intent,
                                  project_native=True, timeout=900,
@@ -4578,9 +4665,7 @@ never invent tool results. Keep all approval and connector restrictions in force
                                  **({'before_native_submit':check_merge_binding} if merge_source else {}),
                                  **({'attach_source':True} if refresh or (not thread_id
                                      and os.environ.get('SKILL_ROUTER_CODEX_TRANSPORT', 'app-server') == 'app-server') else {}),
-                                 **({'native_refresh_sources':
-                                     (workflow_workspace(skill_id) / 'AGENTS.md', *((merge_source,) if merge_source else ()),
-                                      *lookup_runtime_sources(include_references=True))} if refresh else {}))
+                                 **({'native_refresh_sources':refresh_sources} if refresh else {}))
             if refresh and result.get('source_attachment_sha256') and revision == workflow_source_revision(skill_id):
                 result['loaded_instruction_revision'] = revision
             result.pop('_separate_contacts_verified',None)
@@ -5820,9 +5905,15 @@ class Handler(SimpleHTTPRequestHandler):
                 if prepared_correction and (selected['id'] != 'zendesk' or not ticket_id or saved_draft_requested):
                     raise ValueError('A draft-first correction requires one selected Zendesk ticket.')
                 note_context = payload.get('notes_chat_context') or {}
+                if (selected['id'] == 'xa-notes' and notes_corrections.EDIT_ANSWER.fullmatch(query.strip())
+                        and (not payload.get('chat_binding') or note_context.get('action') != 'follow_up'
+                             or not notes_correction_state(note_context.get('call_id')).get('hosted_preview'))):
+                    raise ValueError('No matching current edit preview. Nothing was submitted.')
                 exact_notes_post = (not correction_retrying and selected['id'] == 'xa-notes' and not payload.get('new_chat')
                     and note_context.get('action') == 'follow_up'
-                    and (is_explicit_xa_post(query) or workflow_feedback.is_retained_note_update_command(query))
+                    and (is_explicit_xa_post(query) or workflow_feedback.is_retained_note_update_command(query)
+                         or notes_corrections.EDIT_ANSWER.fullmatch(query.strip())
+                         or notes_corrections.POST_SELECTED.fullmatch(query.strip()))
                     and bool(notes_correction_state(note_context.get('call_id'))))
                 note_correction_requested = (not resuming and not exact_notes_post and selected['id'] == 'xa-notes' and not payload.get('new_chat')
                     and (correction_retrying or workflow_feedback.is_notes_correction(query)
@@ -5864,7 +5955,8 @@ class Handler(SimpleHTTPRequestHandler):
                         # The saved query/action intent was validated and claimed
                         # above. A new runtime may not inherit any active caller.
                         context = {'id':current['id'], 'call_id':current['call_id'], 'action':'new_call'}
-                    if fresh_notes and (current.get('running') or session.lock.locked()):
+                    if ((fresh_notes and (current.get('running') or session.lock.locked()))
+                            or (fresh_notes or context.get('action', 'new_call') == 'new_call') and session.dedicated_call()):
                         session = _notes_chat.independent_session(notes_revision(), request_id)
                         current = session.public(notes_revision())
                         context = {'id':current['id'], 'call_id':current['call_id'], 'action':'new_call'}

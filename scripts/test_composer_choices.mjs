@@ -645,8 +645,9 @@ try {
     assert.deepEqual(calls.at(-1).notes_chat_context,{id:'synthetic-notes',call_id:'lookup-call',action:'follow_up'});
     complete();await page.waitForFunction(()=>!runInFlight);
   }
-  // All three continuation types have a button even for an unknown phrasing.
-  for (const mode of ['notes','task','escalation']) {
+  // Unknown facts retain entry. Verification already opens its answer field
+  // directly; exercise the separate retained merge-task shortcut as well.
+  for (const mode of ['notes','task','verification','escalation']) {
     const before = calls.length;
     await page.evaluate(mode => {
       const question = 'Please clarify the missing detail for this request.';
@@ -654,21 +655,25 @@ try {
         chooseWorkspace('xa-notes');
         notesChat = {id:'synthetic-notes',call_id:'fallback-call',ready:true,needs_input:true};
         renderWorkflow({notes_chat:notesChat,needs_input:true,input_question:question});
-      } else if (mode === 'task') {
-        renderWorkflow({task_workflow_id:'fallback-task',task_route:'agent-verification',needs_input:true,input_question:question});
+      } else if (mode === 'task' || mode === 'verification') {
+        renderWorkflow({task_workflow_id:'fallback-task',task_route:mode==='task'?'xa-admin-account-merge':'agent-verification',needs_input:true,input_question:question});
       } else {
         chooseWorkspace('xa-quick-slack');
         renderWorkflow({workflow_id:'fallback-flow',workflow:{stage:'needs_input',question}});
       }
     },mode);
-    assert.deepEqual(await page.locator('#workflow-buttons button').allTextContents(),['Answer question']);
+    const direct = mode === 'verification';
+    assert.deepEqual(await page.locator('#workflow-buttons button').allTextContents(),direct ? [] : ['Answer question'],mode);
     assert.equal(await page.locator('#workflow-reply').isVisible(),true,'Pending questions always allow a typed answer');
-    const entryHandle = await page.getByRole('button',{name:'Answer question',exact:true}).elementHandle();
+    const entryHandle = direct ? null : await page.getByRole('button',{name:'Answer question',exact:true}).elementHandle();
     await page.locator('#workflow-reply').fill('Keep this draft');
-    const priorHeight = (await page.locator('#workflow-reply').boundingBox()).height;
-    await page.getByRole('button',{name:'Answer question',exact:true}).click();
-    assert.equal(await entryHandle.isVisible(),false);
-    assert.ok((await page.locator('#workflow-reply').boundingBox()).height>priorHeight);
+    if (direct) assert.match(await page.locator('#workflow-reply').getAttribute('placeholder'),/Start typing your answer/);
+    else {
+      const priorHeight = (await page.locator('#workflow-reply').boundingBox()).height;
+      await page.getByRole('button',{name:'Answer question',exact:true}).click();
+      assert.equal(await entryHandle.isVisible(),false);
+      assert.ok((await page.locator('#workflow-reply').boundingBox()).height>priorHeight);
+    }
     assert.equal(await page.locator('#workflow-reply').inputValue(),'Keep this draft');
     assert.equal(await page.locator('#workflow-reply').isVisible(),true);
     assert.equal(await page.locator('#workflow-reply').evaluate(el => el === document.activeElement),true);
@@ -679,11 +684,11 @@ try {
     assert.equal(calls.length,before+1);
     assert.equal(calls.at(-1).query,'Synthetic clarification');
     if (mode === 'notes') assert.deepEqual(calls.at(-1).notes_chat_context,{id:'synthetic-notes',call_id:'fallback-call',action:'follow_up'});
-    if (mode === 'task') assert.equal(calls.at(-1).task_workflow_id,'fallback-task');
+    if (mode === 'task' || direct) assert.equal(calls.at(-1).task_workflow_id,'fallback-task');
     if (mode === 'escalation') assert.equal(calls.at(-1).workflow_id,'fallback-flow');
     complete();
     await page.waitForFunction(() => !runInFlight);
-    await entryHandle.evaluate(button => button.click());
+    if (entryHandle) await entryHandle.evaluate(button => button.click());
     assert.equal(calls.length,before+1,'Detached entry buttons cannot resume completed questions');
   }
   await page.evaluate(() => {

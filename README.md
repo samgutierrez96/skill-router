@@ -1,3 +1,42 @@
+# Slack send restrictions, December 23, 2026
+
+The Slack send error can carry `mcp_not_allowed_in_external` in its text
+while the structured code says only `INVALID_ARGUMENT`. Router recognizes
+the explicit restriction and uses the existing draft handoff. The Escalations
+owner handles fallback drafting in the original channel or thread. Without
+a confirmed draft, **Create Slack draft** remains available. After manual
+sending, **Post it** checks delivery before posting the missing note.
+A generic error, timeout or empty search does not establish rejection.
+No saved workflow is replayed or reclassified from prose.
+
+# Phone assignment blockers, December 23, 2026
+
+An earlier Call Notes attempt can report a qualification-data warning and
+explicitly stop before submitting. Router shows the reported consequence and
+the pending note, separate from an uncertain write. When the same caller,
+previous selection and activity still match, **Resume merge and post** resumes
+the stopped call with that choice retained. Opening the call never retries it.
+New authorized merges handle the standard notice within the same run without
+another choice. A click requests fresh checks, not approval of an old warning. The registered account-merge
+skill owns the final warning review, separate login decisions and verification.
+Use the isolated action-handoff tests below and that package's merge-action
+and merge-result fixtures. Do not test with a live caller.
+
+A reported unresolved phone assignment is a blocker, not a missing phone
+number. Eligible pending Call Notes offer **Merge and post note** or **Post
+note only**. The latter leaves both profiles unchanged and the phone issue open.
+New calls use the merge owner's listed action choices. For older saved refusals,
+the two buttons share the saved-call and action evidence checks and lock together
+on click. Unknown or conflicting activity, existing receipts,
+unsent text and a changed selection prevent the shortcut. Opening old work
+does not submit a follow-up or revise the original response. Actual
+questions and missing fields still use the shared reply controls. Account
+classification and caller preservation belong to the registered merge skill,
+not the display layer. Test with `python3 scripts/safe_checks.py unittest
+test_notes_chat test_action_handoffs` and `node scripts/test_action_handoffs.mjs`
+using the isolated browser fixture. Activate at an approved idle restart and
+page refresh.
+
 # Saved OpsHub note actions, December 22, 2026
 
 In a selected Call Notes, Escalations, Zendesk, Merge or Verification chat
@@ -18,6 +57,22 @@ full-access direct tool setting only and never changes it. Test with
 `python3 scripts/safe_checks.py unittest test_saved_note_actions` and the
 isolated `scripts/test_notes_post_continuity.mjs` fixture. Activation requires
 an approved idle restart and page refresh.
+
+# Escalation thread receipts, December 23, 2026
+
+OpsHub can echo the separator in a Slack thread link as `&amp;cid=`.
+Accept that exact encoding of the submitted `&cid=` only, without rewriting
+the saved note or ignoring other text, URL parameters or customer identity.
+An internal send and matching append finish together. A draft is not a
+send, and an attempted append is not a reason to offer a second post.
+
+Automatic status checks can recover this missed receipt from the original
+bound send turn even after a tool-free Post OpsHub note follow-up. Require
+the same caller, complete note, workflow, timestamp, tool order, send and
+production note ID. Never execute archived instructions or replay a write.
+When evidence is missing, the existing read-only status check still applies.
+Use the isolated escalation receipt, hosted OpsHub and note-status tests.
+Activation requires an approved idle restart and page refresh.
 
 # Official customer-note receipts, December 22, 2026
 
@@ -639,11 +694,18 @@ checks the existing Slack message and continues the missing OpsHub note
 without resending Slack. Reopening the escalation does not retry the post.
 Real questions still require answers. Covered by both action handoff suites.
 
-# Post note only, December 15, 2026
+# Escalation replies and Post note only, December 23, 2026
 
-On a pending call escalation with an open text question, enter any details
-and choose **Post note only** to document a prior request or instructions
-without sending Slack. **Continue escalation** still submits a normal answer.
+Answers stay with the selected escalation. A single stated fact can have
+Yes/No controls; explicit answer lists take priority. A pair of identifiers
+in the same response can answer a matching identifier question, never an
+unrelated identity question. Unfinished-work recovery refreshes the registered
+account-merge instructions alongside Escalations, keeping the saved answers,
+action limits and receipts. Reported merge holds are distinct from delivery.
+
+**Post note only** is not an answer. For an eligible pending text or binary
+question, explicitly decline escalation (for example, “No need to escalate”)
+to reveal that separate action. **Continue escalation** submits a normal answer.
 Declining escalation alone does not authorize posting. A saved decline that
 reports neither action was taken offers the note action instead of resuming Slack.
 
@@ -4510,6 +4572,23 @@ or working browser was changed for this save. The authorized read-only note chec
 found the earlier body, not the corrected version; no live edit has been retried.
 The recovery needs a separately approved idle restart before live completion
 through the originally selected Router conversation and exact note receipt.
+
+# Saved call edits and appointment reads, December 23, 2026
+
+The correction reader supplies the required startup cancellation argument and
+exposes bounded official reads for qualified flips, current offer tasks, assessment
+steps and matched handoff timing. Only observed identifiers can extend the lookup.
+The owning scheduling reference determines appointment evidence. No booking or
+customer-facing action is available to the reader.
+
+An in-place correction with a verified original shows the current and proposed
+note and separate confirm/cancel controls. On that correction, “post the note”
+requests review, never confirmation or a duplicate append. If OpsHub redacts the
+operator token, the current operator and authenticated session emails must agree.
+The preview binds that identity, original version, caller and exact replacement;
+confirmation rechecks the selected request and original note before submission.
+Only the confirmed correction receipt marks the edit saved. Tests use isolated
+records and an independent headless page, never production notes.
 
 # Note edits show their own OpsHub outcome — November 24, 2026
 

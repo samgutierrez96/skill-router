@@ -191,5 +191,33 @@ class PendingResumeTests(unittest.TestCase):
             self.assertTrue(calls[-1][1]['attach_source'], 'Explicit continuation loads current repaired guidance')
             self.assertEqual(calls[-1][1]['resume_thread'],'retained-session')
             self.assertIn('native_refresh_sources', calls[-1][1])
+            merge = next(row for row in server.load_registry() if row['id']=='xa-admin-account-merge')
+            self.assertIn(server.resolve_source(merge['source']), calls[-1][1]['native_refresh_sources'])
             self.assertEqual(post({**self.payload,'request_id':'duplicate'})[0],400)
             self.assertEqual(len(calls),2)
+
+    def test_profile_answers_retain_authorized_escalation_through_pre_submit_stop(self):
+        flows = escalations.Workflows()
+        turns = []
+        replies = iter(['Can you confirm Alex represents the buyer?',
+                        'Which identifier is correct for Alex?',
+                        'The conflicting agent credentials still prevent the merge. No merge was submitted.'])
+        def owner(query, mode, thread, *args):
+            self.assertEqual(mode, 'send_and_post')
+            self.assertEqual(thread, 'same-session' if turns else None)
+            if len(turns)==3:
+                for turn in turns:
+                    self.assertIn(turn['query'],query)
+                return {**native(), 'loaded_instruction_revision':'current'}
+            result = next(replies)
+            turns.append({'query':query,'result':result})
+            return {'status':'finished','session_id':'same-session','result':result}
+        first = flows.execute('Agent called, escalate to Utilities',owner,request_id='start',source_revision='old')
+        flow = first['workflow_id']
+        for i,answer in enumerate(['Regarding “Can you confirm Alex represents the buyer?”: Yes.',
+                                   'Use the already unrestricted profile.']):
+            response = flows.execute(answer,owner,action='reply',workflow_id=flow,request_id=str(i),source_revision='old')
+        self.assertNotEqual(response['workflow']['stage'],'complete')
+        resumed = flows.execute('Continue unfinished work.',owner,action='reply',workflow_id=flow,
+                                request_id='resume',resume=True,saved_context={'turns':turns},source_revision='current')
+        self.assertEqual(resumed['workflow']['stage'],'complete')

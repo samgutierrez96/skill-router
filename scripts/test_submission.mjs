@@ -197,9 +197,21 @@ console.log('PASS: draft-to-post and merge replies keep their escalation context
 
 context.input.value = 'seller final offer escalate to verified owner';
 const restricted = submitRequest(event);
-finish('Prepared message', {route:'xa-quick-slack', workflow_id:'restricted-flow', workflow:{stage:'integration_blocked',message:'Connector blocks sending.'}});
+const denial = {route:'xa-quick-slack', workflow_id:'restricted-flow', status:'partial', has_note:false,
+  blockers:['slack_channel_restricted'], workflow:{stage:'integration_blocked',
+    blocker_code:'mcp_externally_shared_channel_restricted', message:'Connector blocks sending.'},
+  tool_receipts:{truncated:false,calls:[{server:'codex_apps',tool:'slack.slack_send_message',outcome:'failed'}]},
+  result:'Slack returned an `INVALID_ARGUMENT` error, so delivery is unconfirmed. The OpsHub note remains unposted.'};
+const visible = HistoryView.pendingOutcome(denial);
+assert.match(visible.detail,/blocked this send.*externally shared.*note remains unposted/);
+assert.doesNotMatch(visible.detail,/unconfirmed/);
+assert.match(HistoryView.pendingOutcome({...denial,blockers:[]}).detail,/unconfirmed/);
+assert.match(HistoryView.pendingOutcome({...denial,tool_receipts:{...denial.tool_receipts,truncated:true}}).detail,/unconfirmed/);
+assert.match(denial.result,/unconfirmed/, 'The original response must not be rewritten');
+finish(denial.result, denial);
 await restricted;
 assert.equal(context.workflowHeading.textContent, 'Slack sending blocked by connector');
+assert.equal(context.workflowButtons.children.length, 1);
 assert.equal(context.workflowButtons.children[0].textContent, 'Create Slack draft');
 assert.equal(context.workflowQuestion.textContent, 'Create a Slack draft below, then send it manually in Slack.');
 const safeDraft = context.workflowButtons.children[0].click();

@@ -269,8 +269,28 @@
       /^(?:please[ \t]+)?send[ \t]/i.test(sentence.trim())
       && withoutActionHandoffReminders(sentence) !== sentence);
   }
+  // Mirror escalations.assignment_status. A correction still pending is
+  // distinct from a missing phone, identity choice or an explicit question.
+  function assignmentStatus(value) {
+    return /^(?:only )?(?:the|a|an|your) (?:(?:incorrect|wrong|invalid|mistaken) )?(?:phone(?: number)?|contact|number) (?:mis)?assignment (?:remains|is still) unresolved[.!]?$/i.test(
+      String(value || '').replace(/\*\*/g,'').trim());
+  }
+  // A single offer to skip a refused merge is not a new identity decision.
+  // This only identifies the offer. It never answers it or authorizes a post.
+  function postInsteadOffer(question, outside) {
+    const plain = outside.replace(/\*\*/g,'').trim();
+    const offer = plain.match(/(?:^|[.!]\s+)((?:would you like me to|should I|do you want me to) post (?:it|the (?:OpsHub )?note) (?:directly )?to [^?\n]{1,110}profile and leave [^?\n]{1,110}(?:account|profile) (?:untouched|unchanged)\?)$/i)?.[1];
+    if (!offer || !question || !question.replace(/\*\*/g,'').trim().endsWith(offer)
+        || (plain.match(/\?/g) || []).length !== 1 || /^(?:[-*•]|\d+[.)])\s/m.test(plain)
+        || !/\bI (?:can['’]t|cannot|won['’]t) (?:safely )?merge\b/i.test(plain)
+        || !/\b(?:different|separate) people\b/i.test(plain)
+        || !/\b(?:the )?note (?:is (?:still )?|remains )pending\b/i.test(plain)
+        || inputQuestion(plain.slice(0,-offer.length))) return '';
+    return offer;
+  }
   function retainedQuestion(value, context = value) {
     const cleaned = withoutManualFormReminders(value, context).trim();
+    if (assignmentStatus(cleaned)) return '';
     const answerable = withoutActionHandoffReminders(cleaned);
     return answerable !== cleaned ? inputQuestion(answerable) : cleaned;
   }
@@ -562,13 +582,17 @@
     // a send/post receipt or permission to continue while opening saved work.
     const state = data.workflow || {}, source = String(data.result || '');
     const retained = data.input_question || state.question || '';
-    if (!retained || withoutActionHandoffReminders(retained) === retained) return data;
-    const question = retainedQuestion(retained, source) || inputQuestion(source);
+    const statusOnly = assignmentStatus(retained);
+    if (!retained || (!statusOnly && withoutActionHandoffReminders(retained) === retained)) return data;
+    const question = retainedQuestion(retained, source) ||
+      (statusOnly && state.question ? retainedQuestion(state.question, source) : '') || inputQuestion(source);
     const stage = question ? 'needs_input' : state.stage !== 'needs_input' ? state.stage
       : state.blocker_code === 'mcp_externally_shared_channel_restricted' ? 'integration_blocked'
       : state.blocker_code === 'approval_rejected' ? 'approval_blocked'
       : state.blocker_code ? 'blocked' : state.draft_id ? 'drafted' : 'uncertain';
     return {...data, needs_input:Boolean(question), input_question:question,
+      ...(statusOnly && !question ? {status:['needs_input','finished'].includes(data.status) ? 'partial' : data.status,
+        result:source.includes(retained) ? source : [source,retained].filter(Boolean).join('\n\n')} : {}),
       ...(data.notes_chat ? {notes_chat:{...data.notes_chat, needs_input:Boolean(question), attention:true}} : {}),
       ...(data.workflow ? {workflow:{...state, stage, question,
         ...(!question && state.stage === 'needs_input' ? {message:'The OpsHub note is not confirmed posted. Use the existing posting or verification controls to continue this same escalation.'} : {})}} : {})};
@@ -671,6 +695,7 @@
     const pattern = /(?:^|\n|[.!?][ \t]+)((?:Only[ \t]+)?(?:the|a|an|your)[ \t]+[^\n.!?]{2,160}?[ \t]+(?:remains?|is still|are still)[ \t]+unresolved[.!]?)/gi;
     for (const match of outside.matchAll(pattern)) {
       const sentence = match[1].trim();
+      if (assignmentStatus(sentence)) continue;
       const field = /\b(?:inputs?|details?|facts?|reference|link|permalink|identifier|identity|name|email|address|phone|date|time|window|zone|thread|choice|selection|recipient|assignee|contact|caller)\b/i.test(sentence);
       if (field && !/\b(?:outcome|result|receipt|completion|delivery|sending|posting|mutation|write|booking|send|sent|post|posted|delivered|status|confirmation)\b/i.test(sentence)) return sentence;
     }
@@ -752,6 +777,9 @@
     return !inputQuestion(outside) && !otherBlocker;
   }
   function taskNotePost(data = {}) {
+    return taskDocumentPost(data, false);
+  }
+  function taskDocumentPost(data, idv) {
     // Display-only projection of native create + exact CONTACT readback evidence.
     // A summary, checkpoint, IDV note, or read of a nearby note is not an XA post.
     if (!data.task_workflow_id || !['agent-verification','xa-admin-account-merge'].includes(data.task_route || data.route)
@@ -763,7 +791,8 @@
       && /^[a-f0-9]{64}$/.test(note.body_sha256 || '') ? `${note.customer_url}/${note.note_id}` : null;
     const body = note => typeof note?.body === 'string' ? note.body.replace(/\r\n/g,'\n').trim() : '';
     const isCallNote = note => /^Property Address:[\s\S]*\nReason for Call:[\s\S]*\nCustomer Concerns:[\s\S]*\nSolution Offered:[\s\S]*\nFollow Up Link:[\s\S]*$/.test(body(note));
-    const created = list(evidence.posted_notes).filter(note => key(note) && isCallNote(note));
+    const isIdvNote = note => /^Customer Type:[ \t]*Agent\n+Final HAS:[^\n]+\n+IDV Passed:[ \t]*[YN]\n+Verified via:[^\n]*\n+Red Flags:[\s\S]*\nNotes:[ \t]*$/i.test(body(note));
+    const created = list(evidence.posted_notes).filter(note => key(note) && (idv ? isIdvNote(note) : isCallNote(note)));
     const targets = list(evidence.note_targets).filter(target => target && created.some(note => note.body_sha256 === target.body_sha256));
     if (!created.length || !targets.length) return null;
     const receipts = new Map(list(data.note_receipts).filter(key).map(note => [key(note),note]));
@@ -778,6 +807,36 @@
     if (targets.some(target => !notes.some(note => note.customer_url === target.customer_url
         && note.body_sha256 === target.body_sha256))) return null;
     return {notes, receipt:receipts.get(key(notes[0]))};
+  }
+  // Only the IDV receipt can precede the call-details reply. Do not join
+  // evidence by sidebar grouping, prose, contact alone or current selection.
+  function verificationNotes(run, runs = []) {
+    const data = run?.data || {};
+    if (run?.route !== 'agent-verification' || (data.task_route || data.route) !== run.route
+        || !data.task_workflow_id || data.source_refresh_required || data.note_action || data.note_deletion
+        || ['maintenance','review','note_action'].includes(data.response_kind)) return null;
+    const xa = taskNotePost(data);
+    let idv = taskDocumentPost(data, true);
+    if (!idv && xa && Number.isFinite(run.createdAt) && !data.note_updates?.length) {
+      const prior = runs.filter(item => item.route === run.route && item.id !== run.id
+        && item.data?.task_workflow_id === data.task_workflow_id
+        && (item.data.task_route || item.data.route) === run.route && item.createdAt < run.createdAt)
+        .sort((a,b)=>b.createdAt-a.createdAt)[0];
+      if (prior?.state === 'finished' && prior.data.needs_input && !prior.data.note_action
+          && !prior.data.note_deletion && !taskNotePost(prior.data)) {
+        const earlier = taskDocumentPost(prior.data, true);
+        const evidence = data.escalation_evidence || {};
+        // An intervening edit, conflicting read or new IDV attempt supersedes
+        // the old body. Never use an earlier receipt to mask that discrepancy.
+        if (earlier && !evidence.posted_notes.some(note => /^\s*Customer Type:/i.test(note?.body))
+            && !evidence.observed_notes.some(note => note?.note_id === earlier.receipt.note_id
+              && (note.customer_url !== earlier.receipt.customer_url || note.body_sha256 !== earlier.receipt.body_sha256
+                || note.body !== earlier.notes[0].body))) idv = earlier;
+      }
+    }
+    if (idv && (idv.notes.length !== 1 || xa?.notes.some(note =>
+        note.customer_url !== idv.receipt.customer_url || note.note_id === idv.receipt.note_id))) idv = null;
+    return idv || xa ? {idv:Boolean(idv), xa:Boolean(xa)} : null;
   }
   function notesCallMembers(run, runs = []) {
     if (run?.route !== 'xa-notes') return [];
@@ -867,11 +926,14 @@
       || (data.note_correction && data.note_correction.state !== 'posted')
       || prior?.earlier || (task && noteActivity && noteActivity.runId !== row.run?.id));
     const checks = [];
+    const verification = task && verificationNotes(row.run, row.runs);
+    if (verification?.idv) checks.push({action:'idv',label:'IDV note posted'});
     if (!task && receipts.sent) checks.push({action:'slack', label:earlier ? 'Earlier Slack sent' : 'Slack sent'});
     // A historical success is not the outcome of the draft being displayed.
     // Keep its receipt in history, not a green success badge on an unsaved edit.
     if (posted && !(currentCorrection && !currentCorrection.confirmed)) {
-      checks.push({action:'note', label:currentCorrection?.confirmed ? currentCorrection.headline : earlier ? 'Earlier note posted' : 'Note posted'});
+      checks.push({action:'note', label:currentCorrection?.confirmed ? currentCorrection.headline : earlier ? 'Earlier note posted'
+        : verification?.idv && verification.xa ? 'Post-call note posted' : 'Note posted'});
     }
     return checks;
   }
@@ -885,6 +947,11 @@
     if (confirmed) return {confirmed:true,tone:'success',attention:false,
       headline:savedHeadline,draftHeading:'Current note · ' + savedHeadline,
       detail:'The corrected version has a verified OpsHub receipt.'};
+    if (data.edit_review && data.needs_input && data.preflight_error === 'update_preview'
+        && correction.state === 'not_submitted') {
+      return {confirmed:false,tone:'draft',attention:true,headline:'Review edit',
+        draftHeading:'Proposed note · Not saved yet',detail:correction.message};
+    }
     const unchanged = data.note_verification?.reason === 'original_note_unchanged';
     const ready = correction.state === 'ready' && data.status !== 'partial';
     const headline = correction.failure_code === 'operation_review_required' ? 'Edit blocked · Connector review required'
@@ -974,6 +1041,7 @@
         else if (kind === 'escalations' && !maintenance) add('notes', pending ? 'Pending · Review blocker' : 'Pending · Not posted', run.id);
         if (data.merge_receipt?.status === 'completed') add('merges', 'Completed (recorded receipt)', run.id, true);
         else if (accountProgress(run)) add('merges', accountProgress(run).heading, run.id);
+        else if (pending?.cleanupAfterMerge && run.state === 'finished') add('merges','Succeeded (reported) · Cleanup pending',run.id);
         else if (pending && run.state === 'finished' && pending.mergeStopped) add('merges', 'Blocked before submission (reported)', run.id);
         if (kind === 'verifications' && data.workflow_checkpoint?.version === 1 && data.workflow_checkpoint.state === 'complete') {
           add('verifications', data.workflow_checkpoint.outcome === 'already_verified_after_merge'
@@ -1127,6 +1195,16 @@
       && !data.needs_input && !data.input_question && !data.blockers?.length
       && [undefined,null,'case_only','saved'].includes(data.correction_save?.status);
     const intent = [run, ...notesCallMembers(run, runs).reverse()].find(item => typeof item?.data?.task_post_requested === 'boolean')?.data.task_post_requested;
+    // No draft exists to verify when cleanup stopped before composition.
+    // Keep automatic verification for any earlier body, receipt or uncertainty.
+    if (run?.route === 'xa-notes' && pendingOutcome(data)?.cleanupAfterMerge &&
+        [run,...notesCallMembers(run,runs)].every(item=>{
+          const d=item.data || {};
+          return !d.note_bodies?.length && !d.note_updates?.length && !d.note_correction && !d.note_status
+            && !d.post_receipt && !d.note_receipts?.length && !d.post_status && !d.recovery_required
+            && !d.external_action_unconfirmed && !/Property Address:|Reason for Call:/i.test(d.result || '')
+            && !d.tool_receipts?.calls?.some(c=>['opshub_execute_mutation','flip_note_add'].includes(c.tool));
+        })) return false;
     const bound = run?.route === 'xa-notes' ? (data.notes_chat?.id || run.notesChatId)
       && (data.notes_chat?.call_id || run.notesCallId) && (intent || prior)
       : run?.route === 'xa-quick-slack' && data.workflow_id && data.workflow
@@ -1295,6 +1373,16 @@
     const checked = data.note_status?.version === 1 && data.note_status.state === 'confirmed' && data.note_status.pending_reason;
     let outside = checked ? data.message || state.message || ''
       : String(data.result || '').replace(/```[\s\S]*?(?:```|$)/g, '').replace(/^[ \t]*>[^\n]*/gm, '').trim();
+    // A failed send can expose only INVALID_ARGUMENT to the writer. Correct
+    // that sentence from the connector event, leaving other blockers intact.
+    if (data.route === 'xa-quick-slack' && state.stage === 'integration_blocked'
+        && data.blockers?.includes('slack_channel_restricted') && !state.slack_send_confirmed
+        && !state.slack_url && !state.posted_note && !data.recovery_required
+        && data.tool_receipts?.truncated === false
+        && data.tool_receipts.calls?.filter(call => /^(?:slack\.)?slack_send_message$/.test(call.tool)).length === 1) {
+      outside = outside.replace(/\bSlack returned (?:an? )?`?INVALID_ARGUMENT`?(?: error)?[,;.]\s*(?:so )?(?:Slack )?delivery (?:is|remains) unconfirmed\.?/i,
+        'Slack blocked this send because the connector treated the channel as externally shared.');
+    }
     if (!checked && data.execution_mode === 'direct-post-completion' && data.post_completion_failure?.write_attempted === false
         && data.post_completion_failure.phase === 'connector_access' && state.stage === 'blocked') {
       // Retain the original in history, not its obsolete button instructions.
@@ -1332,17 +1420,64 @@
     const postUncertain = /\b(?:posting|(?:OpsHub|IDV|XA) note)\b[^.!?\n]{0,60}\b(?:unconfirmed|uncertain|unavailable|unknown|not (?:confirmed|verified)|timed? out)\b/i.test(outside);
     // Saved retries can report a failed Admin prerequisite without using
     // "is blocked". This is a display hint, not a receipt or retry authority.
+    const focusStop = /\bAdmin window (?:took|gained) focus\b/i.test(outside)
+      && /\bstopped before submitting (?:any changes|the merge)\b/i.test(outside)
+      && /\b(?:account )?merge and (?:the )?(?:OpsHub )?note (?:are (?:still )?|remain )pending\b/i.test(outside);
+    const duplicateSearchStop = /\bduplicate search (?:did not|didn['’]t) return (?:the )?confirmed second account\b/i.test(outside)
+      && /\bmerge and (?:the )?(?:OpsHub )?note (?:are (?:still )?|remain )pending\b/i.test(outside)
+      && /\bno (?:customer records|accounts|profiles) were changed\b/i.test(outside);
+    // A reported pause, not a receipt, warning classification or authority.
+    // The merge owner must inspect the actual pair and current Admin warning.
+    const pauseText = outside.replace(/\*\*|`/g,'');
+    const qualificationPause = data.route === 'xa-notes' && data.notes_chat
+      && !question && !data.needs_input && !data.workflow && data.status === 'partial'
+      && data.task_post_requested === true && !data.blockers?.length && !data.post_status
+      && !data.source_refresh_required && !data.post_recovery_required && !data.continuation_blocked
+      && !data.note_receipts?.length && !data.unverified_notes?.length && !data.unverified_action_report
+      && data.note_status?.state !== 'confirmed' && data.note_observation?.state !== 'confirmed'
+      && /\bAdmin warns?[^.!?\n]{0,115}\bdelet(?:e|ing)\b[^.!?\n]{0,85}\bqualification data\b/i.test(pauseText)
+      && /(?:^|[.!]\s+|\n)No (?:account )?merge was submitted[.,;]/i.test(pauseText)
+      && /\b(?:the )?(?:OpsHub )?note (?:is (?:still )?|remains )pending\b/i.test(pauseText)
+      && !/\b(?:login|sign.in|credential\w*|access|restriction|denied|failed|error|rejected|unverified|unknown|timed out|attempted|changed target|submitted the merge|merge (?:has been|was) (?:completed|verified)|note (?:has been|was) posted)\b/i.test(pauseText);
     const mergeStopped = !posted && !authExpired && !reported?.auth && !historyGap && !unverifiedCompletion
       && !data.merge_receipt && !data.recovery_required && !data.external_action_unconfirmed
       && !postUncertain && !['uncertain','unknown','unconfirmed','unverified'].includes(data.post_status)
       && !['uncertain','slack_sent','integration_blocked','approval_blocked'].includes(state.stage)
-      && !/\b(?:merge (?:was )?submitted|submitted (?:the )?merge|unconfirmed|uncertain|result unverified|already merged)\b/i.test(outside)
-      && (/\baccount merge (?:is )?blocked before submission\b/i.test(outside)
+      && !/\b(?:merge (?:was )?submitted|submitted (?:the )?merge|unconfirmed|uncertain|result unverified|already merged)\b/i.test(
+        qualificationPause ? pauseText.replace(/\bNo (?:account )?merge was submitted\b/i,'') : outside)
+      && (qualificationPause || focusStop || duplicateSearchStop || /\baccount merge (?:is )?blocked before submission\b/i.test(outside)
         || mergeAgentField.test(outside) && /\b(?:merge|merged|merging)\b/i.test(outside)
           && /\bno (?:accounts|profiles) (?:were |have been )?(?:changed|merged)\b/i.test(outside));
     if (mergeStopped) upstreamBlocked = 'Account merge';
+    // A reported prerequisite is not a posting attempt. Only change the
+    // presentation, never the saved stage, receipts or resume eligibility.
+    const escalationHold = data.route === 'xa-quick-slack' && !posted && !state.slack_url && !state.slack_send_confirmed
+      && !state.workflow_ticket && !data.note_receipts?.length && !data.source_refresh_required
+      && !data.recovery_required && !data.post_recovery_required && !data.external_action_unconfirmed
+      && !state.unverified_notes?.length && !data.unverified_action_report && !data.post_status
+      && !postUncertain && !historyGap && !authExpired && !reported?.auth
+      && ['needs_input','uncertain','blocked'].includes(state.stage)
+      && (!state.blocker_code || state.blocker_code === 'reported_blocker')
+      && !/\b(?:unverified|uncertain|unconfirmed|not confirmed|timed out|outcome unknown|submission attempted)\b/i.test(outside);
+    const credentialHold = escalationHold && !data.merge_receipt && /\b(?:merge|merging)\b/i.test(outside)
+      && /\b(?:conflicting (?:agent )?(?:credentials?|[\w-]+ identifiers?)|pending credential verification)\b/i.test(outside)
+      && /\b(?:merge (?:is )?blocked before submission|no merge was submitted|requires verification before merging)\b/i.test(outside);
+    const escalationPending = escalationHold && /\bescalation and (?:the )?OpsHub note (?:remain|are) pending\b/i.test(outside);
+    if (credentialHold) upstreamBlocked = 'Account merge';
+    // Reported status only. It is not a receipt or authority to write.
+    const cleanupAfterMerge = !posted && !mergeStopped && !postUncertain && !authExpired && !reported?.auth
+      && !historyGap && !unverifiedCompletion && !data.recovery_required && !data.external_action_unconfirmed
+      && !data.post_status && !['uncertain','integration_blocked','approval_blocked'].includes(state.stage)
+      && /^(?:Admin )?merge (?:succeeded|verified)\b/i.test(outside.replace(/\*\*/g,''))
+      && /\bcontact cleanup (?:is )?blocked\b/i.test(outside)
+      && /\b(?:OpsHub )?note (?:has not been posted|was not posted|remains pending|is pending)\b/i.test(outside)
+      && !/\b(?:uncertain|unverified|unconfirmed|write attempted|update submitted|not confirmed)\b/i.test(outside);
+    if (cleanupAfterMerge) upstreamBlocked = 'Contact cleanup';
     const contactLabel = question && contactWorkflowLabel({...data,input_question:question});
-    const waitingOn = pendingPost && !reportedNotPosted && reportedPending && !postUncertain && contactLabel
+    const awaitingCall = question && pendingPost && !reportedNotPosted && !postUncertain && !authExpired
+      && !reported?.auth && !upstreamBlocked && !documentationPending && (data.task_route || data.route) === 'agent-verification'
+      && /\bXA note\s*:\s*pending\b/i.test(outside) && taskDocumentPost(data, true);
+    const waitingOn = awaitingCall ? 'Post-call note' : pendingPost && !reportedNotPosted && reportedPending && !postUncertain && contactLabel
       && !authExpired && !reported?.auth && !upstreamBlocked && !unverifiedCompletion
       && !['uncertain','integration_blocked','approval_blocked','slack_sent'].includes(state.stage)
       ? contactLabel === 'Customer profile review' ? 'Profile review' : contactLabel : '';
@@ -1360,14 +1495,32 @@
       : authExpired ? 'Blocked — OpsHub connection expired'
       : reported?.auth ? 'Blocked — OpsHub connection expired (reported)'
       : historyGap ? 'OpsHub note pending · Duplicate check incomplete'
+      : credentialHold ? 'Account merge blocked before submission'
+      : mergeStopped && qualificationPause ? 'Merge paused before submission · OpsHub note pending'
       : mergeStopped ? 'Account merge blocked before submission' + (pendingPost ? ' · OpsHub note pending' : '')
+      : cleanupAfterMerge ? 'Contact cleanup blocked · OpsHub note pending'
       : upstreamBlocked && !posted ? 'Action required · ' + upstreamBlocked + ' blocked'
+      : awaitingCall ? 'Post-call note pending'
+      : escalationPending ? 'Escalation and OpsHub note pending'
       : waitingOn ? 'OpsHub note pending · ' + waitingOn
       : pendingPost
       ? reportedNotPosted ? 'OpsHub note not posted (reported)' : 'OpsHub note posting not confirmed'
       : posted ? 'Action required · Earlier note posted' : 'Action required';
+    const assignmentReview = !question && reportedNotPosted && data.route === 'xa-notes' && data.notes_chat
+      && !posted && !authExpired && !postUncertain && !upstreamBlocked && !data.recovery_required
+      && !data.source_refresh_required && !data.external_action_unconfirmed && !data.post_status
+      && !data.post_recovery_required && !data.continuation_blocked && !data.blockers?.length
+      && outside.split(/\n|(?<=[.!?])[ \t]+/).find(assignmentStatus)?.trim();
+    const postInstead = question && data.route === 'xa-notes' && data.notes_chat && pendingPost
+      && !postUncertain && !data.display_reply_choices && !data.workflow && postInsteadOffer(question, outside);
     return {headline, question, pendingPost, reportedNotPosted, waitingOn, blockedOn:upstreamBlocked,
+      ...(postInstead ? {postInstead} : {}),
+      ...(assignmentReview ? {assignmentReview} : {}),
+      ...(credentialHold || escalationPending ? {escalationReview:true, credentialHold:Boolean(credentialHold)} : {}),
       ...(mergeStopped ? {mergeStopped:true} : {}),
+      ...(mergeStopped && qualificationPause ? {qualificationPause:true} : {}),
+      ...(cleanupAfterMerge ? {cleanupAfterMerge:true} : {}),
+      ...(mergeStopped && duplicateSearchStop ? {duplicateSearchStop:true} : {}),
       ...(noteEdit ? {editApplied:noteEdit.changed, editNotice:noteEdit.changed
         ? 'The note was revised without answering the question below.' : data.message} : {}),
       contactReview:contactReviewKind(data,question),
@@ -1437,6 +1590,7 @@
     if (pending?.blockedOn) return pending.blockedOn + ' blocked'
       + (pending.question ? ' · Reply needed' : ' · Review blocker');
     if (pending?.waitingOn) return pending.waitingOn + ' · Reply needed';
+    if (pending?.escalationReview) return 'Escalation pending' + (pending.question ? ' · Reply needed' : '');
     if (pending?.pendingPost) return (pending.reportedNotPosted ? 'Not posted (reported)' : 'Posting unconfirmed')
       + (pending.question ? ' · Reply needed' : ' · Review blocker');
     if (pending?.question) return 'Reply needed';
@@ -1637,7 +1791,7 @@
     // A call note, escalation or other conversation is waiting on the advocate
     // when this app asked a question that has not been answered yet.
     if (row.ticketId || handled(row) || ticketResolved(row)) return false;
-    const data = row.run?.data || {};
+    const data = actionHandoff(row.run?.data || {});
     if (pendingOutcome({route:routeFor(row), ...data})?.question) return true;
     return Boolean(data.needs_input || data.status === 'needs_input');
   }
@@ -1888,6 +2042,7 @@
         .filter(part => part.value);
       row.workflows = workflowActivities(row);
       row.preview = excerpt(row.run?.data?.result || row.run?.data?.message || input || row.parts[0]?.value, '', 100);
+      if (row.category === 'verifications') row.preview = row.preview.replace(/\*\*/g,'');
       if (row.currentDraft) row.preview = excerpt(row.currentDraft.boxes[row.currentDraft.noReply ? 1 : 0], '',100);
       if (!row.preview && row.inboxSummary) row.preview = excerpt(`Not drafted · ${row.inboxSummary.subject || 'Inbox ticket'}`, '', 100);
       row.searchText = [row.title, row.ticketId, row.inboxSummary?.subject, labels[row.category], ...row.parts.map(part => part.value)].join(' ');
@@ -2038,6 +2193,7 @@
   api.priorNotePost = priorNotePost;
   api.requestedFields = requestedFields;
   api.hqiReports = hqiReports;
+  api.verificationNotes = verificationNotes;
   api.noteCorrectionPresentation = noteCorrectionPresentation;
   api.contactWorkflowLabel = contactWorkflowLabel;
   api.callerLookupKind = callerLookupKind;

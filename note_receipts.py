@@ -8,6 +8,21 @@ def body_hash(body):
     return hashlib.sha256(body.replace('\r\n', '\n').strip().encode()).hexdigest()
 
 
+_THREAD_SEPARATOR = re.compile(
+    r'(?<!\S)(https://[a-zA-Z0-9.-]+\.slack\.com/archives/[A-Z0-9]+/p[0-9]+'
+    r'\?thread_ts=[0-9]+\.[0-9]+)&(?=cid=[A-Z0-9]+(?:\s|$))')
+
+
+def matches_echo(submitted, returned):
+    """OpsHub may HTML-escape a Slack thread query separator in its echo.
+
+    Compare in one direction only. Never decode arbitrary note text, discard
+    query parameters or change the submitted body used for receipt hashes.
+    """
+    return (isinstance(submitted, str) and isinstance(returned, str)
+            and (returned == submitted or returned == _THREAD_SEPARATOR.sub(r'\1&amp;', submitted)))
+
+
 def from_item(item):
     if (item.get('type') not in {'mcp_tool_call', 'mcpToolCall'}
             or item.get('server') != 'opshub' or item.get('tool') != 'call_operation'

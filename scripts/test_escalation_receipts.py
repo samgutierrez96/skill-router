@@ -271,6 +271,30 @@ class EscalationReceiptTests(unittest.TestCase):
         sent['result']['content'][0]['text'] = json.dumps({'ok':False, 'message_link':threaded})
         self.assertEqual(escalation_receipts.from_item(sent), {})
 
+    def test_internal_send_and_html_escaped_opshub_echo_complete_in_one_turn(self):
+        link = URL+'?thread_ts=1234567800.000001&cid=CTEST'
+        sent = send()
+        sent.update(server='codex_apps', tool='slack.slack_send_message')
+        sent['result']['content'][0]['text'] = json.dumps({'message_link':link})
+        args = item()['arguments']['variables']
+        args.pop('createdByToken')
+        args['body'] = args['body'].replace('Follow Up Link: N/A','Follow Up Link: '+link)
+        returned = {**args, 'id':'synthetic-note','body':args['body'].replace('&','&amp;')}
+        saved = {'type':'mcp_tool_call','server':'opendoor-opshub','tool':'flip_note_add',
+            'status':'completed','arguments':args,'result':{'content':[{'type':'text','text':json.dumps({
+                'tool':'flip_note_add','environment':'production','data':returned})}]}}
+        events = [sent,saved,{'type':'agent_message','text':'Slack and OpsHub complete.'}]
+        parsed = codex_runner.parse_events('\n'.join(json.dumps({'type':'item.completed','item':value}) for value in events))
+        workflows = escalations.Workflows()
+        result = workflows.execute('Escalate to Example',lambda *args:{
+            'status':'finished','session_id':'threaded',**parsed},request_id='first')
+        self.assertEqual(result['workflow']['stage'],'complete')
+        self.assertEqual(result['workflow']['posted_note']['body'],args['body'])
+        self.assertEqual(result['workflow']['slack_url'],URL)
+        duplicate = workflows.execute('post it',lambda *args:self.fail('No repeat'),request_id='again',
+            workflow_id=result['workflow_id'],action='post_note')
+        self.assertIn('already',duplicate['message'])
+
     def test_manual_form_reminder_is_not_a_pending_answer_and_post_continues(self):
         reminder = 'What do you need help with?: Select the appropriate dropdown option manually.'
         pack = '--- WORKFLOW TICKET ---\n\nSynthetic fields.\n\n' + reminder

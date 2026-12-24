@@ -680,6 +680,29 @@ class NotesChatTests(unittest.TestCase):
                 self.assertNotIn('post_receipt', result)
                 self.assertEqual(self.submit_note()['status'], 'error', 'New caller cannot consume a pending answer')
 
+    def test_assignment_status_keeps_post_pending_without_requesting_details(self):
+        status = 'The incorrect phone assignment remains unresolved.'
+        for index, ending in enumerate((status, 'ROUTER_INPUT: ' + json.dumps({'question':status}))):
+            with self.subTest(ending=ending):
+                state = self.chat.public()
+                report = NOTE + '\n\nNOT POSTED: The phone is on another profile.\n\n' + ending
+                with patch.object(server, '_notes_chat', self.chat), \
+                     patch.object(server, 'notes_revision', return_value='revision-one'), \
+                     patch.object(server, 'run_project', return_value={'status':'finished',
+                         'thread_id':'native-one', 'result':report}) as run:
+                    result = server.execute_notes_chat('post it', {
+                        'notes_chat_id':state['id'], 'notes_call_id':state['call_id'],
+                        'notes_action':'follow_up' if state['call_id'] else 'new_call',
+                        'request_id':'assignment-' + str(index)})
+                self.assertEqual(run.call_count, 1)
+                self.assertEqual(result['status'], 'partial')
+                self.assertFalse(result.get('needs_input'))
+                self.assertFalse(result['notes_chat']['needs_input'])
+                self.assertTrue(result['notes_chat']['attention'])
+                self.assertTrue(result['task_post_requested'])
+                self.assertIn(status, result['result'])
+                self.assertNotIn('post_receipt', result)
+
     def test_browser_failure_without_note_is_not_an_operator_question(self):
         report = ('Primary email selected: primary@example.invalid.\n\n'
                   'The required merge is blocked because the browser connection is disconnected '
@@ -875,6 +898,59 @@ class NotesChatTests(unittest.TestCase):
         self.assertEqual(response['status'], 'partial', 'A merge alone is not a note-post receipt')
         self.assertNotIn('post_receipt', response)
         self.assertEqual(response, repeated)
+
+    def test_phone_assignment_button_retains_original_call_and_post_intent(self):
+        page = (Path(__file__).resolve().parents[1] / 'index.html').read_text()
+        import re
+        commands = re.findall(r"'((?:Merge and post note|Post note only)\. Recheck the saved phone assignment[^'\n]*)'", page)
+        self.assertEqual(len(commands), 2)
+        for index, command in enumerate(commands):
+            with self.subTest(command=command):
+                self._check_assignment_action(command, index)
+
+    def _check_assignment_action(self, command, index):
+        if index:
+            self.chat = NotesChat(self.path.parent / 'note-only-fixture.json')
+            self.chat.prepare('revision-one', self.warm)
+        self.submit_note(post=True, result={'status':'finished','needs_input':True,
+            'result':'The note is still pending. Would you like me to post it directly to the verified profile and leave the other account untouched?'})
+        call = self.chat.public()
+        payload = {'notes_chat_id':call['id'], 'notes_call_id':call['call_id'],
+                   'notes_action':'follow_up', 'request_id':'recheck-assignment-'+str(index)}
+        with patch.object(server, '_notes_chat', self.chat), \
+             patch.object(server, 'run_owned_project', return_value={'status':'finished',
+                 'thread_id':'native-one','result':NOTE+'\n\nNot posted. Account review pending.'}) as native:
+            response = server.execute_notes_chat(command, payload)
+            self.assertEqual(response, server.execute_notes_chat(command, payload))
+        self.assertEqual(native.call_count, 1)
+        self.assertEqual(native.call_args.args[0], command)
+        self.assertEqual(native.call_args.kwargs['resume_thread'], 'native-one')
+        self.assertEqual(response['notes_chat']['call_id'], call['call_id'])
+        self.assertTrue(response['task_post_requested'])
+        self.assertNotIn('post_receipt', response)
+
+    def test_bound_background_stop_refreshes_merge_source_and_retains_original_call(self):
+        self.submit_note(post=True, result={'status':'partial',
+            'result':'Account merge blocked before submission. Admin reported focus. The note remains pending.'})
+        original = self.chat.public()
+        payload = {'notes_chat_id':original['id'], 'notes_call_id':original['call_id'],
+                   'notes_action':'follow_up', 'request_id':'background-continue'}
+        result = {'status':'finished','thread_id':'native-one','source_attachment_sha256':'current',
+                  'result':NOTE + '\n\nNot posted. Admin merge verified; contact cleanup remains pending.'}
+        with patch.object(server, '_notes_chat', self.chat), \
+             patch.object(server, 'run_owned_project', return_value=result) as native:
+            response = server.execute_notes_chat('Continue merge and note', payload)
+            self.assertEqual(response,server.execute_notes_chat('Continue merge and note', payload))
+        self.assertEqual(native.call_count,1)
+        self.assertEqual(native.call_args.kwargs['resume_thread'],'native-one')
+        merge = next(row for row in server.load_registry() if row['id']=='xa-admin-account-merge')
+        owner = server.resolve_source(merge['source'])
+        self.assertIn(owner,native.call_args.kwargs['native_refresh_sources'])
+        self.assertIn('io.openKeeper',owner.read_text())
+        self.assertEqual(response['notes_chat']['call_id'],original['call_id'])
+        self.assertTrue(response['task_post_requested'])
+        self.assertNotIn('post_receipt',response)
+        self.assertEqual(response['status'],'partial')
 
     def test_new_call_rotates_settled_stale_session_without_replaying(self):
         self.submit_note(request='completed-request')

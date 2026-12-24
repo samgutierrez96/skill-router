@@ -49,6 +49,40 @@ const idvBody='Customer Type: Agent\nFinal HAS: Allow\nIDV Passed: Y\nVerified v
 const idv={...receipt,note_id:'synthetic-idv',body_sha256:hash(idvBody),body:idvBody};
 const onlyIdv={...result,note_receipts:[idv],escalation_evidence:{posted_notes:[idv],observed_notes:[idv],note_targets:[idv]}};
 assert.equal(History.taskNotePost(onlyIdv),null,'The IDV note does not settle the separate XA call note');
+const first = run('first',{...onlyIdv,status:'needs_input',needs_input:true,input_question:'What did you advise?',
+  result:'IDV note: posted.\nXA note: pending.\nWhat did you advise?'});
+const next = run('next',result,{createdAt:2000,updatedAt:2000});
+const checks = (...runs) => History.workflowChecks(History.build(runs)[0]).map(check=>check.label);
+assert.deepEqual(checks(first),['IDV note posted']);
+assert.deepEqual(checks(first,next),['IDV note posted','Post-call note posted']);
+assert.equal(History.pendingOutcome(first.data).headline,'Post-call note pending');
+assert.equal(History.needsAttention(History.build([first])[0]),true);
+const together = structuredClone(result);
+together.note_receipts.push(idv);
+for (const field of ['posted_notes','observed_notes','note_targets']) together.escalation_evidence[field].push(idv);
+assert.deepEqual(checks(run('both',together)),checks(first,next),'Call details supplied up front also produce two receipts');
+together.escalation_evidence.observed_notes=[idv];
+assert.deepEqual(checks(run('partial',together)),['IDV note posted'],'A missing call-note readback cannot inherit IDV success');
+for (const change of [
+  item=>item.data.task_workflow_id='unrelated',
+  item=>item.createdAt=3000,
+  item=>item.data.needs_input=false,
+  item=>item.data.note_receipts=[],
+  item=>item.data.escalation_evidence.observed_notes=[],
+  item=>item.data.escalation_evidence.note_targets=[],
+  item=>item.data.escalation_evidence.observed_notes=[{...idv,body:'edited'}],
+  item=>item.data.source_refresh_required=true,
+  item=>item.data.response_kind='maintenance',
+  item=>item.data=JSON.parse(JSON.stringify(item.data).replaceAll('synthetic-caller','other-caller'))
+]) {
+  const prior=structuredClone(first);change(prior);
+  assert.deepEqual(History.verificationNotes(next,[prior,next]),{idv:false,xa:true});
+}
+const edited=structuredClone(next);
+edited.data.escalation_evidence.observed_notes.push({...idv,body:'edited',body_sha256:hash('edited')});
+assert.deepEqual(checks(first,edited),['Note posted']);
+assert.deepEqual(checks(first,run('intervening',{...result,response_kind:'note_action',note_action:'deleted',
+  note_deletion:{note_id:idv.note_id}},{createdAt:1500,updatedAt:1500}),next),['Note posted']);
 const prose={...result,note_receipts:[],escalation_evidence:{},result:'Case closed. IDV and XA notes posted and verified.'};
 assert.deepEqual(History.workflowChecks(History.build([run('prose',prose)])[0]),[],'Prose is not evidence');
 const pending={...result,needs_input:true,input_question:'Which email should be kept?',status:'needs_input'};

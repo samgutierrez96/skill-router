@@ -61,6 +61,17 @@ const heldMerge = {...original, notes_chat:{...call,call_id:'merge-call',id:'mer
   result:'Admin still couldn’t load the agent verification details for the merge. No profiles were changed. The note remains pending.'};
 const heldRun = {...runs[0],id:'held-merge',data:heldMerge};
 const beforeMerge = JSON.stringify(heldRun);
+const focusStop = 'The Admin window took focus again. I stopped before submitting any changes.\n\nThe merge and note are still pending.';
+const focusRetry = {...heldMerge,result:focusStop};
+for (const route of ['xa-notes','xa-quick-slack','xa-admin-account-merge']) {
+  assert.equal(History.pendingOutcome({...focusRetry,route}).headline,'Account merge blocked before submission · OpsHub note pending');
+}
+assert.equal(History.status({run:{...heldRun,data:focusRetry}}),'Account merge blocked · Note pending');
+for (const override of [{result:'The Admin window took focus. The merge and note are still pending.'},
+    {result:focusStop+' Merge submitted; result unverified.'},{result:'```\n'+focusStop},
+    {merge_receipt:{status:'completed'}},{post_status:'unconfirmed'},{external_action_unconfirmed:true}]) {
+  assert.ok(!History.pendingOutcome({...focusRetry,...override})?.mergeStopped);
+}
 for (const route of ['xa-notes','xa-quick-slack','xa-admin-account-merge']) {
   const hint = History.pendingOutcome({...heldMerge,route});
   assert.equal(hint.headline,'Account merge blocked before submission · OpsHub note pending');
@@ -153,7 +164,10 @@ try {
     await page.evaluate(data=>displayRunResult(data,1),data);
     assert.equal(await page.locator('#workflow-panel').isVisible(),true,'A request to send a record link opens shared reply controls');
     assert.match(await page.locator('#workflow-question').textContent(),/Please send/);
-    assert.equal(await page.locator('#workflow-buttons button').first().textContent(),'Answer question');
+    if (extra.route === 'agent-verification') {
+      assert.equal(await page.locator('#workflow-buttons button').count(),0);
+      assert.equal(await page.locator('#workflow-reply').isVisible(),true);
+    } else assert.equal(await page.locator('#workflow-buttons button').first().textContent(),'Answer question');
     assert.match(await alert.textContent(),/not posted \(reported\)/);
     assert.equal(await page.locator('.original-question-response').getAttribute('open'),null);
     assert.equal(JSON.stringify(data),saved,'Restoring a stale blocker cannot rewrite its facts or receipts');
@@ -541,6 +555,95 @@ try {
   assert.doesNotMatch(await alert.textContent(),/not posted \(reported\)/);
   await page.evaluate(()=>displayRunResult({status:'finished',route:'xa-notes',result:'Verified completion.',post_status:'posted',post_receipt:{note_id:'synthetic'}},1));
   assert.equal(await alert.count(),0);
+  const focusRun = {...heldRun,id:'background-stop',createdAt:Date.now(),updatedAt:Date.now(),
+    data:{...focusRetry,result:'Account merge blocked before submission. Admin reported focus again before the search. No accounts were changed, and the OpsHub note remains pending.',
+      tool_receipts:{truncated:false,calls:['browser_navigate','browser_execute_script','browser_fill','browser_close_tab'].map(tool=>({tool}))}}};
+  runs.push(focusRun);
+  const showFocus = row=>page.evaluate(row=>{
+    requestRuns().delete('held-merge');
+    requestRuns().set(row.id,row);showRequest(row.id);
+  },row);
+  const retry = page.locator('[data-continue-merge-note]');
+  const previous = calls.length;
+  for (const change of [{merge_receipt:{state:'verified'}},{task_post_requested:false},
+      {tool_receipts:{truncated:false,calls:[{tool:'browser_navigate'},{tool:'browser_click'}]}},
+      {needs_input:true},{external_action_unconfirmed:true},{source_refresh_required:true}]) {
+    await showFocus({...focusRun,data:{...focusRun.data,...change}});
+    assert.equal(await retry.count(),0);
+  }
+  await showFocus(focusRun);
+  assert.equal(await retry.isVisible(),true);
+  const duplicateStop = {...focusRun.data, result:'Admin opened the keeping profile, but the duplicate search did not return the confirmed second account.\n\n**Merge and note remain pending.** No customer records were changed.'};
+  await showFocus({...focusRun,data:duplicateStop});
+  assert.equal(await retry.isVisible(),true);
+  assert.match(await alert.textContent(),/Account merge blocked before submission/);
+  for (const other of [{post_status:'unconfirmed'},{external_action_unconfirmed:true},
+    {result:duplicateStop.result+' Merge submitted; result unverified.'},
+    {result:duplicateStop.result.replace('No customer records were changed.','')}]) {
+    await showFocus({...focusRun,data:{...duplicateStop,...other}});
+    assert.equal(await retry.count(),0);
+  }
+  focusRun.data = duplicateStop;
+  await showFocus(focusRun);
+  assert.equal(calls.length,previous);
+  await page.evaluate(()=>{input.value='unsent';});
+  await retry.click();
+  assert.equal(await page.evaluate(()=>input.value),'unsent');
+  await page.evaluate(()=>{input.value='';});
+  focusRun.updatedAt++;
+  await retry.click();
+  await page.waitForFunction(()=>document.querySelector('[data-workflow-blocker]').textContent.includes('Nothing was started'));
+  assert.equal(calls.length,previous);
+  await showFocus(focusRun);
+  await retry.evaluate(b=>{b.click();b.click();});
+  await page.waitForFunction(()=>runInFlight);
+  assert.equal(calls.length,previous+1);
+  assert.equal(calls.at(-1).query,'Continue merge and note');
+  assert.deepEqual(calls.at(-1).notes_chat_context,{id:'merge-session',call_id:'merge-call',action:'follow_up'});
+  assert.deepEqual(calls.at(-1).chat_binding,{request_id:'background-stop',original_workflow_id:'notes:merge-call'});
+  complete({...focusRun.data,notes_chat:focusRun.data.notes_chat,status:'finished',result:note,post_status:'posted',
+    post_receipt:{note_id:'synthetic-note',customer_url:'https://opshub.apps.opendoor.com/customers/synthetic'}});
+  await page.waitForFunction(()=>!runInFlight);
+  assert.equal(await retry.count(),0);
+  // A completed Admin phase can lead only to a contact preview, never a merge retry.
+  const afterMerge = {...heldRun,id:'cleanup-hold',createdAt:Date.now(),updatedAt:Date.now(),
+    data:{...heldMerge,notes_chat:{...call,id:'cleanup-session',call_id:'cleanup-call'},
+      result:'**Merge succeeded.** The correct primary contacts remain.\n\nContact cleanup is blocked because OpsHub did not return all required verification details. The secondary contacts remain, and the note has not been posted.',
+      tool_receipts:{truncated:false,calls:['browser_click','browser_execute_script','browser_close_tab',
+        'opshub_execute_action','opshub_execute_action','opshub_execute_action','opshub_describe_action'].map(tool=>({
+        tool,server:tool.startsWith('opshub_')?'opendoor-opshub':'browser-mcp',outcome:'completed',result_check:'no-reported-error'}))}}};
+  const earlier = {...afterMerge,id:'cleanup-before',createdAt:1,updatedAt:2,data:{...focusRetry,notes_chat:afterMerge.data.notes_chat}};
+  const activity = History.build([earlier,afterMerge])[0].workflows.find(w=>w.category==='merges');
+  assert.equal(activity.status,'Succeeded (reported) · Cleanup pending');
+  assert.equal(activity.confirmed,false);
+  assert.equal(History.canCheckNoteStatus(afterMerge,[earlier,afterMerge]),false);
+  assert.equal(History.canCheckNoteStatus(afterMerge,[{...earlier,data:{...earlier.data,result:note}},afterMerge]),true);
+  runs.push(earlier,afterMerge);
+  const beforeCleanup = calls.length;
+  for (const override of [{external_action_unconfirmed:true},{post_status:'uncertain'},
+    {tool_receipts:{...afterMerge.data.tool_receipts,truncated:true}},
+    {tool_receipts:{truncated:false,calls:[...afterMerge.data.tool_receipts.calls,{tool:'opshub_execute_mutation'}]}},
+    {task_post_requested:false},{needs_input:true},{post_receipt:{note_id:'prior'}}]) {
+    await showFocus({...afterMerge,data:{...afterMerge.data,...override}});
+    assert.equal(await retry.count(),0);
+  }
+  await showFocus(afterMerge);
+  assert.equal(await retry.textContent(),'Preview contact cleanup');
+  assert.equal(await page.locator('#notes-badge').textContent(),'Review contact cleanup');
+  assert.equal(calls.length,beforeCleanup);
+  await retry.evaluate(b=>{b.click();b.click();});
+  await page.waitForFunction(()=>runInFlight);
+  assert.equal(calls.length,beforeCleanup+1);
+  assert.equal(calls.at(-1).query,'Preview contact cleanup');
+  assert.deepEqual(calls.at(-1).notes_chat_context,{id:'cleanup-session',call_id:'cleanup-call',action:'follow_up'});
+  assert.deepEqual(calls.at(-1).chat_binding,{request_id:'cleanup-hold',original_workflow_id:'notes:cleanup-call'});
+  const prompt = 'Apply this exact contact cleanup to the selected profile?\n\n- Yes, apply this exact cleanup\n- No, leave the contacts unchanged';
+  complete({route:'xa-notes',status:'finished',task_post_requested:true,notes_chat:afterMerge.data.notes_chat,
+    result:'Admin merge verified. The note is pending contact cleanup.\n\nKeep alex@example.invalid. Remove other@example.invalid.\n\n'+prompt,
+    needs_input:true,input_question:prompt});
+  await page.waitForFunction(()=>!runInFlight);
+  assert.deepEqual(await page.locator('#workflow-buttons button').allTextContents(),['Yes, apply this exact cleanup','No, leave the contacts unchanged']);
+  assert.equal(calls.length,beforeCleanup+1,'A preview is never approval');
   assert.deepEqual(errors,[]);
   console.log(`PASS: visible unposted/unknown outcomes, imperative requests, legacy caller continuity, Notes/tasks/Merge/Escalations choices, ${mergeCases.presentation_cases.length*6} source-owned profile-comparison presentations, bound duplicate-ownership continuations, receipt clearing and duplicate guards; no live actions.`);
 } finally {await browser.close();await new Promise(resolve=>server.close(resolve));}

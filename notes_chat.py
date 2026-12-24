@@ -21,6 +21,9 @@ class RetiredCall(ValueError):
     """A warm session has advanced; its old caller needs isolated recovery."""
 
 
+SAVED_OWNER_ERROR = 'The saved-call session owner could not be verified. No state was overwritten.'
+
+
 class NotesChat:
     def __init__(self, path, *, _registry=None):
         self.path = Path(path)
@@ -107,10 +110,20 @@ class NotesChat:
             if any(lane.state.get('thread_id') == previous['thread_id']
                    for lane in [root,*root.sessions.values()]):
                 raise ValueError('The saved runtime belongs to another active caller. Verify its context before continuing.')
-            key = 'saved-' + hashlib.sha256((chat_id+'\0'+call_id).encode()).hexdigest()
+            digest = hashlib.sha256((chat_id+'\0'+call_id).encode()).hexdigest()
+            key = 'saved-' + digest
             path = root.path.with_suffix('') / (key+'.json')
+            # A previously detached lane could itself rotate to a newer
+            # caller. Only the proven owner of this exact archive may detach
+            # into the second slot. Never replace or reuse the newer caller.
+            if (root.sessions.get(key) is owner and owner.path == path
+                    and owner.state.get('id') and owner.state.get('call_id')
+                    and owner.state['call_id'] != call_id and not owner.state.get('storage_error')
+                    and path.is_file() and not path.is_symlink()):
+                key = 'restored-' + digest
+                path = path.with_name(key+'.json')
             if key in root.sessions or path.exists():
-                raise ValueError('The saved-call session owner could not be verified. No state was overwritten.')
+                raise ValueError(SAVED_OWNER_ERROR)
             lane = NotesChat(path, _registry=root)
             lane.state = copy.deepcopy(self._archive(previous))
             lane.state['requests'] = list(dict.fromkeys([*previous.get('requests', []), *owner.state.get('requests', [])]))
@@ -145,6 +158,10 @@ class NotesChat:
             lane._save(durable=True)
             root.sessions[key] = lane
             return lane
+
+    def dedicated_call(self):
+        """A detached or recovered caller is never a reusable warm session."""
+        return self is not self._registry and self.path.stem.startswith(('saved-', 'restored-', 'recovered-'))
 
     def independent_session(self, revision, request_id):
         """One durable, deduplicated lane per explicit concurrent new request."""
