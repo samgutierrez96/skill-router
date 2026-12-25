@@ -1,7 +1,102 @@
 """Escalation presentation evidence from completed tool calls, never prose."""
 import json
 import re
+from datetime import datetime
+from merge_navigation_evidence import archive_projection
 import note_receipts
+import opshub_evidence
+
+
+def recorded_thread_append(project, workflow, records, source, body, *, root=None):
+    """Recover an escaped thread-link receipt from its original send turn only.
+
+    The latest response can be a tool-free acknowledgement. No turn is
+    resumed. Bind the archived input, response and tool order to the original
+    saved request, and require both successful actions on that same caller.
+    """
+    thread = workflow.get('session_id')
+    state = workflow.get('state') or {}
+    url = state.get('slack_url')
+    targets = workflow.get('note_targets') or {}
+    if (state.get('stage') != 'slack_sent' or not state.get('slack_send_confirmed')
+            or not url or workflow.get('sent_slack_urls') != [url]
+            or not isinstance(targets, dict) or len(targets) != 1
+            or workflow.get('post_completion_attempt') or workflow.get('note_revision')
+            or state.get('unverified_notes') or state.get('posted_note') or state.get('posted_notes')):
+        return None
+    customer, digest = next(iter(targets.items()))
+    if customer not in workflow.get('case_links', []) or digest != note_receipts.body_hash(body):
+        return None
+    data = source['data']
+    saved = data.get('tool_receipts') or {}
+    calls = saved.get('calls') or []
+    if (len(calls) < 2 or calls[-1].get('tool') != 'flip_note_add'
+            or calls[-1].get('server') != opshub_evidence.HOSTED
+            or sum(c.get('tool') == 'flip_note_add' for c in calls) != 1):
+        return None
+    for record in records[records.index(source):]:
+        result = record['data']
+        prior = result.get('workflow') or {}
+        trace = result.get('tool_receipts') or {}
+        if (record.get('state') != 'finished' or result.get('workflow_id') != data['workflow_id']
+                or prior.get('stage') != 'slack_sent' or prior.get('slack_url') != url
+                or not prior.get('slack_send_confirmed') or result.get('recovery_required')
+                or result.get('note_updates') or result.get('note_receipts') or result.get('note_correction')
+                or trace.get('truncated') is not False or trace.get('version') != 1
+                or record is not source and (trace.get('calls') != []
+                    or not re.fullmatch(r'(?:post it|post (?:the )?opshub note)[.!]?', record['query'].strip(), re.I))):
+            return None
+
+    def project_turn(events):
+        items = []
+        turn = None
+        complete = False
+        for event in events:
+            if event.get('type') != 'event_msg':
+                continue
+            stamp = datetime.fromisoformat(event['timestamp'].replace('Z','+00:00')).timestamp()*1000
+            if not source['createdAt'] <= stamp <= source['updatedAt']:
+                continue
+            event = event['payload']
+            if event['type'] == 'task_started':
+                if turn or not event.get('turn_id'):
+                    return None
+                turn = event['turn_id']
+            elif event['type'] in ('task_complete','turn_aborted','item_completed'):
+                if not turn or complete or event.get('turn_id') != turn or event['type'] == 'turn_aborted':
+                    return None
+                if event['type'] == 'task_complete':
+                    complete = True
+                elif event.get('thread_id') == thread:
+                    items.append(event['item'])
+                else:
+                    return None
+        users = [item['content'] for item in items if item['type'] == 'UserMessage']
+        answers = [item['content'] for item in items if item['type'] == 'AgentMessage']
+        tools = [item for item in items if item['type'] in ('McpToolCall','CommandExecution')]
+        if (not complete or len(users) != 1 or len(users[0]) != 1 or users[0][0].get('text') != source['query']
+                or not answers or answers[-1][0].get('text') != data['result']
+                or [item.get('tool', 'command_execution') for item in tools] != [c['tool'] for c in calls]
+                or any(item['type'] != 'McpToolCall' for item in tools[-2:])):
+            return None
+        sent, append = ({**item, 'type':'mcp_tool_call'} for item in tools[-2:])
+        delivery = from_item(sent)
+        if (delivery.get('sent_slack_urls') != [url] or customer not in delivery.get('case_links', [])
+                or append.get('server') != opshub_evidence.HOSTED or append['arguments'].get('body') != body):
+            return None
+        echo = opshub_evidence._payload(append)
+        if (not echo or echo.get('contextType') != 'CONTACT' or echo.get('body') == body
+                or echo.get('contextIdentifier') != customer.rsplit('/',1)[-1]):
+            return None
+        created = datetime.fromisoformat(echo['createdAt'].replace('Z','+00:00'))
+        if not created.tzinfo or not source['createdAt']-2000 <= created.timestamp()*1000 <= source['updatedAt']+2000:
+            return None
+        receipt = note_receipts.from_item(opshub_evidence.for_readers(append))
+        if receipt and receipt['customer_url'] == customer and receipt['body_sha256'] == digest:
+            return receipt
+        return None
+
+    return archive_projection(thread, project, project_turn, root=root)
 
 
 def canonical_slack_url(value):
@@ -229,6 +324,13 @@ def from_item(item):
                     parent = args.get('thread_ts')
                     draft['draft_thread_ts'] = (parent if args.get('channel_id') == link.rsplit('/', 1)[1]
                         and isinstance(parent, str) and re.fullmatch(r'[0-9]{10}\.[0-9]{6}', parent) else '')
+                    # The composed text is a preview, not a read-back or send.
+                    # Only include a bounded, exact thread draft with a matching
+                    # destination. Never pull text from search or prior posts.
+                    message = args.get('message')
+                    if (draft['draft_thread_ts'] and isinstance(message, str)
+                            and 0 < len(message) <= 4000 and message.strip()):
+                        draft['_thread_preview'] = message
                 evidence = {'draft':draft}
                 if identity:
                     evidence['case_links'] = identity

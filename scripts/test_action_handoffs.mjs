@@ -22,6 +22,22 @@ const variants = [
   {route:'xa-admin-account-merge', task_route:'xa-admin-account-merge', task_workflow_id:'synthetic-task'},
   {route:'xa-quick-slack', workflow_id:'synthetic-escalation', workflow:state},
 ];
+const assignment = 'The incorrect phone assignment remains unresolved.';
+const assignmentChoice = 'Why is the caller’s number on the other profile?\n- Incorrectly attached\n- Legitimately shared\n- I’m not sure';
+const assignmentResult = note+'\n\nNOT POSTED: The caller is verified. The other profile has only the caller’s number.\n\n'+assignment;
+for (const variant of variants) {
+  const saved = {...variant, status:'finished', needs_input:true, input_question:assignment,
+    ...(variant.workflow ? {workflow:{stage:'needs_input',question:assignment}} : {}), result:assignmentResult};
+  const original = JSON.stringify(saved);
+  assert.equal(History.inputQuestion(assignmentResult), '');
+  assert.equal(History.pendingOutcome(saved).question, '');
+  assert.equal(History.pendingOutcome(saved).reportedNotPosted, true);
+  assert.ok(History.pendingOutcome(saved).detail.includes(assignment));
+  for (const prompt of [assignmentChoice, 'Please provide the caller phone.', 'The caller email remains unresolved.']) {
+    assert.equal(History.pendingOutcome({...saved,result:assignmentResult+'\n\n'+prompt}).question, prompt);
+  }
+  assert.equal(JSON.stringify(saved),original);
+}
 assert.equal(History.inputQuestion(reminder), '');
 assert.equal(History.inputQuestion('Send it in Slack, then click Post it.'), '');
 assert.equal(History.inputQuestion('Send the draft, then say `Post it`.'), '');
@@ -104,6 +120,167 @@ try {
   const origin=`http://127.0.0.1:${server.address().port}`;
   await page.route('**/*',route=>route.request().url().startsWith(origin+'/') ? route.continue() : route.abort());
   page.on('pageerror',error=>errors.push(error.message));
+  {
+    const viewport = page.viewportSize();
+    await page.setViewportSize({width:1350,height:650});
+    for (const variant of variants) for (const question of ['',assignmentChoice]) {
+      const data = {...variant, status:'finished', needs_input:true, input_question:assignment,
+        ...(variant.workflow ? {workflow:{stage:'needs_input',question:assignment}} : {}),
+        result:assignmentResult+(question?'\n\n'+question:'')};
+      const frozen=JSON.stringify(data);
+      runs=[{id:'assignment',route:data.route,state:'finished',query:'Synthetic caller',createdAt:10,updatedAt:20,data}];
+      await page.goto(origin);
+      await page.waitForFunction(()=>requestRuns().has('assignment'));
+      await page.evaluate(()=>showRequest('assignment'));
+      assert.equal(await page.getByRole('button',{name:'Add missing details'}).count(),0);
+      assert.equal(await page.locator('#workflow-form').isVisible(),Boolean(question));
+      if (question) {
+        assert.deepEqual(await page.locator('#workflow-buttons button').allTextContents(),
+          ['Incorrectly attached','Legitimately shared','I’m not sure']);
+      } else if (variant.notes_chat) {
+        assert.equal(await page.locator('#workflow-panel').isVisible(),false);
+        const notice=page.locator('[data-workflow-blocker]');
+        assert.match(await notice.innerText(),/In Follow-up, ask to recheck/);
+        assert.equal((await notice.innerText()).split(assignment).length,2);
+        assert.equal(await notice.evaluate(el=>{
+          const bounds=el.getBoundingClientRect(), reader=el.closest('#output').getBoundingClientRect();
+          return bounds.top>=reader.top && bounds.bottom<=reader.bottom;
+        }),true,'The full blocker and next step fit in the short reader without scrolling');
+        const path=await artifactPath('assignment.png');
+        await page.screenshot({path});console.log('Preview: '+path);
+      }
+      assert.equal(actions.length,0);
+      assert.equal(await page.evaluate(()=>JSON.stringify(requestRuns().get('assignment').data)),frozen);
+    }
+    const prompt = 'Alex’s profile remains unchanged. The note is still pending. Would you like me to post it directly to Alex’s verified profile and leave Riley’s account untouched?';
+    const refusal = 'I can’t safely merge Riley’s account into Alex’s because you confirmed they are different people. The merge could combine their unrelated customer histories.';
+    const event = (tool,server)=>({tool,server,outcome:'completed',result_check:'no-reported-error'});
+    const saved = (id,t,result,question,calls)=>({id,route:'xa-notes',state:'finished',createdAt:t,updatedAt:t+1,
+      query:'Synthetic request '+id, data:{...variants[0],result,notes_chat:{...call,needs_input:true},
+        status:'finished',needs_input:true,input_question:question,tool_receipts:{truncated:false,calls}}});
+    const first = saved('lookup',10,assignmentChoice,assignmentChoice,[event('opshub_execute_action','opendoor-opshub')]);
+    const blocked = saved('wrong-number',20,assignmentResult,assignment,[]);
+    blocked.query='Different people, number incorrectly attached';
+    const offer = saved('alternative',30,refusal+'\n\n'+prompt,prompt,[event('command_execution')]);
+    const button = page.getByRole('button',{name:'Merge and post note',exact:true});
+    const noteOnly = page.getByRole('button',{name:'Post note only',exact:true});
+    const openCall = async rows=>{
+      runs=rows;
+      await page.goto(origin);
+      await page.waitForFunction(id=>requestRuns().has(id),runs.at(-1).id);
+      await page.evaluate(id=>showRequest(id),runs.at(-1).id);
+    };
+    await openCall([first,blocked]);
+    assert.equal(await button.isVisible(),true);
+    assert.equal(await noteOnly.isVisible(),true);
+    assert.doesNotMatch(await page.locator('[data-workflow-blocker]').innerText(),/In Follow-up/);
+    const oldButton=await button.elementHandle();
+    await page.evaluate(()=>showRequest('lookup'));
+    await oldButton.evaluate(b=>b.click());
+    assert.equal(actions.length,0);
+    for (const query of ['Not sure', 'Different people, legitimately shared']) {
+      await openCall([first,{...blocked,query},offer]);
+      assert.equal(await noteOnly.count(),0);
+      assert.equal(await button.count(),0);
+    }
+    for (const delta of [{merge_receipt:{status:'completed'}},{note_receipts:[{}]},
+        {external_action_unconfirmed:true},{task_post_requested:false},{post_recovery_required:true},
+        {tool_receipts:{truncated:true,calls:[]}},{tool_receipts:{truncated:false,calls:[event('browser_click')]}},
+        {result:offer.data.result+'\n\nWhich profile should survive?'}, {display_reply_choices:{question:prompt,options:['First','Second']}}]) {
+      await openCall([first,blocked,{...offer,data:{...offer.data,...delta}}]);
+      assert.equal(await button.count(),0,JSON.stringify(delta));
+      assert.equal(await noteOnly.count(),0,JSON.stringify(delta));
+    }
+    await openCall([first,blocked,offer]);
+    assert.equal(await button.isVisible(),true);
+    assert.equal(await noteOnly.isVisible(),true);
+    assert.equal(await page.getByRole('button',{name:'Answer question',exact:true}).count(),0);
+    assert.equal(await page.locator('#workflow-reply').isVisible(),false);
+    assert.equal(await page.locator('#workflow-question').isVisible(),false);
+    await page.waitForFunction(()=>{
+      const b=document.querySelector('[data-post-note-only]').getBoundingClientRect();
+      const reader=document.querySelector('.conversation-body').getBoundingClientRect();
+      return b.top>=reader.top && b.bottom<=reader.bottom;
+    },null,{timeout:3000});
+    const path=await artifactPath('continue-merge.png');
+    await page.screenshot({path});console.log('Preview: '+path);
+    await page.evaluate(()=>{input.value='Unsent draft';});
+    await noteOnly.click();
+    assert.equal(await page.evaluate(()=>input.value),'Unsent draft');
+    await page.evaluate(()=>{input.value='';});
+    runs=[first,blocked,{...offer,updatedAt:99}];
+    await button.click();
+    await page.waitForFunction(()=>document.querySelector('#workflow-message').textContent.includes('Nothing was started'),null,{timeout:3000});
+    assert.equal(actions.length,0);
+    for (const pick of [button,noteOnly]) {
+      await openCall([first,blocked,offer]);
+      await pick.evaluate(b=>{
+        b.click(); b.click();
+        document.querySelectorAll('#workflow-buttons button').forEach(other=>other.click());
+      });
+      await waitForAction();
+      if (pick===button) assert.match(actions[0].query,/^Merge and post note.*Recheck the saved phone assignment/);
+      else assert.match(actions[0].query,/^Post note only\..*Leave both profiles unchanged/);
+      assert.deepEqual(actions[0].notes_chat_context,{id:call.id,call_id:call.call_id,action:'follow_up'});
+      assert.deepEqual(actions[0].chat_binding,{request_id:offer.id,original_workflow_id:'notes:'+call.call_id});
+      complete();await page.waitForFunction(()=>!runInFlight);
+      assert.equal(actions.length,1);
+      actions.length=0;
+    }
+    const stoppedText = 'Verified that Alex’s number is Taylor’s only saved phone. Admin warns that merging would permanently delete Taylor’s qualification data.\n\n'
+      +'**No merge was submitted, Alex’s profile remains unchanged, and the note is pending.** The qualification data loss requires review before proceeding.';
+    const trace = [event('opshub_execute_action','opendoor-opshub'),event('command_execution'),
+      ...['browser_navigate','browser_list_tabs','browser_execute_script','browser_close_tab'].map(tool=>event(tool,'browser-mcp')),
+      {tool:'command_execution',outcome:'failed',failure_kind:'execution-error',result_check:'reported-error'}];
+    const pause = saved('pause',40,stoppedText,'',trace);
+    pause.query='Merge and post note. Recheck the saved phone assignment under Verified-caller sole-phone recovery.';
+    Object.assign(pause.data,{status:'partial',needs_input:false,notes_chat:call});
+    assert.equal(History.pendingOutcome(pause.data).qualificationPause,true);
+    for (const suffix of [' Merge submitted.', ' Login loss requires approval.', ' Merge failed.',
+      ' Submission outcome unknown.', ' Which profile?', ' Access denied.', ' Credentials changed.']) {
+      assert.ok(!History.pendingOutcome({...pause.data,result:stoppedText+suffix})?.qualificationPause,suffix);
+    }
+    const prior=[first,blocked,offer];
+    const resume=page.getByRole('button',{name:'Resume merge and post',exact:true});
+    for (const row of [{...pause,query:'Post note only'}, {...pause,notesCallId:'other'},
+      ...[{post_receipt:{note_id:'older'}},{merge_receipt:{state:'done'}},{external_action_unconfirmed:true},
+        {tool_receipts:{truncated:true,calls:trace}},{task_post_requested:false},
+        ...['browser_click','opshub_execute_mutation','unknown'].map(tool=>({
+          tool_receipts:{truncated:false,calls:[event(tool,'browser-mcp'),...trace]}})),
+        {tool_receipts:{truncated:false,calls:[trace.at(-1),...trace.slice(0,-1)]}}
+      ].map(delta=>({...pause,data:{...pause.data,...delta}}))]) {
+      await openCall([...prior,row]);
+      assert.equal(await resume.count()+await button.count()+await noteOnly.count(),0);
+    }
+    await openCall([pause]);
+    assert.equal(await resume.count()+await button.count()+await noteOnly.count(),0,'Prose alone never establishes the original selection');
+    {
+      await openCall([...prior,pause]);
+      assert.equal(actions.length,0);
+      const notice=page.locator('[data-workflow-blocker]');
+      assert.match(await notice.innerText(),/Merge paused before submission.*OpsHub note pending/);
+      assert.match(await notice.innerText(),/permanently delete Taylor’s qualification data/);
+      assert.doesNotMatch(await notice.innerText(),/posting not confirmed|requires review before proceeding/);
+      assert.equal(await button.count()+await noteOnly.count(),0,'Do not repeat a completed choice');
+      assert.equal(await resume.isVisible(),true);
+      const preview=await artifactPath('qualification-pause.png');
+      await page.screenshot({path:preview});console.log('Preview: '+preview);
+      runs=[...prior,{...pause,updatedAt:50}];
+      await resume.click();
+      await notice.getByText(/Nothing was started/).waitFor({timeout:3000});
+      assert.equal(actions.length,0);
+      await openCall([...prior,pause]);
+      await resume.evaluate(b=>{b.click();b.click();});
+      await waitForAction();
+      assert.match(actions[0].query,/^Resume merge and post\..*Final Admin warning review/);
+      assert.deepEqual(actions[0].notes_chat_context,{id:call.id,call_id:call.call_id,action:'follow_up'});
+      assert.deepEqual(actions[0].chat_binding,{request_id:pause.id,original_workflow_id:'notes:'+call.call_id});
+      complete();await page.waitForFunction(()=>!runInFlight);
+      assert.equal(actions.length,1);
+      actions.length=0;
+    }
+    await page.setViewportSize(viewport);
+  }
   {
     const workflow='synthetic-escalation',route='xa-quick-slack';
     const draft={draft_id:'synthetic-draft',draft_url:'https://example.slack.com/archives/CTEST'};

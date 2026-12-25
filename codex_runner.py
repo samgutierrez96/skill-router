@@ -113,6 +113,35 @@ matching recipe/sections before using them. Preserve completed-action receipts.
 """
 
 
+def _slack_send_restricted(item):
+    """Read the send error itself, not a search hit, message body or generic error code."""
+    result = item.get('result')
+    result = result if isinstance(result, dict) else {}
+    error = item.get('error')
+    if not (item.get('status') == 'failed' or result.get('isError') is True or error):
+        return False
+    # The app connector can report only INVALID_ARGUMENT in structuredContent
+    # while the text block carries the specific pre-delivery rejection.
+    send = (item.get('server'), item.get('tool')) in (
+        ('codex_apps', 'slack.slack_send_message'), ('slack', 'slack_send_message'))
+    if not send and item.get('tool') != 'exec':
+        return False
+    details = [error.get('message') if isinstance(error, dict) else error, result.get('error')]
+    content = result.get('content')
+    if isinstance(content, list):
+        details.extend(block.get('text') for block in content if isinstance(block, dict))
+    for envelope in (result, result.get('structuredContent')):
+        if isinstance(envelope, dict):
+            details.append(envelope.get('error_code'))
+    for detail in details:
+        if not isinstance(detail, str):
+            continue
+        code = detail.strip().removeprefix('execution_failed:').strip().partition(':')[0]
+        if code == 'mcp_externally_shared_channel_restricted' or (send and code == 'mcp_not_allowed_in_external'):
+            return True
+    return False
+
+
 def parse_events(stdout):
     messages, calls, errors, blockers = [], [], [], []
     source_edit_paths = set()
@@ -203,7 +232,7 @@ def parse_events(stdout):
                 # response mistakenly asks for another yes. Never expose payloads.
                 item = original_call
                 tool_result = json.dumps(item.get("result", {}))
-                if "mcp_externally_shared_channel_restricted" in tool_result:
+                if _slack_send_restricted(item):
                     blockers.append("slack_channel_restricted")
                 if "This action was rejected due to unacceptable risk." in tool_result:
                     blockers.append("approval_rejected")

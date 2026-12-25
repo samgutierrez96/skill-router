@@ -139,9 +139,48 @@ try{
   delete pending.data.ticket_escalation;
   pending.data.result='An earlier request is on file. Slack and the OpsHub note are pending.\n\n'+pending.data.input_question;
   const post=page.getByRole('button',{name:'Post note only',exact:true});
+  await page.setViewportSize({width:1470,height:810});
+  for (const mode of ['notes','task','escalation']) {
+    const q='Can you confirm Alex Example represents the buyer under contract at 123 Example Dr?';
+    const row=make(mode,q);
+    delete row.data.ticket_escalation;
+    row.data.result='Confirmed all three profiles belong to Alex Example.\n\nOpsHub denied access to additional details.\n\nThe merge, Slack escalation and OpsHub note remain pending.\n\n'+q;
+    const before=calls.length;
+    await open(row);
+    assert.deepEqual(await page.locator('#workflow-buttons button').allTextContents(),['Yes','No']);
+    assert.equal(await post.count(),0);
+    assert.equal(calls.length,before);
+    await page.getByRole('button',{name:'Yes',exact:true}).click();
+    await settle();
+    assert.equal(calls.length,before+1);
+    assert.equal(calls.at(-1).query,'Regarding “'+q+'”: Yes.');
+    assert.equal(calls.at(-1).note_instead,undefined);
+    assert.equal(calls.at(-1).chat_binding.request_id,row.id);
+    if(mode==='escalation')assert.equal(calls.at(-1).workflow_id,'synthetic-escalation');
+    const id=make(mode,'Can you confirm which identifier is correct for Alex?');
+    delete id.data.ticket_escalation;
+    id.data.result='Confirmed Alex represents the buyer.\n\nMerge blocked before submission: Admin shows conflicting TESTMLS identifiers on the two agent profiles, 555001 and XX555002.\n\nNeither the Slack escalation nor the OpsHub note has been posted.\n\n'+id.data.input_question;
+    await open(id);
+    assert.deepEqual(await page.locator('#workflow-buttons button').allTextContents(),['555001','XX555002']);
+    assert.equal(await post.count(),0);
+    assert.doesNotMatch(await page.locator('[data-workflow-blocker]').innerText(),/which identifier/i);
+    assert.equal(calls.length,before+1);
+    if (mode==='escalation') {
+      assert.deepEqual(await page.locator('.escalation-review-lines > span > :first-child').allTextContents(),['Confirmed','Blocker','Status']);
+      const preview=await artifactPath('escalation-identifier-review.png');
+      await page.locator('#workflow-panel').screenshot({path:preview});
+      console.log('Synthetic preview:',preview);
+      await page.getByRole('button',{name:'XX555002',exact:true}).click();
+      await settle();
+      assert.equal(calls.at(-1).workflow_id,'synthetic-escalation');
+      assert.equal(calls.at(-1).query,'XX555002');
+      assert.equal(calls.at(-1).note_instead,undefined);
+    }
+  }
   const start=calls.length;
   await open(pending);
-  assert.deepEqual(await page.locator('#workflow-buttons button').allTextContents(),['Post note only']);
+  assert.deepEqual(await page.locator('#workflow-buttons button').allTextContents(),['Yes','No']);
+  await page.locator('#workflow-answer-details summary').click();
   assert.equal(await page.locator('#workflow-reply').isVisible(),true);
   const details="No need to escalate. I'll explain the existing instructions.";
   await page.locator('#workflow-reply').fill(details);
@@ -172,6 +211,7 @@ try{
   await post.click();await settle();
   assert.equal(calls.at(-1).query,'Post only the OpsHub note. Do not escalate.');
   await open(pending);
+  await page.locator('#workflow-answer-details summary').click();
   await page.locator('#workflow-reply').fill('Yes, this is the buyer’s agent.');
   await page.locator('#workflow-continue').click();await settle();
   assert.equal(calls.at(-1).workflow_action,'reply');
@@ -186,7 +226,9 @@ try{
   assert.equal(calls.at(-1).workflow_route,'xa-notes');
   assert.equal(calls.at(-1).workflow_action,undefined);
   supported=false;await open(pending);
+  await page.locator('#workflow-answer-details summary').click();
   await page.locator('#workflow-reply').fill(details);
+  await page.locator('#workflow-reply').press('Enter');
   await post.click();
   await page.waitForFunction(()=>document.querySelector('#workflow-reply-status').textContent.includes('updated local service'));
   assert.equal(calls.length,start+4);

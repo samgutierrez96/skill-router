@@ -1,5 +1,38 @@
 # Related-ticket merge-review discovery
 
+## Post-merge update not started, December 24, 2026
+
+A verified merge and an updated draft pair are separate outcomes. The notice
+uses the same checks as automatic drafting to explain an unsent message
+(including a single character), a draft edit or save, an active request, or
+an open dialog. It does not echo or discard unsent text. Clearing the blocker
+enables **Update drafts** without starting work from a keystroke. The control
+rechecks the selected view and verified merge revision and uses the existing
+one-time draft request. It cannot merge or submit. Review of the previous
+draft stays on hold. The normal automatic path is unchanged when unblocked.
+
+The progress bar and elapsed time appear only during an active request. An
+uncertain response retains **Check draft result** instead of offering a new
+request. Run the isolated merged-ticket thread fixture with
+`MERGED_DELAYED=paused` to cover a saved single-character message, clearing,
+dialog blocking, duplicate clicks, progress, and review of the updated reply.
+
+## Draft corrections, December 24, 2026
+
+The ticket card and sidebar share the same pending review lookup. A corrected
+draft can omit the review heading without dismissing the review. Follow only
+saved local draft updates linked by ticket, request, parent request and the
+same incoming message. A new review takes precedence. A changed message,
+broken link, conflicting ticket reference, rejection or blocker stops recovery.
+An ordinary new draft does not inherit old reviews. Completion checks still
+use the existing merge receipts.
+
+When corrected copy arrives before its save receipt, the matching final
+response can restore the card in place without redrawing the editors. No
+saved text, preview or consent is copied into the new draft. This display
+change loads on a safe page refresh. Synthetic coverage: the ticket merge
+recommendation, discovery and draft-first save tests.
+
 ## Post-merge progress and review, December 17, 2026
 
 The merge notice and Disposition share an elapsed clock for the single

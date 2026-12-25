@@ -442,7 +442,8 @@ class ServerHandoffTests(unittest.TestCase):
         def draft(query,number,request_id,review_id=None):
             self.assertEqual(number,TARGET);self.assertEqual(query,server.ticket_chats.reply_check_query(TARGET))
             evidence=server.zendesk_review.snapshots.get(review_id,TARGET)
-            self.assertFalse(evidence['draft_reuse_eligible'])
+            self.assertTrue(evidence['draft_reuse_eligible'])  # Original read completeness survives.
+            self.assertIsNone(server.ticket_chats.draft_evidence(number,evidence,'native','rev'))
             self.assertEqual(evidence['post_merge_handoff']['retained_draft'],DRAFT)
             self.assertTrue(evidence['post_merge_handoff']['merge_verified'])
             return outcome(number,request_id)

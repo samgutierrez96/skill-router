@@ -163,6 +163,80 @@ class ConcurrentNotesTests(unittest.TestCase):
         finally:
             chat.lock.release()
 
+    def test_resume_after_saved_lane_rotated_preserves_newer_caller_and_next_call_is_independent(self):
+        chat=server._notes_chat
+        original=dict(id='saved-owner',call_id='saved-call',thread_id='original-thread',
+            revision='synthetic',post_requested=True,requests=['initial'],attention=True)
+        chat.state=dict(id='root',call_id='root-call',thread_id='root-thread',requests=[],
+                        archived_sessions=[copy.deepcopy(original)])
+        chat._save()
+        lane=chat.for_call('saved-owner','saved-call')
+        # Reproduce the older service rotating a detached caller in its own file.
+        newer=dict(id='next',call_id='next-call',thread_id='next-thread',revision='synthetic',
+                   requests=['newer'],post_receipts=[dict(call_id='next-call',note_id='newer-note')])
+        lane.state={**copy.deepcopy(newer),'archived_sessions':[copy.deepcopy(original)]}
+        lane._save()
+        history=server._chat_history
+        call=dict(id='saved-owner',call_id='saved-call')
+        history.items['initial']=dict(id='initial',query='Synthetic call. Post it.',state='finished',
+            route='xa-notes',createdAt=1,updatedAt=2,data=dict(status='partial',route='xa-notes',
+            notes_chat=call,task_post_requested=True,result='Account merge blocked before submission. The note remains pending.'))
+        history.items['resume-error']=dict(id='resume-error',query='Continue merge and note',state='error',
+            route='xa-notes',createdAt=3,updatedAt=4,notesChatId=call['id'],notesCallId=call['call_id'],
+            data=dict(route='xa-notes',status='error',notes_chat=call,
+                message='The saved-call session owner could not be verified. No state was overwritten.'))
+        history._save()
+        httpd=server.ThreadingHTTPServer(('127.0.0.1',0),server.Handler)
+        worker=threading.Thread(target=httpd.serve_forever,daemon=True);worker.start()
+        self.addCleanup(httpd.server_close);self.addCleanup(lambda:(httpd.shutdown(),worker.join()))
+        def post(**payload):
+            conn=HTTPConnection(*httpd.server_address,timeout=8)
+            try:
+                conn.request('POST','/api/run',json.dumps(dict(workflow_route='xa-notes',**payload)),
+                             {'Content-Type':'application/json'})
+                return json.loads(conn.getresponse().read())
+            finally:conn.close()
+        def run(query,*args,**options):
+            return dict(status='finished',thread_id=options.get('resume_thread') or 'fresh-thread',result=NOTE)
+        with patch.object(server,'notes_revision',return_value='synthetic'), \
+             patch.object(server,'read_project_source_load',return_value=True), \
+             patch.object(server,'run_owned_project',side_effect=run) as native:
+            response=post(query='Resume interrupted workflow.',request_id='resume-one',
+                          workflow_resume={'request_id':'resume-error','updated_at':4})
+            self.assertEqual(native.call_count,1,response)
+            self.assertEqual(native.call_args.kwargs['resume_thread'],'original-thread')
+            self.assertEqual(response['notes_chat']['call_id'],'saved-call')
+            self.assertTrue(response['task_post_requested'])
+            self.assertNotIn('post_receipt',response)
+            restored=chat.for_call('saved-owner','saved-call')
+            self.assertNotEqual(restored.path,lane.path)
+            self.assertEqual(lane.state,{**newer,'archived_sessions':[]})
+            self.assertEqual(NotesChat(chat.path).for_call('saved-owner','saved-call').path,restored.path)
+            self.assertEqual(restored.state.get('post_receipts',[]),[])
+            before=restored.path.read_bytes()
+            result=post(query='Synthetic new caller. Draft only.',request_id='caller-three',
+                        notes_chat_enabled=True,new_chat=True,notes_chat_context={**call,'action':'new_call'})
+            self.assertEqual(result['status'],'finished',result)
+            self.assertNotEqual(result['notes_chat']['id'],call['id'])
+            self.assertIsNone(native.call_args.kwargs['resume_thread'])
+            self.assertEqual(restored.path.read_bytes(),before)
+            self.assertEqual(lane.state,{**newer,'archived_sessions':[]})
+
+    def test_conflicting_file_is_not_a_rotated_owner(self):
+        chat=server._notes_chat
+        saved=dict(id='saved',call_id='original',thread_id='old-thread',requests=[])
+        chat.state=dict(id='current',call_id='current',thread_id='new-thread',
+            archived_sessions=[copy.deepcopy(saved)],requests=[])
+        chat._save()
+        slot=chat.for_call('saved','original')
+        slot.state=dict(id='foreign',call_id='foreign',thread_id='foreign-thread',requests=[])
+        slot._save()
+        chat.state['archived_sessions']=[saved];chat._save()
+        before=(chat.path.read_bytes(),slot.path.read_bytes())
+        with self.assertRaisesRegex(ValueError,'session owner'):
+            chat.for_call('saved','original')
+        self.assertEqual(before,(chat.path.read_bytes(),slot.path.read_bytes()))
+
     def test_saved_lane_persistence_failure_keeps_archive_and_committed_child_wins_after_restart(self):
         chat=server._notes_chat
         saved=dict(id='saved',call_id='saved-call',thread_id='saved-thread',revision='synthetic',

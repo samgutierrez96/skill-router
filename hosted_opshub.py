@@ -18,6 +18,8 @@ QUERIES = {
     'GetAcqOfferByFlipToken': 'get-acq-offer-by-flip-token',
     'GetAcqSellDirectOffer': 'get-acq-sell-direct-offer',
     'GetAssessmentHandoffTasks': 'get-assessment-steps',
+    'GetAssessmentSteps': 'get-assessment-steps',
+    'GetTaskHandoffAndTiming': 'get-task-handoff-and-timing',
     'GetAssessmentSlots': 'get-assessment-slots',
 }
 
@@ -83,6 +85,8 @@ def read(call, name, args):
     op, variables = args['operation_name'], args['variables']
     if op in QUERIES:
         return query(QUERIES[op], variables)
+    if op == 'SearchAcqTasks':
+        return offer_tasks(query, variables['offerId'])
     if op == 'GetResaleListing':
         rows = call('mls_listing_get', {'flipTokens':[variables['flipToken']]})['results']
         if len(rows) != 1 or rows[0]['identifier'] != variables['flipToken']:
@@ -104,6 +108,32 @@ def read(call, name, args):
             {'token':r['id'], 'state':r['state'], 'isQualified':r['hasQualifiedAcquisitionLead'],
              'isHighestRanked':r['id']==primary} for r in rows]}}}
     raise ReviewUnavailable('Unsupported OpsHub query.')
+
+
+def offer_tasks(query, offer_id):
+    """The correction reader cannot supply arbitrary filters, cursors or other source types."""
+    filters = {'sources':[{'id':offer_id,'type':'OFFER'}],
+               'sorting':{'primarySortingRule':{'field':'RESOLUTION_SLA','direction':'ASCENDING'}}}
+    page, tasks, seen = {'first':25}, [], set()
+    for _ in range(4):
+        result = query('search-acq-tasks', {'searchFilters':[filters], 'pagination':page})['tasksV1']['search']
+        for row in result['tasks']:
+            sources = {s['id'] for s in row['sources'] if s['type'].upper() == 'OFFER'}
+            if sources != {offer_id} or not row['id'] or row['id'] in seen:
+                raise ReviewUnavailable('Unverified offer task.')
+            seen.add(row['id'])
+            tasks.append({key:row[key] for key in ('id','taskType','name','status','activatedAt',
+                         'completedAt','closeCode','handoff','assessmentHandoff') if key in row})
+        info = result['paginationResponse']
+        if info['hasNextPage'] in (False,'NO'):
+            return {'tasksV1':{'search':{'tasks':tasks,'offerId':offer_id}}}
+        if info['hasNextPage'] not in (True,'YES') or not info.get('cursors'):
+            break
+        cursor = info['cursors'][-1]
+        if not cursor or cursor == page.get('after'):
+            break
+        page = {'first':25,'after':cursor}
+    raise ReviewUnavailable('Incomplete offer task list.')
 
 
 def qualified_rows(query, address):
@@ -154,7 +184,8 @@ class ReadClient:
             self.thread = self.runtime.call('thread/start', {'cwd':self.runtime.workspace,
                 **settings, 'sandbox':'read-only', 'ephemeral':True,
                 'allowProviderModelFallback':False})['thread']['id']
-            state, self.tools = self.runtime._mcp_readiness(self.thread, HOSTED, timeout=25, direct=True)
+            state, self.tools = self.runtime._mcp_readiness(
+                self.thread, HOSTED, timeout=25, cancel_event=None, direct=True)
             if state == 'authentication_required':
                 raise ReviewSignInRequired('Sign in to official OpsHub.')
             if state != 'ready':

@@ -1,11 +1,13 @@
 """Automatic escalation note receipts against synthetic read-only MCP responses."""
 import copy
+import json
 from datetime import datetime, timezone
 import time
 import unittest
 from unittest.mock import patch
 
 import note_receipts
+import escalation_receipts
 import note_status
 import server
 from test_note_receipts import BODY
@@ -162,6 +164,68 @@ class EscalationNoteStatusTests(unittest.TestCase):
                 server._chat_history.items['saved-request']['data'].update(status='partial',result=RESULT,
                     workflow=copy.deepcopy(before['state']),post_receipt=None,post_status=None)
                 self.version=server._chat_history.items['saved-request']['updatedAt']
+
+    def thread_post(self):
+        self.note_body = NOTE_BODY+'?thread_ts=1234567800.000001&cid=CTEST'
+        source = server._chat_history.items['saved-request']
+        state = {'stage':'slack_sent','slack_send_confirmed':True,'slack_url':SLACK}
+        self.flow.update(state=state,case_links=[CUSTOMER_URL],sent_slack_urls=[SLACK],
+            note_targets={CUSTOMER_URL:note_receipts.body_hash(self.note_body)})
+        source['data'].update(result='```text\n'+self.note_body+'\n```',workflow=state,
+            tool_receipts={'version':1,'truncated':False,'calls':[
+                {'server':'codex_apps','tool':'slack.slack_send_message'},
+                {'server':'opendoor-opshub','tool':'flip_note_add'}]})
+        return source
+
+    def test_thread_echo_keeps_target_hash_and_rejects_same_address_with_changed_link(self):
+        self.thread_post()
+        submitted = self.note_body
+        self.note_body = submitted.replace('&cid=', '&amp;cid=OTHER')
+        self.assertEqual(self.check()['state'],'unconfirmed')
+        self.note_body = submitted.replace('&cid=', '&amp;cid=')
+        verified = self.check()['run']['data']['workflow']
+        self.assertEqual(verified['stage'],'complete')
+        self.assertEqual(verified['posted_note']['body'],submitted)
+
+    def test_archived_thread_echo_after_tool_free_post_followup(self):
+        source = self.thread_post()
+        server._chat_history.start('follow','Post OpsHub note',{'workflow_route':'xa-quick-slack',
+            'workflow_id':'saved-escalation'})
+        server._chat_history.finish('follow',{'route':'xa-quick-slack','status':'partial',
+            'workflow_id':'saved-escalation','workflow':self.flow['state'],'result':'Already posted.',
+            'tool_receipts':{'version':1,'truncated':False,'calls':[]}})
+        latest=server._chat_history.items['follow']
+        stamp=datetime.fromtimestamp(self.note_created_at,timezone.utc).isoformat()
+        def event(kind,**extra):
+            return {'type':'event_msg','timestamp':stamp,
+                'payload':dict(type=kind,thread_id=self.flow['session_id'],turn_id='bound',**extra)}
+        def tool(server,tool,args,result):
+            return event('item_completed',item={'type':'McpToolCall','server':server,'tool':tool,
+                'status':'completed','arguments':args,'result':{'content':[{'type':'text','text':json.dumps(result)}]}})
+        args={'contextType':'CONTACT','contextIdentifier':CUSTOMER,'body':self.note_body}
+        events=[event('task_started'),
+            event('item_completed',item={'type':'UserMessage','content':[{'text':source['query']}]}),
+            tool('codex_apps','slack.slack_send_message',{'message':CUSTOMER_URL},{'message_link':SLACK}),
+            tool('opendoor-opshub','flip_note_add',args,{'tool':'flip_note_add','environment':'production',
+                'data':{**args,'createdAt':stamp,'id':'receipt','body':self.note_body.replace('&','&amp;')}}),
+            event('item_completed',item={'type':'AgentMessage','content':[{'text':source['data']['result']}]}),
+            event('task_complete')]
+        for change in (lambda e:e[1]['payload'].update(turn_id='other'),
+                       lambda e:e[3]['payload']['item']['arguments'].update(contextIdentifier='different'),
+                       lambda e:e[3]['payload']['item'].update(status='failed'),
+                       lambda e:e[4]['payload']['item'].update(content=[{'text':'different'}]),
+                       lambda e:e.insert(3,e[3]),lambda e:e.pop()):
+            changed=copy.deepcopy(events)
+            change(changed)
+            with patch.object(escalation_receipts,'archive_projection',side_effect=lambda t,p,fn,root:fn(changed)):
+                self.assertIsNone(escalation_receipts.recorded_thread_append(None,self.flow,[source,latest],source,self.note_body))
+        with patch.object(escalation_receipts,'archive_projection',side_effect=lambda t,p,fn,root:fn(events)):
+            data=self.check_verification(latest)['run']['data']
+        self.assertEqual(self.calls,[],'No external check or mutation for a proven original append')
+        self.assertEqual(data['workflow']['stage'],'complete')
+        self.assertEqual(data['post_receipt']['note_id'],'receipt')
+        self.assertEqual(data['note_status']['source_request_id'],source['id'])
+        self.assertIn(self.note_body,data['result'])
 
     def test_remaining_independent_question_stays_pending_with_the_note_receipt(self):
         self.flow['state'].update(stage='needs_input',question='Which email should be primary?')

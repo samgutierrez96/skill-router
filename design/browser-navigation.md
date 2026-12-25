@@ -296,3 +296,67 @@ Run shared timing tests and skill validation, verify source/mirror inventory
 hashes, and run focused source-catalog/project-parity checks. No live customer
 actions are part of validation. Save locally on the existing working branches;
 publication and main integration remain with the existing 7 p.m. sync.
+
+### Admin Customers navigation and pre-submit status, December 23, 2026
+
+The inventory-selected account-merge package owns initial Customers navigation
+in its Admin access helper. This is not activation of the staged extension.
+The helper checks the original task tab and visible index anchor, uses one
+link activation without pointer input, and observes Search readiness in the
+background. Page focus alone does not establish OS window focus. Actual
+focus or binding failures still stop input. The isolated browser tests model
+focus and intercept navigation; they do not certify the live extension.
+
+Router keeps an explicit pre-submit focus stop and joint pending merge/note
+visible as a merge blocker. With no draft, receipts or conflicting correction
+evidence, the read-only status check can return not_prepared. Neither path
+executes a continuation. The service change requires an approved idle restart
+and the display change a safe page refresh. Do not repeat customer work to
+activate or validate these changes.
+
+### Background search and saved-call continuation, December 23, 2026
+
+Agent 360 reported a focused document immediately after a successful CSS
+fill in two separate task windows. A simulated focus signal that remained
+false after fill missed the failure. The merge owner now opens the normal
+Admin search results on the already verified form route, without mouse or
+keyboard input. The separate warning-only control never submits a merge.
+The reviewed final click remains bound to the pair, warning and journal.
+No extension changes or foreground fallback are needed.
+
+For saved Call notes with a reported pre-submit background blocker, the
+explicit Continue merge and note action uses the existing selected-call
+reply transport. It checks the saved version and caller again before sending
+the operator's button choice. A missing or uncertain receipt is never a
+merge authorization. Draft-only calls, outstanding choices, conflicted or
+changed calls and unsent edits cannot be continued by that button. Viewing
+history does not resume anything. The owning workflow still reconciles prior
+actions before any write. The UI requires an operator-safe page refresh;
+these changes do not require a backend restart.
+
+### Duplicate targeting and archived-call recovery, December 23, 2026
+
+The merge skill owns candidate contact selection. A search prerequisite is
+not a missing-note receipt. Router recognizes a reported blocked duplicate
+lookup with joint pending status and explicit no-change evidence. It uses
+the existing guarded continuation only for eligible saved calls.
+
+Older versions could rotate a detached saved call into its own archive. On
+explicit Resume, the exact, unique archive can move into a distinct durable
+slot if its verified owner occupies the original slot. A foreign slot, shared
+thread, ambiguous archive or occupied destination still blocks. New calls
+use a separate session instead of recycling a dedicated recovery file.
+History inspection never moves a session or replays work. This backend
+change requires an approved idle restart, then a safe page refresh.
+
+### Post-merge cleanup, December 23, 2026
+
+Admin success and contact cleanup are different stages. A reported merge
+followed by blocked contact verification supersedes an older pre-submit
+display, not the need for original pair evidence. For an eligible saved call,
+Preview contact cleanup sends only that operator-selected follow-up after
+the existing caller/version and unsent-work checks. It never retries Admin,
+approves an update or posts a note. The merge owner uses the official OpsHub
+connector, retains the original approval boundary and checks persistence.
+No draft means no body to check; earlier drafts, receipts and uncertain
+outcomes retain their independent verification path.

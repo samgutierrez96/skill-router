@@ -224,6 +224,42 @@ html[data-theme="dark"] {
 #output .copy-card[data-card-type="slack-message"] h2 {
   color:var(--channel-ink);
 }
+#output .copy-card pre .case-field {
+  font-weight:600; color:var(--text-strong); margin-right:4px;
+}
+#output .slack-thread-preview {
+  grid-column:1/-1; min-width:0; display:flex; align-items:center; flex-wrap:wrap;
+  margin-bottom:12px;
+  gap:8px 12px; padding:14px 16px; border:1px solid var(--action-border);
+  border-radius:10px; background:var(--card-surface);
+}
+#output .slack-thread-preview > strong { font-size:14px; font-weight:600; }
+#output .slack-thread-preview > span { color:var(--text-muted); font-size:12px; }
+#output .slack-thread-preview pre {
+  width:100%; white-space:pre-wrap; overflow-wrap:anywhere; padding:4px 0 4px 12px;
+  margin:0; font:inherit; line-height:1.65; border-left:3px solid var(--channel-border);
+}
+#output :is(.slack-thread-preview,.copy-card) pre .case-link {
+  font-size:.91em; color:var(--link-color); text-underline-offset:3px;
+  overflow-wrap:anywhere;
+}
+#output :is(.slack-thread-preview,.copy-card) pre .case-tag {
+  padding:1px 4px; border-radius:4px; color:var(--channel-ink);
+  background:var(--channel-surface); font-weight:500;
+}
+#output .copy-card[data-card-type="slack-message"] pre {
+  font:inherit; line-height:1.6; border-inline-start:3px solid var(--channel-border);
+  margin:12px 16px; padding:4px 14px;
+}
+#output [data-workflow-blocker][data-manual-slack-draft] {
+  background:var(--action-surface); border-color:var(--channel-border);
+  border-left-color:var(--focus-accent); padding:12px 16px;
+}
+#output [data-workflow-blocker][data-manual-slack-draft] > strong { color:var(--channel-ink); }
+#output [data-workflow-blocker][data-manual-slack-draft] > strong::before { display:none; }
+#output [data-workflow-blocker][data-manual-slack-draft] pre { font:inherit; font-size:13px; line-height:1.5; }
+#output [data-manual-slack-draft] .workflow-detail-paragraph { display:block; white-space:pre-wrap; }
+#output [data-manual-slack-draft] .workflow-detail-paragraph + .workflow-detail-paragraph { margin-top:6px; }
 :is(#output, #workflow-review-outcome) [data-workflow-blocker] {
   background:var(--attention-surface);
   border:1px solid var(--attention-border);
@@ -372,6 +408,17 @@ html[data-theme="dark"] {
   margin:4px 0 0; white-space:normal; font-size:13px; line-height:1.55;
 }
 #workflow-review-outcome .workflow-detail-paragraph { display:block; white-space:pre-wrap; }
+.escalation-review-lines { display:grid; gap:8px; }
+.escalation-review-lines > span { display:grid; grid-template-columns:90px minmax(0,1fr); gap:12px; align-items:baseline; }
+.escalation-review-lines > span > :first-child { font-size:12px; color:var(--text-muted,#736D68); font-weight:500; }
+.escalation-review-lines > span > :last-child { overflow-wrap:anywhere; white-space:normal; }
+.conversation-body > #workflow-panel[data-escalation-review="true"] .workflow-buttons:has(> button[aria-pressed]:first-child:nth-last-child(2)) {
+  grid-template-columns:repeat(auto-fit,minmax(min(180px,100%),1fr));
+}
+#workflow-panel[data-escalation-review="true"] #workflow-buttons > button[aria-pressed] { text-align:center; }
+@media(max-width:540px) {
+  .escalation-review-lines > span { grid-template-columns:1fr; gap:2px; }
+}
 #workflow-review-outcome .workflow-detail-paragraph ~ .workflow-detail-paragraph { margin-top:8px; }
 /* Separate the unresolved status, supplied context and record fields without
    expanding another warning box or changing any question/answer controls. */
@@ -468,6 +515,34 @@ html[data-theme="dark"] {
 .profile-snapshot-row[data-profile-role="additional"] .profile-snapshot-badge {
   background:var(--surface); color:var(--text-strong); border-color:var(--line);
 }
+/* A cleanup reviews changes to one profile, not a second list of accounts. */
+.conversation-body > #workflow-panel[data-cleanup-preview="true"] {
+  width:min(100%,720px); margin:10px auto; padding:14px 16px;
+  gap:8px; grid-template-columns:minmax(0,1fr);
+}
+#workflow-panel[data-cleanup-preview="true"] > h2::before { content:none; }
+#workflow-panel[data-cleanup-preview="true"] > h2 { font-size:15px; }
+#workflow-panel[data-cleanup-preview="true"] .workflow-panel-body { gap:6px; scrollbar-gutter:auto; }
+#workflow-panel[data-cleanup-preview="true"] #workflow-question { font-size:13px; line-height:1.4; }
+#workflow-panel[data-cleanup-preview="true"] #workflow-buttons {
+  display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,245px),1fr)); gap:8px;
+}
+#workflow-panel[data-cleanup-preview="true"] #workflow-buttons > button.secondary {
+  margin:0; text-align:center; font-size:13px; padding:7px 10px;
+}
+#workflow-panel[data-cleanup-preview="true"] #workflow-review-outcome .cleanup-comparison {
+  padding-bottom:8px; font-size:13px; line-height:1.45; overflow-wrap:anywhere;
+}
+.cleanup-target a { display:inline-block; color:var(--text-accent); font-weight:500; text-decoration:none; }
+.cleanup-target a:hover { text-decoration:underline; }
+.cleanup-target a::after { content:' ↗'; font-size:11px; }
+.cleanup-comparison .profile-snapshot-grid { gap:8px; margin:8px 0; }
+.cleanup-comparison .profile-snapshot-row { padding:9px 12px; }
+.cleanup-comparison [data-change="keep"] { background:var(--action-surface); border-color:var(--action-border); }
+.cleanup-comparison h3 { margin:0 0 4px; font-size:12px; font-weight:500; color:var(--channel-ink); }
+.cleanup-comparison [data-change="remove"] h3 { color:var(--attention-heading); }
+.cleanup-comparison ul { display:grid; gap:3px; margin:0; padding:0; list-style:none; color:var(--text-strong); font-variant-numeric:tabular-nums; }
+#workflow-panel .cleanup-comparison p { font-size:12px; color:var(--text-muted); }
 #workflow-panel[data-placement="inline"] #workflow-form:has(.workflow-answer-details:not([open])) { padding-top:0; border:0; }
 #workflow-panel[data-placement="inline"][data-choice-buttons="true"] #workflow-continue { min-height:40px; }
 #workflow-panel[data-placement="inline"][data-choice-buttons="true"]:not(:has(#workflow-answer-details[open])) .workflow-submit-row { display:none; }

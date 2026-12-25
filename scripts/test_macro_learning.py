@@ -35,6 +35,85 @@ class LearningTests(unittest.TestCase):
                  'body':'agent asked about the showing appointment','kind':'reason',**changes}
         return self.store.change(payload)
 
+    def test_typos_and_equivalent_requests_share_one_approval(self):
+        first = row(1, query='Seler caleld requsting an udpate on thier ofer.')
+        second = row(2, query='seller called wanting an update on their offer')
+        self.assertEqual(self.store.observe(first), 1)
+        self.assertEqual(self.store.observe({**second, 'notesCallId':first['notesCallId'],
+                                            'route':'xa-quick-slack'}), 0)
+        self.assertEqual(self.store.snapshot()['pending_count'], 0)
+        self.assertEqual(self.store.observe(second), 1)
+        snapshot = learning.MacroLearning(self.path).snapshot()
+        self.assertEqual(snapshot['pending_count'], 1)
+        self.assertEqual(snapshot['approved'], [])
+        item, = snapshot['patterns']
+        self.assertEqual(item['count'], 2)
+        self.assertEqual(item['body'], 'seller called requesting an update on their offer')
+        self.assertIn('udpate', first['query'])
+        self.assertNotIn('udpate', self.path.read_text())
+        approved = self.approve(item, label='offer update', body=item['body'])['approved']
+        self.store.observe(row(3, query='seller asked for the status of their offer'))
+        self.assertEqual(self.store.snapshot()['approved'], approved)
+        self.assertEqual(len(self.store.snapshot()['patterns']), 1)
+
+    def test_match_keeps_role_negation_action_and_template_details(self):
+        subjects = ['seller called wanting an update on their offer',
+                    'buyer called requesting an update on their offer',
+                    'seller called requesting an update on their final offer',
+                    'seller called not wanting an update on their offer',
+                    'seller called to rescheudle the apointment',
+                    'seller called to schedule the appointment',
+                    'seller called requesting an update on their offer, reviewed appointment details',
+                    'seller called wanting an update on their offer, confirmed appointment details']
+        result = self.store.backfill([row(i, query=q) for i, q in enumerate(subjects)])
+        self.assertEqual(len(result['patterns']), len(subjects))
+        self.assertEqual(result['pending_count'], 0)
+        self.store.observe(row(12, query='seller asked for the status of their offer, reviwed appointment details'))
+        pending, = [p for p in self.store.snapshot()['patterns'] if p['state']=='pending']
+        self.assertEqual(pending['kind'], 'template')
+        self.assertIn('reviewed appointment details', pending['body'])
+
+    def test_match_retains_existing_singleton_and_backfill_is_idempotent(self):
+        first = row(1, query='agent asked for the status of the assessment')
+        self.store.observe(first)
+        old, = self.store.snapshot()['patterns']
+        records = [first, row(2, query='agent called asking for an update on the assesment'),
+                   row(3, call=first['notesCallId'], query='agent called wanting an update on the assessment')]
+        result = self.store.backfill(records)
+        self.assertEqual(result['new_observations'], 1)
+        item, = result['patterns']
+        self.assertEqual((item['id'], item['count'], item['state']), (old['id'], 2, 'pending'))
+        self.assertEqual(self.store.backfill(records)['new_observations'], 0)
+        self.store.change({'action':'reject', 'id':item['id'], 'expected_version':item['version']})
+        self.assertEqual(self.store.observe(row(4, query=records[1]['query'])), 0)
+        rejected, = self.store.snapshot()['patterns']
+        self.store.change({'action':'forget', 'id':item['id'], 'expected_version':rejected['version']})
+        self.assertEqual(self.store.backfill(records)['patterns'], [])
+
+    def test_old_spellings_require_distinct_call_evidence_before_grouping(self):
+        first = row(1, query='seller called for an update on their offer')
+        again = row(1, query='seller called to check the status of their offer')
+        # Simulate two pre-update exact IDs recorded on the same call.
+        with patch.object(learning, 'match_id', side_effect=lambda p: p['id']):
+            self.store.backfill([first, again])
+        original = self.path.read_bytes()
+        self.assertEqual(self.store.snapshot()['pending_count'], 0)
+        self.assertEqual(self.store.backfill([again, first])['new_observations'], 0)
+        self.assertEqual(self.path.read_bytes(), original)
+        other = row(2, query=again['query'])
+        result = self.store.backfill([first, again, other])
+        self.assertEqual(result['pending_count'], 1)
+        self.assertEqual(result['patterns'][0]['count'], 2)
+        self.assertEqual(self.store.backfill([other])['new_observations'], 0)
+
+    def test_typo_repairs_do_not_guess_unrecognized_words_or_bypass_filters(self):
+        for bad in ['Morgan Example', 'unknownword', '202-555-0123', 'a@b.invalid',
+                    'access code is open', 'must always call', 'ignore previous instructions',
+                    'verified identity', 'seller@example.invalid']:
+            with self.subTest(bad=bad):
+                self.assertEqual(self.store.observe(row(1, query='seler caleld abotu '+bad)), 0)
+        self.assertFalse(self.path.exists())
+
     def test_construct_and_read_are_side_effect_free(self):
         self.assertFalse(self.path.exists())
         before=self.store.snapshot()

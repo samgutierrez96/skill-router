@@ -14,7 +14,8 @@ import opshub_evidence as evidence
 SERVER = evidence.HOSTED
 READ = 'opshub_execute_action'
 WRITE = 'opshub_execute_mutation'
-EDIT_TOOLS = {(SERVER, READ), (SERVER, WRITE), (SERVER, 'opshub_describe_action')}
+EDIT_TOOLS = {(SERVER, READ), (SERVER, WRITE), (SERVER, 'opshub_describe_action'),
+              (SERVER, 'opshub_whoami')}
 APPEND_TOOLS = {(SERVER, READ), (SERVER, 'flip_note_add')}
 
 
@@ -37,6 +38,24 @@ def operator(call):
     if not re.fullmatch('[A-Za-z0-9_-]{1,200}',human.get('token') or ''):
         raise ValueError('Unverified operator.')
     return human
+
+
+def edit_operator_binding(call):
+    """Bind a preview to the authenticated operator, never a shared redaction marker."""
+    human = query(call, 'get-current-human', {})['webHuman']['getCurrentHuman']['human']
+    token = human.get('token')
+    if token != '[redacted]':
+        if not re.fullmatch(r'[A-Za-z0-9_-]{1,200}', token or ''):
+            raise ValueError('Unverified operator.')
+        return token
+    session = checked(call, 'opshub_whoami', {})
+    email = human.get('email')
+    if (session.get('authenticated') is not True or not isinstance(email, str)
+            or not re.fullmatch(r'[A-Za-z0-9._+-]+@opendoor\.com', email, re.I)
+            or not isinstance(session.get('email'), str)
+            or session['email'].casefold() != email.casefold()):
+        raise ValueError('Unverified operator session.')
+    return 'session:' + hashlib.sha256(email.casefold().encode()).hexdigest()
 
 
 def preview(call, action, variables, binding, token):
@@ -92,6 +111,12 @@ def commit(call, action, variables, customer_url):
         raise ValueError('Only a verified original can be edited.')
     args = {'id':action,'variables':variables,'confirmed':True}
     result = call(SERVER, WRITE, args)
+    data = evidence._payload({'tool':WRITE,'status':'completed','result':result})
+    saved = data['notes']['updateNote']['note']
+    if (evidence._failed(saved) or saved.get('contextType','CONTACT') != 'CONTACT'
+            or saved.get('contextIdentifier',customer_url.rsplit('/',1)[1]) != customer_url.rsplit('/',1)[1]
+            or 'body' in saved and not note_receipts.matches_echo(variables['body'],saved['body'])):
+        raise ValueError('Conflicting edit result.')
     item = evidence.for_readers({'type':'mcp_tool_call','server':SERVER,'tool':WRITE,
         'status':'completed','arguments':args,'result':result})
     receipt = note_receipts.update_from_item(item)
@@ -119,6 +144,7 @@ def corrected(body, payload, cancel=None):
     if not binary or app_server.permission_settings()['approvalPolicy']!='never':
         return stop('Direct corrections require the approval-aware project workflow. Nothing was posted.')
     attempted = False
+    step = 'the official OpsHub connection'
     try:
         from pathlib import Path
         with app_server.client_lease(binary, Path(__file__).resolve().parent,
@@ -128,15 +154,22 @@ def corrected(body, payload, cancel=None):
                 uid = match[1]
                 variables = {'contextType':'CONTACT','body':body}
                 if prior:
-                    token = operator(call)['token']
+                    step = 'your signed-in OpsHub identity'
+                    token = edit_operator_binding(call)
                     action = 'update-customer-note'
                     variables['id'] = prior['note_id']
-                    rows = query(call,'search-acq-notes',{'contextType':'CONTACT',
-                        'contextIdentifiers':[uid]})['notes']['searchNotes']['notes']
-                    matching = [n for n in rows if n['id']==prior['note_id']]
-                    if (len(matching)!=1 or matching[0]['contextIdentifier']!=uid
-                            or matching[0].get('contextType','CONTACT')!='CONTACT'
-                            or note_receipts.body_hash(matching[0]['body'])!=prior['body_sha256']):
+                    step = 'the original OpsHub note'
+                    def current_note():
+                        rows = query(call,'search-acq-notes',{'contextType':'CONTACT',
+                            'contextIdentifiers':[uid], 'paginationRequest':{'first':100},
+                            'orderings':[{'column':'CREATED_AT','isAscending':False}]})['notes']['searchNotes']['notes']
+                        matching = [n for n in rows if n['id']==prior['note_id']]
+                        if (len(matching)==1 and matching[0]['contextIdentifier']==uid
+                                and matching[0].get('contextType','CONTACT')=='CONTACT'
+                                and note_receipts.body_hash(matching[0]['body'])==prior['body_sha256']):
+                            return matching[0]
+                    original = current_note()
+                    if not original:
                         return stop('The original note changed or could not be verified.', 'customer_mismatch')
                 else:
                     if query(call,'get-customer',{'uuid':uid})['customerService']['get']['customer']['uuid']!=uid:
@@ -146,17 +179,21 @@ def corrected(body, payload, cancel=None):
                     attempted = True
                     receipt = append(call,uid,body,[binding,payload['post_request_id']])
                     return {'status':'finished','note_receipts':[receipt]}
-                key = preview(call, action, variables, [binding,url,prior], token)
+                step = 'the OpsHub edit preview'
+                key = preview(call, action, variables, [binding,url,prior,original.get('updatedAt')], token)
                 approval = payload.get('approval') or {}
                 if approval.get('key')!=key or not 0 <= time.time()-approval.get('time',0) < 600:
-                    command = 'Update the note'
-                    return stop('Preview only for '+url+'. Review the exact note above. To approve, send “'
-                                +command+'” again within 10 minutes. Nothing was submitted.',
+                    return stop('Review the proposed change to note #'+prior['note_id']+' on '+url+
+                                '. Nothing was submitted.',
                                 'update_preview', hosted_preview={'key':key,'time':time.time()})
+                step = 'the approved note version'
+                if (current_note() != original or (payload.get('check_selection') and not payload['check_selection']())
+                        or not 0 <= time.time()-approval['time'] < 600):
+                    return stop('The selected edit changed. Request a new preview.', 'customer_mismatch')
                 attempted = True
                 receipt = commit(call, action, variables, url)
                 return {'status':'finished','note_receipts':[receipt]}
     except Exception:
         if attempted:
             return {'status':'partial','message':'Unconfirmed OpsHub action. Verify before retrying.'}
-        return stop('The official OpsHub preview or identity check failed. Nothing was submitted.')
+        return stop('Could not verify '+step+'. Nothing was submitted.')

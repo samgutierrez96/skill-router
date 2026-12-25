@@ -300,7 +300,7 @@ def check(text, query, started_at, *, customer_url='', receipt=None, alternative
         """Which retained note this read-back documents, if any."""
         digest = note_receipts.body_hash(live_body)
         for value, expected_digest, _ in expected:
-            if expected_digest == digest or same_note(live_body, value):
+            if expected_digest == digest or note_receipts.matches_echo(value, live_body) or same_note(live_body, value):
                 return value, expected_digest
         return None
 
@@ -392,9 +392,13 @@ def check(text, query, started_at, *, customer_url='', receipt=None, alternative
             # Exact retained text is the strongest match. Otherwise the note's
             # own words must match a retained expectation exactly; only the
             # owner formatter's Follow Up Link fill may differ.
-            if not matched_expectation(row['body']) and (strict_body or not matched_address(row['body'])):
+            match = matched_expectation(row['body'])
+            if not match and (strict_body or not matched_address(row['body'])):
                 continue
-            digest = note_receipts.body_hash(row['body'])
+            # Preserve the operator's copy for an encoded echo, not a second
+            # digest that would conflict with the recorded append target.
+            confirmed = match[0] if match and note_receipts.matches_echo(match[0], row['body']) else row['body']
+            digest = note_receipts.body_hash(confirmed)
             if receipt and row.get('id') != receipt.get('note_id'):
                 continue
             stamp = contacts._stamp(row.get('createdAt'))
@@ -405,7 +409,7 @@ def check(text, query, started_at, *, customer_url='', receipt=None, alternative
             if started_at - 2 <= stamp <= min(now + 2, started_at + horizon):
                 matches.append({'note_id':row['id'],
                     'customer_url':f'https://opshub.apps.opendoor.com/customers/{customer}',
-                    'body_sha256':digest, '_body':row['body']})
+                    'body_sha256':digest, '_body':confirmed})
         if len(matches) != 1:
             return outcome('unconfirmed', 'No single exact note from this call was found in OpsHub. Posting remains unconfirmed; nothing was retried.')
         matched = matches[0]

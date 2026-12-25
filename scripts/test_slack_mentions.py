@@ -83,6 +83,31 @@ class SlackMentionTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     self.owner.validate_message('<@' + identity + '>' + self.body, [recipient])
 
+    def test_advisor_coverage_accepts_one_verified_group_and_rejects_mixed_routes(self):
+        teams = [{'kind': 'group', 'id': identity, 'handle': handle} for identity, handle in
+                 [('S0BL6JZH1S5', 'mia-asap'), ('S0BL1DC2XBP', 'phx-asap'),
+                  ('STQT96KV4', 'agent-acq-eps')]]
+        for team in teams:
+            tag = '<!subteam^' + team['id'] + '|@' + team['handle'] + '>'
+            self.assertIn(tag, self.skill)
+            self.check('<@UFAKE2> ' + tag, [self.user, team])
+            self.check('<!subteam^' + team['id'] + '>', [team])
+            with self.assertRaises(ValueError):
+                self.owner.validate_message('@' + team['handle'] + ' ' + self.body, [])
+            for other in teams:
+                if other == team:
+                    continue
+                with self.subTest(team=team, other=other), self.assertRaises(ValueError):
+                    self.owner.validate_message(tag + ' <!subteam^' + other['id'] + '>' + self.body,
+                                                [team, other])
+                with self.assertRaises(ValueError):
+                    self.owner.validate_message('<!subteam^' + team['id'] + '>' + self.body,
+                                                [{**team, 'handle': other['handle']}])
+        for row in ({**self.group, 'handle': 'agent-acq-eps'}, {**self.group, 'id': 'STQT96KV4'},
+                    {**self.group, 'handle': 'phoenix-asap'}):
+            with self.assertRaises(ValueError):
+                self.owner.validate_message('<!subteam^' + row['id'] + '>' + self.body, [row])
+
     def test_cli_failure_is_safe_and_never_reaches_the_synthetic_send(self):
         calls = []
         for tag, expected in (('<@SFAKE1>', 2), ('<!subteam^SFAKE1>', 0)):

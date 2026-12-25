@@ -122,6 +122,9 @@ try{
   assert.equal(calls.find(call=>call.path==='/api/run').payload.ticket_id,ids[1]);
   assert.match(await page.locator('#output').textContent(),/Synthetic manually requested draft/);
   assert.equal(await notice.isVisible(),true,'A draft never invents the missing customer-message evidence');
+  assert.equal(await incoming.locator('details.ticket-incoming-context').evaluate(el=>el.open),false,
+    'A draft must not force open the separate missing-message panel above the copy boxes');
+  assert.equal(await page.locator('#ticket-live-status').isVisible(),false,'Keep the redundant check time in Details');
   missing=false;
   await page.evaluate(()=>TicketReview.instance.refreshCurrent(true));
   assert.equal(await notice.count(),0,'A later verified customer message replaces the missing-preview explanation');

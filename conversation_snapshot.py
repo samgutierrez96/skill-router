@@ -133,11 +133,14 @@ def from_item(item):
             rows = [{'source':'zendesk', 'url':f'https://opendoor.zendesk.com/agent/tickets/{number}',
                      'body':row.get('body'), 'at':row.get('created_at'), 'id':row.get('id'),
                      'actor':f"Author {row.get('author_id', 'unknown')}", 'channel':row.get('via'),
-                     'direction':'unknown' if row.get('public', True) else 'internal',
+                     'direction':'internal' if row.get('public') is False else 'unknown',
                      'truncated':not args.get('full') and len(row.get('body') or '') >= 2000}
                     for row in doc['comments'] if isinstance(row, dict)]
             if snapshot := normalize({'ticket_id':number, 'messages':rows,
                     'gaps':['Retrieved comments only; other channels and earlier/later activity may not be included.']}):
+                # Only direct connector results establish private visibility.
+                # Never carry this marker onto merged or model-supplied excerpts.
+                snapshot['direct_ticket_comments'] = True
                 found.append(snapshot)
     return found
 

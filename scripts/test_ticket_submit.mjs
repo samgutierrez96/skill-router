@@ -781,6 +781,37 @@ try{
   await page.getByLabel('Ticket status',{exact:true}).selectOption('700');
   assert.equal(await page.locator('[data-submit-prepare]').isEnabled(),true);
   schema.statuses.pop();
+  await page.evaluate(()=>{
+    clearForm();activeTicket='5123456';workflowMode.value='zendesk';selectedXaRoute=null;syncXaTools();
+    output.className='output visible';
+    renderOutput('```\nSynthetic question received.\n```\n\n```\nPrivate context.\n```\n\nFollow-up required: Request available coverage today.','zendesk');
+  });
+  await load();
+  assert.match(await page.locator('[data-follow-up-required]').textContent(),/available coverage/);
+  assert.doesNotMatch(await page.evaluate(()=>currentOutput()),/available coverage/);
+  assert.equal(await page.getByLabel('Ticket status',{exact:true}).inputValue(),'unchanged');
+  assert.match(await page.locator('[data-submit-review-hint]').textContent(),/Follow-up required/);
+  assert.equal(await page.locator('[data-submit-prepare]').isDisabled(),true);
+  await page.getByLabel('Ticket status',{exact:true}).selectOption('600');
+  assert.equal(await page.locator('[data-submit-prepare]').isEnabled(),true);
+  for(const marker of ['Status only: Waiting',"Follow-up required: Check for the completed seller's disclosure before sending it."]){
+    await page.evaluate(marker=>{
+      clearForm();activeTicket='5123456';workflowMode.value='zendesk';selectedXaRoute=null;syncXaTools();
+      output.className='output visible';
+      renderOutput('```\nYour request is pending.\n```\n\n```\nAlready requested.\n```\n\n'+marker,'zendesk');
+    },marker);
+    await load();
+    assert.equal(await page.locator('[data-follow-up-required]').count(),0);
+    assert.equal(await page.getByLabel('Ticket status',{exact:true}).inputValue(),'unchanged');
+    assert.match(await page.locator('[data-submit-review-hint]').textContent(),/Waiting/);
+    assert.equal(await page.locator('[data-submit-prepare]').isDisabled(),true);
+    await page.getByLabel('Ticket status',{exact:true}).selectOption('600');
+    assert.equal(await page.locator('[data-submit-prepare]').isEnabled(),true);
+  }
+  await render('Follow-up required: quoted customer wording.\nStatus only: Waiting');await load();
+  assert.equal(await page.locator('[data-ticket-waiting]').count(),0);
+  assert.equal(await page.locator('[data-follow-up-required]').count(),0);
+  assert.equal(await page.getByLabel('Ticket status',{exact:true}).inputValue(),'700');
   // Even Keep current is an explicit override and survives late SMS checks.
   splitDelivery=true;deliveryGate=new Promise(resolve=>releaseDelivery=resolve);
   await render('Synthetic explicit status override.');await load();

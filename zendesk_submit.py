@@ -65,9 +65,15 @@ def audit_plan_matches(row,audit):
 
 
 def choices(value):
-    if not isinstance(value,dict) or set(value)-{'mode','body','status','custom_status_id','fields','attachment_ids','assignment','sms_provider'} or not {'mode','body','status','custom_status_id','fields'}<=set(value):
+    if not isinstance(value,dict) or set(value)-{'mode','body','status','custom_status_id','fields','attachment_ids','assignment','sms_provider','merged_sms'} or not {'mode','body','status','custom_status_id','fields'}<=set(value):
         raise ReviewUnavailable('Review the message, disposition and status together.')
     result=copy.deepcopy(value)
+    if 'merged_sms' in result:
+        proof=result['merged_sms']
+        if (result['mode']!='sms_reply' or not isinstance(proof,dict)
+                or set(proof)!={'incoming_id','merged_author_id','requester_id'}
+                or any(type(v) is not int or v<=0 for v in proof.values())):
+            raise ReviewUnavailable('Review the original message and current SMS requester together.')
     if result.get('mode')=='sms_reply':
         if not isinstance(result.get('sms_provider'),str) or result['sms_provider'] not in zendesk_sms.PROVIDERS:
             raise ReviewUnavailable('Choose the verified SMS provider before reviewing this reply.')
@@ -197,6 +203,10 @@ def submission_plan(context,selection):
     if selection['mode']=='sms_reply':
         route=context.get('sms',{})
         if not route.get('allowed'):raise ReviewUnavailable(route.get('reason','SMS delivery is not configured.'))
+        if route.get('merged_author_id') or 'merged_sms' in selection:
+            expected={key:route.get(key) for key in ('incoming_id','merged_author_id','requester_id')}
+            if selection.get('merged_sms')!=expected:
+                raise ReviewUnavailable('The original SMS or merged requester changed. Refresh the ticket and review the draft again.')
         if selection['sms_provider']!=route.get('route','zendesk_text'):
             raise ReviewUnavailable('The SMS provider changed. Reload the ticket details and review again.')
     status_changed=(status!='unchanged' and (status!=ticket['status'] or status_id is not None and status_id!=ticket.get('custom_status_id')))
@@ -226,7 +236,9 @@ class SubmitAPI(NoteAPI):
                 data=super()._request(method,path,payload)
                 if re.fullmatch('/api/v2/tickets/[0-9]+.json',path):self.raw_ticket=data.get('ticket',{})
                 if path=='/api/v2/users/me.json':self.actor_metadata=data.get('user',{})
-                if re.fullmatch(r'/api/v2/users/[0-9]+\.json',path):self.requester_metadata=data.get('user',{})
+                # Looking up a retired comment author must not replace the recipient.
+                if path==f"/api/v2/users/{getattr(self,'raw_ticket',{}).get('requester_id')}.json":
+                    self.requester_metadata=data.get('user',{})
                 return data
             if payload is not None:raise ReviewUnavailable('Read requests cannot contain updates.')
         elif method=='PUT' and re.fullmatch(r'/api/v2/tickets/[1-9][0-9]*\.json',path):

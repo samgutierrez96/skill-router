@@ -2,6 +2,7 @@
 import copy
 import json
 from pathlib import Path
+import re
 import sys
 import tempfile
 import unittest
@@ -178,13 +179,16 @@ class DurableRequestTests(unittest.TestCase):
             if merge:
                 scripts = {Path(path).name:row['text'] for path,row in dependency('xa-admin-account-merge').items()}
                 runner = scripts['merge_actions.js']
-                function = 'function observe(' + runner.split('function observe(',1)[1].split('\n\n  function agent360',1)[0]
+                # The adapter serializes observe.toString(), not the helpers
+                # between observe and agent360 (including revealWarning).
+                function, = re.findall(r'^  (function observe\(.*?^  \})$', runner, re.M | re.S)
                 pair = {'keepingUuid':'synthetic-customer','duplicateUuid':'other','keepingAdminId':'42'}
                 if merge == 'unrelated':
                     pair['duplicateUuid'] = 'different'
                 options = {**pair,'submitted':True,'before':{'state':'confirmation-ready',
                     'snapshot':{**pair,'ready':True,'removingPresent':True,'confirmationPresent':True}}}
-                code = '('+function+')(('+scripts['merge_result_probe.js']+'),'+json.dumps(options)+',["verified"],10000)'
+                options['knownAgentUuids'] = []
+                code = '('+function+')(('+scripts['merge_result_probe.js']+'),'+json.dumps(options,separators=(',',':'))+',["verified"],10000)'
                 observed = {'state':'unverified' if merge == 'uncertain' else 'verified',
                     'evidence':'submitted-pair-panel-cleared','snapshot':{'keepingAdminId':'42',
                     'keepingUuid':'synthetic-customer','ready':True},'errors':[]}

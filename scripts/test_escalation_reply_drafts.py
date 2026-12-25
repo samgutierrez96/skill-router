@@ -2,6 +2,7 @@
 import copy
 import json
 import threading
+import time
 import unittest
 from http.client import HTTPConnection
 from unittest.mock import patch
@@ -149,6 +150,63 @@ class EscalationReplyDraftTests(unittest.TestCase):
                 lambda *_:self.fail('No stale draft'), request_id='stale-auto',
                 expected_context_version=self.reference['context_version'], draft_edit=True)
         self.assertEqual(store.items, before)
+
+    def refreshed_destination(self):
+        store = server._ticket_chats
+        now = time.time()
+        review = {'ticket_id':self.ticket, 'requester_id':42, 'incoming_id':101,
+                  'latest_customer_message':{'id':101,'author_id':42,'body':'Same question.','truncated':False},
+                  'status':'open','draft_allowed':True,'checked_at':now-2,'read_only':True,
+                  'omitted_comments':0,'evidence_fingerprint':'b'*64,'draft_reuse_eligible':False,
+                  'post_merge_handoff':{'merge_verified':True,'destination_ticket_id':self.ticket}}
+        def refresh(key):
+            store.execute(self.ticket,server.ticket_chats.reply_check_query(self.ticket),lambda *_:{
+                'status':'finished','reply_check_draft':True,'ticket_review':copy.deepcopy(review),
+                'result':PAIR},request_id=key,reply_check=True,metadata={'review_incoming_id':101})
+        refresh('merged')
+        self.reference['context_version'] = store.open(self.ticket)['context_version']
+        saved = server._chat_history.items['escalation']
+        saved['ticketEscalation'] = self.reference.copy()
+        saved['ticketEscalationContext'] = copy.deepcopy(server.workflow_switch.ticket_context(store.items[self.ticket],self.ticket))
+        review.pop('post_merge_handoff')
+        review.update(checked_at=now-1,draft_reuse_eligible=True)
+        refresh('refresh')
+        self.finish('posted')
+        server._chat_history.items['posted']['createdAt'] = (time.time()+1)*1000
+        return store.items[self.ticket],saved
+
+    def test_confirmed_post_after_same_exchange_refresh_drafts_once(self):
+        item, saved = self.refreshed_destination()
+        previous = copy.deepcopy(item['turns'])
+        frozen = copy.deepcopy(saved['ticketEscalationContext'])
+        with patch.object(server,'run_owned_project',return_value={'status':'finished','result':PAIR,
+                'turn_submitted':True}) as model, patch.object(server.zendesk_disposition,'prepare',return_value=None):
+            result = self.draft('posted',{'workflow_action':'post_note'})
+            self.assertEqual(result['status'],'finished',result.get('message'))
+            self.assertTrue(self.draft('posted')['reused_attempt'])
+        self.assertEqual(model.call_count,1)
+        self.assertIn('draft-edit',model.call_args.kwargs['runtime_scope'])
+        self.assertEqual(result['ticket_chat']['draft_incoming_id'],101)
+        self.assertEqual(item['turns'][:-2],previous)
+        self.assertEqual(saved['ticketEscalationContext'],frozen)
+        self.assertEqual(server._ticket_chats.items['5123457'],self.other)
+
+    def test_refresh_exception_does_not_accept_edits_new_messages_or_changed_identity(self):
+        item, saved = self.refreshed_destination()
+        frozen = saved['ticketEscalationContext']['saved_ticket']
+        before = server._chat_history.items['posted']['createdAt']
+        check = server.ticket_chats.unchanged_reply_refresh
+        self.assertTrue(check(item,frozen,before))
+        for target, change in ((item,{'running':True}),(item,{'pending_ticket_action':{'id':'other'}}),
+                (item['turns'][-1],{'manual_edit':True}), (item['turns'][-1],{'incoming_id':102}),
+                (item['turns'][0],{'text':'Changed original'}),(frozen,{'ticket_id':'5123457'}),
+                (frozen['ticket_review'],{'requester_id':99}), (frozen['ticket_review'],{'incoming_id':102}),
+                (frozen['ticket_review'],{'evidence_fingerprint':'c'*64}),
+                (item['requests']['refresh']['response'],{'needs_input':True})):
+            with self.subTest(change=change), patch.dict(target,change):
+                self.assertFalse(check(item,frozen,before))
+        self.assertFalse(check(item,frozen,1))
+        self.assertFalse(check(item,None,before))
 
     def test_prepared_uncertain_blocked_or_prose_only_outcomes_do_not_draft(self):
         flow = server._escalation_workflows.items['synthetic-flow']

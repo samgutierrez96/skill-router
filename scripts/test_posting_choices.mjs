@@ -158,6 +158,59 @@ try{
     await page.waitForFunction(id=>requestRuns().has(id)&&requestRuns.selectedChatAvailable!==undefined,row.id);
     await page.evaluate(id=>showRequest(id),row.id);
   };
+  const profile = {name:'Alex Morgan',email:'alex@example.invalid',phones:['+12025550101','+12025550102'],
+    link:'https://opshub.apps.opendoor.com/customers/11111111-1111-4111-8111-111111111111'};
+  const prompt = 'Apply this exact contact cleanup to the selected profile?';
+  const grouped = ['**Contact cleanup preview**','Caller profile: ['+profile.name+']('+profile.link+')',
+    '**Keep:**','- '+profile.email+'\n- 202-555-0101','**Remove:**','- other@example.invalid\n- 202-555-0102',
+    'The merge is complete. No cleanup changes have been saved. The note remains pending.',prompt,list].join('\n\n');
+  const groupQuestion = prompt+'\n'+list;
+  const compact = {id:'compact-cleanup',route:'xa-notes',query:'Preview contact cleanup',state:'finished',createdAt:2,updatedAt:3,
+    data:{route:'xa-notes',notes_chat:caller,needs_input:true,status:'finished',task_post_requested:true,
+      result:grouped,input_question:groupQuestion,profile_review:{version:1,request_id:'compact-cleanup',
+        route:'xa-notes',workflow_id:caller.call_id,question:groupQuestion,records:[profile]}}};
+  const initialCalls = calls.length;
+  for (const [theme,width,height] of [['dark',1320,820],['light',390,800]]) {
+    await page.setViewportSize({width,height});
+    await open(compact);
+    await page.evaluate(theme=>{document.documentElement.dataset.theme=theme;},theme);
+    const panel = page.locator('#workflow-panel');
+    assert.equal(await panel.getAttribute('data-cleanup-preview'),'true');
+    assert.equal(await panel.locator('.profile-snapshot').count(),0);
+    assert.deepEqual(await panel.locator('.cleanup-comparison h3').allTextContents(),['Keep','Remove']);
+    assert.deepEqual(await panel.locator('.cleanup-comparison li').allTextContents(),
+      [profile.email,'202-555-0101','other@example.invalid','202-555-0102']);
+    assert.equal(await panel.locator('.cleanup-target a').getAttribute('href'),profile.link);
+    assert.match(await panel.innerText(),/No cleanup changes have been saved\. The note remains pending/);
+    assert.deepEqual(await panel.locator('#workflow-buttons button').allTextContents(),answers);
+    const layout=await panel.evaluate(panel=>{
+      const box=el=>el.getBoundingClientRect(), [a,b]=panel.querySelectorAll('.profile-snapshot-row');
+      return {height:box(panel).height, sameRow:box(a).top===box(b).top,overflow:panel.scrollWidth>panel.clientWidth+1};
+    });
+    assert.ok(layout.height < (width>700 ? 345 : 525),JSON.stringify(layout));
+    assert.equal(layout.sameRow,width>700);
+    assert.equal(layout.overflow,false);
+    assert.equal(await page.evaluate(()=>requestRuns().get('compact-cleanup').data.result),grouped);
+  }
+  await open({...compact,data:{...compact.data,result:grouped.replace('other@example.invalid','x'.repeat(60)+'@example.invalid')}});
+  assert.equal(await page.locator('.cleanup-comparison').evaluate(el=>el.scrollWidth<=el.clientWidth+1),true);
+  for (const result of [grouped.replace('**Keep:**','**Verify these:**'),grouped.replace('202-555-0102','202-555-0103'),
+    grouped.replace(profile.link,'https://example.invalid/untrusted')]) {
+    await open({...compact,data:{...compact.data,result}});
+    assert.equal(await page.locator('.cleanup-comparison').count(),0);
+    assert.match(await page.locator('[data-workflow-blocker]').innerText(),/other@example\.invalid/);
+  }
+  assert.equal(calls.length,initialCalls,'Rendering or restoring a cleanup cannot approve it');
+  await open(compact);
+  await page.getByRole('button',{name:answers[1],exact:true}).click();
+  await page.waitForFunction(()=>runInFlight);
+  for(let attempt=0;!release&&attempt<100;attempt++)await new Promise(resolve=>setTimeout(resolve,10));
+  assert.equal(calls.at(-1).query,answers[1]);
+  assert.equal(calls.at(-1).chat_binding.request_id,compact.id);
+  assert.equal(calls.at(-1).notes_chat_context.call_id,caller.call_id);
+  release();await page.waitForFunction(()=>!runInFlight);
+  assert.equal(await page.locator('.cleanup-comparison').count(),0);
+  await page.setViewportSize({width:1440,height:1000});
   const check=page.getByRole('button',{name:'Check again',exact:true}), prior=calls.length;
   await open(saved);
   assert.equal(calls.length,prior);

@@ -242,6 +242,26 @@ try {
   assert.equal(await page.getByRole('heading',{name:'Draft your next reply',exact:true}).isVisible(),false,'The large next-step prompt disappears once a matching draft is ready');
   assert.equal(await page.locator('#output .copy-card').first().isVisible(),true,'Only the newly bound draft returns to the active reply area');
   assert.match(await page.locator('#output .copy-card').first().textContent(),/Updated synthetic reply/);
+  const uncertain=structuredClone(chats[1]);
+  uncertain.ticket_review=review(uncertain.ticket_id,203);
+  uncertain.draft_binding={ticket_id:uncertain.ticket_id,request_id:'revision',draft_version:'synthetic-version'};
+  uncertain.turns.push({role:'assistant',status:'finished',request_id:'revision',message_link_unverified:true,
+    draft_update:{...uncertain.draft_binding,destination:'local-ticket-draft'},
+    text:'```\nRevised but unlinked.\n```\n\n```\nPrivate revision.\n```\n\nOther context.'});
+  await page.evaluate(chat=>{
+    requestRuns.ticketHistory=requestRuns.ticketHistory.filter(item=>item.ticket_id!==chat.ticket_id).concat(chat);
+    displayRunResult({route:'zendesk',ticket_id:chat.ticket_id,status:'finished',result:chat.turns.at(-1).text,ticket_chat:chat});
+    TicketReview.instance.refreshActions();
+  },uncertain);
+  const saved=page.locator('#ticket-reply-needed');
+  assert.match(await saved.innerText(),/Message match unconfirmed/);
+  await saved.locator('summary').click();
+  assert.match(await saved.innerText(),/Revised but unlinked[\s\S]*Private revision/);
+  assert.doesNotMatch(await saved.innerText(),/Other context/);
+  assert.equal(await page.locator('[data-submit-prepare]').isDisabled(),true);
+  incomingId=204;await tick();
+  assert.equal(await saved.locator('details').isVisible(),false);
+  assert.doesNotMatch(await saved.textContent(),/Private revision/);
   // Hidden/non-ticket workspaces do not fetch messages or leak late results.
   const reads=()=>requests.filter(r=>r.path==='/api/zendesk-review'&&r.payload.action==='read').length;
   const beforeHidden=reads();

@@ -32,6 +32,7 @@ for (const question of [
 for (const question of [
   'Are these records yours?', 'Does the empty record belong to this caller?',
   'Can we continue with the details shown?', 'Have you confirmed the requested details?',
+  'Can you confirm this is the buyer’s agent?', 'Could you please confirm that Alex represents the buyer?',
 ]) {
   const [decision] = decisions(question);
   assert.equal(decision.question, question);
@@ -71,7 +72,19 @@ for (const question of [
   '> Should primary@example.invalid be the primary email?',
   '```\nShould primary@example.invalid be the primary email?\n```',
   'What is the caller’s email?',
+  'Can you confirm which identifier is correct?', 'Can you confirm the caller’s name?',
+  'Can you confirm Alex represents the buyer and proceed with the merge?',
+  'Can you confirm whether Alex is the caller?', 'Can you confirm who is calling?',
+  'Can you confirm the email or phone is correct?', 'Can you confirm we should merge?',
+  'Can you confirm if the account is verified?', '> Can you confirm this is the agent?',
 ]) assert.deepEqual(decisions(question), [], question);
+const identifier='Which identifier is correct?';
+const pair='Conflicting MLS identifiers: 555111 and AB555222.';
+assert.equal(context.responseReplyDecisions(identifier,pair+'\n\n'+identifier)[0].options.length,2);
+for(const text of ['Reference 555111 and AB555222.', '> '+pair, '```\n'+pair+'\n```',
+                   pair+'\n'+pair, 'Identifiers: 555111 and 555111.']) {
+  assert.equal(context.responseReplyDecisions(identifier,text+'\n\n'+identifier).length,0);
+}
 console.log('PASS: Generic explicit confirmations split independent decisions, retain exact question scope and reject unsafe inference.');
 
 const listed = question => JSON.parse(JSON.stringify(context.listedReplyDecisions(question)));

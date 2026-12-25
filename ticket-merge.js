@@ -74,6 +74,8 @@
           return {progressId:data.approval_id,message:'Review paused until the updated reply and internal note are on screen.'};
         if(lostDraftResponses.has(data.approval_id))
           return {message:'Draft update unconfirmed. Use Check draft result in the merge notice before reviewing.'};
+        if(display?.approvalId===data.approval_id&&display.pending&&data.needs_draft_pair)
+          return {message:'The post-merge drafts haven’t started. Use Update drafts in the merge notice before reviewing.'};
         if(follow.state==='preparing')return {message:'Merge verified. Waiting for the updated drafts. Check draft result in the merge notice.'};
         if(['draft_unconfirmed','submission_unconfirmed','blocked'].includes(follow.state)&&!data.needs_draft_pair)
           return {message:follow.message||'Check the merge result before reviewing a submission.'};
@@ -110,6 +112,12 @@
   }
   const drafting=new Set();
   const pairs=new Map();
+  function draftUpdateStatus(data){
+    if(pairs.has(data.approval_id))return 'Updating drafts';
+    if(lostDraftResponses.has(data.approval_id)||['preparing','draft_unconfirmed'].includes(data.follow_up?.state))
+      return 'Check draft result';
+    return data.needs_draft_pair?'Drafts not started':'';
+  }
   // Elapsed time measures this request, never the duration of the previous draft.
   // Use a local clock only. A timer tick must not start another request.
   function progress(host,id){
@@ -200,7 +208,26 @@
     const lost=lostDraftResponses.has(data.approval_id);
     if(options.automatic&&data.needs_draft_pair&&!lost){
       host.dataset.mergeFollowupState='pending';
-      host.append(node('p','Draft update pending. Save any edits and finish active work before continuing.'));return;
+      const reason=node('p'),start=node('button','Update drafts','secondary');
+      start.type='button';start.dataset.mergeStart='true';
+      const version=options.getViewVersion?.();
+      start.refreshBlocker=()=>{
+        const latest=currentFor(current);
+        const stale=!Number.isSafeInteger(data.revision)||latest?.approval_id!==data.approval_id||latest?.revision!==data.revision
+          ||!latest?.needs_draft_pair||options.getViewVersion?.()!==version;
+        const blocker=options.draftBlocker?.();
+        const message=stale?'This merge changed. Reopen the continuing ticket to see its latest status.'
+          :blocker?'Draft update hasn’t started. '+blocker
+          :'Update the reply and internal note on #'+target+' using both conversations. Nothing will be sent.';
+        if(reason.textContent!==message)reason.textContent=message;
+        start.disabled=stale||Boolean(blocker)||!options.startDrafts;
+      };
+      start.addEventListener('click',()=>{
+        if(!selected())return;
+        start.refreshBlocker();
+        if(!start.disabled)options.startDrafts(data);
+      });
+      host.append(reason,start);start.refreshBlocker();return;
     }
     if(options.automatic&&stage.state==='ready'){
       if(current!==target)host.append(node('p','Updated drafts saved on #'+target+'. Open the continuing conversation to review them.'));
@@ -646,5 +673,5 @@
     else if(options.canUseReview?.()===false)message.textContent='The updated merge flow is saved locally but needs an idle Skill Router restart. No ticket action was started.';
     else if(options.canUseFollowup?.()===false)message.textContent='The button-driven follow-up update needs an idle Skill Router restart before use. No ticket action was started.';
   }
-  root.TicketMerge={mount,followup,draftPair,progress,gateFor,remember,completedFor,completedReviewFor,reviewCompleted,verified,receipts,currentFor,pendingFor};
+  root.TicketMerge={mount,followup,draftPair,draftUpdateStatus,progress,gateFor,remember,completedFor,completedReviewFor,reviewCompleted,verified,receipts,currentFor,pendingFor};
 })(window);

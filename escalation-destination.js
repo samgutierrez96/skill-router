@@ -139,6 +139,66 @@
     }
     return {open};
   }
-  const api={query,same,create};root.EscalationDestination=api;
+  // This is an edit to one unsent draft, never a new ticket escalation.
+  async function changeChannel({document,channelId,load,current,verify,start}) {
+    if (!current() || document.getElementById('change-draft-channel')) return;
+    const dialog=document.createElement('dialog');
+    dialog.id='change-draft-channel';
+    dialog.className='escalation-destination';
+    dialog.setAttribute('aria-labelledby','change-draft-title');
+    dialog.innerHTML=`<form>
+      <h2 id="change-draft-title">Change Slack channel</h2>
+      <p>Keep this case, recipient and message. The escalation will check for a matching thread in the new channel. Nothing will be sent or posted.</p>
+      <label for="replacement-channel">New channel</label>
+      <select id="replacement-channel" required><option value="">Choose a channel…</option></select>
+      <label><input type="checkbox" required> I cleared the old draft in Slack without sending it.</label>
+      <p role="status">Checking channel choices…</p>
+      <footer><button type="button" class="secondary">Cancel</button>
+      <button type="submit" disabled>Create unsent draft</button></footer>
+    </form>`;
+    const form=dialog.querySelector('form'), select=form.querySelector('select'),
+      cleared=form.querySelector('input'), submit=form.querySelector('[type=submit]'),
+      status=form.querySelector('[role=status]'), choices=new Set();
+    let checking=false;
+    const sync=()=>{submit.disabled=checking || !cleared.checked || !choices.has(select.value);};
+    form.onchange=sync;
+    dialog.onclose=()=>dialog.remove();
+    form.querySelector('[type=button]').onclick=()=>dialog.close();
+    form.onsubmit=async event=>{
+      event.preventDefault();
+      if (!dialog.open || checking || !cleared.checked || !choices.has(select.value)) return;
+      const channel=select.value;
+      checking=true;sync();
+      status.textContent='Checking this saved draft…';
+      try {
+        if (!current() || !await verify() || !dialog.open || !current()
+            || !cleared.checked || select.value!==channel) throw Error();
+      } catch {
+        status.textContent='Could not confirm the latest draft. Cancel and review the escalation and any unsaved edits. Nothing was started.';
+        return;
+      }
+      dialog.close();
+      return start('Revise this Slack draft. I cleared the old draft without sending it. '
+        +'Create one unsent replacement in '+channel+'. Keep the same case, recipient and message. '
+        +'Verify the destination and thread first. Draft only. Do not send or post.');
+    };
+    document.body.append(dialog);dialog.showModal();
+    try {
+      const directory=await load();
+      if(!dialog.open || !current()) return dialog.close();
+      if(directory.source_verified!==true || !directory.source_revision) throw Error();
+      const labels=directory.channel_labels || {};
+      for(const [id,name] of Object.entries(labels)) {
+        if(!/^[CG][A-Z0-9]+$/.test(id) || name===labels[channelId] || !isChannel(name)
+            || !directory.destinations?.includes(name) || directory.ticket_forms?.[name] || choices.has(name)) continue;
+        choices.add(name);
+        const option=document.createElement('option');
+        option.value=option.textContent=name;select.append(option);
+      }
+      if(!choices.size) throw Error();
+      status.textContent='';select.focus();
+    } catch { status.textContent='No verified channel choices available. Nothing was started.'; }
+  }
+  const api={query,same,create,changeChannel};root.EscalationDestination=api;
   if(typeof module!=='undefined')module.exports=api;
 })(typeof globalThis!=='undefined'?globalThis:this);

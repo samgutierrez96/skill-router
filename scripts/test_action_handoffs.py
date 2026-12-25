@@ -24,6 +24,15 @@ PUBLIC = ('Both accounts merged and contact cleanup verified.\n\nDraft saved in 
 
 
 class ActionHandoffTests(unittest.TestCase):
+    def test_assignment_blocker_is_not_an_answerable_field(self):
+        status = 'The incorrect phone assignment remains unresolved.'
+        real = 'Why is this number on the other profile?\n- Incorrectly attached\n- Legitimately shared'
+        for text in (status, 'The phone number assignment is still unresolved.'):
+            self.assertEqual(escalations.native_question('Not posted. ' + text), '')
+            for prompt in ('', 'Please provide the caller phone.', real, 'The caller email remains unresolved.'):
+                saved = {'needs_input':True, 'input_question':text, 'result':text + '\n\n' + prompt}
+                self.assertEqual(escalations.input_question(saved), prompt)
+
     def test_reply_post_it_new_and_saved_receipts(self):
         import server
         from test_support import isolate_app_state

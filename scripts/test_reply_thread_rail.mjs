@@ -175,6 +175,17 @@ try{
   const afterWheel=await scroll.evaluate(el=>el.scrollTop);
   await page.evaluate(()=>TicketReview.instance.refreshActions());
   assert.equal(await scroll.evaluate(el=>el.scrollTop),afterWheel,'An unchanged update preserves the reader position');
+  const marker=()=>scroll.locator('[data-message-id="6"]').evaluate(row=>row.getBoundingClientRect().top);
+  const beforeRefresh=await marker();
+  await page.evaluate(()=>TicketReview.instance.refreshRail());
+  assert.equal(await scroll.evaluate(el=>el.scrollTop),afterWheel,'Refreshing the same thread must not jump to the end');
+  const older=comment(0,42,'Older history loaded later. '.repeat(30));
+  const incoming=comment(7,42,'A new question.');
+  await show(ticket({checked_at:101.1,comments:[older,...comments,longMessage,incoming],incoming_id:7,latest_customer_message:incoming}));
+  assert.ok(Math.abs(await marker()-beforeRefresh)<=1,'Keep the visible message anchored across earlier history and new arrivals');
+  await scroll.evaluate(el=>{el.scrollTop=el.scrollHeight;});
+  await show(ticket({checked_at:101.2,comments:[older,...comments,longMessage,incoming,comment(8,43,'A new response.')],incoming_id:7,latest_customer_message:incoming}));
+  assert.ok(await scroll.evaluate(el=>el.scrollHeight-el.clientHeight-el.scrollTop<2),'Readers at the end follow new messages');
   await page.waitForFunction(()=>Math.abs(document.querySelector('#ticket-thread-rail').getBoundingClientRect().width-372)<.5);
   const dragBox=await page.locator('#thread-rail-resizer').boundingBox();
   await page.mouse.move(dragBox.x+dragBox.width-2,dragBox.y+200);

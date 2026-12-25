@@ -250,9 +250,13 @@ class RecoveryTests(unittest.TestCase):
             self.assertEqual(model.call_args.kwargs['reasoning_effort'], 'low')
             self.assertEqual(model.call_args.kwargs.get('attach_source', False), index == 0)
             if index == 0:
+                merge = next(row for row in server.load_registry() if row['id'] == 'xa-admin-account-merge')
                 self.assertEqual(model.call_args.kwargs['native_refresh_sources'],
                                  (server.workflow_workspace('xa-quick-slack') / 'AGENTS.md',
+                                  server.resolve_source(merge['source']),
                                   *server.lookup_runtime_sources(include_references=True)))
+            else:
+                self.assertNotIn('native_refresh_sources', model.call_args.kwargs)
 
     def test_final_factual_answer_after_recheck_keeps_send_and_post_scope(self):
         # Transport regression only: the owning skill decides when evidence is

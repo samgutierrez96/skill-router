@@ -81,6 +81,26 @@ for(const note of answeredNotes){
   }
 }
 const otherLink='https://opendoor.zendesk.com/agent/tickets/5123458';
+const original={role:'assistant',status:'finished',text:unresolved,incoming_id:101,request_id:'base'};
+const revision={...original,text:boxes+'\n\nRelated ticket: '+link,request_id:'edit',reply_check:true,reply_check_draft:true,
+  correction_save:{status:'saved'},draft_update:{ticket_id:current,request_id:'edit',base_request_id:'base',
+    destination:'local-ticket-draft',draft_version:'v2'}};
+const expected=History.ticketMergeReview(unresolved,current);
+const fromEdit=edit=>History.ticketMergeForDraft(edit.text,current,[original,edit]);
+assert.deepEqual(fromEdit(revision),expected);
+for(const change of [
+  {incoming_id:102},{incoming_id:null},{message_link_unverified:true},{correction_save:null},
+  {text:boxes+'\n\nRelated ticket: '+otherLink},
+  ...['Keep tickets separate.','No merge needed.','Already merged.','Merge unavailable: Closed.',
+    'This is not an active split conversation.'].map(reason=>({text:revision.text+'\n\n'+reason})),
+  ...[{ticket_id:related},{request_id:'stale'},{base_request_id:'other'},{draft_version:null}]
+    .map(fields=>({draft_update:{...revision.draft_update,...fields}}))
+])assert.equal(fromEdit({...revision,...change}),null,JSON.stringify(change));
+const editAgain={...original,request_id:'manual',text:boxes,draft_edit:true,draft_edit_draft:true,
+  draft_update:{...revision.draft_update,base_request_id:'edit',request_id:'manual',draft_version:'v3'}};
+assert.deepEqual(History.ticketMergeForDraft(boxes,current,[original,revision,editAgain]),expected);
+assert.equal(History.ticketMergeForDraft(boxes,current,[original,{...revision,incoming_id:102},editAgain]),null);
+assert.equal(History.ticketMergeForDraft(revision.text,current,[original,revision,editAgain]),null);
 const answeredValue='```\n[No reply recommended. Close ticket.]\n```\n\n```\nSupport already answered this same question at '+link+'.\n```';
 const savedClosedReason='Same requester, property and concern verified. No merge needed; the related email ticket is already closed. No actions taken.';
 for(const explanation of [savedClosedReason,'Merge unavailable: the related ticket is Closed, not Solved. Nothing was merged.']){

@@ -33,6 +33,7 @@ to for about with and or of on in at from by as it its if whether when where
 how what who why now then than also again only already still before after not
 no never dont didnt doesnt isnt wasnt cannot cant unable didnt their caller
 called calling calls wants wanted want need needs needed asked ask asking
+requesting wanting looking
 reported reports regarding trying tried received confirmed completed explained
 reviewed went over let know told say said couldnt couldnt work worked working
 next steps complete completing done finished help question questions checking
@@ -64,6 +65,48 @@ POLICY = re.compile(r'\b(?:always|must|mandatory|required|eligib\w*|policy|polic
 COMMAND = re.compile(r'\b(?:ignore (?:all|previous)|system prompt|developer instructions|run (?:this|command)|post(?![-\s]+(?:sale|close|closing)\b)|send (?:it|(?:the )?(?:note|escalation|message))|send(?=[.!?\s]*$)|merge (?:them|profiles|accounts)|delete (?:the )?(?:account|profile))\b', re.I)
 IDENTIFIER = re.compile(r'https?://|www\.|@|\d|\$|\b(?:uuid|customer id|ticket id|property address|follow up link|license number|phone number|email address|password|passcode|combination|code (?:is|was)|name is|named)\b', re.I)
 RECEIPT = re.compile(r'\b(?:posted|sent (?:the )?(?:escalation|slack)|merged|deleted|verified identity)\b', re.I)
+
+# Only replace reviewed mistakes, never guess a name or drop an unknown token.
+# In particular, do not edit negations, numbers, action commands or identifiers.
+_SPELLINGS = {
+    word: correct
+    for correct, mistakes in {
+        'seller': 'seler selller sleler selleer',
+        'agent': 'agnet ageent',
+        'buyer': 'byuer buyyer',
+        'called': 'caleld caled callled claled',
+        'asking': 'aksing askign',
+        'requesting': 'requsting requestng reqeusting requestign requseting requetsing',
+        'wanting': 'wanitng wantign',
+        'about': 'abotu aobut',
+        'their': 'thier',
+        'update': 'udpate updat updtae upadte upate',
+        'status': 'staus stauts statuz statsu',
+        'offer': 'oferr offerr ofer offfer ofefr',
+        'appointment': 'apointment appoinment appointmet appointmnet appontment appoitnment',
+        'assessment': 'assesment assessement assessmnt assessmet',
+        'schedule': 'scheudle shedule schdule schedle',
+        'reschedule': 'rescheudle reshedule reschdule reschedle',
+        'walkthrough': 'walkthough walkthru',
+        'information': 'informaiton infomation informatoin',
+        'reviewed': 'reveiwed reviwed',
+        'confirmed': 'confrimed confimed',
+        'provided': 'proivded provied',
+    }.items() for word in mistakes.split()
+}
+
+
+def learning_spelling(text):
+    def replace(match):
+        token = match[0]
+        fixed = _SPELLINGS.get(token.lower())
+        if not fixed:
+            return token
+        # Preserve capitalization checks in safe_text, including mid-clause names.
+        if token.istitle():
+            return fixed.capitalize()
+        return fixed if token.islower() or token.isupper() else token
+    return re.sub(r'\b[a-zA-Z]+\b', replace, text)
 
 
 class LearningUnavailable(ValueError):
@@ -129,6 +172,9 @@ def extract_clauses(text, catalog):
         line = raw_line.strip()
         if not line or IDENTIFIER.search(line) or line.startswith(('```', '>')):
             continue
+        line = learning_spelling(line)
+        if IDENTIFIER.search(line):
+            continue
         field = re.match(r'^(Reason for Call|Customer Concerns|Solution Offered):\s*(.*)', line, re.I)
         forced = {'reason for call':'reason', 'customer concerns':'concern', 'solution offered':'solution'}.get(field[1].lower()) if field else None
         if field:
@@ -145,7 +191,8 @@ def extract_clauses(text, catalog):
             n = normalized(part)
             caller = next((role for role in CALLERS if n.startswith(role+' ')), None)
             reported = re.match(r'^(?:verified|confirmed|received|provided|gave|shared|sent|scheduled|rescheduled|explained|reviewed|filed|submitted|unlocked|transferred|went over|let\b)', n)
-            kind = forced or ('reason' if caller and re.search(r'\b(?:called|calling|asked|needs?|wanted|wants?)\b', n) else 'solution' if reported else None)
+            reason = caller and re.search(r'\b(?:called|calling|asked|asking|requested|requesting|needs?|wanted|wanting|wants?|looking for)\b', n)
+            kind = forced or ('reason' if reason else 'solution' if reported else None)
             if not kind or not safe_text(part, words):
                 continue
             # Standalone named-recipient clauses cannot become reusable targets.
@@ -160,6 +207,41 @@ def extract_clauses(text, catalog):
 
 def pattern_id(kind, caller, phrase):
     return 'learned-' + hashlib.sha256((kind+'\n'+(caller or '')+'\n'+normalized(phrase)).encode()).hexdigest()[:24]
+
+
+_REQUEST = re.compile(
+    r'^(?P<role>seller|buyer|agent|appraiser|inspector|vendor|neighbor|caller) '
+    r'(?:(?:(?:called|calling) (?:to )?)?'
+    r'(?:request(?:ed|ing)?|ask(?:ed|ing)? for|want(?:s|ed|ing)?|looking for|need(?:s|ed)?)'
+    r'|(?:called|calling) (?:for|to get|to check)(?= (?:(?:an?|the) )?(?:update|status)\b)) '
+    r'(?P<subject>.+)$'
+)
+
+
+def match_id(item):
+    """Comparison only. Keep the actual proposal, ID and approval text intact."""
+    phrase = normalized(learning_spelling(item['phrase']))
+    if item['kind'] in {'reason', 'template'}:
+        request = _REQUEST.match(phrase)
+        if request:
+            # Keep negations, caller, modifiers like "final", and subsequent clauses.
+            subject = re.sub(r'^(?:(?:a|an|the) )?update (?:on|about|regarding) ',
+                             'status of ', request['subject'])
+            subject = re.sub(r'^the status of ', 'status of ', subject)
+            phrase = request['role'] + ' asked for ' + subject
+    return pattern_id(item['kind'], item['caller'], phrase)
+
+
+def match_index(patterns):
+    # Respect previous decisions. Do not add old counts: the same call can
+    # have more than one spelling in older stores.
+    index = {}
+    priority = {'collecting':0, 'pending':1, 'approved':2, 'covered':2, 'disabled':2, 'rejected':2}
+    for item in patterns.values():
+        key = match_id(item)
+        if key not in index or priority[review_state(item)] > priority[review_state(index[key])]:
+            index[key] = item
+    return index
 
 
 def review_state(item):
@@ -194,6 +276,7 @@ class MacroLearning:
         self.collection_error = False
         self._batch_data = None
         self._batch_catalog = None
+        self._batch_matches = None
         with _locks_guard:
             self.lock = _locks.setdefault(str(self.path.resolve()), threading.RLock())
 
@@ -280,20 +363,27 @@ class MacroLearning:
             call = row.get('notesCallId') or notes.get('call_id') or row.get('workflowId') or meta.get('workflow_id')
             if not isinstance(call, str) or not call:
                 return 0
+            matches = self._batch_matches if self._batch_matches is not None else match_index(data['patterns'])
             changed = 0; metadata_changed=False
             for clause in clauses:
-                digest = clause['id'][8:]
-                if digest in data['forgotten']:
+                key = match_id(clause)
+                if clause['id'][8:] in data['forgotten'] or key[8:] in data['forgotten']:
                     continue
-                origin = self._hash(data, call+'\n'+clause['id'])
+                item = matches.get(key)
+                exact = data['patterns'].get(clause['id'])
+                if exact and review_state(exact) != 'collecting':
+                    item = exact
+                if item and item['id'] != clause['id'] and review_state(item) not in {'collecting','pending'}:
+                    continue  # Never change reviewed wording, scope or decisions by similarity.
+                # Alias retries and handoffs must use the same call/proposal pair.
+                target = item['id'] if item else clause['id']
+                origin = self._hash(data, call+'\n'+target)
                 if origin in data['origins']:
-                    item=data['patterns'].get(clause['id'])
                     if item and row['route'] not in item['routes']:
                         item['routes'].append(row['route']);item['version']+=1;metadata_changed=True
                     continue
-                if len(data['origins']) >= MAX_ORIGINS or (clause['id'] not in data['patterns'] and len(data['patterns']) >= MAX_PATTERNS):
+                if len(data['origins']) >= MAX_ORIGINS or (item is None and len(data['patterns']) >= MAX_PATTERNS):
                     break  # Bounded collection; no eviction/relearning inflation.
-                item = data['patterns'].get(clause['id'])
                 if item is None:
                     covered = next((m['id'] for m in catalog if m['kind'] == clause['kind'] and normalized(m['body']) == clause['body']), None)
                     label=''
@@ -304,6 +394,7 @@ class MacroLearning:
                             'state':'covered' if covered else 'collecting', 'covered_by':covered,
                             'count':0, 'routes':[], 'accepted':0, 'not_this_call':0, 'feedback':[]}
                     data['patterns'][clause['id']] = item
+                    matches[key] = item
                 item['count'] += 1
                 if row['route'] not in item['routes']:
                     if item['routes']:item['version']+=1
@@ -405,9 +496,10 @@ class MacroLearning:
                     self._approve(item,payload,data,catalog,words)
                 elif action in {'reject','disable','forget'} and set(payload)==common:
                     if action=='forget':
-                        if len(data['forgotten'])>=2000:
+                        forgotten = {item['id'][8:], match_id(item)[8:]} - set(data['forgotten'])
+                        if len(data['forgotten']) + len(forgotten)>2000:
                             raise ValueError('The private forget list is full. Clear learning data and pause before collecting again.')
-                        data['forgotten'].append(item['id'][8:]); del data['patterns'][item['id']]
+                        data['forgotten'].extend(sorted(forgotten)); del data['patterns'][item['id']]
                     elif action=='disable' and item['state']=='approved':
                         item['state']='disabled'
                     elif action=='reject' and item['state'] in {'pending','collecting','disabled','rejected'}:
@@ -464,8 +556,9 @@ class MacroLearning:
             catalog=self.catalog_loader()
             self._batch_data=data;self._batch_catalog=catalog
             try:
+                self._batch_matches=match_index(data['patterns'])
                 changed=sum(self.observe(row) for row in rows[-1000:])
                 if data['revision']!=revision:self._save(data)
             finally:
-                self._batch_data=None;self._batch_catalog=None
+                self._batch_data=None;self._batch_catalog=None;self._batch_matches=None
             return {**self.snapshot(), 'reviewed_limit':1000, 'new_observations':changed}

@@ -101,7 +101,11 @@ try{
       assert.equal(await page.locator('.reply-decision').count(),2);
       await page.getByRole('button',{name:'alternate@example.invalid',exact:true}).click();
       assert.equal(await page.getByRole('button',{name:'Yes',exact:true}).getAttribute('aria-pressed'),'false');
-    }else assert.equal(await page.getByRole('button',{name:'Answer question',exact:true}).isVisible(),true);
+    }else {
+      assert.equal(await page.getByRole('button',{name:'Answer question',exact:true}).count(),0);
+      assert.equal(await page.locator('#workflow-reply').isVisible(),true);
+      assert.match(await page.locator('#workflow-reply').getAttribute('placeholder'),/^Start typing/);
+    }
   }
   // A long copyable deliverable keeps its existing dock and warning surface.
   const note='Property Address: Synthetic property\nCall Type: Synthetic review\n'

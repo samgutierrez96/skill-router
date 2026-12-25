@@ -247,13 +247,14 @@ def name_key(value):
     return re.sub(r'\s+', ' ', str(value or '').strip()).casefold()
 
 
-def requester_author_ids(ticket, comments, requester_name='', resolve_users=None):
+def requester_author_ids(ticket, comments, requester_name='', resolve_users=None, *, api=None):
     """Author ids whose public comment belongs to the ticket's requester side.
 
     Strict identity is `author_id == requester_id`. A Zendesk user merge breaks
     that for messages already posted: the surviving record becomes the ticket's
     requester while the existing comment keeps the deactivated duplicate as its
-    author. Accept one extra record only when it resolves to an end-user whose
+    author. API SMS requires a verified merge audit and matching phone, not a
+    display-name comparison. For other channels accept an end-user whose
     normalized name matches the requester's and who is not this ticket's
     assignee. An unavailable or contradictory roster keeps the strict rule, so an
     unverifiable identity never widens what counts as the customer's message.
@@ -276,6 +277,10 @@ def requester_author_ids(ticket, comments, requester_name='', resolve_users=None
     except Exception:
         return accepted
     roster = {user.get('id'): user for user in users if isinstance(user, dict)} if isinstance(users, list) else {}
+    if (ticket.get('via') or {}).get('channel') == 'api' and 'sms' in (ticket.get('tags') or []):
+        from zendesk_sms import merged_sms_author
+        merged = merged_sms_author(api, ticket, latest, roster)
+        return accepted | {merged} if merged else accepted
     expected = name_key(requester_name) or name_key((roster.get(requester) or {}).get('name'))
     if not expected:
         return accepted
@@ -336,7 +341,7 @@ def read_ticket(number, reader=None, *, solved_note_requester=None):
         users = data.get('users') if isinstance(data, dict) else None
         return users if isinstance(users, list) else []
 
-    requester_ids = requester_author_ids(ticket, rows, item.get('requester_name'), resolve_users)
+    requester_ids = requester_author_ids(ticket, rows, item.get('requester_name'), resolve_users, api=preview_api)
     customer = next((row for row in reversed(public) if row.get('author_id') in requester_ids), None)
     latest_customer = None
     if customer is not None:

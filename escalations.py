@@ -106,6 +106,12 @@ def is_draft_revision_request(query):
     text = operator_text(query).strip()
     if re.search(r'\b(?:new|another|different)\s+(?:call(?:er)?|customer|property|address)\b', text):
         return False
+    # An operator can paste the unwanted passage before the edit instruction.
+    # Require a separate first-person request, not a quoted customer sentence.
+    if re.search(r'(?:^|\n|[.!?]\s+)\s*(?:all right[, ]+|okay?[, ]+)?'
+                 r'(?:i|we) (?:need|want) you to (?:correct|fix|shorten|revise|rewrite|change) '
+                 r'(?:this|the|my) slack (?:draft|message|reply)\b', text):
+        return True
     text = re.sub(r'^(?:(?:actually|ok(?:ay)?|thanks|thank you|please)[,.!\s]+|'
                   r'(?:can|could|would) you\s+(?:please\s+)?)+', '', text)
     text = re.sub(r'^(?:we|i)\s+(?:need|want|wanted)\s+(?:you\s+)?to\s+', '', text)
@@ -582,9 +588,19 @@ def without_action_handoff_reminders(text):
     return '\n'.join(lines)
 
 
+def assignment_status(text):
+    """An outstanding correction is not a request for a phone number."""
+    return bool(re.fullmatch(
+        r'(?:only )?(?:the|a|an|your) (?:(?:incorrect|wrong|invalid|mistaken) )?'
+        r'(?:phone(?: number)?|contact|number) (?:mis)?assignment '
+        r'(?:remains|is still) unresolved[.!]?', text.replace('**', '').strip(), re.I))
+
+
 def retained_question(text, context=''):
     """Repair known non-answer handoffs without discarding structured choices."""
     cleaned = without_manual_form_reminders(text, context or text).strip()
+    if assignment_status(cleaned):
+        return ''
     answerable = without_action_handoff_reminders(cleaned)
     return native_question(answerable) if answerable != cleaned else cleaned
 
@@ -852,6 +868,8 @@ def unresolved_requirement(text):
                r'[^\n.!?]{2,160}?[ \t]+(?:remains?|is still|are still)[ \t]+unresolved[.!]?)')
     for match in re.finditer(pattern, outside, re.I):
         sentence = match[1].strip()
+        if assignment_status(sentence):
+            continue
         field = re.search(r'\b(?:inputs?|details?|facts?|reference|link|permalink|identifier|identity|'
                           r'name|email|address|phone|date|time|window|zone|thread|choice|selection|'
                           r'recipient|assignee|contact|caller)\b', sentence, re.I)
@@ -1580,7 +1598,7 @@ class Workflows:
                 blockers = result.get("blockers", [])
                 if "slack_channel_restricted" in blockers or state.get("blocker_code") == "mcp_externally_shared_channel_restricted":
                     state.update(stage="integration_blocked", blocker_code="mcp_externally_shared_channel_restricted",
-                        message="The Slack connector rejected this send as externally shared. This is a connector restriction, not a missing authorization or channel membership issue. Joining will not clear this error. Create an unsent draft, send it manually, then post the OpsHub note with the actual Slack URL.", question="")
+                        message="The Slack connector blocked this send because it treated the channel as externally shared. Send the draft manually in Slack, then click Post it to verify the message and post the OpsHub note.", question="")
                 elif "approval_rejected" in blockers or state.get("blocker_code") == "approval_rejected" or state.get("stage") == "approval_blocked":
                     state.update(stage="approval_blocked", blocker_code="approval_rejected",
                         message="Automatic approval review rejected the Slack send. It was not bypassed. Review the stated reason below; use the supported draft path while sending is blocked.", question="")
@@ -1657,6 +1675,8 @@ class Workflows:
                         state['stage'] = restriction[0]
                 draft = evidence.get('draft') or ({} if revising_draft else
                     {key:previous[key] for key in ('draft_id', 'draft_url', 'draft_thread_ts') if key in previous})
+                draft = dict(draft)
+                preview = draft.pop('_thread_preview', None)
                 if revising_draft and not draft.get('draft_id') and state['stage'] == 'drafted':
                     state.update(stage='prepared', message='The revised text is available, but the replacement Slack draft is unconfirmed. Review the draft result below; nothing was sent or posted.')
                 if draft.get('draft_id'):
@@ -1878,6 +1898,10 @@ class Workflows:
                 if state.get('posted_note') and not note_receipts.matching(public, [state['posted_note']]):
                     public = '```\n' + state['posted_note']['body'] + '\n```\n\n' + public
                 record_draft_handoff(item, state, result, workflow_id, request_id, draft, mode, question, public)
+                if (preview and state.get('draft_thread_ts')
+                        and (state.get('draft_handoff') or {}).get('action') == 'manual_send'):
+                    result['slack_draft_preview'] = {'request_id':request_id, 'workflow_id':workflow_id,
+                        'draft_id':draft['draft_id'], 'thread_ts':draft['draft_thread_ts'], 'text':preview}
                 item["public_result"] = public
                 result["result"] = public
                 result["workflow"] = state

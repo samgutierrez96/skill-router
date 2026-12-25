@@ -57,6 +57,45 @@ def source_phone(value):
     return phone(value.get('phone')) or phone(value.get('address'))
 
 
+def merged_sms_author(api, ticket, message, roster):
+    """Recognize a historical inbound SMS only through a direct Zendesk user merge.
+
+    The former profile never supplies a destination. A name, matching text,
+    ticket merge or manual requester edit is not evidence of a user merge.
+    """
+    prior, current = message.get('author_id'), ticket.get('requester_id')
+    number = ticket.get('id')
+    if (not api or any(type(v) is not int or v <= 0 for v in (number, prior, current, message.get('id')))
+            or prior == current or prior == ticket.get('assignee_id')
+            or message.get('public') is not True or (message.get('via') or {}).get('channel') != 'api'
+            or (ticket.get('via') or {}).get('channel') != 'api' or 'sms' not in (ticket.get('tags') or [])):
+        return None
+    former, survivor = roster.get(prior) or {}, roster.get(current) or {}
+    recipients = [field.get('value') for field in ticket.get('custom_fields') or []
+                  if isinstance(field, dict) and field.get('id') == RECIPIENT_FIELD]
+    if (former.get('id') != prior or survivor.get('id') != current
+            or former.get('active') is not False or survivor.get('active') is not True
+            or any(u.get('role') != 'end-user' or u.get('suspended') is not False for u in (former, survivor))
+            or len(recipients) != 1 or not phone(recipients[0]) or survivor.get('phone') != recipients[0]):
+        return None
+    try:
+        page = api._request('GET', f'/api/v2/tickets/{number}/audits.json?sort_order=desc&per_page=100&page=1')
+        if page.get('next_page') or not isinstance(page.get('audits'), list):
+            return None
+        changes = [(audit, event) for audit in page['audits'] for event in audit['events']
+                   if event.get('type') == 'Change' and event.get('field_name') == 'requester_id']
+        if len(changes) != 1:
+            return None
+        audit, event = changes[0]
+        if (audit.get('ticket_id') == number and audit['via']['channel'] == 'system'
+                and audit['via']['source']['rel'] == 'user_merge'
+                and str(event['previous_value']) == str(prior) and str(event['value']) == str(current)):
+            return prior
+    except (ReviewUnavailable, KeyError, ValueError, TypeError, AttributeError, OSError):
+        pass
+    return None
+
+
 def configuration():
     state=Path(os.environ.get('SKILL_ROUTER_STATE_DIR',ROOT/'.runtime'))
     path=Path(os.environ.get('SKILL_ROUTER_ZENDESK_SMS_CONFIG',state/'zendesk-sms.json'))
@@ -162,10 +201,19 @@ def webhook_context(api,ticket,requester,comments,config):
     if (fields.get(CHANNEL_FIELD)!='sms' or not sender or not recipient
         or not isinstance(customer,str) or not re.fullmatch(r'[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}',customer)):
         raise ReviewUnavailable('The ticket’s SMS channel, Opendoor number, customer number or linked customer is missing. Nothing was sent.')
-    incoming=next((v for v in comments if isinstance(v,dict) and v.get('public') is True and v.get('author_id')==ticket['requester_id']),None)
+    public=[v for v in comments if isinstance(v,dict) and v.get('public') is True]
+    incoming=next((v for v in public if v.get('author_id')==ticket['requester_id']),None)
+    merged_author=None
+    if incoming is None and public and phone(requester.get('phone'))==recipient:
+        prior=public[0].get('author_id')
+        if type(prior) is int and prior>0 and prior!=ticket.get('assignee_id'):
+            former=api._request('GET',f'/api/v2/users/{prior}.json').get('user')
+            merged_author=merged_sms_author(api,ticket,public[0],{prior:former,requester['id']:requester})
+            if merged_author:
+                incoming=public[0]
     if (not incoming or type(incoming.get('id')) is not int or incoming['id']<=0
         or incoming.get('via',{}).get('channel')!='api'):
-        raise ReviewUnavailable('A current requester message could not be verified. Nothing was sent.')
+        raise ReviewUnavailable('A current requester message or matching Zendesk user merge could not be verified. Check the requester and SMS number in Zendesk. Nothing was sent.')
     if str(incoming.get('body','')).strip().upper() in {'STOP','STOPALL','UNSUBSCRIBE','CANCEL','END','QUIT','REVOKE','OPTOUT'}:
         raise ReviewUnavailable('The requester asked to stop texts. SMS sending is blocked.')
     connection={}
@@ -186,6 +234,7 @@ def webhook_context(api,ticket,requester,comments,config):
             'provider_label':PROVIDERS['opendoor_webhook'],
             'to':recipient,'sender':sender,'customer_uuid':customer,'requester_id':ticket['requester_id'],
             'incoming_id':incoming['id'],'webhook_id':WEBHOOK_ID,
+            **({'merged_author_id':merged_author} if merged_author else {}),
             'ticket_tags_digest':hashlib.sha256(json.dumps(sorted(ticket['tags'])).encode()).hexdigest(),**connection}
 
 

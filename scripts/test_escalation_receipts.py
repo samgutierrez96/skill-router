@@ -129,21 +129,29 @@ class EscalationReceiptTests(unittest.TestCase):
         draft = send()
         parent = '1234567890.123456'
         draft.update(tool='slack_send_message_draft', arguments={'channel_id':'CTEST', 'thread_ts':parent})
+        draft['arguments']['message']='A short synthetic follow-up.'
         draft['result']['content'][0]['text'] = json.dumps({'draft_id':'saved-draft',
             'channel_link':'https://example.slack.com/archives/CTEST'})
         evidence = escalation_receipts.from_item(draft)
         self.assertEqual(evidence['draft']['draft_thread_ts'], parent)
+        self.assertEqual(evidence['draft']['_thread_preview'],draft['arguments']['message'])
         self.assertEqual(set(evidence), {'draft'})
         for args in ({'channel_id':'COTHER','thread_ts':parent}, {'channel_id':'CTEST'},
                      {'channel_id':'CTEST','thread_ts':parent+'/invalid'}):
-            self.assertEqual(escalation_receipts.from_item({**draft,'arguments':args})['draft']['draft_thread_ts'], '')
+            other = escalation_receipts.from_item({**draft,'arguments':{**args,'message':'Wrong thread.'}})['draft']
+            self.assertEqual(other['draft_thread_ts'], '')
+            self.assertNotIn('_thread_preview',other)
         flows = escalations.Workflows()
         first = flows.execute('Synthetic escalation', lambda *args: {'status':'finished',
             'session_id':'native','result':'Draft saved.', 'escalation_evidence':evidence}, request_id='draft')
+        self.assertEqual(first['slack_draft_preview']['request_id'],'draft')
+        self.assertEqual(first['slack_draft_preview']['text'],'A short synthetic follow-up.')
+        self.assertNotIn('_thread_preview',first['workflow'])
         checked = flows.execute('Post OpsHub note', lambda *args: {'status':'finished','session_id':'native',
             'result':'Please paste the Slack message link.'}, workflow_id=first['workflow_id'],
             action='post_note', request_id='check')
         self.assertEqual(checked['workflow']['draft_thread_ts'], parent)
+        self.assertNotIn('slack_draft_preview',checked)
         self.assertNotIn('slack_url', checked['workflow'])
 
     def test_draft_receipt_survives_plain_followup_then_manual_send_completes(self):
@@ -270,6 +278,30 @@ class EscalationReceiptTests(unittest.TestCase):
         self.assertIn(threaded, response['result'], 'Keep the actual posted note unchanged')
         sent['result']['content'][0]['text'] = json.dumps({'ok':False, 'message_link':threaded})
         self.assertEqual(escalation_receipts.from_item(sent), {})
+
+    def test_internal_send_and_html_escaped_opshub_echo_complete_in_one_turn(self):
+        link = URL+'?thread_ts=1234567800.000001&cid=CTEST'
+        sent = send()
+        sent.update(server='codex_apps', tool='slack.slack_send_message')
+        sent['result']['content'][0]['text'] = json.dumps({'message_link':link})
+        args = item()['arguments']['variables']
+        args.pop('createdByToken')
+        args['body'] = args['body'].replace('Follow Up Link: N/A','Follow Up Link: '+link)
+        returned = {**args, 'id':'synthetic-note','body':args['body'].replace('&','&amp;')}
+        saved = {'type':'mcp_tool_call','server':'opendoor-opshub','tool':'flip_note_add',
+            'status':'completed','arguments':args,'result':{'content':[{'type':'text','text':json.dumps({
+                'tool':'flip_note_add','environment':'production','data':returned})}]}}
+        events = [sent,saved,{'type':'agent_message','text':'Slack and OpsHub complete.'}]
+        parsed = codex_runner.parse_events('\n'.join(json.dumps({'type':'item.completed','item':value}) for value in events))
+        workflows = escalations.Workflows()
+        result = workflows.execute('Escalate to Example',lambda *args:{
+            'status':'finished','session_id':'threaded',**parsed},request_id='first')
+        self.assertEqual(result['workflow']['stage'],'complete')
+        self.assertEqual(result['workflow']['posted_note']['body'],args['body'])
+        self.assertEqual(result['workflow']['slack_url'],URL)
+        duplicate = workflows.execute('post it',lambda *args:self.fail('No repeat'),request_id='again',
+            workflow_id=result['workflow_id'],action='post_note')
+        self.assertIn('already',duplicate['message'])
 
     def test_manual_form_reminder_is_not_a_pending_answer_and_post_continues(self):
         reminder = 'What do you need help with?: Select the appropriate dropdown option manually.'

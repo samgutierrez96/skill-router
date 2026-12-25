@@ -250,6 +250,22 @@ class AutomaticCorrectionTests(unittest.TestCase):
                      query + ' For this case only.'):
             self.assertFalse(feedback.is_automatic_draft_correction(text), text)
 
+    def test_selected_merge_draft_is_context_without_a_separate_history_run(self):
+        ticket = '5123456'
+        chat = server._ticket_chats.execute(ticket, 'Synthetic destination draft',
+            lambda *_: {'status':'finished','result':PAIR}, request_id='merged')['ticket_chat']
+        payload = {'ticket_id':ticket,'ticket_draft_binding':chat['draft_binding']}
+        query = ('Why use the old product name? It changed. Please save where this needs to be saved.\n\n'
+                 'We asked our team to contact you.\n\nHave we? I was about to escalate this.')
+        self.assertFalse(server.saved_workflow_evidence('zendesk',payload)[1])
+        self.assertTrue(server.source_save_requested(query,'zendesk',payload))
+        self.assertTrue(feedback.correction_returns_selected_draft(query))
+        self.assertFalse(server.source_save_requested(query,'zendesk',{'ticket_id':ticket}))
+        self.assertFalse(server.source_save_requested('Have we? I was about to escalate this.', 'zendesk', payload))
+        with self.assertRaisesRegex(ValueError,'selected draft changed'):
+            server.source_save_requested(query,'zendesk',{**payload,'ticket_draft_binding':{
+                **chat['draft_binding'],'draft_version':'stale'}})
+
     def test_http_question_then_fact_correction_uses_draft_first_source_lane(self):
         server._ticket_chats.execute('5123456', 'Synthetic initial draft',
             lambda *args: {'status':'finished','result':PAIR}, request_id='first')
@@ -272,6 +288,37 @@ class AutomaticCorrectionTests(unittest.TestCase):
                 self.assertEqual(response['correction_save']['status'], 'blocked')
                 self.assertEqual(review.call_args.args[:2], (request, 'zendesk'))
                 self.assertTrue(review.call_args.kwargs['draft_first'])
+
+    def test_merge_correction_returns_the_bound_pair_without_manual_redraft(self):
+        ticket = '5123456'
+        review = {'ticket_id':ticket,'requester_id':42,'incoming_id':70,
+                  'latest_customer_message':{'id':70,'author_id':42,'body':'Synthetic question.'},
+                  'post_merge_handoff':{'merge_verified':True,'destination_ticket_id':ticket}}
+        original = server._ticket_chats.execute(ticket, server.ticket_chats.reply_check_query(ticket),
+            lambda *_: {'status':'finished','result':PAIR,'ticket_review':review,'reply_check_draft':True},
+            request_id='merged', reply_check=True, metadata={'review_incoming_id':70})['ticket_chat']
+        query = ('Why mention the old label? It changed. Please save where this needs to be saved.\n\n'
+                 'We already requested a review.\n\nHave we? I was about to escalate this.')
+        payload = {'ticket_id':ticket,'ticket_draft_binding':original['draft_binding'],
+                   'workflow_route':'zendesk','request_id':'bound-change','query':query}
+        httpd = server.ThreadingHTTPServer(('127.0.0.1',0),server.Handler)
+        threading.Thread(target=httpd.serve_forever,daemon=True).start()
+        self.addCleanup(httpd.server_close); self.addCleanup(httpd.shutdown)
+        with patch.object(server,'run_project',return_value={'status':'finished','result':FRESH,
+                'turn_submitted':True}) as worker, patch.object(server,'preview_source_correction',
+                side_effect=ValueError('Synthetic separate source blocker.')) as planner:
+            conn = HTTPConnection('127.0.0.1',httpd.server_port,timeout=12)
+            conn.request('POST','/api/run',json.dumps(payload))
+            response = json.loads(conn.getresponse().read());conn.close()
+        self.assertEqual(worker.call_count,1)
+        self.assertEqual(planner.call_count,1)
+        self.assertTrue(response['draft_first'])
+        self.assertEqual(response['correction_save']['status'],'blocked')
+        self.assertEqual(response['result'],FRESH)
+        self.assertEqual(response['ticket_chat']['draft_incoming_id'],70)
+        self.assertEqual(response['ticket_chat']['draft_binding']['request_id'],'bound-change')
+        self.assertEqual(server._ticket_chats.open(ticket)['turns'][-1]['incoming_id'],70)
+        self.assertNotIn('post_receipt',response)
 
     def test_question_wording_correction_drafts_before_source_only_planner_result(self):
         ticket = '5123456'

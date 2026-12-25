@@ -14,6 +14,64 @@ CORRECTION = ("ok we need to fix the slack message and note. seller called to di
 
 
 class DraftRevisionTests(unittest.TestCase):
+    def test_thread_conflict_keeps_original_case_and_action_limits(self):
+        answers = ['Continue the existing thread in #original-team', 'Use #usual-team']
+        menu = 'Should I continue the matching thread in #original-team for this listing partner?\n- ' + '\n- '.join(answers)
+        public = '[Open matching thread](https://example.slack.com/archives/CORIGINAL/p1234567890123456)\n\n' + menu
+        for request, mode in [('Draft it only', 'draft'), ('Escalate to Alex Example', 'send_and_post')]:
+            for answer in answers:
+                with self.subTest(mode=mode, answer=answer):
+                    flows = escalations.Workflows()
+                    first = flows.execute(request, lambda *_: {
+                        'status':'finished', 'session_id':'original-case', 'result':public},
+                        requested=mode, request_id='original')
+                    self.assertEqual(first['workflow']['stage'],'needs_input')
+                    self.assertEqual(first['workflow']['question'],menu)
+                    self.assertFalse(first['workflow'].get('slack_url') or first['workflow'].get('draft_id'))
+                    calls = []
+                    def runner(*args):
+                        calls.append(args)
+                        return result('prepared')
+                    for _ in range(2):
+                        flows.execute(answer,runner,workflow_id=first['workflow_id'],
+                                      action='reply',request_id='choice')
+                    self.assertEqual([c[:3] for c in calls],[(answer,mode,'original-case')])
+
+    def test_channel_picker_replaces_only_the_retained_draft(self):
+        directory = (Path(__file__).resolve().parents[1] / 'escalation-destination.js').read_text()
+        command = re.search(r"return start\(('Revise this Slack draft\..*?)\);", directory, re.S)[1]
+        query = ''.join(re.findall(r"'([^']*)'", command.replace("+channel+", "+'#new-team'+")))
+        self.assertIn('in #new-team.', query)
+        self.assertFalse(server.source_save_requested(query,'xa-quick-slack',{'workflow_action':'reply'}))
+        self.assertFalse(server.workflow_feedback.is_operator_feedback(query))
+        self.assertFalse(server.workflow_feedback.is_process_review(query))
+        flows = escalations.Workflows()
+        old = {'draft_id':'old','draft_url':'https://example.slack.com/archives/COLD',
+               'draft_thread_ts':'1234567890.123456'}
+        initial = flows.execute('Escalate to Example Agent', lambda *_: {
+            'session_id':'example-session','status':'finished','result':'Unsent draft.',
+            'blockers':['slack_channel_restricted'],'escalation_evidence':{'draft':old}},
+            request_id='initial',requested='send_and_post')
+        handle = initial['workflow_id']
+        calls = []
+        replacement = {'draft_id':'fresh','draft_url':'https://example.slack.com/archives/CNEW','draft_thread_ts':''}
+        def runner(*args):
+            calls.append(args)
+            return {'session_id':'example-session','status':'finished',
+                    'result':'Draft saved in [#new-team](https://example.slack.com/archives/CNEW). Not sent.',
+                    'escalation_evidence':{'draft':replacement}}
+        answer = flows.execute(query, runner, action='reply', workflow_id=handle, request_id='changed')
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][1:3], ('draft','example-session'))
+        self.assertTrue(answer['draft_revision'])
+        state = answer['workflow']
+        self.assertEqual(state['draft_handoff']['channel'], '#new-team')
+        self.assertEqual(state['draft_handoff']['action'], 'manual_send')
+        self.assertEqual(state['draft_thread_ts'], '')
+        self.assertEqual(state['draft_id'], 'fresh')
+        self.assertFalse(state.get('slack_send_confirmed') or state.get('posted_note'))
+        self.assertEqual(initial['workflow']['draft_thread_ts'],old['draft_thread_ts'])
+
     def test_thread_preview_button_refreshes_owner_and_only_requests_a_draft(self):
         html = (Path(__file__).resolve().parents[1] / 'index.html').read_text()
         query = re.search(r"const command = create \? '([^']+)' : '';", html)[1]
@@ -57,6 +115,18 @@ class DraftRevisionTests(unittest.TestCase):
             self.assertFalse(server.source_save_requested(query, 'xa-quick-slack', payload))
         self.assertTrue(server.source_save_requested(
             'Save this guidance for future escalations: keep notes concise.', 'xa-quick-slack', payload))
+
+    def test_pasted_excerpt_before_slack_edit_is_not_a_source_correction(self):
+        query = ('Could you review these figures and check the selected option?\n\n'
+                 'All right, I need you to correct this Slack draft. I deleted the prior draft. '
+                 'Just let them know the seller emailed again. Draft it.')
+        self.assertTrue(escalations.is_draft_revision_request(query))
+        self.assertFalse(server.source_save_requested(query,'xa-quick-slack',
+                         {'workflow_id':'synthetic-flow','workflow_action':'reply'}))
+        self.assertEqual(escalations.choose_mode(query,'send_and_post'), 'draft')
+        for other in ('"I need you to correct this Slack draft."', 'The customer said I need you to fix this Slack draft.',
+                      query+' This is for another caller.'):
+            self.assertFalse(escalations.is_draft_revision_request(other))
 
     def test_case_facts_do_not_inherit_send_and_post(self):
         self.assertTrue(escalations.is_draft_revision_request(CORRECTION))

@@ -109,6 +109,9 @@ class SnapshotTests(unittest.TestCase):
                 'arguments':{'ticket_id':int(TICKET)}, 'result':{'content':[{'text':json.dumps({
                     'ticket_id':int(TICKET),'comments':[{'id':1,'body':'x'*2000,'author_id':2,'created_at':'2026-11-02T18:00:00Z'}]})}]}}
         value = snapshot.from_item(item)[0]
+        self.assertTrue(value['direct_ticket_comments'])
+        self.assertNotIn('direct_ticket_comments', snapshot.merge(TICKET,[value]))
+        self.assertNotIn('direct_ticket_comments', snapshot.normalize(value))
         self.assertTrue(value['messages'][0]['truncated'])
         self.assertEqual(value['messages'][0]['direction'],'unknown')
         item['arguments']['ticket_id'] = 5123457

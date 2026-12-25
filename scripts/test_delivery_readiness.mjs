@@ -64,6 +64,8 @@ try{
   };
   // A result arriving during preparation must wait, not disappear or change an approval.
   holdPrepare=true;await open();const before=deliveryCalls();
+  assert.equal(await page.locator('[data-submit-prepare]').textContent(),'Review status only');
+  assert.match(await page.locator('[data-submit-review-hint]').textContent(),/Checking customer delivery/);
   await mode().selectOption('internal_note');await page.getByLabel('Disposition contact',{exact:true}).selectOption('seller');
   await page.locator('[data-submit-prepare]').click();
   await page.waitForFunction(()=>document.querySelector('#ticket-submit-review')?.getAttribute('aria-busy')==='true');
@@ -102,6 +104,7 @@ try{
   await page.waitForFunction(()=>document.querySelector('[data-delivery-status]')?.textContent.includes('ticket changed'));
   await page.waitForTimeout(1800);assert.equal(deliveryCalls(),wrong);mismatch=false;
   allowed=false;await open();await releaseDelivery();await settled();const blocked=deliveryCalls();
+  assert.match(await page.locator('[data-submit-review-hint]').textContent(),/Synthetic route unavailable/);
   await page.waitForTimeout(1800);assert.equal(deliveryCalls(),blocked);assert.equal(await mode().inputValue(),'fields_only');
   assert.equal(await mode().locator('option[value="sms_reply"]').evaluate(node=>node.disabled),true);allowed=true;
   // Persistent read failures exhaust the budget even if a handoff is waiting.

@@ -105,6 +105,47 @@ class NativeProjectTests(unittest.TestCase):
         self.assertEqual(parsed['blockers'], ['slack_channel_restricted','approval_rejected'])
         self.assertNotIn('private customer payload', str(parsed))
 
+    def test_slack_send_rejection_survives_generic_structured_error(self):
+        import app_server
+        import escalations
+        error = 'execution_failed: mcp_not_allowed_in_external: private connector detail'
+        failed = {'type':'mcpToolCall', 'server':'codex_apps', 'tool':'slack.slack_send_message',
+                  'status':'failed', 'result':{'structuredContent':{'error_code':'INVALID_ARGUMENT'},
+                      'content':[{'type':'text', 'text':error}]}}
+
+        def parse(*items):
+            return codex_runner.parse_events(events(*(app_server.normalize_event({
+                'method':'item/completed', 'params':{'item':item}}) for item in items)))
+
+        for failure in (failed, {**failed, 'result':None, 'error':{'message':error}},
+                        {**failed, 'status':'completed', 'result':{**failed['result'], 'isError':True}}):
+            parsed = parse(failure)
+            self.assertEqual(parsed['blockers'], ['slack_channel_restricted'])
+            self.assertNotIn('private connector detail', str(parsed))
+            self.assertFalse(parsed['escalation_evidence'].get('sent_slack_urls'))
+        for other in ({'tool':'slack.slack_read_channel'}, {'server':'other'},
+                      {'tool':'slack.slack_send_message_draft'}, {'status':'completed'},
+                      {'result':{'structuredContent':{'error_code':'INVALID_ARGUMENT'}}},
+                      {'result':{'content':[{'type':'text','text':'timeout'}]}}):
+            self.assertEqual(parse({**failed, **other})['blockers'], [], other)
+
+        draft = {**failed, 'tool':'slack.slack_send_message_draft', 'status':'completed',
+                 'result':{'content':[{'type':'text','text':json.dumps({'draft_id':'fixture-draft'})}]}}
+        for followup in ([], [draft]):
+            flows = escalations.Workflows()
+            response = flows.execute('seller offer escalate to Example Advisor', lambda *args:{
+                **parse(failed, *followup), 'status':'partial', 'session_id':'fixture',
+                'result':'Draft saved.' if followup else 'Slack returned INVALID_ARGUMENT. Delivery is unconfirmed.'
+            }, request_id='original')
+            state = response['workflow']
+            self.assertEqual(state['stage'], 'integration_blocked')
+            self.assertFalse(state.get('slack_url') or state.get('posted_note'))
+            self.assertEqual(state.get('draft_id'), 'fixture-draft' if followup else None)
+            if followup:
+                self.assertEqual(state['draft_handoff']['action'], 'manual_send')
+            flows.execute('send and post it', lambda *args:self.fail('Restricted send repeated'),
+                          workflow_id=response['workflow_id'], action='reply', request_id='again')
+
     def test_continuation_keeps_project_and_approval_review(self):
         with patch('codex_runner.shutil.which', return_value='/app/codex'), patch('codex_runner.subprocess.run', return_value=SimpleNamespace(returncode=0, stdout=self.final)) as run:
             result = codex_runner.run_project('post it', '/project', '/skill', retain_session=True,

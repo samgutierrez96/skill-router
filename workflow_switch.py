@@ -86,7 +86,9 @@ def escalation_reply_edit(query):
         return False
     return bool((re.search(r'\b(?:reply|draft|response|note|message)\b', text)
                  and re.search(r'\b(?:give|provide|write|draft|prepare|revise|rewrite|edit|correct|fix|change|update|say|saying|mention|include|explain|let|tell|inform|need|want)\b', text))
-                or re.search(r'^(?:please\s+)?just\s+(?:let\s+(?:her|him|them|the customer)\s+know|tell\s+(?:her|him|them))\b', text))
+                or re.search(r'^(?:(?:please|just|also)\s+)*(?:let (?:her|him|them|the customer) know|'
+                             r'(?:tell|inform|notify) (?:her|him|them|the customer|the seller)|'
+                             r'make sure (?:that )?(?:(?:they|the customers) know|(?:she|he|the customer|the seller) knows))\b', text))
 
 
 def is_escalation_switch(query):
@@ -399,7 +401,9 @@ def ticket_followup_context(history, tickets, reference, query, payload):
                 or any(item.get('state') == 'running' or item['updatedAt'] > row['updatedAt'] for item in related)):
             raise ValueError('The ticket or its related workflow changed. Reopen the current saved outcome.')
         evidence = json.dumps({'ticket_id':number, 'workflow_key':key, 'turns':[
-            {'request_id':item['id'], 'request':item['query'], 'outcome':item.get('data'),
+            {'request_id':item['id'], 'request':item['query'], 'outcome':{
+                k:v for k,v in (item.get('data') or {}).items()
+                if k not in {'slack_draft_preview','activity','runtime_details','runtime_timing','usage'}},
              'state':item['state']} for item in related]}, ensure_ascii=False)
         if len(evidence) > 80000:
             raise ValueError('The related outcome is too large to transfer safely. Open the ticket and specify the draft change.')

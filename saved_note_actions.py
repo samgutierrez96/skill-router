@@ -107,7 +107,7 @@ def transact(call, binding, change, prior, approval, check, attempted):
     phase, action, _, old, new = change
     note, url, source, digest = prior
     uid = url.rsplit('/',1)[1]
-    token = hosted.operator(call)['token']
+    token = hosted.edit_operator_binding(call)
     original = read_note(call, uid, note, complete=action=='delete')
     body = original['body']
     if note_receipts.body_hash(body) != digest:

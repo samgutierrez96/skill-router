@@ -118,10 +118,36 @@ try{
   await page.goto(origin);await page.waitForFunction(()=>nativeProjectAvailable&&requestRuns.ticketHistory?.length>=2);
   assert.equal(await page.locator('.conversation-row').count(),2,'Source and continuing ticket are one retained conversation');
   assert.equal(builds,0);assert.equal(writes,0,'Listing the saved merge is inert');
+  if(delayed==='paused')await page.evaluate(id=>writeComposerDraft('ticket:'+id,'%'),target);
   await page.locator(`[data-conversation-key="ticket:${sourceOnly?source:target}"] .conversation-open`).click();
   if(delayed){
     const notice=page.locator('[data-ticket-merge-result]');
     const review=page.locator('[data-submit-prepare]');
+    if(delayed==='paused'){
+      const start=notice.getByRole('button',{name:'Update drafts',exact:true});
+      const composer=page.locator('#query');
+      await start.waitFor();
+      await page.waitForFunction(()=>!ticketsLoading&&document.querySelector('[data-submit-prepare]')?.disabled);
+      assert.match(await notice.innerText(),/one unsent character in the message box/);
+      assert.match(await page.locator('[data-ticket-status-summary]').innerText(),/Draft update not started/);
+      assert.match(await page.locator('[data-conversation-key="ticket:5123457"] .ticket-status').textContent(),/Drafts not started/);
+      assert.equal(await composer.inputValue(),'%');
+      assert.equal(await start.isDisabled(),true);
+      assert.equal(await notice.locator('progress').count(),0);
+      await composer.fill('Synthetic unsent request');
+      assert.match(await notice.innerText(),/unsent text/);
+      assert.doesNotMatch(await notice.innerText(),/Synthetic unsent request/);
+      await composer.fill('');
+      assert.equal(await start.isEnabled(),true);
+      assert.equal(await review.isDisabled(),true,'The old draft is not the post-merge reply');
+      await page.locator('[data-ticket-disposition]:visible').click();
+      await start.evaluate(button=>button.click());
+      assert.match(await notice.textContent(),/Close Disposition/);
+      await page.locator('[data-disposition-close]').click();
+      await page.waitForFunction(()=>document.querySelector('[data-merge-start]:enabled'));
+      assert.equal(builds,0,'Typing, clearing and closing the dialog cannot start work');
+      await start.evaluate(button=>{button.click();button.click();});
+    }
     await notice.locator('progress').waitFor();
     assert.match(await page.locator('[data-ticket-status-summary]').innerText(),/Updating merged drafts/);
     assert.equal(await review.isDisabled(),true);
@@ -141,6 +167,11 @@ try{
       assert.equal(await page.locator('[data-merge-clock]').count(),0);
       assert.equal(await page.getByLabel('What to submit',{exact:true}).inputValue(),'sms_reply');
       await page.locator('[data-disposition-close]').click();
+    }else if(delayed==='paused'){
+      assert.equal(builds,1);
+      assert.match(await page.locator('[data-conversation-key="ticket:5123457"] .ticket-status').textContent(),/Updating drafts/);
+      assert.equal(await notice.locator('[data-merge-start]').count(),0);
+      release();
     }else if(delayed==='disconnect'){
       release();
       const check=notice.getByRole('button',{name:'Check draft result'});

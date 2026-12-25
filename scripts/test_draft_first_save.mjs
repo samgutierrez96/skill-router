@@ -11,8 +11,10 @@ const pending={status:'pending',source_verified:false,paths:[],message:'Drafts r
 let release,releaseDraft,saveStatus='saved',disconnect=false,runs=0,previews=0,applies=0,approval,submissions=0;
 const schema={form_name:'Synthetic form',fields:[],conditions:[],statuses:[]};
 const context={subject:'Synthetic support request',ticket_status:'open',email:{allowed:true,to:[{email:'customer@example.invalid'}],cc:[],followers:[]},schema};
+let mergeCase=false,revision=null;
 const chat=()=>({ticket_id:ticket,has_session:true,instruction_mode:'project-native-v1',
-  turns:[{role:'user',text:'Synthetic initial request.'},{role:'assistant',status:'finished',text:old}]});
+  turns:[{role:'user',text:'Synthetic initial request.'},{role:'assistant',status:'finished',request_id:'base',incoming_id:101,
+    text:mergeCase?old+'\n\nPossible ticket merge: #5123456 → #5123458.':old},...(revision?[revision]:[])]});
 const server=createServer(async(req,res)=>{
   const path=new URL(req.url,'http://localhost').pathname;
   if(path.startsWith('/api/')){
@@ -46,6 +48,10 @@ const server=createServer(async(req,res)=>{
       res.write(JSON.stringify({type:'draft_ready',data:{...base,correction_save:pending,draft_ready_ms:50}})+'\n');
       await gate;
       if(disconnect){res.destroy();return;}
+      if(mergeCase)revision={role:'assistant',status:'finished',request_id:payload.request_id,incoming_id:101,
+        reply_check:true,reply_check_draft:true,correction_save:{status:saveStatus},text:fresh,
+        draft_update:{destination:'local-ticket-draft',ticket_id:ticket,request_id:payload.request_id,
+          base_request_id:'base',draft_version:'corrected'}};
       res.end(JSON.stringify({type:'result',data:{...base,correction_save:{status:saveStatus,
         source_verified:saveStatus==='saved',paths:saveStatus==='saved'?['/synthetic/owner/AGENTS.md']:[],
         message:saveStatus==='saved'?'Saved locally and verified.':'Canonical inventory hash is stale. Reconcile before saving: /synthetic/owner/AGENTS.md'}}})+'\n');
@@ -163,6 +169,12 @@ try{
     result:'```\nAnother chat reply.\n```\n\n```\nAnother chat note.\n```'},'1.0');});
   release();await page.waitForFunction(id=>requestRuns().get(id).state!=='running',backgroundId);
   assert.match(await page.locator('#output').innerText(),/Another chat reply/);
+  mergeCase=true;
+  await start();
+  const copyBox=await page.locator('#output .copy-card').first().elementHandle();
+  release();await page.waitForFunction(()=>!runInFlight);
+  assert.equal(await page.locator('[data-ticket-merge-notice][data-merge-source="5123456"][data-merge-target="5123458"]').count(),1);
+  assert.ok(await copyBox.evaluate(node=>node.isConnected),'Settling the review must not replace corrected copy boxes');
   assert.deepEqual(errors,[]);
   console.log('PASS: early drafts stay copyable/reviewable; busy Edit is explained and guarded, then enabled on settlement; save/connection failures preserve drafts; inline review is reused; no extra generation or cross-chat overwrite.');
 }finally{if(releaseDraft)releaseDraft();if(release)release();await browser.close();await new Promise(resolve=>server.close(resolve));}

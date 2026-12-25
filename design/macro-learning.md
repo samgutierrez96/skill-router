@@ -58,7 +58,7 @@ or unreadable storage stay visibly unavailable and are not reset on read.
 
 ## Repetition and proposal states
 
-The same normalized phrase must occur in two separate caller/workflow groups
+The same matching pattern must occur in two separate caller/workflow groups
 to move from `collecting` to `pending`. Unbound old requests are withheld; a
 request ID alone does not prove a separate caller. First-turn Escalations use
 their server-returned workflow handle, so their later follow-ups deduplicate too.
@@ -72,8 +72,30 @@ The threshold was lowered from three to two on November 30, 2026. Older
 `collecting` records already counted twice are projected as `pending` on read
 and can be explicitly approved or combined without waiting for another call.
 This does not rewrite the store, scan history, broaden caller/workflow scope,
-or change approved, rejected, disabled, forgotten or covered patterns. Learning
-still matches normalized wording, not differently phrased meanings.
+or change approved, rejected, disabled, forgotten or covered patterns.
+
+### Typo and request matching, December 24, 2026
+
+Only the learning copy of submitted wording receives reviewed, whole-word
+spelling repairs. Raw identifier screening runs first; corrected clauses must
+still pass the privacy, receipt and vocabulary checks. Unknown words are not
+guessed. No drafts, original requests, approval edits or composer triggers are
+autocorrected. This is local matching, without an external model.
+
+For reasons and full templates, equivalent request openings such as “seller
+called wanting an update on their offer” and “seller asked for the status of
+their offer” can contribute to one proposal. The comparison keeps the caller,
+writing field, subject, negations and remaining template details. A proposal
+retains the first eligible wording for explicit review. A variant cannot
+expand an existing approval or undo a rejection. New forget decisions suppress
+both the original and matching fingerprints.
+
+Older counts are never added together. New observations and explicit **Review
+saved work** use the selected proposal's original ID to count distinct calls,
+including when a retry uses different wording. Older separate entries are not
+deleted or rewritten on open. A previous skipped phrase requires a new
+submission or explicit saved-work review to be considered again. Activation
+requires an approved idle backend restart.
 
 Collection defaults on once the updated service is activated. It is bounded to
 500 patterns and 20,000 origin hashes, with no silent eviction/relearning loop.
@@ -190,7 +212,7 @@ does not repaint the composer, and the badge has a fixed width.
 
 Rejecting a proposal is not undone by more repetitions. Disable removes an
 approved macro from suggestions. Forget removes its wording and retains only a
-suppression fingerprint so it is not immediately relearned. **Delete learning
+set of suppression fingerprints so it is not immediately relearned. **Delete learning
 data and pause** requires the typed confirmation `DELETE LEARNING DATA`, clears
 the private patterns, approvals and feedback, rotates the origin salt, and
 pauses collection. It does not delete original chats or alter built-in/team

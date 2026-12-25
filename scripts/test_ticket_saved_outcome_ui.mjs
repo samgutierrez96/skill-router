@@ -241,6 +241,24 @@ try{
   otherWindowSave('newer-local-edit','Newer synthetic reply.');
   await page.evaluate(()=>restoreHistory());
   assert.equal(await page.getByLabel('Edit customer reply',{exact:true}).inputValue(),'Unfinished local work.');
+  const held=chats.get('5123458'),prior=latest(held);
+  const attempted=pair('Generated but not saved.','Unaccepted note.');
+  const failed={role:'assistant',request_id:'refresh-error',status:'error',draft_edit:true,draft_edit_draft:false,
+    text:attempted,at:++held.updated};
+  held.turns.push(failed);
+  const data={route:'zendesk',ticket_id:held.ticket_id,status:'error',source_refresh_required:true,recovery_required:true,
+    draft_edit:true,draft_edit_draft:false,result:attempted,message:'Shared instructions changed during this request.',
+    correction_save:{status:'blocked',message:'Source changed.'},ticket_chat:snapshot(held.ticket_id)};
+  await page.evaluate(async data=>{await openTicket(data.ticket_id);displayRunResult(data);},data);
+  assert.equal(await page.locator('[data-ticket-status-summary] strong').innerText(),'Previous draft · Revision not saved');
+  assert.equal(await page.locator('details[data-incomplete-answer]').evaluate(node=>node.open),false);
+  assert.equal(await page.locator('[data-incomplete-answer] pre').textContent(),attempted);
+  assert.equal(await page.locator('#draft-panel-customer-reply > pre').textContent(),prior.text.split('\n```')[0].slice(4));
+  await page.evaluate(()=>refreshTickets('5123458',true));
+  assert.equal(await page.locator('[data-ticket-status-summary] strong').innerText(),'Previous draft · Revision not saved');
+  await page.evaluate(()=>displayRunResult({status:'finished',route:'zendesk',ticket_id:'5123458',
+    response_kind:'review',result:'The revision was not saved.'}));
+  assert.equal(await page.locator('[data-ticket-status-summary] strong').innerText(),'Previous draft · Revision not saved');
   assert.equal(requests.filter(request=>request.path==='/api/run'||/correction/.test(request.path)||request.path==='/api/stop').length,0);
   assert.equal(requests.filter(request=>request.path==='/api/ticket-chats'&&request.payload.action==='save_draft').length,2);
   assert.deepEqual(errors,[]);

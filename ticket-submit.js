@@ -197,10 +197,17 @@
       : !replyAllowed()?'Customer delivery could not be verified. Internal note is selected; no customer reply can be sent from here.'
       :'Only the internal note will be posted. The customer reply will not be sent.';
     const status=()=>options?.context.schema.statuses.find(s=>String(s.id)===statusChoice);
+    const followUpRequired=()=>Boolean(output.querySelector(':scope > [data-follow-up-required]'));
+    const waiting=()=>Boolean(output.querySelector(':scope > [data-ticket-waiting]'));
+    const needsStatusChoice=()=>followUpRequired()||waiting();
+    const statusPrompt=()=>followUpRequired()
+      ?'Follow-up required. Choose a ticket status in Disposition before reviewing this reply.'
+      :waiting()?'Waiting. Choose a ticket status in Disposition before review.'
+      :'Choose the appropriate Solved status in Disposition before reviewing this reply.';
     function defaultReplyStatus(){
       if(statusExplicit||!options)return;
       statusChoice='unchanged';
-      if(!isReply(mode))return;
+      if(!isReply(mode)||needsStatusChoice())return;
       // Sam's normal reply lifecycle is one reviewed reply + Solved update.
       // Never issue a second solve later: a new inbound owns its Open state.
       const statuses=options.context.schema.statuses;
@@ -261,6 +268,9 @@
       const chosen=status();
       return {mode,body:message(),status:chosen?.status_category||(statusChoice==='unchanged'?'unchanged':statusChoice),custom_status_id:chosen?.id??null,fields,
         ...(mode==='sms_reply'?{sms_provider:smsProvider}:{}),
+        ...(mode==='sms_reply'&&options.context.sms?.merged_author_id?{merged_sms:{
+          incoming_id:current().draftIncomingId,merged_author_id:options.context.sms.merged_author_id,
+          requester_id:options.context.requester.id}}:{}),
         ...(assignmentEdit?{assignment:{...assignmentEdit}}:{}),
         ...(attachments.length?{attachment_ids:attachments.map(v=>v.id)}:{})};
     }
@@ -471,6 +481,10 @@
       if(statusBanner?.isConnected&&output.firstElementChild!==statusBanner)output.prepend(statusBanner);
       let smsBlocker=output.querySelector('[data-ticket-sms-blocker]');
       const sms=options?.context.sms;
+      const needsRoute=externalReply()&&!modeExplicit&&!completed&&!current().staleDraft;
+      const checking=needsRoute&&options.delivery_deferred;
+      const routeReason=checking?options.delivery_error||'Checking customer delivery. No message will be sent by a status change.'
+        :needsRoute?(sms?.applicable?sms.reason:options.context.email?.reason)||'Customer delivery could not be verified.':'';
       if(sms?.applicable&&!sms.allowed&&!sms.deferred&&mode==='sms_reply'&&!sentReply()){
         if(!smsBlocker){smsBlocker=make('p');smsBlocker.dataset.ticketSmsBlocker='';smsBlocker.className='ticket-submit-hint';smsBlocker.setAttribute('role','status');output.prepend(smsBlocker);}
         const text='SMS sending is not currently verified in Router: '+sms.reason+' Disposition and status updates are still available.';if(smsBlocker.textContent!==text)smsBlocker.textContent=text;
@@ -513,12 +527,14 @@
         closeReview();closeSettings();
       }
       const summary=panel.querySelector('.ticket-submit-header p');
+      summary.title=routeReason;
       const modeHintNode=panel.querySelector('.ticket-submit-mode-hint');
       if(modeHintNode)modeHintNode.textContent=(options?.delivery_deferred&&!modeExplicit
         ?'Checking reply type. You can choose Internal note or Disposition/status only now. '
         :!modeExplicit&&isReply(mode)?'Selected from the reply draft and verified delivery. You can change this before review. ':'Your selection stays in place. ')+modeHint();
-      if(!completed)summary.textContent=pending&&resolvedStatus?`Ticket marked ${resolvedStatus==='closed'?'Closed':'Solved'} · Saved submission needs verification`:view.staleDraft?'New customer reply · Draft needed':priorSMS?'Sending paused · Earlier SMS unconfirmed':options
-        ?`${mode==='sms_reply'?'SMS reply':mode==='email_reply'?'Customer reply':mode==='fields_only'?'Disposition/status only':'Internal note'} · ${statusChoice==='unchanged'?'status stays '+options.context.ticket_status:'proposed status: '+(status()?.agent_label||statusChoice)}`
+      if(!completed)summary.textContent=pending&&resolvedStatus?`Ticket marked ${resolvedStatus==='closed'?'Closed':'Solved'} · Saved submission needs verification`:view.staleDraft?(view.unverifiedDraft?'Draft saved · Message match unconfirmed':'New customer reply · Draft needed'):priorSMS?'Sending paused · Earlier SMS unconfirmed':options
+        ?needsRoute?(checking&&!options.delivery_error?'Checking reply delivery…':(sms?.applicable?'SMS':'Reply')+' unavailable · See Disposition')
+        :`${mode==='sms_reply'?'SMS reply':mode==='email_reply'?'Customer reply':mode==='fields_only'?'Disposition/status only':'Internal note'} · ${statusChoice==='unchanged'?'status stays '+options.context.ticket_status:'proposed status: '+(status()?.agent_label||statusChoice)}`
         :optionsLoading?'Loading ticket controls. Saved reply status is checked separately.':'Ticket controls unavailable · Retry details in Disposition.';
       const recovery=panel.querySelector('[data-ticket-verify]');
       recovery.hidden=!pendingAction();recovery.disabled=busy||Boolean(view.busy);
@@ -533,7 +549,7 @@
       const updated=panel.dataset.mergedDraft===view.draftRequestId&&Boolean(view.draftRequestId);
       hint.hidden=completed||(!blocked&&!view.sourceSaving&&!updated);
       if(held?.progressId)root.TicketMerge.progress(hint,held.progressId);
-      else hint.textContent=held?held.message:view.staleDraft?'A new customer reply arrived. Draft a reply to the new message before reviewing a submission.':blocked?'Your draft is still being updated. You can choose ticket options now; review becomes available when the draft is ready.'
+      else hint.textContent=held?held.message:view.staleDraft?(view.unverifiedDraft?'The saved revision could not be matched to this message. Submission is paused.':'A new customer reply arrived. Draft a reply to the new message before reviewing a submission.'):blocked?'Your draft is still being updated. You can choose ticket options now; review becomes available when the draft is ready.'
         :updated&&!view.sourceSaving?'Updated drafts loaded. Review the new text before submitting. Nothing was sent.'
         :'Future-use save continues separately. You can review and submit this draft now.';
       for(const control of panel.querySelectorAll('[data-submit-options] select,[data-submit-options] input,[data-submit-options] textarea')){
@@ -559,11 +575,15 @@
         button.disabled=!options||completed||blocked||busy||optionsLoading||attachmentBusy||textFilesPending||missing.length>0||replyStatusRequired()||invalidReply||Boolean(duplicate)||Boolean(pendingAction());
         button.hidden=Boolean(pendingAction());
         button.textContent=preparing?'Preparing review…':isReply(mode)&&(status()?.status_category==='solved'||statusChoice==='solved')?'Review reply & solve':'Review submission';
+        if(!preparing&&needsRoute&&mode==='fields_only')button.textContent='Review status only';
         const hint=panel.querySelector('[data-submit-review-hint]');
         if(hint){
-          hint.textContent=held?held.message:pendingAction()?'Verify the saved attempt before making another submission.':view.staleDraft?'New customer reply · Draft reply before submitting.':duplicate?'Already recorded. Choose disposition/status only; do not resend.':optionsLoading?'Loading ticket details. Nothing sent or posted.':!options?'Ticket details are unavailable. Retry ticket details before review.':invalidReply?'This draft has no sendable customer reply. '+(attachments.length||attachmentBusy?'Remove customer attachments before choosing an internal note or status-only action.':'Choose internal note or disposition/status only.'):replyStatusRequired()?'Choose the appropriate Solved status in Disposition before reviewing this reply.':missing.length?`Complete before review: ${missing.map(field=>field.title).join(', ')}.`+(missing.some(field=>field.type==='assignee')?' Choose an assignee to solve this ticket.':''):'Review first. Nothing changes yet.';
+          hint.textContent=held?held.message:pendingAction()?'Verify the saved attempt before making another submission.':view.staleDraft?(view.unverifiedDraft?'Message match unconfirmed · Submission paused.':'New customer reply · Draft reply before submitting.'):duplicate?'Already recorded. Choose disposition/status only; do not resend.':optionsLoading?'Loading ticket details. Nothing sent or posted.':!options?'Ticket details are unavailable. Retry ticket details before review.':invalidReply?'This draft has no sendable customer reply. '+(attachments.length||attachmentBusy?'Remove customer attachments before choosing an internal note or status-only action.':'Choose internal note or disposition/status only.'):replyStatusRequired()?statusPrompt():missing.length?`Complete before review: ${missing.map(field=>field.title).join(', ')}.`+(missing.some(field=>field.type==='assignee')?' Choose an assignee to solve this ticket.':''):'Review first. Nothing changes yet.';
           hint.dataset.attention=String(Boolean(blocked||duplicate||pendingAction()||invalidReply||replyStatusRequired()||!options&&!optionsLoading||missing.length&&!optionsLoading));
           if(textFilesPending){hint.textContent='Upload the selected files for text review before reviewing the reply.';hint.dataset.attention='true';}
+          if(needsRoute&&!blocked&&!missing.length&&!optionsLoading){
+            hint.textContent=routeReason;hint.dataset.attention='true';
+          }
           button.title=hint.textContent;
         }
       }
@@ -1279,6 +1299,12 @@
       const data=check.result;check.result=null;
       const scroll=settingsDialog?.querySelector('.ticket-disposition-scroll'),top=scroll?.scrollTop;
       Object.assign(options.context,data.context);options.delivery_deferred=false;delete options.delivery_error;
+      const sms=options.context.sms;
+      if(sms?.merged_author_id&&(!Number.isSafeInteger(current().draftIncomingId)
+          ||current().draftIncomingId!==sms.incoming_id||sms.incoming_id!==data.context.incoming_id
+          ||sms.requester_id!==data.context.requester.id)){
+        sms.allowed=false;sms.reason='The saved draft does not match the original SMS. Check for new replies before sending.';
+      }
       smsProvider=options.context.sms?.allowed?smsProviderKey():'';
       if(!modeExplicit)mode=replyAllowed()&&usableReply()&&!sentReply()?replyMode():usableReply()?'fields_only':'internal_note';
       defaultReplyStatus();
@@ -1416,14 +1442,14 @@
         panel.querySelector('[data-submit-status]').textContent='No sendable customer reply is available for the continuing ticket. Review the no-response choice or the current delivery blocker.';openSettings();return;
       }
       mode=intent.kind==='customer_reply'?replyMode():'internal_note';modeExplicit=true;statusChoice='unchanged';
-      if(intent.kind==='customer_reply'){
+      if(intent.kind==='customer_reply'&&!needsStatusChoice()){
         const solved=options.context.schema.statuses.filter(row=>row.active&&row.status_category==='solved');
         if(solved.length===1)statusChoice=String(solved[0].id);
         else if(!options.context.schema.statuses.length)statusChoice='solved';
       }
       invalidate();renderOptions();openSettings();
       panel.querySelector('[data-submit-status]').textContent=intent.kind==='customer_reply'
-        ?'Post-merge reply selected for the continuing ticket. Review recipients and disposition, and '+(statusChoice==='unchanged'?'choose the appropriate Solved status':'review the proposed Solved status')+' before approving.'
+        ?needsStatusChoice()?statusPrompt():'Post-merge reply selected for the continuing ticket. Review recipients and disposition, and '+(statusChoice==='unchanged'?'choose the appropriate Solved status':'review the proposed Solved status')+' before approving.'
         :'Post-merge internal note selected for the continuing ticket. Status and assignment stay unchanged unless you explicitly choose otherwise.';
     }
     function reviewHandoff(kind){

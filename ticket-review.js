@@ -428,12 +428,30 @@
     // built once, so wide and narrow windows cannot drift apart.
     function placeThreadRail(ticket, chain) {
       if (!threadRail) return;
-      threadRail.show(railHeader(ticket));
       const scroll = threadRail.scroll;
-      scroll.replaceChildren();
-      scroll.append(chain);
-      // The newest message is the one being answered, so land on it.
-      scroll.scrollTop = scroll.scrollHeight;
+      const previous = scroll.firstElementChild;
+      const owner = JSON.stringify([ticket.ticket_id, ticket.requester_id]);
+      chain.dataset.threadOwner = owner;
+      const top = scroll.scrollTop;
+      const reading = previous?.dataset.threadOwner === owner &&
+        scroll.scrollHeight - scroll.clientHeight - top > 2;
+      // Capture before replacing the list: linked history and SMS can arrive
+      // above the visible message, so a raw scroll offset alone isn't enough.
+      const key = row => JSON.stringify([row.dataset.messageSource, row.dataset.ticketId, row.dataset.messageId]);
+      const edge = reading && scroll.getBoundingClientRect().top;
+      const anchor = reading && [...previous.querySelectorAll('[data-message-id]')]
+        .find(row => row.getBoundingClientRect().bottom > edge);
+      const offset = anchor && anchor.getBoundingClientRect().top - edge;
+      threadRail.show(railHeader(ticket));
+      scroll.replaceChildren(chain);
+      if (!reading) {
+        scroll.scrollTop = scroll.scrollHeight;
+        return;
+      }
+      const match = anchor && [...chain.querySelectorAll('[data-message-id]')].find(row => key(row) === key(anchor));
+      scroll.scrollTop = match
+        ? scroll.scrollTop + match.getBoundingClientRect().top - scroll.getBoundingClientRect().top - offset
+        : top;
     }
     // The narrow drawer is opened by hand, so the surface is built at that
     // moment instead of being populated behind a closed control.
@@ -456,7 +474,7 @@
       if (ticket.comments.every(comment => comment?.public === false)) {
         return 'Only private/internal comments were returned in this preview. They are excluded from the public reply thread.' + pause;
       }
-      return 'Public messages were retrieved, but none was verified as a message from this ticket’s requester. Review the conversation or open the ticket in Zendesk.' + pause;
+      return 'Public messages found, but none could be verified as coming from this requester. Automatic drafting is paused. Check the requester in Zendesk.';
     }
     function showIncoming(ticket) {
       if (!incoming) return;
@@ -509,7 +527,7 @@
       const header = make('div', undefined, 'ticket-incoming-heading');
       const identity = make('div');
       const isIncoming = Boolean(message && ticket.incoming_id && ticket.incoming_id === message.id);
-      identity.append(make('p', !message ? 'TICKET LOADED · CUSTOMER MESSAGE UNAVAILABLE' : isIncoming ? 'CUSTOMER REPLY' : 'LATEST CUSTOMER MESSAGE', 'ticket-incoming-eyebrow'),
+      identity.append(make('p', !message ? 'MESSAGE NOT VERIFIED' : isIncoming ? 'CUSTOMER REPLY' : 'LATEST CUSTOMER MESSAGE', 'ticket-incoming-eyebrow'),
         make('h2', (!message && ticket.subject) || ticket.requester_name || 'Customer'));
       const date = message?.created_at && new Date(message.created_at);
       identity.append(make('p', [`Ticket #${ticket.ticket_id}`, date && Number.isFinite(date.getTime())
@@ -633,7 +651,7 @@
           if (liveStatus) {
             liveStatus.hidden = false;
             liveStatus.dataset.refreshState = message ? 'current' : 'no-customer-message';
-            liveStatus.textContent = `${message ? 'Customer messages checked' : 'Ticket checked'} ${new Date().toLocaleTimeString([], {hour:'numeric',minute:'2-digit',second:'2-digit'})}${message ? '' : ' · No verified public customer message in this preview. See ticket details below.'} · Updates every 15 seconds. Nothing is sent or posted.`;
+            liveStatus.textContent = `${message ? 'Customer messages checked' : 'Ticket checked'} ${new Date().toLocaleTimeString([], {hour:'numeric',minute:'2-digit',second:'2-digit'})} · Updates every 15 seconds. Nothing is sent or posted.`;
           }
         } catch (error) {
           if (pendingRefresh !== pending || !sameView(view) || document.hidden
@@ -784,7 +802,9 @@
         if(footer)footer.hidden=resolved||(!blocker&&!fallback);
         if(title)title.textContent=blocker?'Viewing only':failure?'Draft not ready':missingMessage?'Draft from the full ticket':'Draft your next reply';
         incoming.dataset.draftReady=String(ready);
+        incoming.dataset.reviewedIncoming=matched?String(messageTicket.incoming_id):'';
         incoming.dataset.existingDraft=String(ticketDrafted(messageTicket.ticket_id));
+        onMessageState();
         // Grouped draft Details owns this message's expansion. Closing it here
         // until the presentation observer reopens it briefly shortens the reader;
         // an intervening layout read clamps scrollTop and causes a visible jump.
@@ -793,8 +813,7 @@
         const help=incoming.querySelector('[data-incoming-help]');
         if(help){const text=blocker||failure||(missingMessage
           ? ready?'Saved drafts are below. The customer-message preview is still unavailable.':'Draft reply checks the full ticket using the existing Zendesk workflow. Drafting never sends or posts.'
-          :ready?'Saved customer message · Drafts are below. Nothing is sent by drafting.':matched&&ticketDrafted(messageTicket.ticket_id)?'New customer reply · No draft for this reply yet. Earlier drafts are hidden.':'No draft for this message yet. Drafting never sends or posts.');if(help.textContent!==text)help.textContent=text;}
-        onMessageState();
+          :ready?'Saved customer message · Drafts are below. Nothing is sent by drafting.':incoming.dataset.unverifiedDraft==='true'?'Draft saved locally. Message match unconfirmed.':matched&&ticketDrafted(messageTicket.ticket_id)?'New customer reply · No draft for this reply yet. Earlier drafts are hidden.':'No draft for this message yet. Drafting never sends or posts.');if(help.textContent!==text)help.textContent=text;}
       }
       const inlineDraft = incoming?.querySelector('[data-incoming-draft]');
       if (inlineDraft) {
