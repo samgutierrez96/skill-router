@@ -460,6 +460,9 @@ for (const query of [
   'Update the draft to mention this was escalated to Test Listing Partner. Do not send or post.',
   'The reply should say I escalated this to Test Listing Partner.',
   'Just let them know I escalated it to Test Listing Partner.',
+  'Make sure they know I escalated to our team!!',
+  'Let them know we already escalated to the team.',
+  'Please make sure the seller knows I escalated it to our team.',
 ]) {
   vm.runInContext("clearForm(); selectedXaRoute = null; activeTicket = '5123456'; newChatPending = false; requestRuns.ticketHistory = [{ticket_id:'5123456',context_version:'already-claimed'}];", context);
   context.workflowMode.value = 'zendesk';
@@ -1074,12 +1077,12 @@ await emailAnswerRun;
 assert.equal(context.workflowForm.hidden, true);
 
 // Exercise the real output renderer: details start closed on every result.
-const renderContext = vm.createContext({document:{createElement:element}, output:element(),
+const renderContext = vm.createContext({document:{createElement:element,createDocumentFragment:element}, output:element(),
   restoreCompactReviewOutput() {}, // Reparenting is exercised by isolated browser fixtures.
   rememberDraftView() {}, mountDraftTabs() {}, invalidateProposal() {}, ticketPriority:element(), ticketMergePlacement:null,
   saveStatus:element(), saveTools:element(), correctionProject:element(), activeTicket:null});
 renderContext.output.classList = {add() {}};
-vm.runInContext(html.slice(html.indexOf('      function renderOutput('), html.indexOf('      const workspaceObserver')), renderContext);
+vm.runInContext(html.slice(html.indexOf('      function presentEscalationText('), html.indexOf('      const workspaceObserver')), renderContext);
 renderContext.sampleOutput = '```\nSynthetic note\n```\n\nCompleted workflow details';
 vm.runInContext("renderOutput(sampleOutput, 'xa-quick-slack')", renderContext);
 const details = renderContext.output.children.find(child => child.className === 'operator-context');

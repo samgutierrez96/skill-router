@@ -381,8 +381,20 @@
     }
     return {...preparedThreadReply(rows[index].data),postOnly:true,source:rows[index].id};
   }
+  // Some old replies carried the previous receipt alongside a request to
+  // clear it. Text can veto that handoff, never confirm a new one.
+  function draftClearancePending(data) {
+    if (data.route!=='xa-quick-slack' || !data.workflow?.draft_id
+        || data.workflow.question || data.needs_input || data.workflow.slack_url
+        || data.workflow.slack_send_confirmed || data.workflow.posted_note
+        || !['integration_blocked','approval_blocked','drafted'].includes(data.workflow.stage)) return false;
+    const text=String(data.result || '').replace(/```[\s\S]*?(?:```|$)/g,'')
+      .replace(/^[ \t]*>[^\n]*/gm,'').replace(/\*\*|`/g,'');
+    return /(?:^|[.!?]\s+|\n)\s*(?:please )?clear (?:it (?:from|in) Slack|(?:the |your )?(?:(?:old|prior|previous|existing|unsent|Slack) )*draft)\b/i.test(text);
+  }
   function draftAction(data, requestId = data.request_id) {
     const state = data.workflow || {}, handoff = state.draft_handoff;
+    if (draftClearancePending(data)) return 'blocked';
     if (handoff === undefined) return null; // Legacy response.
     if (handoff?.version !== 1 || !handoff.request_id || requestId && handoff.request_id !== requestId
         || !data.workflow_id || handoff.workflow_id !== data.workflow_id || !state.draft_id || handoff.draft_id !== state.draft_id
@@ -393,8 +405,11 @@
         || data.note_status?.state === 'confirmed' || data.recovery_required || data.post_recovery_required
         || data.continuation_blocked || data.post_completion_failure || data.source_refresh_required
         || state.note_revision_pending || data.post_status
-        || data.draft_revision && !(handoff.action === 'manual_send' && state.stage === 'drafted'
-          && state.draft_url && /^\d{10}\.\d{6}$/.test(state.draft_thread_ts || ''))
+        // The connector records an explicit empty parent for a new channel
+        // draft. An absent parent field is not a fresh replacement receipt.
+        || data.draft_revision && !(handoff.action === 'manual_send'
+          && /^https:\/\/[a-z0-9.-]+\.slack\.com\/archives\/[CG][A-Z0-9]+$/i.test(state.draft_url || '')
+          && (state.draft_thread_ts === '' || /^\d{10}\.\d{6}$/.test(state.draft_thread_ts || '')))
         || !['partial','finished','needs_input'].includes(data.status)
         || ['maintenance','review'].includes(data.response_kind)
         || state.blocker_code && !['mcp_externally_shared_channel_restricted','approval_rejected'].includes(state.blocker_code)
@@ -403,6 +418,23 @@
         && ['drafted','integration_blocked','approval_blocked'].includes(state.stage)) return 'manual_send';
     if (handoff.action === 'verify_delivery' && state.stage === 'needs_input' && state.question && !state.post_completion_version) return 'verify_delivery';
     return 'blocked';
+  }
+  function currentChannelDraft(run, rows, preferences = {}) {
+    const data=run?.data, state=data?.workflow, id=data?.workflow_id;
+    if (!id || run.route!=='xa-quick-slack' || run.state!=='finished' || !run.id
+        || !Number.isFinite(run.updatedAt) || !Number.isFinite(run.createdAt)
+        || run.workflowId && run.workflowId!==id || preferences[originalWorkflowId(run)]?.closed
+        || draftAction(data,run.id)!=='manual_send' || !slackDraftDestination(data).channelId
+        || state.post_completion_version || state.unverified_notes?.length || data.unverified_action_report
+        || data.tool_receipts?.truncated || reportedBlocker(data)) return false;
+    return !rows.some(row=>{
+      if ((row.data?.workflow_id || row.workflowId)!==id) return false;
+      const prior=row.data?.workflow || {};
+      return row.state==='running' || row.id!==run.id && !(row.createdAt<run.createdAt)
+        || prior.slack_send_confirmed || prior.slack_url || prior.posted_note || prior.posted_notes?.length
+        || prior.note_id || row.data?.post_receipt || row.data?.note_receipts?.length
+        || row.data?.post_completion_failure?.write_attempted;
+    });
   }
   // A retained draft plus a request for its sent link is not a delivery
   // receipt. Keep this narrowly paired with escalations.draft_permalink_retry.
@@ -722,6 +754,8 @@
   function escalationState(data = {}) {
     data = workflowTicketHandoff(data);
     const state = data.workflow || {};
+    if (draftClearancePending(data)) return {...state,stage:'blocked',
+      message:'Do not send the previous Slack draft. Review the requested correction before continuing.'};
     const blocker = reportedBlocker(data);
     if (state.stage === 'uncertain' && blocker && !state.question && !data.needs_input) {
       // A known prerequisite failure is not an unknown posting outcome.
@@ -1566,6 +1600,8 @@
     if (row.state !== 'running' && row.state !== 'cancelled'
         && settledEscalationSourceSave({route:row.run?.route,...data})) return 'Slack sent · Note posted';
     if (data.source_refresh_required) {
+      if (data.draft_edit && !data.draft_edit_draft && (row.ticketId || row.category === 'zendesk'))
+        return 'Edit not saved · Instructions changed';
       const receipts = data.action_receipts_preserved && escalationReceipts(data.workflow, data);
       return receipts?.posted ? (receipts.sent ? 'Slack sent · Note posted' : 'Note posted') + ' · Guidance needs attention'
         : receipts?.sent ? 'Slack sent · Guidance needs attention' : 'Request blocked · No new post';
@@ -1576,7 +1612,8 @@
       const base = ticket?.label && owner ? `${ticket.label} · ${{yours:'Yours',elsewhere:'Assigned elsewhere',unassigned:'Unassigned',unknown:'Ownership unknown'}[owner]}` : ticket?.label;
       const label = base ? ticket.stale ? `${base} · Last checked` : base
         : ticket?.unavailable ? 'Status unavailable' : 'Checking status…';
-      if(row.mergePending?.needs_draft_pair)return `${label} · Draft update pending`;
+      const update=row.mergePending&&root.TicketMerge?.draftUpdateStatus?.(row.mergePending);
+      if(update)return `${label} · ${update}`;
       return row.state === 'running' ? `${label} · Working` : row.mergePending
         ? `${label} · ${row.mergePending.follow_up?.private_only||row.mergePending.follow_up?.kind==='internal_note'?'Note':'Reply'} pending` : label;
     }
@@ -1672,6 +1709,7 @@
     }
     return [...new Set(ids.filter(id=>id!==String(number)))].slice(0,3);
   }
+  const mergeRejected = /\b(?:keep (?:them|tickets|these tickets) separate|unrelated (?:issue|concern|ticket)|(?:no|not a) (?:ticket )?merge (?:needed|required|recommended)|merge (?:unavailable|blocked)|do not (?:merge|recommend merg)|already merged|not (?:a |the )?duplicate (?:request|ticket|conversation))\b/i;
   function ticketMergeReview(value, number) {
     // Display-only discovery from the generated internal note/appendix. A link
     // is not proof of identity, eligibility, direction or action authorization.
@@ -1683,7 +1721,6 @@
     const pendingSection=context.match(/^(?:#{1,6}\s*)?(?:\*\*)?Related ticket review needed(?:\*\*)?\s*:?([^]*?)(?=^#{1,6}\s|$(?![^]))/im)?.[1];
     if ((fences.length !== 2 && pendingSection === undefined) || !/^\d{4,16}$/.test(String(number || ''))) return null;
     const operator = ((fences.length===2 ? fences[1][1] : '') + '\n\n' + context).replace(/^>.*$/gm, '');
-    const rejected = /\b(?:keep (?:them|tickets|these tickets) separate|unrelated (?:issue|concern|ticket)|(?:no|not a) (?:ticket )?merge (?:needed|required|recommended)|merge (?:unavailable|blocked)|do not (?:merge|recommend merg)|already merged|not (?:a |the )?duplicate (?:request|ticket|conversation))\b/i;
     const unresolved = /\b(?:unanswered|unresolved|not (?:yet )?(?:answered|resolved|addressed)|still (?:open|pending|waiting)|remains? (?:open|pending)|awaiting (?:a )?(?:reply|response)|needs? (?:a )?(?:reply|response|follow[- ]?up))\b/i;
     // Answer coverage and ticket consolidation are independent. Old no-reply
     // drafts may cite the answered duplicate without any merge appendix.
@@ -1694,7 +1731,7 @@
     const excluded = new Set();
     for (const paragraph of context.split(/\n\s*\n/)) {
       const negated = stripNegatedTicketMergeComparisons(paragraph)!==paragraph;
-      if (!rejected.test(paragraph) && !negated) continue;
+      if (!mergeRejected.test(paragraph) && !negated) continue;
       const matches = ticketLinks(paragraph);
       // A justified appendix decision applies to the note's candidate too.
       // Negated historical comparisons without IDs cannot reject other pairs.
@@ -1703,7 +1740,7 @@
     }
     const links = new Map();
     for (const paragraph of [...operator.split(/\n\s*\n/),...(pendingSection===undefined?[]:[pendingSection])]) {
-      if ((!answered.test(paragraph) && (!unresolved.test(paragraph) || noOutstanding.test(paragraph)) && paragraph!==pendingSection) || rejected.test(paragraph)
+      if ((!answered.test(paragraph) && (!unresolved.test(paragraph) || noOutstanding.test(paragraph)) && paragraph!==pendingSection) || mergeRejected.test(paragraph)
         || stripNegatedTicketMergeComparisons(paragraph)!==paragraph) continue;
       for (const match of ticketLinks(paragraph)) {
         if (match[1] !== String(number) && !excluded.has(match[1])) links.set(match[1], match[0]);
@@ -1733,6 +1770,39 @@
     // An unqualified reason cannot choose between several note-only links.
     return {kind:'blocked',explanation,tickets:exact.length ? exact : note.length===1 ? note : []};
   }
+  // Wording corrections can drop the operator appendix. Follow only the
+  // persisted parent chain for this message, never a ticket-wide text search.
+  function ticketMergeForDraft(value, number, turns = []) {
+    const direct = ticketMergeReview(value, number);
+    if (direct || !turns.length) return direct;
+    let index = turns.findLastIndex(turn=>ticketDraftBoxes(turn));
+    if (index < 0 || turns[index].text !== value) return null;
+    const incoming = turns[index].incoming_id;
+    if (!Number.isSafeInteger(incoming) || incoming <= 0) return null;
+    const references = new Set();
+    while (index > 0) {
+      const turn = turns[index], update = turn.draft_update;
+      if (!(turn.draft_edit_draft || (turn.correction_save?.status && turn.correction_save.status !== 'not_applicable'))
+          || update?.destination !== 'local-ticket-draft' || update.ticket_id !== number
+          || !turn.request_id || !update.base_request_id || update.request_id !== turn.request_id || !update.draft_version
+          || turn.message_link_unverified || turn.ticket_action || ticketMergeBlocker(turn.text, number)) return null;
+      const operator = turn.text.replace(/^```\r?\n[\s\S]*?\r?\n```[ \t]*(?=\r?\n|$)/m,'').replace(/^>.*$/gm,'');
+      if (mergeRejected.test(operator) || stripNegatedTicketMergeComparisons(operator) !== operator
+          || /\b(?:merge not recommended|merged into|different support episode|historical (?:reference|context))\b/i.test(operator)) return null;
+      for (const id of ticketHistoryLinks(turn.text, number)) references.add(id);
+      do { index--; } while (index >= 0 && turns[index].role === 'user');
+      const base = turns[index];
+      if (base?.request_id !== update.base_request_id || !ticketDraftBoxes(base)
+          || base.incoming_id !== incoming || base.message_link_unverified || base.ticket_action) return null;
+      const prior = ticketMergeReview(base.text, number);
+      if (prior) {
+        const ids = prior.kind === 'related' ? prior.tickets.map(ticket=>ticket.id)
+          : ticketHistoryLinks(base.text, number);
+        return [...references].every(id=>ids.includes(id)) ? prior : null;
+      }
+    }
+    return null;
+  }
   function ticketMergeForRow(row) {
     if (!row.ticketId || handled(row) || ticketResolved(row)) return null;
     const draft = [...(row.ticketTurns || [])].reverse().find(turn=>ticketDraftBoxes(turn));
@@ -1741,7 +1811,7 @@
       .sort((a,b)=>(b.updatedAt || b.createdAt || 0)-(a.updatedAt || a.createdAt || 0))[0];
     const value = draft && (!run || Number(draft.at || 0)*1000 >= Number(run.updatedAt || run.createdAt || 0))
       ? draft.text : run?.data?.result || draft?.text;
-    const review=ticketMergeReview(value,row.ticketId);
+    const review=ticketMergeForDraft(value,row.ticketId,row.ticketTurns);
     return review && !root.TicketMerge?.reviewCompleted?.(row.ticketId,review) ? review : null;
   }
   function ticketResolved(row) {
@@ -1896,7 +1966,7 @@
       || 'Ticket status in Zendesk. Ready and Needs attention describe your work in this app.';
   }
   function attentionReason(row) {
-    if (row.mergePending?.needs_draft_pair) return 'Merge verified. Drafts will refresh on the continuing ticket when selected.';
+    if (row.mergePending?.needs_draft_pair) return 'Merge verified. See the merge notice on the continuing ticket for the draft update status.';
     if (row.mergePending) return row.mergePending.follow_up?.message || 'Merge verified. The reply or internal note is still pending.';
     if (row.childAttention) return 'Related workflow: ' + row.childAttention;
     const data = row.run?.data || {};
@@ -2183,6 +2253,7 @@
   api.originalWorkflowId = originalWorkflowId;
   Object.assign(api, {conversationIntent, conversationCategory});
   api.ticketMergeBlocker = ticketMergeBlocker;
+  api.ticketMergeForDraft = ticketMergeForDraft;
   api.ticketHistoryLinks = ticketHistoryLinks;
   Object.assign(api, {handledNoteTarget, noteObservation, noteObservationRefresh});
   api.canCheckNoteStatus = canCheckNoteStatus;
@@ -2200,7 +2271,7 @@
   api.profileRecords = profileRecords;
   api.interruptedEscalationPost = interruptedEscalationPost;
   api.unattemptedEscalationPost = unattemptedEscalationPost;
-  Object.assign(api, {draftAction, draftLinkPending, canRetryDraftLink, slackDraftChannel, slackDraftDestination,
+  Object.assign(api, {draftAction, currentChannelDraft, draftLinkPending, canRetryDraftLink, slackDraftChannel, slackDraftDestination,
     preparedThreadReply, currentThreadReply, threadPostRecovery});
   api.settledEscalationSourceSave = settledEscalationSourceSave;
   Object.assign(api, {withoutManualFormReminders, workflowTicketHandoff, unresolvedRequirement, explicitChoiceHeading});

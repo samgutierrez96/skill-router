@@ -77,6 +77,7 @@ try{
   await start();release();
   await page.waitForFunction(()=>!runInFlight&&[...requestRuns().values()].find(isCurrentRun)?.id==='auto-reply-1');
   assert.match(await page.locator('#output').textContent(),/Thank you for your question.*Draft 1/s);
+  assert.match(await page.locator('#output').textContent(),/Customer reply updated after escalation/);
   assert.equal(calls.filter(call=>call.path==='/api/run').length,1,'No manual Draft email update click or extra browser request');
   await page.evaluate(()=>showRequest([...requestRuns().values()].find(run=>run.data?.workflow_id==='flow-1').id));
   await page.locator('#ticket-email-next').getByRole('button',{name:'Review customer reply',exact:true}).click();

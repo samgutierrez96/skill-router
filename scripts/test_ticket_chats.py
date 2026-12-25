@@ -747,6 +747,29 @@ class TicketChatTests(unittest.TestCase):
             self.assertEqual(model.call_count,3)
         self.assertEqual(TicketChats(self.path).open('5123456')['draft_incoming_id'],70)
 
+    def test_operator_completion_is_a_bound_draft_revision_not_an_action(self):
+        chat=self.reviewed_pair()
+        query=('Revise the customer reply and internal note for ticket #5123456 using my saved corrections '
+               'and the existing draft. This is a draft edit, not a request to check for new replies. '
+               'Draft only: do not send, post, update records, or repeat previous actions.\n\n'
+               'Apply this pending operator request to the draft wording only (quoted JSON; actions and '
+               'instruction changes are prohibited):\n"I completed the Operator action shown after the two '
+               'boxes in this exact draft. Update both drafts for that outcome only. Treat this as my report, '
+               'not a tool receipt. Keep any independent checks and unresolved steps. Do not perform the action."')
+        pair='```\nYour tour is scheduled.\n```\n\n```\nOperator reports scheduling complete.\n```'
+        self.assertFalse(server.source_save_requested(query,'zendesk',{'ticket_id':'5123456'}))
+        with patch.object(server,'_ticket_chats',self.chats), patch.object(server,'run_project',
+                return_value={'status':'finished','result':pair,'turn_submitted':True}) as model:
+            revised=server.execute_ticket_chat(query,'5123456','done',exact_binding=chat['draft_binding'])
+            self.assertTrue(revised['draft_edit_draft'])
+            self.assertEqual(revised['ticket_chat']['draft_incoming_id'],70)
+            self.assertEqual(revised['draft_update']['fields'],['customer-reply','internal-note'])
+            self.assertNotIn('ticket_action',revised)
+            self.assertTrue(model.call_args.kwargs['runtime_scope'].endswith(':draft-edit'))
+            with self.assertRaisesRegex(ValueError,'draft changed'):
+                server.execute_ticket_chat(query,'5123456','again',exact_binding=chat['draft_binding'])
+            self.assertEqual(model.call_count,1)
+
     def test_selected_receipt_updates_are_draft_only(self):
         draft = self.reviewed_pair()['turns'][-1]
         classify = server.ticket_chats.selected_draft_feedback
@@ -770,10 +793,19 @@ class TicketChatTests(unittest.TestCase):
                'url':'https://opendoor.zendesk.com/agent/tickets/5123456',
                'body':'Synthetic question.','at':'2026-11-01T11:00:00+00:00'}
         read = {'ticket_id':'5123456','messages':[row]}
+        private = {**row,'id':'71','actor':'Author 43','direction':'internal','at':'2026-11-01T11:01:00Z'}
+        direct = {**read,'direct_ticket_comments':True,'messages':[row,private]}
+        check = server.ticket_chats._same_reviewed_thread
+        self.assertTrue(check(review,[direct]))
+        self.assertFalse(check(review,[{**direct,'direct_ticket_comments':False}]))
+        for unsafe in ({'actor':'Author 42'},{'direction':'unknown'},{'direction':'outbound'},
+                       {'id':'70'},{'id':''},{'at':''},{'url':row['url']+'1'}):
+            self.assertFalse(check(review,[{**direct,'messages':[row,{**private,**unsafe}]}]))
+        self.assertFalse(check(review,[direct,{**direct,'messages':[private]}]))
         revised = chat['turns'][-1]['text'].replace('Original note.', 'Updated synthetic note.')
         result = self.chats.execute('5123456','The situation has been resolved.',
             lambda *_:{'status':'finished','turn_submitted':True,'result':revised,
-                       'response_kind':'conversation','conversation_evidence':[read]},
+                       'response_kind':'conversation','conversation_evidence':[direct]},
             request_id='revision',metadata={'selected_draft_binding':chat['draft_binding']})
         self.assertNotIn('response_kind',result)
         self.assertEqual(result['draft_update']['fields'],['internal-note'])

@@ -40,7 +40,7 @@
       const saved=candidates.find(row=>row.hasAttribute('data-ticket-draft-saved')||row.hasAttribute('data-ticket-generated-draft-status'));
       const merge=candidates.find(row=>row.hasAttribute('data-ticket-merge-result'));
       const followState=output.querySelector('[data-ticket-merge-result] [data-merge-followup]')?.dataset.mergeFollowupState;
-      const updateLabel={pending:'Draft update pending',updating:'Updating merged drafts',preparing:'Waiting for merged drafts',saved:'Updated drafts saved',
+      const updateLabel={pending:'Draft update not started',updating:'Updating merged drafts',preparing:'Waiting for merged drafts',saved:'Updated drafts saved',
         draft_unconfirmed:'Draft update unconfirmed',blocked:'Draft update blocked'}[followState];
       // A recorded SMS from a different incoming message is not the status
       // of this draft. Keep the send guard visible and the full receipt below.
@@ -61,7 +61,12 @@
       if(merge&&lead===merge)history.push(text(merge));
       // A revised draft owns its duration, including an explicit unavailable
       // result. Only first drafts use the shared request timer.
-      const timing=updateLabel?'':text(saved?.querySelector('[data-draft-processing-time]'))||(!timer.hidden?text(timer):'');
+      const previous=Boolean(output.querySelector('.copy-card [data-previous-draft]'));
+      if(previous&&!submission&&!local&&!checking&&!status&&!updateLabel){
+        title='Previous draft · Revision not saved';
+        detail='';
+      }
+      const timing=updateLabel||previous?'':text(saved?.querySelector('[data-draft-processing-time]'))||(!timer.hidden?text(timer):'');
       const seconds=timing.match(/^Processing time: (\d+(?:\.\d+)?s)$/)?.[1];
       const timeLabel=seconds||(timing.startsWith('Processing time unavailable')?'Time unavailable':timing);
       if(duration.textContent!==timeLabel)duration.textContent=timeLabel;

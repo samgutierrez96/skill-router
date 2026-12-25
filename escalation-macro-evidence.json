@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "reviewed_on": "2026-12-22",
+  "reviewed_on": "2026-12-24",
   "route": "xa-quick-slack",
   "scope": "Topic and action-stage wording only; no recipients, channels, policy timelines or completed-action evidence",
   "sections": [
@@ -8,13 +8,13 @@
       "id": "runtime-topics",
       "source_role": "registered-runtime",
       "heading": "## Note patterns and routing",
-      "sha256": "41c179fefd267362434b2e9d16759080983b2e0666c58361e3006cfe6ebd0a46"
+      "sha256": "efe48b62c5eeb0ee84932b9787b57231546eb70687102e86dd800fae738f54b1"
     },
     {
       "id": "runtime-commands",
       "source_role": "registered-runtime",
       "heading": "## Workflow commands — updated 2026-11-12",
-      "sha256": "4cd979760327e6fea6955778f84baf44660a8c8c875900a79a5f142949b995dd"
+      "sha256": "e3ba84268fdb0a549e07db449196b959c1f512fe26f8b8a8d088228796c7cb38"
     },
     {
       "id": "runtime-drafts",
@@ -32,7 +32,7 @@
       "id": "runtime-threads",
       "source_role": "registered-runtime",
       "heading": "## Existing-issue thread check — before a new escalation",
-      "sha256": "e2873b296e7ecb2e5e4211922876c523e1dfa9b1dc04e85cfec0c3cdc0c602da"
+      "sha256": "fc64255c20d271f44f7f578e1adb44a82c170fc7065944c4a10ba6558c1be67e"
     },
     {
       "id": "maintainer-propane",
@@ -179,5 +179,5 @@
       "wording_sha256": "828bb8757888b39f9316cb0c687213d036701b1497eb6e8dbad3eecc82982ac1"
     }
   ],
-  "review_notes": "Compared the pinned December 4 sections with the current registered owner. Topic changes revise closing-date policy uncertainty and add the December 10 offer-submission link; these macros name caller questions only and contain no calendar, fee, routing, or website promises. Draft-safety changes expand bounded existing-thread lookup; selected draft/sent fragments still describe only the operator-stated action and establish no posting evidence. All macro wording and action guards are unchanged."
+  "review_notes": "Reviewed all 18 macro texts against the registered sources. The updated advisor coverage and CNML dashboard guidance does not change the topic phrases, which make no routing, timing or payment promises. The revised Slack rejection procedure preserves the distinction between a request, an unsent draft and a confirmed send. The action phrases describe only operator-reported stages and are not delivery or posting evidence. No wording or action guards changed."
 }

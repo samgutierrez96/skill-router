@@ -64,6 +64,14 @@ def validate_automatic_review(number, query, review, incoming_id, *, allow_expir
 
 
 def draft_evidence(number, review, instruction_mode, source_revision):
+    # A merge changes the conversation even if the destination fingerprint
+    # matches. Never reuse the old draft or cache this combined draft as ordinary.
+    if isinstance(review, dict) and 'post_merge_handoff' in review:
+        return None
+    return _read_evidence(number, review, instruction_mode, source_revision)
+
+
+def _read_evidence(number, review, instruction_mode, source_revision):
     """Accept only the server-held, complete read for this ticket and revision."""
     if not isinstance(review, dict):
         return None
@@ -92,10 +100,15 @@ def ticket_read_receipt(number, review, instruction_mode, source_revision):
     It does not refresh any record or grant a write. A missing receipt leaves
     the source packet available but cannot certify its coverage or freshness.
     """
-    evidence = draft_evidence(number, review, instruction_mode, source_revision)
+    evidence = _read_evidence(number, review, instruction_mode, source_revision)
     if (not evidence or review.get('read_only') is not True
             or review['requester_id'] <= 0):
         return None
+    if 'post_merge_handoff' in review:
+        handoff = review['post_merge_handoff']
+        if (not isinstance(handoff, dict) or handoff.get('merge_verified') is not True
+                or handoff.get('destination_ticket_id') != number):
+            return None
     comments = review.get('comments')
     latest = review.get('latest_customer_message') or {}
     if (type(review.get('omitted_comments')) is not int or review['omitted_comments'] != 0
@@ -277,14 +290,20 @@ def selected_draft_feedback(query, draft):
     return candidate if is_ticket_draft_edit(candidate) else None
 
 
-def _clean_revision(response, *, bound_pair=False):
-    return (response.get('status') == 'finished' and response.get('turn_submitted') is True
+def draft_only_response(response, *, bound_pair=False):
+    """Check for operational evidence separately from completion and freshness."""
+    return (response.get('turn_submitted') is True
             and (not response.get('response_kind') or bound_pair and response.get('response_kind') == 'conversation')
             and not any(response.get(k) for k in (
-                'ticket_action','ticket_review','needs_input','recovery_required','blockers',
+                'ticket_action','ticket_review','needs_input','blockers',
                 'workflow','action_outcome','post_status','post_receipt','submit_receipt',
                 'external_action_unconfirmed','note_receipts','incident_receipts','hqi_receipts',
                 'note_updates','context_only','needs_clean_session')))
+
+
+def _clean_revision(response, *, bound_pair=False):
+    return (response.get('status') == 'finished' and not response.get('recovery_required')
+            and draft_only_response(response, bound_pair=bound_pair))
 
 
 def _same_reviewed_thread(review, evidence):
@@ -308,6 +327,15 @@ def _same_reviewed_thread(review, evidence):
                     or row.get('url') != f'https://opendoor.zendesk.com/agent/tickets/{number}'):
                 return False
             stamp = conversation_snapshot._stamp(row.get('at'))
+            # A private merge note can post after the requester message. It
+            # neither supersedes that message nor proves its presence.
+            if (stamp and read.get('direct_ticket_comments') is True
+                    and row.get('direction') == 'internal'
+                    and re.fullmatch(r'[1-9]\d*', str(row.get('id') or ''))
+                    and str(row['id']) != str(latest.get('id'))
+                    and re.fullmatch(r'Author [1-9]\d*', str(row.get('actor') or ''))
+                    and row['actor'] != f"Author {review.get('requester_id')}"):
+                continue
             if not stamp or stamp > at:
                 return False
             if str(row.get('id')) == str(latest.get('id')):
@@ -468,6 +496,64 @@ def _revision_incoming_id(item, draft):
             or _zendesk_draft_issue(draft['text'], number)):
         return None
     return incoming if _reviewed_parent(item, end-2, incoming) else None
+
+
+def unchanged_reply_refresh(item, frozen, before_ms):
+    """Prove the only intervening work was a read-only refresh of the same exchange.
+
+    This is for a new draft only, never authority to rebase a write or resume
+    a workflow. Require the server's entire frozen transcript as a prefix.
+    """
+    if (not item or item.get('running') or item.get('interrupted') or item.get('pending_ticket_action')
+            or not isinstance(frozen, dict) or not isinstance(before_ms, (int,float))):
+        return False
+    number = item['ticket_id']
+    original = frozen.get('ticket_review') or {}
+    incoming = original.get('incoming_id')
+    prefix = frozen.get('turns')
+    turns = item['turns']
+    if (frozen.get('ticket_id') != number or original.get('ticket_id') != number
+            or frozen.get('url') != f'https://opendoor.zendesk.com/agent/tickets/{number}'
+            or not isinstance(prefix,list) or not prefix or len(prefix) >= len(turns)
+            or not re.fullmatch(r'[a-f0-9]{64}', str(original.get('evidence_fingerprint','')))
+            or original.get('read_only') is not True or original.get('draft_allowed') is not True
+            or original.get('omitted_comments') != 0 or (original.get('latest_customer_message') or {}).get('truncated') is not False
+            or type(incoming) is not int or incoming <= 0):
+        return False
+    if prefix != [{k:t[k] for k in ('role','text','status','request_id') if k in t}
+                  for t in turns[:len(prefix)]]:
+        return False
+    def comparable(review):
+        return {k:v for k,v in review.items() if k not in ('checked_at','draft_reuse_eligible','post_merge_handoff')}
+    tail = turns[len(prefix):]
+    if len(tail) % 2:
+        return False
+    checked = original.get('checked_at')
+    for user, turn in zip(tail[::2],tail[1::2]):
+        key = turn.get('request_id')
+        request = item.get('requests',{}).get(key) or {}
+        response = request.get('response') or {}
+        review = response.get('ticket_review') or {}
+        if (not key or user.get('role') != 'user' or user.get('request_id') != key
+                or user.get('text') != reply_check_query(number) or request.get('query') != user['text']
+                or not turn.get('reply_check') or not turn.get('reply_check_draft')
+                or turn.get('incoming_id') != incoming or turn.get('manual_edit') or turn.get('ticket_action')
+                or latest_draft([turn]) is None or _zendesk_draft_issue(turn['text'], number)
+                or response.get('ticket_id') != number or response.get('status') != 'finished'
+                or not response.get('reply_check_draft') or response.get('result') != turn['text']
+                or any(response.get(k) for k in ('needs_input','blockers','ticket_action','post_receipt',
+                       'note_receipts','source_save_draft','correction_save','recovery_required'))
+                or review.get('post_merge_handoff') or comparable(original) != comparable(review)
+                or (request.get('metadata') or {}).get('review_incoming_id') != incoming):
+            return False
+        try:
+            validate_automatic_review(number, user['text'], review, incoming, allow_expired=True)
+            if not checked <= review['checked_at'] <= turn['at'] <= before_ms / 1000:
+                return False
+        except (KeyError, TypeError, ValueError):
+            return False
+        checked = review['checked_at']
+    return item.get('ticket_review') == review
 
 
 def current_draft(item):
@@ -963,7 +1049,12 @@ class TicketChats:
                 else:
                     item.pop('pending_ticket_action', None)
             elif isolated:
-                if (session_id or session) and not context_only:
+                if draft_edit and result.get('instruction_refresh_pending'):
+                    # Never resume a draft thread across an observed source change.
+                    item.get('reply_check_sessions', {}).pop(check_key, None)
+                    item.get('draft_context_checkpoints', {}).pop(check_key, None)
+                    session_id = None
+                elif (session_id or session) and not context_only:
                     item.setdefault('reply_check_sessions', {})[check_key] = session_id or session
                 result['context_only' if context_only else 'reply_check' if reply_check else 'draft_edit'] = True
             else:
@@ -988,6 +1079,7 @@ class TicketChats:
                                   'reply_check':reply_check,
                                   'draft_edit':draft_edit,
                                   'draft_edit_draft':bool(result.get('draft_edit_draft')),
+                                  **({'instruction_refresh_pending':True} if draft_edit and result.get('instruction_refresh_pending') else {}),
                                   'reply_check_draft':bool(result.get('reply_check_draft')), 'at':time.time(),
                                   'request_id':request_id, 'context_only':context_only,
                                   **({'inbox_browser':result['inbox_browser']} if assignment else {}),

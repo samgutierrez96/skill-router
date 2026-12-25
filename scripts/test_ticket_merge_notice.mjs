@@ -93,6 +93,18 @@ try{
     assert.equal(actions.length,count,'Rendering/restoring a recommendation never performs an action: '+JSON.stringify(actions));
   }
   // Legacy recording shape, using synthetic records only.
+  const third='\n\n**Email reply for [#5123457](https://opendoor.zendesk.com/agent/tickets/5123457)**\n\n```\nOther ticket only.\n```';
+  await render(drafts+third+'\n\n'+recommendation);
+  assert.equal(await page.locator('.copy-card').count(),2);
+  const reference=page.locator('[data-related-reply]');
+  assert.match(await reference.locator('summary').textContent(),/#5123457.*Reference only/);
+  assert.equal(await reference.locator('pre').isVisible(),false);
+  assert.equal(await reference.locator('pre').textContent(),'Other ticket only.');
+  assert.equal(await reference.locator('button,textarea').count(),0);
+  assert.doesNotMatch(await page.evaluate(()=>currentOutput()),/Other ticket only/);
+  assert.equal(await page.locator('#output').getAttribute('data-draft-pair'),'false');
+  await render(drafts+'\n\n```\nActual incident report.\n```');
+  assert.equal(await page.locator('.copy-card').count(),3,'Real reports stay available');
   await render(drafts+'\n\nAn unrelated review preamble. Nothing changed.\n\n### Possible ticket merge\n\n[5123457](https://opendoor.zendesk.com/agent/tickets/5123457) → [5123456](https://opendoor.zendesk.com/agent/tickets/5123456): retain the follow-up history. Both asks remain unconfirmed. Exact-direction approval is still required; the connector limitation requires manual handling.\n\n### Other context\nUnrelated chronology.');
   assert.doesNotMatch(await notice.innerText(),/unrelated review preamble|Unrelated chronology|\]\(https/);
   assert.match(await notice.innerText(),/Source · Would close/);

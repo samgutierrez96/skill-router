@@ -1,3 +1,116 @@
+# Change the channel of a saved Slack draft, December 24, 2026
+
+**Change channel** appears with the links for a current, confirmed manual
+Slack draft. Pick a destination from the verified escalation directory,
+clear the old unsent draft in Slack and confirm that step. **Create unsent
+draft** requests only a replacement in this same escalation. It does not
+send Slack, post the note, clear a draft, or edit future instructions.
+The form rechecks the saved request, draft, parent and version before
+continuing. Stale records and unsaved edits stop submission.
+
+The registered Escalations skill determines the owning team and eligible
+threads. A previous draft or thread cannot confirm the new destination or
+delivery. Only use **Post it** after manually sending the correct draft.
+Test with `node scripts/test_escalation_draft_revision.mjs` using bundled
+Playwright and synthetic records.
+
+# Operator action prompts and SMS after a Zendesk user merge, December 24, 2026
+
+The Zendesk owner distinguishes waiting from work due now. The plain appendix
+line `Status only: Waiting` keeps the normal reply from defaulting to Solved
+without adding a banner or a completion button. The former disclosure-only
+waiting prompt gets the same presentation on reopen. This compatibility
+mapping is not a task lookup or a receipt. Never infer a completed action
+from copy-box text, edit stored drafts, or suppress separate steps. Existing
+explicit actions remain as written until the operator revises the draft.
+
+Action rows use compact inline labels and a smaller button. The button's
+description explains the draft-only scope; stale-save errors stay visible.
+Verify with `scripts/test_operator_action.mjs` and `scripts/test_ticket_submit.mjs`
+using isolated synthetic data. Reload the page when idle for the UI update.
+
+The registered Zendesk project chooses an outstanding manual task in the
+first `Operator action:` line after both drafts. Router shows it above the
+copy boxes and leaves the status decision open. **I did this · Update drafts**
+reports completion against the selected ticket, request and saved version
+through the draft-only revision flow. It is not a booking, verification
+receipt, instruction change or approval to send.
+
+Actionable `Follow-up required:` lines on saved Zendesk draft pairs also
+use this button. Each confirmation references its own line in the saved
+appendix, never copied customer text. For an offer refresh, **I refreshed
+the offer · Update drafts** reports only that refresh, leaving independent
+checks such as assessment reuse unresolved. Waiting reminders remain
+informational. All these banners leave status selection to the operator.
+After a page refresh, reopen the saved draft to see the controls without
+generating a new reply. Test with `scripts/test_operator_action.mjs`.
+
+A missing message preview no longer forces
+ticket details open above the saved draft.
+
+For API-created SMS, a direct Zendesk system user-merge audit can connect the
+latest public inbound message from a retired end user to the active requester
+when the surviving phone matches the ticket recipient. A ticket merge,
+manual assignment or display name is insufficient. The current requester
+supplies the destination identity. Review binds the draft's message ID and
+both Zendesk user IDs; submission checks the route again. SMS opt-out,
+provider, duplicate, stale-approval and delivery checks still apply. An
+unavailable route is distinct from a pending read or deliberate status-only
+review. No saved submission is replayed.
+
+Check with the isolated operator-action, missing-message and delivery-readiness
+browser fixtures and safe_checks.py suites for Zendesk operator, SMS webhook
+and ticket chats. Activate with an approved idle restart and page refresh.
+
+# Local draft revisions during reference updates, December 24, 2026
+
+A bound Zendesk wording edit can finish when an independent change to a
+registered guide or on-demand lookup reference matches its canonical copy.
+Validate the draft pair normally, flag the changed guidance for review, and
+retire the affected editing session. This does not verify a reusable change
+or any external action. Conflicting copies, unrecognized changes and action
+evidence cannot clear a source-refresh error. Never retry the turn automatically.
+
+For an edit, Check previous request compares the selected request and its
+local draft receipt with the ticket history. Generated text alone cannot
+establish a save. Show unsaved responses separately from the previous draft.
+Exercise with `scripts/safe_checks.py unittest test_draft_refresh` and the
+synthetic `scripts/test_ticket_saved_outcome_ui.mjs` fixture.
+
+# Return to Zendesk after an escalation, December 24, 2026
+
+A confirmed linked escalation starts one draft-only update on the original
+ticket. An intervening read-only reply check can advance the ticket version
+without changing the customer exchange. Accept only the exact frozen prefix
+and successful same-message refreshes with the same ticket fingerprint,
+requester, ownership and review. Recheck the version at execution. Edits,
+new messages, missing proof and pending actions still block this exception.
+Never use an open tab to choose a different ticket or replay prior actions.
+
+Past-tense escalation wording stays in the customer draft. A pasted excerpt
+followed by an explicit request to revise the Slack draft stays in its
+retained workflow. A receipt-matched Slack thread preview is read-only,
+separate from the OpsHub note and from evidence of delivery. Use synthetic
+escalation reply, workspace, draft revision and receipt fixtures for checks.
+
+# Merged ticket drafts and corrections, December 24, 2026
+
+The destination can reuse a complete, still-current ticket/comment read,
+never the previous draft. A selected draft is valid correction context even
+when merge preparation did not create a separate history run. Draft-first
+review returns the corrected pair before the independent reusable-save result.
+Only an explicit private comment from a direct ticket read can be ignored
+when matching later activity to the original requester message. A genuinely
+unverified revision remains read-only and does not start a second request.
+
+Linked-ticket reply references are separate from editable drafts and reports.
+An explicit `Follow-up required:` line in the operator appendix stays outside
+both messages and defers the default Solved proposal to operator selection.
+The thread rail follows the newest message only on initial display or at
+the end of the thread, preserving the reading position during history loads.
+Test with the isolated merge, automatic correction, ticket chat, live-message,
+reply-rail and ticket submission fixtures. Never replay a live merge or draft.
+
 # Slack send restrictions, December 23, 2026
 
 The Slack send error can carry `mcp_not_allowed_in_external` in its text

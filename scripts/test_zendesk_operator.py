@@ -117,6 +117,31 @@ class OperatorTests(unittest.TestCase):
                 zendesk_review.read_ticket('5123456')
             self.assertEqual(len(self.requests), 7)
 
+    def test_sms_preview_recovers_a_retired_author_by_ticket_audit_not_name(self):
+        import zendesk_sms
+        self.requester.update(active=True,suspended=False)
+        self.ticket.update(assignee_id=42,via={'channel':'api'},tags=['sms'],
+            custom_fields=[{'id':zendesk_sms.RECIPIENT_FIELD,'value':self.requester['phone']}])
+        self.comments[0].update(author_id=143,via={'channel':'api'})
+        retired={'id':143,'name':'Unknown Customer','active':False,'role':'end-user','suspended':False}
+        audit={'ticket_id':5123456,'via':{'channel':'system','source':{'rel':'user_merge'}},
+               'events':[{'type':'Change','field_name':'requester_id','previous_value':'143','value':'142'}]}
+        def read(api, request):
+            self.assertEqual(request.get_method(),'GET')
+            if '/users/show_many.json' in request.full_url:return {'users':[self.requester]}
+            if request.full_url.endswith('/users/143.json'):return {'user':retired}
+            if '/tickets/5123456/audits.json' in request.full_url:return {'audits':[audit]}
+            return self.response(api,request)
+        with patch.object(zendesk_notes,'open_response',side_effect=read), \
+                patch.object(zendesk_review,'snapshots',zendesk_review.ReviewSnapshots()):
+            item=zendesk_review.read_ticket('5123456')['ticket']
+            self.assertEqual(item['customer_author_ids'],[142,143])
+            self.assertEqual(item['incoming_id'],7)
+            self.assertEqual(item['latest_customer_message']['author_id'],143)
+            self.assertEqual(item['requester_id'],142)
+            audit['via']['source']['rel']='manual'
+            self.assertIsNone(zendesk_review.read_ticket('5123456')['ticket']['incoming_id'])
+
     def test_preview_reader_cannot_submit_or_switch_accounts(self):
         with patch.object(zendesk_notes,'open_response',side_effect=self.response):
             read, api = operator.preview_session()

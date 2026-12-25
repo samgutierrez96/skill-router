@@ -106,6 +106,12 @@ def is_draft_revision_request(query):
     text = operator_text(query).strip()
     if re.search(r'\b(?:new|another|different)\s+(?:call(?:er)?|customer|property|address)\b', text):
         return False
+    # An operator can paste the unwanted passage before the edit instruction.
+    # Require a separate first-person request, not a quoted customer sentence.
+    if re.search(r'(?:^|\n|[.!?]\s+)\s*(?:all right[, ]+|okay?[, ]+)?'
+                 r'(?:i|we) (?:need|want) you to (?:correct|fix|shorten|revise|rewrite|change) '
+                 r'(?:this|the|my) slack (?:draft|message|reply)\b', text):
+        return True
     text = re.sub(r'^(?:(?:actually|ok(?:ay)?|thanks|thank you|please)[,.!\s]+|'
                   r'(?:can|could|would) you\s+(?:please\s+)?)+', '', text)
     text = re.sub(r'^(?:we|i)\s+(?:need|want|wanted)\s+(?:you\s+)?to\s+', '', text)
@@ -1669,6 +1675,8 @@ class Workflows:
                         state['stage'] = restriction[0]
                 draft = evidence.get('draft') or ({} if revising_draft else
                     {key:previous[key] for key in ('draft_id', 'draft_url', 'draft_thread_ts') if key in previous})
+                draft = dict(draft)
+                preview = draft.pop('_thread_preview', None)
                 if revising_draft and not draft.get('draft_id') and state['stage'] == 'drafted':
                     state.update(stage='prepared', message='The revised text is available, but the replacement Slack draft is unconfirmed. Review the draft result below; nothing was sent or posted.')
                 if draft.get('draft_id'):
@@ -1890,6 +1898,10 @@ class Workflows:
                 if state.get('posted_note') and not note_receipts.matching(public, [state['posted_note']]):
                     public = '```\n' + state['posted_note']['body'] + '\n```\n\n' + public
                 record_draft_handoff(item, state, result, workflow_id, request_id, draft, mode, question, public)
+                if (preview and state.get('draft_thread_ts')
+                        and (state.get('draft_handoff') or {}).get('action') == 'manual_send'):
+                    result['slack_draft_preview'] = {'request_id':request_id, 'workflow_id':workflow_id,
+                        'draft_id':draft['draft_id'], 'thread_ts':draft['draft_thread_ts'], 'text':preview}
                 item["public_result"] = public
                 result["result"] = public
                 result["workflow"] = state

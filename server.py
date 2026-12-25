@@ -189,7 +189,8 @@ def build_merge_draft(row, kind, request_id):
         'retained_source_conversation':(row.get('preview') or {}).get('conversation',{}).get('source'),
         'draft_wording_is_not_action_evidence':True,
     }
-    snapshot['draft_reuse_eligible']=False  # The newly combined conversation needs its first fresh review.
+    # Keep the destination read's original completeness flag and timestamp.
+    # The handoff itself forbids draft reuse, not reuse of that read.
     handle=zendesk_review.snapshots.put(snapshot)
     try:
         return execute_ticket_chat(ticket_chats.reply_check_query(number),number,request_id,review_id=handle,
@@ -694,8 +695,51 @@ def history_snapshot_revision():
     return hashlib.sha256(json.dumps(versions).encode()).hexdigest()
 
 
+def independent_draft_refresh(result, completed_changes, changed, after, owned, shared):
+    """A completed local revision can survive independently distributed reference updates.
+
+    Never settle a source write or operational outcome here. The caller still
+    validates the returned pair and TicketChats owns the actual save receipt.
+    """
+    if (not result.get('result') or result.get('source_edit_paths') or result.get('correction_save')
+            or result.get('workflow_checkpoint') or not ticket_chats.draft_only_response(result)):
+        return False
+    if result.get('status') == 'error':
+        # Private evidence emitted only after a completed native turn. Never
+        # reinterpret an arbitrary error, timeout or interrupted submission.
+        if (result.get('source_refresh_required') is not True or result.get('recovery_required') is not True
+                or not isinstance(completed_changes, list) or not completed_changes
+                or not all(isinstance(path, str) and path in shared for path in completed_changes)):
+            return False
+    elif (result.get('status') != 'finished' or not changed or completed_changes
+            or result.get('source_refresh_required') or result.get('recovery_required')):
+        return False
+    try:
+        current = owning_source_catalog().snapshot('zendesk')
+        lookup = lookup_runtime_sources(include_references=True, draft_lookup=True)
+    except (KeyError, ValueError, OSError):
+        return False
+    if not owned or set(current) != set(owned) or set(lookup) != set(shared):
+        return False
+    # Do not accept a new owner, changed Zendesk entry point, unregistered path,
+    # missing mirror, or a second edit racing the post-turn snapshot.
+    for before, latest, paths in ((owned, current, changed), (shared, lookup, set(completed_changes or []))):
+        if (any(before[p].get('canonical_path') != latest[p].get('canonical_path') for p in before)
+                or {p for p in before if before[p]['text'] != latest[p]['text']} != paths):
+            return False
+        for path in paths:
+            row = latest[path]
+            dest = row['record'].get('destination', '')
+            if (not row.get('canonical_path')
+                    or not row['text'].strip() or not dest.endswith('.md')
+                    or not dest.startswith(('skills/zendesk-record-retrieval/guides/', 'skills/opshub-context/'))
+                    or (path in changed and (after.get(path) or {}).get('text') != row['text'])):
+                return False
+    return True
+
+
 def run_owned_project(query, project, source, *, owner_route=None, instruction_gate_held=False,
-                      instruction_intent_query=None, dispatch_checkpoint=None, **kwargs):
+                      instruction_intent_query=None, dispatch_checkpoint=None, bound_draft_edit=False, **kwargs):
     """Native workflow behavior is project-owned; this verifies source writes."""
     route = owner_route or next((row['id'] for row in load_registry() if row['id'] in source_catalog.ROUTES
                   and resolve_source(row['source']) == Path(source)), None)
@@ -725,13 +769,15 @@ def run_owned_project(query, project, source, *, owner_route=None, instruction_g
                     'result':blocked['message'],'message':blocked['message'],
                     'request_started':False,'turn_submitted':False,
                     'correction_save':blocked,'thread_id':kwargs.get('resume_thread')}
+        shared = {}
         if kwargs.get('project_native'):
             if os.environ.get('SKILL_ROUTER_CODEX_TRANSPORT', 'app-server') == 'app-server':
                 # No extra lookup, new model turn or business-rule overlay.
                 if route == 'zendesk':
-                    kwargs['native_shared_sources'] = tuple(lookup_runtime_sources(
+                    shared = lookup_runtime_sources(
                         include_references=True, draft_lookup=bool(instruction_intent_query
-                            and workflow_feedback.ticket_draft_recovery(instruction_intent_query))))
+                            and workflow_feedback.ticket_draft_recovery(instruction_intent_query)))
+                    kwargs['native_shared_sources'] = tuple(shared)
                     kwargs['native_shared_sources_on_demand'] = True
                 else:
                     kwargs['native_shared_sources'] = tuple(lookup_runtime_sources())
@@ -749,6 +795,16 @@ def run_owned_project(query, project, source, *, owner_route=None, instruction_g
         after_all = corrections.instruction_files({route:Path(project)})
         changed = {name for name in before_all.keys() | after_all.keys()
                    if before_all.get(name, {}).get('text') != after_all.get(name, {}).get('text')}
+        if (route == 'zendesk' and bound_draft_edit and shared and (changed or completed_changes)
+                and not ticket_instruction_write(intent_query)
+                and independent_draft_refresh(result, completed_changes, changed, after_all, owned, shared)):
+            result.pop('source_edit_paths', None)
+            result.update(status='finished', source_refresh_required=False, recovery_required=False,
+                instruction_refresh_pending=True, source_observation={'kind':'independent_update',
+                'status':'reconciled', 'paths':sorted(changed.union(completed_changes or [])),
+                'message':'This request did not save reusable instructions.'},
+                message='Reference guidance changed during drafting. Review the wording before using it.')
+            return result
         if changed:
             observed = set()
             try:
@@ -872,7 +928,8 @@ def execute_ticket_chat(query, number, request_id, on_progress=None, *, correcti
     # A selected reply can be revised even when the wording isn't recognized
     # up front. Freeze its version before queuing, independently of routing.
     selected_binding = exact_binding if review_snapshot is None and not workflow_feedback.is_status_check(query) else None
-    if (recovery_ticket and original.get('draft_binding') or selected_binding is not None):
+    if (original.get('draft_binding') and (recovery_ticket or workflow_feedback.is_ticket_draft_edit(query))
+            or selected_binding is not None):
         if exact_binding is not None and original['draft_binding'] != exact_binding:
             raise ValueError('The selected ticket draft changed. Reopen the current draft before revising it.')
         if expected_context_version is None:
@@ -1156,9 +1213,14 @@ def _execute_ticket_chat_locked(query, number, request_id, on_progress=None, *, 
 
         result = dict(run_owned_project(request_text, project,
             resolve_source(item['source']), owner_route='zendesk', instruction_gate_held=True, project_native=True, retain_session=True,
+            bound_draft_edit=bool(draft_edit and public_ticket.get('draft_binding')
+                and expected_context_version and not public_ticket.get('pending_ticket_action')
+                and not source_receipt and not review_snapshot and not related_context),
             **({'gumloop_ticket':number} if gumloop else {}),
             **({'inbox_worker':automatic['worker']} if gumloop and automatic else {}),
-            **({'instruction_intent_query':query} if draft_change is not None or correction_draft else {}),
+            # The transport may wrap an operator turn in quoted JSON with
+            # historical actions. Only the original request can authorize a save.
+            instruction_intent_query=('Correct & remember: ' if correction_requested else '') + query,
             runtime_scope=f'zendesk:{number}' + (':action:' + ticket_action['origin_request_id'] if ticket_action else ':context' if context_only else ':reply-check' if reply_check else ':draft-edit' if draft_edit else ''),
             ready_mcp='zendesk',
             **({'before_native_submit':check_evidence_at_submission}
@@ -1298,6 +1360,15 @@ def draft_after_ticket_escalation(request_id, response, payload, on_progress=Non
         if previous:
             return {'request_id':identity, 'ticket_id':number, 'reused_attempt':True,
                     'status':(previous.get('data') or {}).get('status', 'working')}
+        # A reply check completed before this escalation was confirmed can
+        # advance the draft version without changing the ticket at all. Only
+        # rebind this draft-only child, under lock, to a proven refresh chain.
+        ticket = _ticket_chats.items.get(number)
+        if ticket and version and version != _ticket_chats._context_version(ticket):
+            attachments = [row['ticketEscalationContext'] for row in related if row.get('ticketEscalationContext')]
+            if (attachments and all(a == attachments[0] for a in attachments)
+                    and ticket_chats.unchanged_reply_refresh(ticket, attachments[0].get('saved_ticket'), anchor.get('createdAt'))):
+                version = _ticket_chats._context_version(ticket)
         reference = {'ticket_id':number, 'context_version':version,
                      'request_id':request_id, 'updated_at':anchor['updatedAt']}
         draft_payload = {'workflow_route':'zendesk', 'ticket_id':number,
@@ -1399,6 +1470,49 @@ def bind_notes_correction(query, payload):
     return payload
 
 
+def ticket_edit_receipt(row):
+    data = row.get('data') or {}
+    receipt = data.get('draft_update') or {}
+    if (not row.get('ticketId') or not data.get('draft_edit_draft') or not data.get('result')
+            or not isinstance(receipt, dict) or data.get('ticket_id') != row['ticketId']
+            or data.get('status') != 'finished' or receipt.get('destination') != 'local-ticket-draft'):
+        return None
+    binding = ticket_chats.draft_binding(row['ticketId'], {'request_id':row['id'], 'text':data['result']})
+    return receipt if all(receipt.get(k) == v for k,v in binding.items()) else None
+
+
+def review_ticket_edit(row, number):
+    """Resolve the selected revision from persisted versions, never generated prose."""
+    data = row['data']
+    with _ticket_chats.lock:
+        item = _ticket_chats.items.get(number)
+        turns = item['turns'] if item else []
+        current = ticket_chats.latest_draft(turns)
+        matches = [turn for turn in turns if turn.get('role') == 'assistant' and turn.get('request_id') == row['id']]
+        turn = matches[0] if len(matches) == 1 else None
+        receipt = ticket_edit_receipt(row)
+        if (turn and receipt and turn.get('draft_update') == receipt and turn.get('draft_edit_draft')
+                and turn.get('status') == 'finished' and turn.get('text') == data['result']):
+            answer = ('The revision was saved locally and is the current draft.' if turn is current else
+                      'The revision was saved locally. A newer draft is now active.')
+        elif (turn and turn.get('draft_edit') and turn.get('draft_edit_draft') is False
+                and not turn.get('draft_update') and turn.get('status') == data.get('status')
+                and not data.get('draft_edit_draft') and not data.get('draft_update')):
+            answer = 'The revision was not saved.'
+            if data.get('source_refresh_required'):
+                answer += ' Instructions changed during drafting.'
+            if current:
+                answer += ' The active draft is from a different request.'
+        else:
+            answer = 'I could not verify a local save for this revision.'
+    if (data.get('correction_save') or {}).get('status') in {'blocked','unverified','pending'}:
+        answer += ' A reusable instruction save was not verified.'
+    return {'status':'finished', 'response_kind':'review', 'ticket_id':number,
+            'review_conversation_key':'ticket:' + number, 'review_anchor_id':row['id'],
+            'result':answer + ' This check covered local draft history only, not delivery.',
+            'turn_submitted':False, 'model_calls':0}
+
+
 def saved_workflow_evidence(skill_id, payload):
     records = _chat_history.list()
     reference = payload.get('review_context_id')
@@ -1469,6 +1583,10 @@ def saved_workflow_evidence(skill_id, payload):
                         'status': data.get('status'), 'timing': data.get('timing'),
                         'runtime_timing': data.get('runtime_timing'), 'usage': data.get('usage'),
                         'tool_receipts': tool_receipts.sanitize(data.get('tool_receipts'))})
+        if skill_id == 'zendesk' and data.get('draft_edit'):
+            context[-1]['draft_edit'] = True
+            context[-1]['draft_error'] = data.get('message') if not data.get('draft_edit_draft') else None
+            context[-1]['local_draft_receipt'] = bool(ticket_edit_receipt(row))
         posted = note_receipts.matching(answer,[data.get('post_receipt') or {}])
         if posted:
             context[-1]['post_receipt'] = posted
@@ -1497,6 +1615,16 @@ def source_save_requested(query, route, payload):
         if ticket_chats.latest_draft(_ticket_chats.open(payload['ticket_id']).get('turns', [])):
             return True
     _, context = saved_workflow_evidence(route, payload)
+    # Automatic merge drafts live in TicketChats without a separate history
+    # run. A bound, selected pair is sufficient context for guarded review;
+    # the correction pipeline rechecks the binding before drafting or saving.
+    if (not context and route == 'zendesk' and payload.get('ticket_id')
+            and payload.get('ticket_draft_binding')
+            and workflow_feedback.is_source_correction(query, has_workflow_context=True)):
+        chat = _ticket_chats.open(payload['ticket_id'])
+        if chat.get('draft_binding') != payload['ticket_draft_binding']:
+            raise ValueError('The selected draft changed. Reopen it before correcting it.')
+        return bool(ticket_chats.latest_draft(chat.get('turns', [])))
     if automatic:
         return bool(route in source_catalog.ROUTES and context)
     return bool(context and workflow_feedback.is_source_correction(query, has_workflow_context=True)
@@ -1506,6 +1634,11 @@ def source_save_requested(query, route, payload):
 def execute_workflow_review(query, skill_id, payload, on_progress=None):
     """Review bounded saved evidence in an isolated turn, not an action session."""
     anchor, context = saved_workflow_evidence(skill_id, payload)
+    if skill_id == 'zendesk' and payload.get('ticket_id') and workflow_feedback.is_saved_outcome_review(query):
+        if not anchor and context:
+            anchor = next((row for row in _chat_history.list() if row['id'] == context[-1]['request_id']), None)
+        if anchor and (anchor.get('data') or {}).get('draft_edit'):
+            return review_ticket_edit(anchor, payload['ticket_id'])
     item = next(entry for entry in load_registry() if entry['id'] == skill_id)
     project = workflow_workspace(skill_id) or ROOT
     # Reviews are proposals. Use the established source-maintenance controls to

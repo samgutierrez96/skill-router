@@ -96,6 +96,29 @@ try{
   assert.equal(await page.locator('[data-ticket-merge-notice]').count(),0,'The source-side neutral card agrees with the sidebar');
   assert.match(await page.locator('[data-ticket-merge-result]').innerText(),/Merge verified/);
   await page.reload();await page.locator(`[data-conversation-key="ticket:${current}"] [data-ticket-merge-review]`).waitFor();
+  const original=fixture.chats[0].turns[1];
+  original.incoming_id=101;
+  const corrected=draft('Related ticket: '+link).replace('Hi Alex,','Hello Alex,');
+  assert.equal(History.ticketMergeReview(corrected,current),null,'A plain link alone is not a merge suggestion');
+  fixture.chats[0].turns.push({role:'user',text:'Correct the greeting.',request_id:'revision'},
+    {role:'assistant',status:'finished',reply_check:true,reply_check_draft:true,incoming_id:101,
+      request_id:'revision',text:corrected,at:Date.now()/1000+5,correction_save:{status:'saved'},
+      draft_update:{destination:'local-ticket-draft',ticket_id:current,request_id:'revision',
+        base_request_id:original.request_id,draft_version:'revision-version'}});
+  await page.reload();
+  await page.locator('#history-filters option[value="ticket-merges"]').waitFor({state:'attached'});
+  await page.locator('#history-filters').selectOption('ticket-merges');
+  await page.locator(`[data-conversation-key="ticket:${current}"] .conversation-open`).click();
+  await notice.locator('[data-merge-open]').waitFor();
+  assert.equal(await notice.getAttribute('data-ticket-merge-kind'),'related');
+  assert.deepEqual(await page.locator('.copy-card pre').allTextContents(),History.ticketDraftBoxes(fixture.chats[0].turns.at(-1)));
+  const beforeReview=fixture.calls.filter(call=>call.path==='/api/zendesk-merge').length;
+  await notice.locator('[data-merge-open]').click();
+  await dialog.waitFor();
+  assert.equal(await dialog.locator('[data-merge-source]').inputValue(),related);
+  assert.equal(await dialog.locator('[data-merge-target]').inputValue(),current);
+  assert.equal(fixture.calls.filter(call=>call.path==='/api/zendesk-merge').length,beforeReview);
+  await dialog.getByRole('button',{name:'Cancel',exact:true}).click();
   // A new display of a saved rejection clears both the card and shared queue,
   // without rewriting saved production chats or performing a ticket action.
   fixture.chats[0].turns.push({role:'assistant',status:'finished',text:historical,at:Date.now()/1000+10});

@@ -13,6 +13,8 @@ const chat={ticket_id:number,turns:[initial,{role:'user',request_id:'failed',tex
 const run={id:'failed',ticketId:number,route:'zendesk',state:'error',updatedAt:2000,query,
   data:{route:'zendesk',ticket_id:number,status:'contract_error',result:failure.text}};
 const unchanged=JSON.stringify({chat,run});
+assert.equal(History.status({ticketId:number,state:'error',run:{data:{draft_edit:true,draft_edit_draft:false,
+  source_refresh_required:true,status:'error'}}}),'Edit not saved · Instructions changed');
 assert.equal(History.ticketDraftOutcome(chat).headline,'Internal note updated · Saved locally · Not posted');
 assert.equal(History.ticketDraftSupersedes(chat,run),true);
 const row=History.build([run],[],{},[chat],{})[0];

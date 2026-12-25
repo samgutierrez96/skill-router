@@ -136,6 +136,9 @@ class TicketEscalationTests(unittest.TestCase):
             'Update the draft to mention this was escalated to Test Listing Partner. Do not send or post.',
             'The reply should say I escalated this to Test Listing Partner.',
             'Just let them know I escalated it to Test Listing Partner.',
+            'Make sure they know I escalated to our team!!',
+            'Let them know we already escalated to the team.',
+            'Please make sure the seller knows I escalated it to our team.',
         ):
             with self.subTest(query=query):
                 self.assertTrue(workflow_switch.escalation_reply_edit(query))

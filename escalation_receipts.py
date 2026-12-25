@@ -324,6 +324,13 @@ def from_item(item):
                     parent = args.get('thread_ts')
                     draft['draft_thread_ts'] = (parent if args.get('channel_id') == link.rsplit('/', 1)[1]
                         and isinstance(parent, str) and re.fullmatch(r'[0-9]{10}\.[0-9]{6}', parent) else '')
+                    # The composed text is a preview, not a read-back or send.
+                    # Only include a bounded, exact thread draft with a matching
+                    # destination. Never pull text from search or prior posts.
+                    message = args.get('message')
+                    if (draft['draft_thread_ts'] and isinstance(message, str)
+                            and 0 < len(message) <= 4000 and message.strip()):
+                        draft['_thread_preview'] = message
                 evidence = {'draft':draft}
                 if identity:
                     evidence['case_links'] = identity

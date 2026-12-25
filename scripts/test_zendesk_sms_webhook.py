@@ -12,6 +12,7 @@ from urllib.parse import urlsplit, parse_qs
 import zendesk_notes as notes
 import zendesk_sms as sms
 import zendesk_submit as submit
+import zendesk_review as review
 import zendesk_sms_connection as connection
 from test_zendesk_sms import SmsAPI
 from test_zendesk_submit import FakeAPI, selection
@@ -43,6 +44,56 @@ class WebhookContextTests(unittest.TestCase):
         return {'webhook':copy.deepcopy(self.webhook)}
 
     def context(self):return sms.context(self.api,self.ticket,self.requester,self.comments)
+
+    def test_direct_user_merge_reconnects_only_the_exact_inbound_sms(self):
+        self.requester.update(name='Alex Example',phone='+12025550109',suspended=False)
+        former={'id':77,'role':'end-user','name':'Unknown Customer','active':False,'suspended':False}
+        self.comments[0]['author_id']=77
+        change={'type':'Change','field_name':'requester_id','previous_value':'77','value':'43'}
+        audit={'ticket_id':5123456,'via':{'channel':'system','source':{'rel':'user_merge'}},'events':[change]}
+        page={'audits':[audit],'next_page':None}
+        def read(method,path):
+            self.assertEqual(method,'GET')
+            if path=='/api/v2/users/77.json':return {'user':former}
+            if path=='/api/v2/tickets/5123456/audits.json?sort_order=desc&per_page=100&page=1':
+                return page
+            return self.read(method,path)
+        self.api._request=read
+        def authors():
+            return review.requester_author_ids(self.ticket,self.comments,'Alex Example',
+                lambda ids:[self.requester,former],api=self.api)
+        self.assertEqual(authors(),{43,77})
+        route=self.context()
+        self.assertTrue(route['allowed'],route['reason'])
+        self.assertEqual((route['merged_author_id'],route['incoming_id'],route['requester_id']),(77,20,43))
+        self.assertEqual(route['customer_uuid'],CUSTOMER)
+        self.assertEqual(route['to'],self.requester['phone'])
+        context=FakeAPI().context('5123456')
+        context['sms']=route
+        binding={key:route[key] for key in ('merged_author_id','incoming_id','requester_id')}
+        selected={**selection('sms_reply'),'sms_provider':route['route'],'merged_sms':binding}
+        submit.submission_plan(context,submit.choices(selected))
+        for key in binding:
+            with self.assertRaises(review.ReviewUnavailable):
+                submit.submission_plan(context,submit.choices({**selected,'merged_sms':{**binding,key:99}}))
+        with self.assertRaises(review.ReviewUnavailable):
+            submit.submission_plan(context,submit.choices({**selection('sms_reply'),'sms_provider':route['route']}))
+        self.comments[0]['body']='STOP'
+        self.assertIn('stop texts',self.context()['reason'])
+        self.comments[0]['body']='A question'
+        former['name']=self.requester['name']  # Never enough for delivery or the SMS preview.
+        for obj,key,bad in ((former,'active',True),(former,'role','agent'),(former,'suspended',True),
+                (self.requester,'phone','+12025550110'),(self.requester,'active',False),
+                (audit,'ticket_id',5123457),(audit['via'],'channel','api'),
+                (audit['via']['source'],'rel','ticket_merge'),(change,'previous_value','78'),
+                (change,'value','77'),(page,'next_page','more'),(page,'audits',[]),
+                (page,'audits',[audit,audit]),(self.comments[0]['via'],'channel','email')):
+            with self.subTest(key=key,bad=bad):
+                before=obj[key];obj[key]=bad
+                self.assertEqual(authors(),{43})
+                self.assertFalse(self.context()['allowed'])
+                obj[key]=before
+        self.assertEqual(len(self.reads),1,'Only the verified match may reach the webhook check')
 
     def test_api_created_sms_uses_verified_ticket_fields_not_profile_phone(self):
         value=self.context();self.assertTrue(value['allowed']);self.assertEqual(value['route'],'opendoor_webhook')

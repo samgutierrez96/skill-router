@@ -15,7 +15,12 @@ const base={id:'initial',route:'zendesk',ticketId:ticket,state:'finished',create
 const escalation={id:'saved-escalation',route:'xa-quick-slack',state:'finished',createdAt:now-10,updatedAt:now-10,
   query:'Synthetic escalation',ticketEscalation:{ticket_id:ticket,context_version:chat.context_version},
   data:{status:'finished',route:'xa-quick-slack',workflow_id:'synthetic-flow',ticket_escalation:{ticket_id:ticket},
-    result:note,workflow:{stage:'drafted',draft_id:'synthetic-draft',
+    result:note+'\n\nDraft saved in the existing thread. The OpsHub note remains unposted.',
+    slack_draft_preview:{request_id:'saved-escalation',workflow_id:'synthetic-flow',draft_id:'synthetic-draft',
+      thread_ts:'1234567890.123456',text:'<!subteam^SFAKE|@example-team> The seller emailed again to discuss the offer. <https://opendoor.zendesk.com/agent/tickets/5123456|Ticket>\ncc: <@UFAKE|Example Advisor>'},
+    workflow:{stage:'drafted',draft_id:'synthetic-draft',draft_thread_ts:'1234567890.123456',
+      draft_handoff:{version:1,action:'manual_send',draft_id:'synthetic-draft',workflow_id:'synthetic-flow',
+        request_id:'saved-escalation',draft_url:'https://example.slack.com/archives/CSYNTHETIC',channel:'#example-team',question:''},
       draft_url:'https://example.slack.com/archives/CSYNTHETIC',
       customer_url:'https://opshub.apps.opendoor.com/customers/synthetic',
       message:'Draft saved in Slack. Send it there, then post the OpsHub note here.'}}};
@@ -53,7 +58,15 @@ try{
   assert.equal(await page.locator('#workflow-panel').getAttribute('data-placement'),'overview');
   assert.equal(await page.locator('#workflow-links').isVisible(),true,'Slack and OpsHub links do not require expanding Status & links');
   assert.equal(await page.locator('#workflow-context summary').isVisible(),false,'No redundant status disclosure');
-  assert.match(await page.locator('#workflow-links').innerText(),/Open Slack channel/);
+  assert.match(await page.locator('#workflow-links').innerText(),/Open Slack thread/);
+  const preview=page.locator('.slack-thread-preview');
+  assert.match(await preview.innerText(),/Saved draft · Not sent/);
+  assert.equal(await preview.locator('.case-tag').first().textContent(),'@example-team');
+  assert.equal(await preview.locator('a').getAttribute('href'),'https://opendoor.zendesk.com/agent/tickets/'+ticket);
+  assert.equal(await page.locator('#output .copy-card .case-field').count(),5);
+  assert.equal(await page.evaluate(()=>currentOutput()),note,'The Slack preview is never part of the note');
+  const before=await artifactPath('escalation-draft.png');
+  await page.screenshot({path:before,animations:'disabled'});console.log('Preview: '+before);
   assert.equal(await page.locator('#ticket-email-next').isVisible(),false,'Do not advertise a customer-update step before the manual-send/post handoff');
   assert.equal(await page.locator('#escalation-controls').isVisible(),false,'A saved escalation must not display an unrelated Draft only setting');
   const space=await page.locator('.conversation-body').boundingBox();
@@ -70,10 +83,12 @@ try{
   escalation.data.workflow={stage:'complete',slack_url:'https://example.slack.com/archives/CSYNTHETIC/p1234567890123456',
     posted_note:true,note_id:'synthetic-note',customer_url:'https://opshub.apps.opendoor.com/customers/synthetic',
     message:'Slack delivery and the OpsHub note are confirmed.'};
+  escalation.data.result=note;
   history=[base,escalation,reply];ticketStatus='solved';
   await page.reload();await page.waitForFunction(()=>requestRuns().has('auto-reply'));
   await page.evaluate(()=>showRequest('saved-escalation'));
   await page.waitForFunction(()=>document.querySelector('#ticket-header-status').textContent.includes('Solved'));
+  assert.equal(await preview.count(),0,'Earlier unsent draft snapshot cannot replace a completed receipt');
   for(const theme of ['light','dark'])for(const [width,height] of [[1463,697],[1000,720],[640,500],[390,720]]){
     await page.setViewportSize({width,height});await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);
     await page.locator('.conversation-body').evaluate(node=>node.scrollTop=0);

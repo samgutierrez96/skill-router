@@ -117,7 +117,7 @@ def read_activity(numbers, api_factory=NoteAPI):
         ticket, comments = item['ticket'], item['comments']
         rows = comments.get('comments') if isinstance(comments, dict) else None
         accepted = requester_author_ids(ticket, rows, '',
-            lambda ids: [roster[value] for value in ids if value in roster])
+            lambda ids: [roster[value] for value in ids if value in roster], api=api)
         public = [row for row in rows if isinstance(row, dict) and row.get('public') is True] if isinstance(rows, list) else []
         latest = public[0] if public else {}
         record = {'ticket_id':item['ticket_id'], 'available':True,

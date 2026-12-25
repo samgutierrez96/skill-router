@@ -129,21 +129,29 @@ class EscalationReceiptTests(unittest.TestCase):
         draft = send()
         parent = '1234567890.123456'
         draft.update(tool='slack_send_message_draft', arguments={'channel_id':'CTEST', 'thread_ts':parent})
+        draft['arguments']['message']='A short synthetic follow-up.'
         draft['result']['content'][0]['text'] = json.dumps({'draft_id':'saved-draft',
             'channel_link':'https://example.slack.com/archives/CTEST'})
         evidence = escalation_receipts.from_item(draft)
         self.assertEqual(evidence['draft']['draft_thread_ts'], parent)
+        self.assertEqual(evidence['draft']['_thread_preview'],draft['arguments']['message'])
         self.assertEqual(set(evidence), {'draft'})
         for args in ({'channel_id':'COTHER','thread_ts':parent}, {'channel_id':'CTEST'},
                      {'channel_id':'CTEST','thread_ts':parent+'/invalid'}):
-            self.assertEqual(escalation_receipts.from_item({**draft,'arguments':args})['draft']['draft_thread_ts'], '')
+            other = escalation_receipts.from_item({**draft,'arguments':{**args,'message':'Wrong thread.'}})['draft']
+            self.assertEqual(other['draft_thread_ts'], '')
+            self.assertNotIn('_thread_preview',other)
         flows = escalations.Workflows()
         first = flows.execute('Synthetic escalation', lambda *args: {'status':'finished',
             'session_id':'native','result':'Draft saved.', 'escalation_evidence':evidence}, request_id='draft')
+        self.assertEqual(first['slack_draft_preview']['request_id'],'draft')
+        self.assertEqual(first['slack_draft_preview']['text'],'A short synthetic follow-up.')
+        self.assertNotIn('_thread_preview',first['workflow'])
         checked = flows.execute('Post OpsHub note', lambda *args: {'status':'finished','session_id':'native',
             'result':'Please paste the Slack message link.'}, workflow_id=first['workflow_id'],
             action='post_note', request_id='check')
         self.assertEqual(checked['workflow']['draft_thread_ts'], parent)
+        self.assertNotIn('slack_draft_preview',checked)
         self.assertNotIn('slack_url', checked['workflow'])
 
     def test_draft_receipt_survives_plain_followup_then_manual_send_completes(self):

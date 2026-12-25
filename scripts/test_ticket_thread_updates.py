@@ -39,6 +39,8 @@ class TicketThreadUpdates(unittest.TestCase):
 
     def test_case_outcome_revision_does_not_review_sources(self):
         for query in ('I escalated to our team. fix the draft.',
+                      'Make sure they know I escalated to our team!!',
+                      'Make sure they know I gave the update to our team!!',
                       "We've already filed it. Revise the customer reply.",
                       'I submitted the request. Update the internal note.'):
             with self.subTest(query=query):

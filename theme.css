@@ -224,6 +224,42 @@ html[data-theme="dark"] {
 #output .copy-card[data-card-type="slack-message"] h2 {
   color:var(--channel-ink);
 }
+#output .copy-card pre .case-field {
+  font-weight:600; color:var(--text-strong); margin-right:4px;
+}
+#output .slack-thread-preview {
+  grid-column:1/-1; min-width:0; display:flex; align-items:center; flex-wrap:wrap;
+  margin-bottom:12px;
+  gap:8px 12px; padding:14px 16px; border:1px solid var(--action-border);
+  border-radius:10px; background:var(--card-surface);
+}
+#output .slack-thread-preview > strong { font-size:14px; font-weight:600; }
+#output .slack-thread-preview > span { color:var(--text-muted); font-size:12px; }
+#output .slack-thread-preview pre {
+  width:100%; white-space:pre-wrap; overflow-wrap:anywhere; padding:4px 0 4px 12px;
+  margin:0; font:inherit; line-height:1.65; border-left:3px solid var(--channel-border);
+}
+#output :is(.slack-thread-preview,.copy-card) pre .case-link {
+  font-size:.91em; color:var(--link-color); text-underline-offset:3px;
+  overflow-wrap:anywhere;
+}
+#output :is(.slack-thread-preview,.copy-card) pre .case-tag {
+  padding:1px 4px; border-radius:4px; color:var(--channel-ink);
+  background:var(--channel-surface); font-weight:500;
+}
+#output .copy-card[data-card-type="slack-message"] pre {
+  font:inherit; line-height:1.6; border-inline-start:3px solid var(--channel-border);
+  margin:12px 16px; padding:4px 14px;
+}
+#output [data-workflow-blocker][data-manual-slack-draft] {
+  background:var(--action-surface); border-color:var(--channel-border);
+  border-left-color:var(--focus-accent); padding:12px 16px;
+}
+#output [data-workflow-blocker][data-manual-slack-draft] > strong { color:var(--channel-ink); }
+#output [data-workflow-blocker][data-manual-slack-draft] > strong::before { display:none; }
+#output [data-workflow-blocker][data-manual-slack-draft] pre { font:inherit; font-size:13px; line-height:1.5; }
+#output [data-manual-slack-draft] .workflow-detail-paragraph { display:block; white-space:pre-wrap; }
+#output [data-manual-slack-draft] .workflow-detail-paragraph + .workflow-detail-paragraph { margin-top:6px; }
 :is(#output, #workflow-review-outcome) [data-workflow-blocker] {
   background:var(--attention-surface);
   border:1px solid var(--attention-border);

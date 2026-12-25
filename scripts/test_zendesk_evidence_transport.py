@@ -43,6 +43,16 @@ class TicketReadReceiptTests(unittest.TestCase):
         self.assertEqual(receipt['source_revision'], 'revision-a')
         self.assertEqual(self.packet, before)
 
+    def test_merge_reuses_only_complete_current_destination_read_never_draft(self):
+        handoff = {'merge_verified':True,'source_ticket_id':'5123457','destination_ticket_id':'5123456'}
+        review = {**self.packet,'post_merge_handoff':handoff}
+        self.assertTrue(self.receipt(**review)['current_comments_satisfied'])
+        self.assertIsNone(ticket_chats.draft_evidence('5123456', review, 'native', 'revision-a'))
+        for change in ({'omitted_comments':1}, {'checked_at':self.now-31}, {'draft_reuse_eligible':False},
+                       {'post_merge_handoff':{**handoff,'destination_ticket_id':'5123457'}},
+                       {'post_merge_handoff':{**handoff,'merge_verified':False}}):
+            self.assertIsNone(self.receipt(**{**review,**change}))
+
     def test_missing_partial_mismatched_or_stale_packet_is_not_certified(self):
         variants = [dict(ticket_id='5123457'), dict(requester_id=43), dict(incoming_id=102),
             dict(checked_at=self.now - 31), dict(checked_at=self.now + 1), dict(checked_at=float('nan')),
